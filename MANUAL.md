@@ -1707,6 +1707,22 @@ permissions, MCP servers a project starts, external plugins without
 `plugins.allow`, whether your saved API key is readable by others, and
 memories waiting for review. It changes nothing. Common problems:
 
+**An HTTP MCP server keeps answering 401 after you fixed its token**
+A `${VAR}` in an MCP server's `headers` is read from claw's environment when
+claw starts, so a token fixed in a file afterwards reaches only a new claw.
+Use a `headersHelper` instead: a command that runs at each (re)connection and
+prints the headers as JSON. For example `"headersHelper":
+"~/.config/claw/wiki-headers.sh"` with that script reading the token file:
+
+```sh
+#!/bin/sh
+. ~/.config/keys.env
+printf '{"Authorization":"Bearer %s"}' "$WIKI_TOKEN"
+```
+
+After a 401 claw drops the connection, so the next call reconnects with what
+the helper prints then.
+
 **`http error: error decoding response body: … operation timed out`**
 The server sent nothing for `CLAW_API_REQUEST_TIMEOUT` seconds. With local
 models this usually happens while the model writes a large file: Ollama sends

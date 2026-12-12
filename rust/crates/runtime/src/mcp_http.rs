@@ -764,6 +764,41 @@ mod tests {
     }
 
     #[test]
+    fn a_token_fixed_after_a_401_is_used_on_the_next_call() {
+        let options = MockOptions {
+            expected_authorization: Some("Bearer right-token".to_string()),
+            ..MockOptions::default()
+        };
+        let dir = std::env::temp_dir().join(format!("claw-mcp-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = dir.join("token");
+        std::fs::write(&token, "wrong-token").unwrap();
+        block_on(async {
+            let (url, recorded) = start_mock_server(options).await;
+            let mut servers = http_servers(&url, &[]);
+            if let Some(McpServerConfig::Http(config)) =
+                servers.get_mut("remote").map(|server| &mut server.config)
+            {
+                config.headers_helper = Some(format!(
+                    r#"printf '{{"Authorization":"Bearer %s"}}' "$(cat '{}')""#,
+                    token.display()
+                ));
+            }
+            let mut manager = McpServerManager::from_servers(&servers);
+            let error = manager.discover_tools().await.expect_err("401 first");
+            assert!(matches!(error, McpServerManagerError::Authentication { .. }));
+            // Not retried within the failed call.
+            assert_eq!(recorded.lock().unwrap().len(), 1);
+
+            // The user fixes the token; the next call reconnects with it.
+            std::fs::write(&token, "right-token").unwrap();
+            let tools = manager.discover_tools().await.expect("reconnects");
+            assert_eq!(tools.len(), 1);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn http_server_connection_errors_surface_as_failed_servers() {
         block_on(async {
             // Bind then drop, so nothing listens on the port.

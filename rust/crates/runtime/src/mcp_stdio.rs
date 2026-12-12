@@ -1128,11 +1128,17 @@ impl McpServerManager {
     }
 
     fn should_reset_server(error: &McpServerManagerError) -> bool {
+        // An authentication failure drops the connection too: its headers
+        // were fixed when it connected, so a token fixed meanwhile (a
+        // headersHelper reading a file, a refreshed OAuth token) was never
+        // used and the server kept answering 401. Reconnecting recomputes
+        // them on the next call; the failed call itself is not retried.
         matches!(
             error,
             McpServerManagerError::Transport { .. }
                 | McpServerManagerError::Timeout { .. }
                 | McpServerManagerError::InvalidResponse { .. }
+                | McpServerManagerError::Authentication { .. }
         )
     }
 
