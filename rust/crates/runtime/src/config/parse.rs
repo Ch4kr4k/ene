@@ -543,6 +543,9 @@ pub(super) fn parse_optional_plugin_config(
     config.bundled_root =
         optional_string(plugins, "bundledRoot", "merged settings.plugins")?.map(str::to_string);
     config.max_output_tokens = optional_u32(plugins, "maxOutputTokens", "merged settings.plugins")?;
+    config.allow = optional_string_array(plugins, "allow", "merged settings.plugins")?;
+    config.install_policy =
+        optional_string(plugins, "installPolicy", "merged settings.plugins")?.map(str::to_string);
     Ok(config)
 }
 

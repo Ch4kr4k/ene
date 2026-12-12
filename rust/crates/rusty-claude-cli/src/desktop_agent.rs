@@ -904,6 +904,7 @@ impl LiveCli {
     /// A turn on the Infinity engine: the session's messages seed the root
     /// thread and what the turn added is appended, as in the REPL.
     fn desktop_engine_attempt(&mut self, input: &str) -> &'static str {
+        runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
         let mut recovery = crate::live_engine::TurnRecovery::default();
         let mut sent = Self::with_job_notices(input);
         loop {

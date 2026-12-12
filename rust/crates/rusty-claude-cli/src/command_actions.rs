@@ -481,7 +481,48 @@ API accounts manage limits with their API provider; this command does not change
         match args {
             "" | "list" => {
                 Self::print_memory()?;
-                println!("/memory edit [project|user|auto], /memory on, /memory off");
+                let held = runtime::quarantined_memories(&runtime::memory_dir(&env::current_dir()?));
+                if !held.is_empty() {
+                    println!(
+                        "{} memory note(s) held for review: /memory review",
+                        held.len()
+                    );
+                }
+                println!("/memory edit [project|user|auto], /memory on, /memory off, /memory review");
+                return Ok(());
+            }
+            "review" => {
+                let dir = runtime::memory_dir(&env::current_dir()?);
+                let held = runtime::quarantined_memories(&dir);
+                if held.is_empty() {
+                    println!("No memories are waiting for review.");
+                    return Ok(());
+                }
+                println!(
+                    "Held for review: written while untrusted content (web pages, search results, MCP answers) was in the conversation. They are not loaded until approved.\n"
+                );
+                for memory in &held {
+                    let text = fs::read_to_string(&memory.path).unwrap_or_default();
+                    println!("── {} (after {}) ──", memory.title, memory.source);
+                    println!("{}", runtime::memory_provenance::without_quarantine(&text).trim_end());
+                    println!();
+                }
+                println!("/memory approve <name> loads one from the next turn; /memory forget <name> deletes it.");
+                return Ok(());
+            }
+            other if other.starts_with("approve ") || other.starts_with("forget ") => {
+                let dir = runtime::memory_dir(&env::current_dir()?);
+                let (action, name) = other.split_once(' ').unwrap_or((other, ""));
+                let path = if action == "approve" {
+                    runtime::memory_provenance::approve(&dir, name)
+                } else {
+                    runtime::memory_provenance::forget(&dir, name)
+                }?;
+                println!(
+                    "{} {}",
+                    if action == "approve" { "Approved" } else { "Deleted" },
+                    path.display()
+                );
                 return Ok(());
             }
             "on" | "off" => {
@@ -493,7 +534,9 @@ API accounts manage limits with their API provider; this command does not change
             "edit" | "edit project" => edit_file(&env::current_dir()?.join("CLAUDE.md"))?,
             "edit user" => edit_file(&runtime::default_config_home().join("CLAUDE.md"))?,
             "edit auto" => edit_file(&runtime::memory_dir(&env::current_dir()?).join("MEMORY.md"))?,
-            _ => return Err("usage: /memory [list|on|off|edit [project|user|auto]]".into()),
+            _ => return Err(
+                "usage: /memory [list|on|off|edit [project|user|auto]|review|approve <name>|forget <name>]".into(),
+            ),
         }
         self.refresh_settings()?;
         Self::print_memory()?;

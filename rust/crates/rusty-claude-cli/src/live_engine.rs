@@ -94,6 +94,7 @@ impl LiveCli {
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.recover_inflight()?;
+        runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
         let mut recovery = TurnRecovery::default();
         let mut sent = input.to_string();
         while let Some(next) = self.run_engine_turn_attempt(&sent, input, &mut recovery)? {

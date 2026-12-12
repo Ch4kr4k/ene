@@ -290,6 +290,31 @@ impl ToolHost {
                 }
             }
         };
+        if ran {
+            // Untrusted content entering the turn, and memories written
+            // while it is in context (see runtime::memory_provenance).
+            runtime::memory_provenance::note_tool_result(name, is_error);
+            if !is_error && runtime::is_file_writing_tool(name) {
+                let path = serde_json::from_str::<serde_json::Value>(&effective_input)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("file_path")
+                            .or_else(|| value.get("path"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                    });
+                if let Some(sources) = path
+                    .as_deref()
+                    .and_then(runtime::memory_provenance::after_write)
+                {
+                    output.push_str(&format!(
+                        "\n\n[claw] This memory is held for the user's review (written after {} results came in this conversation); it is not loaded into later sessions until they approve it.",
+                        sources.join(", ")
+                    ));
+                }
+            }
+        }
         if let Some(pre) = &pre {
             output = merge_hook_feedback(pre.messages(), output, false);
         }

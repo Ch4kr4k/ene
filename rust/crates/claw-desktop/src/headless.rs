@@ -46,6 +46,27 @@ fn app_running() -> bool {
         .is_ok_and(|name| name.trim().starts_with("claw-desktop"))
 }
 
+/// Where a run of `task` notes its process while it runs, so the next
+/// tick does not start a second copy of a run that takes longer than the
+/// task's interval.
+fn running_marker(task: &ScheduledTask) -> PathBuf {
+    let name: String = format!("{}-{}", task.name, task.schedule)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    config_home()
+        .join("scheduled-tasks")
+        .join(format!("{name}.running"))
+}
+
+/// Whether a background run of `task` (by this runner) is still going.
+pub fn run_in_progress(task: &ScheduledTask) -> bool {
+    fs::read_to_string(running_marker(task))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .is_some_and(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+}
+
 /// The indexes of the enabled tasks due at `now_ms`: their schedule's next
 /// time after their last run (or after `fallback_since_ms` for a task that
 /// never ran) has come.
@@ -88,9 +109,22 @@ pub fn run_due_tasks() -> i32 {
     let mut failures = 0;
     for index in due {
         let task = store.tasks[index].clone();
+        if run_in_progress(&task) {
+            // The previous run takes longer than the interval: no second
+            // copy beside it. It runs again once due after that one ends.
+            log(&task, "skipped", "the previous run is still going");
+            continue;
+        }
+        let marker = running_marker(&task);
+        if let Some(dir) = marker.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(&marker, std::process::id().to_string());
         // Noted first, so a long run is not started again by the next tick.
         mark_ran(&task, now);
-        match run_task(&task) {
+        let result = run_task(&task);
+        let _ = fs::remove_file(&marker);
+        match result {
             Ok(answer) => {
                 log(&task, "done", &answer);
                 crate::notify(
@@ -241,6 +275,24 @@ pub fn set_timer(on: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_run_still_going_is_not_started_again() {
+        let home = std::env::temp_dir().join(format!("claw-task-marker-{}", std::process::id()));
+        // The only test here that sets it; marker paths are read from it.
+        std::env::set_var("CLAW_CONFIG_HOME", &home);
+        let task = task("@hourly", None);
+        assert!(!run_in_progress(&task));
+        let marker = running_marker(&task);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, std::process::id().to_string()).unwrap();
+        assert!(run_in_progress(&task));
+        // A run that died without cleaning up does not block the task.
+        fs::write(&marker, "4294967").unwrap();
+        assert!(!run_in_progress(&task));
+        std::env::remove_var("CLAW_CONFIG_HOME");
+        let _ = fs::remove_dir_all(&home);
+    }
 
     fn task(schedule: &str, last_run: Option<&str>) -> ScheduledTask {
         let ms = |text: &str| {

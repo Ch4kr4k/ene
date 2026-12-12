@@ -595,6 +595,123 @@ fn discovers_builtin_and_bundled_plugins() {
 }
 
 #[test]
+fn an_install_is_reviewed_before_anything_is_installed() {
+    let _guard = env_guard();
+    let config_home = temp_dir("review-home");
+    let source_root = temp_dir("review-source");
+    write_tool_plugin(&source_root, "tooly", "1.0.0");
+    let mut manager = PluginManager::new(PluginManagerConfig::new(&config_home));
+
+    let mut seen = Vec::new();
+    let refused = manager.install_with(source_root.to_str().unwrap(), &mut |review| {
+        seen.push(review.clone());
+        false
+    });
+    assert!(refused.unwrap_err().to_string().contains("cancelled"));
+    let review = &seen[0];
+    assert_eq!(review.name, "tooly");
+    assert_eq!(review.runs.len(), 1, "{:?}", review.runs);
+    assert!(review.runs[0].contains("echo-json.sh") && review.runs[0].contains("plugin_echo"));
+    assert!(review
+        .warning
+        .as_deref()
+        .unwrap()
+        .contains("outside claw's sandbox"));
+    // Nothing was installed.
+    assert!(!manager
+        .list_plugins()
+        .unwrap()
+        .iter()
+        .any(|plugin| plugin.metadata.name == "tooly"));
+
+    let installed = manager.install_with(source_root.to_str().unwrap(), &mut |_| true);
+    assert_eq!(installed.unwrap().plugin_id, "tooly@external");
+    let _ = fs::remove_dir_all(config_home);
+    let _ = fs::remove_dir_all(source_root);
+}
+
+#[test]
+fn plugins_allow_limits_what_installs_and_loads() {
+    let _guard = env_guard();
+    let config_home = temp_dir("allow-home");
+    let source_root = temp_dir("allow-source");
+    write_external_plugin(&source_root, "demo", "1.0.0");
+
+    // Installed while nothing restricted it, then the list is set.
+    PluginManager::new(PluginManagerConfig::new(&config_home))
+        .install(source_root.to_str().unwrap())
+        .unwrap();
+    // Enabled in settings: only the allow list can keep it from loading.
+    let mut config = PluginManagerConfig::new(&config_home);
+    config
+        .enabled_plugins
+        .insert("demo@external".to_string(), true);
+    config.allow = Some(vec!["other".to_string()]);
+    let mut manager = PluginManager::new(config);
+    let demo = manager
+        .list_plugins()
+        .unwrap()
+        .into_iter()
+        .find(|plugin| plugin.metadata.id == "demo@external")
+        .unwrap();
+    assert!(!demo.enabled, "a plugin not in plugins.allow must not load");
+    let error = manager.install(source_root.to_str().unwrap()).unwrap_err();
+    assert!(error.to_string().contains("plugins.allow"), "{error}");
+
+    let mut config = PluginManagerConfig::new(&config_home);
+    config
+        .enabled_plugins
+        .insert("demo@external".to_string(), true);
+    config.allow = Some(vec!["demo".to_string()]);
+    let manager = PluginManager::new(config);
+    assert!(manager
+        .list_plugins()
+        .unwrap()
+        .iter()
+        .any(|plugin| plugin.metadata.id == "demo@external" && plugin.enabled));
+    let _ = fs::remove_dir_all(config_home);
+    let _ = fs::remove_dir_all(source_root);
+}
+
+#[test]
+fn the_install_policy_can_block_or_warn() {
+    let _guard = env_guard();
+    let config_home = temp_dir("policy-home");
+    let source_root = temp_dir("policy-source");
+    write_external_plugin(&source_root, "demo", "1.0.0");
+    let manager_with = |policy: &str| {
+        let mut config = PluginManagerConfig::new(&config_home);
+        config.install_policy = Some(policy.to_string());
+        PluginManager::new(config)
+    };
+
+    // The policy reads the review on stdin.
+    let error = manager_with(r#"grep -q '"name":"demo"' && echo 'block: not vetted'"#)
+        .install(source_root.to_str().unwrap())
+        .unwrap_err();
+    assert!(error.to_string().contains("not vetted"), "{error}");
+
+    let mut warning = None;
+    manager_with("cat >/dev/null; echo 'warn: unsigned'")
+        .install_with(source_root.to_str().unwrap(), &mut |review| {
+            warning.clone_from(&review.warning);
+            true
+        })
+        .unwrap();
+    assert_eq!(warning.as_deref(), Some("unsigned"));
+
+    // A policy that fails, or answers something else, blocks.
+    assert!(manager_with("exit 3")
+        .install(source_root.to_str().unwrap())
+        .is_err());
+    assert!(manager_with("echo maybe")
+        .install(source_root.to_str().unwrap())
+        .is_err());
+    let _ = fs::remove_dir_all(config_home);
+    let _ = fs::remove_dir_all(source_root);
+}
+
+#[test]
 fn installs_enables_updates_and_uninstalls_external_plugins() {
     let _guard = env_guard();
     let config_home = temp_dir("home");

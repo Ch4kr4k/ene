@@ -88,6 +88,11 @@ pub(crate) enum CliAction {
         output_format: CliOutputFormat,
         permission_mode: PermissionModeProvenance,
     },
+    /// `claw security [audit]`: see `security_audit`.
+    Security {
+        output_format: CliOutputFormat,
+        permission_mode: PermissionModeProvenance,
+    },
     Acp {
         output_format: CliOutputFormat,
     },
@@ -671,13 +676,24 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
         // All three must route to the same local handler so that no form
         // falls through to the LLM/prompt path.
         "plugins" | "plugin" | "marketplace" => {
-            let tail = &rest[1..];
+            // `install --yes <path>`: the flag rides along in the target,
+            // where the install step looks for it.
+            let yes = rest[1..].first().map(String::as_str) == Some("install")
+                && rest[1..].iter().any(|arg| matches!(arg.as_str(), "--yes" | "-y"));
+            let tail: Vec<String> = rest[1..]
+                .iter()
+                .filter(|arg| !(yes && matches!(arg.as_str(), "--yes" | "-y")))
+                .cloned()
+                .collect();
             let action = tail.first().cloned();
-            let target = tail.get(1).cloned();
+            let target = tail
+                .get(1)
+                .cloned()
+                .map(|target| if yes { format!("{target} --yes") } else { target });
             if tail.len() > 2 {
                 // #797: append \n usage hint so split_error_hint extracts it (parity with #791 config fix)
                 return Err(format!(
-                    "unexpected extra arguments after `claw {} {}`: {}\nUsage: claw plugins [list|show <id>|install <id>|enable <id>|disable <id>|uninstall <id>|update <id>|help]",
+                    "unexpected extra arguments after `claw {} {}`: {}\nUsage: claw plugins [list|show <id>|install [--yes] <path>|enable <id>|disable <id>|uninstall <id>|update <id>|help]",
                     rest[0],
                     tail[..2].join(" "),
                     tail[2..].join(" ")

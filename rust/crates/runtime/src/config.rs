@@ -175,6 +175,10 @@ pub struct RuntimePluginConfig {
     registry_path: Option<String>,
     bundled_root: Option<String>,
     max_output_tokens: Option<u32>,
+    /// `plugins.allow`: when set, only these installed plugins load.
+    allow: Option<Vec<String>>,
+    /// `plugins.installPolicy`: a command asked about each install.
+    install_policy: Option<String>,
 }
 
 /// API timeout and retry configuration.
@@ -1324,6 +1328,16 @@ impl RuntimePluginConfig {
     #[must_use]
     pub fn bundled_root(&self) -> Option<&str> {
         self.bundled_root.as_deref()
+    }
+
+    #[must_use]
+    pub fn allow(&self) -> Option<&[String]> {
+        self.allow.as_deref()
+    }
+
+    #[must_use]
+    pub fn install_policy(&self) -> Option<&str> {
+        self.install_policy.as_deref()
     }
 
     #[must_use]

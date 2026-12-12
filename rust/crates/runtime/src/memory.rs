@@ -147,6 +147,21 @@ pub fn render_memory_section(dir: &Path) -> String {
 
 fn render_with(dir: &Path, root: Option<&Path>) -> String {
     let index = fs::read_to_string(dir.join(MEMORY_INDEX)).unwrap_or_default();
+    // Memories written with untrusted content in context wait for review
+    // (see `memory_provenance`): the model does not see them meanwhile.
+    let held: Vec<String> = crate::memory_provenance::quarantined_memories(dir)
+        .into_iter()
+        .map(|memory| format!("{}.md", memory.title))
+        .collect();
+    let index = if held.is_empty() {
+        index
+    } else {
+        index
+            .lines()
+            .filter(|line| linked_file(line).is_none_or(|file| !held.contains(&file)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let index = match root {
         Some(root) => rank_index(&index, dir, root),
         None => index,

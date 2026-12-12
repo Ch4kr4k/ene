@@ -740,6 +740,42 @@ pub fn apply_review(cwd: &Path, review: &Review) -> Vec<Applied> {
     apply_review_with(&store, &crate::memory::memory_dir(cwd), cwd, review)
 }
 
+/// [`apply_review`] for a review of a conversation with untrusted content
+/// in it (`untrusted` names its sources, see [`crate::memory_provenance`]):
+/// each memory it saves is quarantined until the user approves it.
+pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> Vec<Applied> {
+    let mut applied = apply_review(cwd, review);
+    if untrusted.is_empty() {
+        return applied;
+    }
+    let dir = crate::memory::memory_dir(cwd);
+    // Applied in order: the skill changes, then the memory changes.
+    let first = review.skills.len();
+    for (offset, change) in review.memories.iter().enumerate() {
+        let Some(result) = applied.get_mut(first + offset) else {
+            continue;
+        };
+        let deleting = change
+            .action
+            .as_deref()
+            .is_some_and(|action| action.trim().eq_ignore_ascii_case("delete"));
+        let Ok(name) = valid_name(&change.name) else {
+            continue;
+        };
+        if !result.ok || deleting {
+            continue;
+        }
+        let file = dir.join(format!("{name}.md"));
+        if crate::memory_provenance::quarantine_file(&file, untrusted).is_ok() {
+            result.summary.push_str(&format!(
+                " (held for review: written after {}; /memory review)",
+                untrusted.join(", ")
+            ));
+        }
+    }
+    applied
+}
+
 fn apply_review_with(
     store: &Store,
     memory_dir: &Path,

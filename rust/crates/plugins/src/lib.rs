@@ -873,6 +873,12 @@ pub struct PluginManagerConfig {
     pub install_root: Option<PathBuf>,
     pub registry_path: Option<PathBuf>,
     pub bundled_root: Option<PathBuf>,
+    /// `plugins.allow`: when set, only installed plugins named here (by id
+    /// or name) load, and others cannot be installed.
+    pub allow: Option<Vec<String>>,
+    /// `plugins.installPolicy`: a shell command asked about each install
+    /// (see [`PluginManager::install_with`]).
+    pub install_policy: Option<String>,
 }
 
 impl PluginManagerConfig {
@@ -885,8 +891,34 @@ impl PluginManagerConfig {
             install_root: None,
             registry_path: None,
             bundled_root: None,
+            allow: None,
+            install_policy: None,
         }
     }
+}
+
+/// What installing a plugin puts on this machine, shown before it is
+/// installed: hooks, lifecycle commands and tools run as programs on the
+/// host, outside claw's sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallReview {
+    pub plugin_id: String,
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    /// Each program the plugin can run, with when it runs.
+    pub runs: Vec<String>,
+    /// A warning to show with the review (from `plugins.installPolicy`, or
+    /// claw's own when the plugin runs programs).
+    pub warning: Option<String>,
+}
+
+/// What `plugins.installPolicy` answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PolicyAnswer {
+    Allow,
+    Warn(String),
+    Block(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1187,14 +1219,76 @@ impl PluginManager {
         load_plugin_from_directory(&path)
     }
 
+    /// Installs without asking: for callers that reviewed the plugin some
+    /// other way (and tests). Interactive callers use [`Self::install_with`].
     pub fn install(&mut self, source: &str) -> Result<InstallOutcome, PluginError> {
+        self.install_with(source, &mut |_| true)
+    }
+
+    /// Installs the plugin at `source` once `approve` accepts its
+    /// [`InstallReview`]. Refused before that when `plugins.allow` is set
+    /// and does not name it, or when `plugins.installPolicy` blocks it.
+    pub fn install_with(
+        &mut self,
+        source: &str,
+        approve: &mut dyn FnMut(&InstallReview) -> bool,
+    ) -> Result<InstallOutcome, PluginError> {
         let install_source = parse_install_source(source)?;
         let temp_root = self.install_root().join(".tmp");
         let staged_source = materialize_source(&install_source, &temp_root)?;
         let cleanup_source = matches!(install_source, PluginInstallSource::GitUrl { .. });
-        let manifest = load_plugin_from_directory(&staged_source)?;
+        let refuse = |error: PluginError| {
+            if cleanup_source {
+                let _ = fs::remove_dir_all(&staged_source);
+            }
+            Err(error)
+        };
+        let manifest = match load_plugin_from_directory(&staged_source) {
+            Ok(manifest) => manifest,
+            Err(error) => return refuse(error),
+        };
 
         let plugin_id = plugin_id(&manifest.name, EXTERNAL_MARKETPLACE);
+        if !self.allowed(&plugin_id, &manifest.name) {
+            return refuse(PluginError::CommandFailed(format!(
+                "plugin `{}` is not in plugins.allow; add it there to install it",
+                manifest.name
+            )));
+        }
+        let mut review = InstallReview {
+            plugin_id: plugin_id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            source: describe_install_source(&install_source),
+            runs: programs_of(&manifest),
+            warning: None,
+        };
+        match self.ask_install_policy(&review) {
+            PolicyAnswer::Block(reason) => {
+                return refuse(PluginError::CommandFailed(format!(
+                    "plugins.installPolicy blocked `{}`: {reason}",
+                    manifest.name
+                )))
+            }
+            PolicyAnswer::Warn(reason) => review.warning = Some(reason),
+            PolicyAnswer::Allow => {}
+        }
+        if review.warning.is_none()
+            && !review.runs.is_empty()
+            && self.config.install_policy.is_none()
+        {
+            review.warning = Some(
+                "it runs the programs above on this machine, outside claw's sandbox; install it only if you trust its source"
+                    .to_string(),
+            );
+        }
+        if !approve(&review) {
+            return refuse(PluginError::CommandFailed(format!(
+                "installing `{}` was cancelled",
+                manifest.name
+            )));
+        }
+
         let install_path = self.install_root().join(sanitize_plugin_id(&plugin_id));
         if install_path.exists() {
             fs::remove_dir_all(&install_path)?;
@@ -1524,7 +1618,68 @@ impl PluginManager {
         Ok(())
     }
 
+    /// Whether `plugins.allow` lets this plugin load (always, when unset).
+    fn allowed(&self, plugin_id: &str, name: &str) -> bool {
+        self.config.allow.as_ref().is_none_or(|allow| {
+            allow
+                .iter()
+                .any(|entry| entry == plugin_id || entry == name)
+        })
+    }
+
+    /// `plugins.installPolicy`, asked with the review as JSON on stdin; it
+    /// prints `allow`, `warn: <reason>` or `block: <reason>`. A command
+    /// that fails, or prints anything else, blocks.
+    fn ask_install_policy(&self, review: &InstallReview) -> PolicyAnswer {
+        let Some(command) = &self.config.install_policy else {
+            return PolicyAnswer::Allow;
+        };
+        let input = serde_json::json!({
+            "id": review.plugin_id,
+            "name": review.name,
+            "version": review.version,
+            "source": review.source,
+            "runs": review.runs,
+        })
+        .to_string();
+        let output = std::process::Command::new("sh")
+            .args(["-c", command])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
+                }
+                child.wait_with_output()
+            });
+        let output = match output {
+            Ok(output) if output.status.success() => output,
+            Ok(output) => {
+                return PolicyAnswer::Block(format!(
+                    "the policy command failed ({})",
+                    output.status
+                ))
+            }
+            Err(error) => return PolicyAnswer::Block(format!("could not run it: {error}")),
+        };
+        let answer = String::from_utf8_lossy(&output.stdout);
+        let answer = answer.lines().next().unwrap_or_default().trim();
+        let (verdict, reason) = answer.split_once(':').unwrap_or((answer, ""));
+        let reason = reason.trim().to_string();
+        match verdict.trim() {
+            "allow" => PolicyAnswer::Allow,
+            "warn" => PolicyAnswer::Warn(reason),
+            "block" => PolicyAnswer::Block(reason),
+            other => PolicyAnswer::Block(format!("unknown answer `{other}`")),
+        }
+    }
+
     fn is_enabled(&self, metadata: &PluginMetadata) -> bool {
+        if metadata.kind == PluginKind::External && !self.allowed(&metadata.id, &metadata.name) {
+            return false;
+        }
         self.config
             .enabled_plugins
             .get(&metadata.id)

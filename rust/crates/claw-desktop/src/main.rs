@@ -365,6 +365,9 @@ struct App {
     highlights: RefCell<HighlightCache>,
     focused: bool,
     started_ms: u64,
+    /// The chat each scheduled task last ran in (by name and schedule), so
+    /// one still running is not started again beside itself.
+    task_chats: std::collections::BTreeMap<(String, String), u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -517,6 +520,7 @@ impl App {
             highlights: RefCell::new(HighlightCache::default()),
             focused: true,
             started_ms: sessions::now_ms(),
+            task_chats: std::collections::BTreeMap::new(),
         };
         app.refresh_sessions();
         // First start: look for sessions made in the terminal.
@@ -785,6 +789,8 @@ impl App {
         chat.title = format!("Scheduled: {}", task.name);
         self.chats.insert(key, chat);
         let prompt = task.prompt.clone();
+        self.task_chats
+            .insert((task.name.clone(), task.schedule.clone()), key);
         self.start_turn(key, &prompt);
         if let Some(chat) = self.chats.get_mut(&key) {
             chat.title = format!("Scheduled: {}", task.name);
@@ -803,6 +809,17 @@ impl App {
                 .map(|index| (index, self.store.tasks[index].clone()))
                 .collect();
         for (index, task) in due {
+            // Its previous run, here or by the background runner, is still
+            // going: no second copy beside it.
+            let still_running = self
+                .task_chats
+                .get(&(task.name.clone(), task.schedule.clone()))
+                .and_then(|key| self.chats.get(key))
+                .is_some_and(|chat| chat.busy)
+                || headless::run_in_progress(&task);
+            if still_running {
+                continue;
+            }
             self.run_task(index, &task);
             notify("Scheduled task started", &task.name);
         }

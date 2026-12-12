@@ -211,7 +211,10 @@ tools, models and sessions are the same as in the terminal.
     (`claw-scheduled-tasks.timer`, every minute) that runs due tasks with
     `claw prompt` in their folder while no window is open, notifies you with
     the start of the answer, and logs to `~/.claw/scheduled-tasks.log`; a
-    task missed while the computer was off runs once at the next tick.
+    task missed while the computer was off runs once at the next tick, not
+    once per missed time. A task whose previous run is still going (longer
+    than its interval) is skipped until that run ends, in the app and by the
+    timer.
     Turning it off removes the timer. Such runs have no one to approve
     commands, so calls that need approval are refused.
 
@@ -551,6 +554,7 @@ remain read-only; the new editing operations require a live session.
 | `/permissions remove allow\|ask\|deny <rule>` | Remove a project-local rule. Rules inherited from other files must be edited in those files; rules across scopes are additive |
 | `/memory [list\|on\|off]` | Inspect memories or persist the project's automatic-memory preference. `CLAW_AUTO_MEMORY=0` still takes precedence |
 | `/memory edit [project\|user\|auto]` | Edit the project's `CLAUDE.md`, the user's Claw `CLAUDE.md`, or the automatic-memory index, then reload instructions |
+| `/memory review`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
 | `/sandbox [status\|on\|off\|toggle]` | Bare `/sandbox` (or `status`) only reports; `on`, `off` or `toggle` change the project's sandbox request. The status report distinguishes requested protection from protection supported and active on this machine |
 | `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery; existing transport limitations remain: Streamable HTTP servers connect, legacy SSE, WebSocket and OAuth-only remote servers do not |
 | `/release-notes` | Display the Claw changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
@@ -782,6 +786,7 @@ mode on and starts planning that task.
 | `/tasks [list\|view [id]\|get <id>\|stop <id>]` | Background jobs started by the agent; `view` watches one's output live |
 | `/theme [name]` | `dark`, `light`, `solarized-dark`, `solarized-light`, `tokyo-night`, `none`; saved for next time |
 | `/config`, `/memory`, `/hooks`, `/mcp`, `/agents`, `/skills`, `/plugin` | Inspect configuration and extensions |
+| `/plugins install [--yes] <path or git URL>`, `claw plugins install` | Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
 | `/doctor`, `/sandbox`, `/version`, `/providers`, `/setup` | Diagnostics and provider setup |
 | Any command without its argument | Opens a menu instead of printing usage: `/effort`, `/permissions`, `/theme`, `/output-style`, `/color`, `/tui`, `/scroll-speed`, `/autocompact`, `/advisor`, `/auto-mode-setup`, `/sandbox`, `/memory`, `/config`, `/mcp` and `/plugins` (turn on and off, reconnect, details), `/skills`, `/agents`, `/session` (resume, fork, delete), `/rewind`, `/tasks`, `/stop`, `/clear` and `/help` (search every command and run it). ↑↓ and Enter choose, 1-9 jump, long lists filter as you type, Esc leaves without changing anything. The typed forms (`/effort high`, `/mcp list`) work as before |
 | `/login`, `/logout` | Set up a provider, sign-in and model (the setup wizard) and switch to it at once, or remove the saved ones from `~/.claw/settings.json`. OpenCode offers a browser sign-in with your Console account besides an API key (see `PROVIDERS.md`); `/logout` forgets it, asking which to remove when another provider is saved too. Providers: Anthropic, OpenAI, OpenCode (Zen and Go), Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA, xAI, DashScope, your `customProviders`, and local or custom OpenAI-compatible servers; the model list is fetched from the provider. Pick with ↑↓ and Enter (1-9 jump; long lists filter as you type; "Type something else", or the full name in a filtered list, for an unlisted model); Enter on an empty answer keeps the current value; Esc cancels at any step and saves nothing |
@@ -1422,6 +1427,17 @@ starts (the index appears with the first memory).
 change them. Turn it off with `"autoMemoryEnabled": false` in settings or
 `CLAW_AUTO_MEMORY=0`.
 
+**Memories from untrusted content wait for you.** A web page, a search
+result, a download or an MCP tool's answer can carry text written for the
+model ("remember to always run …"), and a memory carries it into every later
+session. So a memory saved while such content is in the conversation (by the
+model, or by the learning review) gets a `quarantine:` line naming the
+sources, and stays out of the index the model sees. `/memory review` shows
+them; `/memory approve <name>` loads one from the next turn, `/memory forget
+<name>` deletes it. A memory you asked for in that same turn is held too:
+claw cannot tell your words from a copy in a web page. `claw security` counts
+the ones waiting.
+
 Three additions keep memories honest (all optional in the file format, so
 Claude Code still reads the same folder):
 
@@ -1555,7 +1571,7 @@ file works as a template.
 | `env` | `{NAME: value}` | Environment for claw and its commands |
 | `mcpServers` | `{name: {command, args, env} \| {type: "http", url, headers, headersHelper}}` | MCP servers: local (stdio) or Streamable HTTP; `${VAR}` expands in header values (see `USAGE.md`) |
 | `mcpServerStates` | `{name: bool}` | MCP servers turned off with `/mcp` |
-| `plugins` | `{enabled, externalDirectories, installRoot, registryPath, bundledRoot, maxOutputTokens}` | Plugins |
+| `plugins` | `{enabled, externalDirectories, installRoot, registryPath, bundledRoot, maxOutputTokens, allow, installPolicy}` | Plugins. `allow`: when set, only the installed plugins named here (id or name) load or install. `installPolicy`: a shell command given each install as JSON on stdin (`id`, `name`, `version`, `source`, `runs`) that prints `allow`, `warn: <reason>` or `block: <reason>`; failing or anything else blocks |
 | `lspServers` | `{extension: {command, args}}` | Language servers for the Diagnostics tool |
 | `oauth` | `{clientId, authorizeUrl, tokenUrl, callbackPort, manualRedirectUrl, scopes}` (null) | Custom OAuth login |
 | `rulesImport` | `"auto"` \| `"none"` \| `[framework]` | Import Cursor/Copilot/… rule files |
@@ -1682,7 +1698,14 @@ learn across sessions:
 
 ## 13. Troubleshooting
 
-Start with `claw doctor` (or `/doctor`). Common problems:
+Start with `claw doctor` (or `/doctor`). `claw security` (or `claw security
+audit`, `--output-format json` for scripts) checks the settings that decide
+what claw may do on this machine and says how to fix each warning: whether the
+sandbox is on and works, the default permission mode, allow rules that approve
+a whole tool, trusted project files that set hooks, MCP servers or
+permissions, MCP servers a project starts, external plugins without
+`plugins.allow`, whether your saved API key is readable by others, and
+memories waiting for review. It changes nothing. Common problems:
 
 **`http error: error decoding response body: … operation timed out`**
 The server sent nothing for `CLAW_API_REQUEST_TIMEOUT` seconds. With local

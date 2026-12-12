@@ -4,10 +4,13 @@
 use super::*;
 
 #[allow(clippy::too_many_lines)]
+/// `approve` sees what a plugin will run before `install` installs it (see
+/// [`PluginManager::install_with`]).
 pub fn handle_plugins_slash_command(
     action: Option<&str>,
     target: Option<&str>,
     manager: &mut PluginManager,
+    approve: &mut dyn FnMut(&InstallReview) -> bool,
 ) -> Result<PluginsCommandResult, PluginError> {
     match action {
         None | Some("list") => {
@@ -31,11 +34,11 @@ pub fn handle_plugins_slash_command(
         Some("install") => {
             let Some(target) = target else {
                 return Ok(PluginsCommandResult {
-                    message: "Usage: /plugins install <path>".to_string(),
+                    message: "Usage: /plugins install [--yes] <path>".to_string(),
                     reload_runtime: false,
                 });
             };
-            let install = manager.install(target)?;
+            let install = manager.install_with(target, approve)?;
             let plugin = manager
                 .list_installed_plugins()?
                 .into_iter()

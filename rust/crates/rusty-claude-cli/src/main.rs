@@ -1225,6 +1225,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output_format,
             permission_mode,
         } => run_doctor(output_format, permission_mode)?,
+        CliAction::Security {
+            output_format,
+            permission_mode,
+        } => run_security_audit(output_format, permission_mode)?,
         CliAction::Acp { output_format } => print_acp_status(output_format)?,
         CliAction::AcpServe {
             model,
@@ -1569,6 +1573,15 @@ fn parse_single_word_command_alias(
     // Diagnostic verbs (help, version, status, sandbox, doctor, state) accept only the verb itself
     // or --help / -h as a suffix. Any other suffix args are unrecognized.
     let verb = &rest[0];
+    // `claw security` and `claw security audit`: the same read-only audit.
+    if verb == "security" && (rest.len() == 1 || (rest.len() == 2 && rest[1] == "audit")) {
+        return Some(Ok(CliAction::Security {
+            output_format,
+            permission_mode: permission_mode_override
+                .map(PermissionModeProvenance::from_flag)
+                .unwrap_or_else(permission_mode_provenance_for_current_dir),
+        }));
+    }
     let is_diagnostic = matches!(
         verb.as_str(),
         "help" | "version" | "status" | "sandbox" | "doctor" | "setup" | "state"
@@ -2683,6 +2696,10 @@ fn parse_resume_args(
 mod doctor;
 #[allow(unused_imports)]
 pub use doctor::*;
+
+mod security_audit;
+#[allow(unused_imports)]
+pub use security_audit::*;
 
 mod manifests;
 #[allow(unused_imports)]

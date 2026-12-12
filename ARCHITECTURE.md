@@ -554,6 +554,13 @@ destructive commands.
   memory files itself with `write_file`/`edit_file`; `permissions.rs` treats
   the memory folder as inside the workspace, so changing a memory never asks.
   Off with `autoMemoryEnabled: false` or `CLAW_AUTO_MEMORY=0`.
+  Provenance (`runtime/src/memory_provenance.rs`): the engine's tool host
+  notes results of untrusted tools (web, browser, downloads, MCP) per user
+  turn (`begin_turn` / `note_tool_result`), and a memory file written while
+  any are in context gets a `quarantine:` frontmatter line (`after_write`);
+  the learning review's memories likewise when the reviewed conversation
+  holds untrusted results (`learning::apply_review_from`). The rendered
+  index leaves quarantined memories out until `/memory approve`.
 
 - the skills list (`learning::skills_section`): every skill the Skill tool
   can load, learned ones marked.

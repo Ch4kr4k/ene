@@ -709,6 +709,12 @@ fn bash_command_requirement(command: &str, root_is_risky: bool) -> PermissionMod
     }
 }
 
+/// Whether `tool` writes files (`write_file`, `edit_file` and their aliases).
+#[must_use]
+pub fn is_file_writing_tool(tool: &str) -> bool {
+    FILE_WRITING_TOOLS.contains(&tool)
+}
+
 /// Tools that write files; writing outside the current directory needs
 /// full access, so the user is asked first in the default mode.
 const FILE_WRITING_TOOLS: &[&str] = &[

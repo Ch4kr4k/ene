@@ -1089,6 +1089,8 @@ fn plugins_json_surfaces_lifecycle_contract_when_plugin_is_installed() {
             "json",
             "plugins",
             "install",
+            // No terminal here: installing needs the confirmation flag.
+            "--yes",
             plugin_root
                 .to_str()
                 .expect("plugin source path should be utf8"),

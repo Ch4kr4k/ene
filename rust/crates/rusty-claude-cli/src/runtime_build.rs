@@ -106,7 +106,11 @@ pub(crate) fn plugins_command_payload_for(
         ),
     };
     let mut manager = build_plugin_manager(cwd, &loader, &runtime_config);
-    let result = handle_plugins_slash_command(action, target, &mut manager)?;
+    let (target, confirmed) = strip_yes_flag(target);
+    let result =
+        handle_plugins_slash_command(action, target.as_deref(), &mut manager, &mut |review| {
+            approve_plugin_install(review, confirmed)
+        })?;
     let report = manager.installed_plugin_registry_report()?;
     Ok(plugins_command_payload_from_result(
         result,
@@ -186,6 +190,59 @@ pub(crate) fn build_runtime_plugin_state_with_loader(
     })
 }
 
+/// `target` without a `--yes` (or `-y`), and whether it had one.
+fn strip_yes_flag(target: Option<&str>) -> (Option<String>, bool) {
+    let Some(target) = target else {
+        return (None, false);
+    };
+    let mut yes = false;
+    let rest: Vec<&str> = target
+        .split_whitespace()
+        .filter(|word| {
+            let flag = matches!(*word, "--yes" | "-y");
+            yes |= flag;
+            !flag
+        })
+        .collect();
+    ((!rest.is_empty()).then(|| rest.join(" ")), yes)
+}
+
+/// Shows what a plugin will run and asks before it is installed. Plugins
+/// run programs on the host, outside the sandbox: a terminal asks, and
+/// anything else (a script, `--output-format json`) needs `--yes`, so a
+/// command the model runs cannot install one unseen.
+fn approve_plugin_install(review: &plugins::InstallReview, confirmed: bool) -> bool {
+    use std::io::{IsTerminal, Write};
+    let mut text = format!(
+        "Plugin {} {} from {}\n",
+        review.name, review.version, review.source
+    );
+    if review.runs.is_empty() {
+        text.push_str("  Runs no programs (hooks, lifecycle commands or tools).\n");
+    } else {
+        text.push_str("  Runs on this machine:\n");
+        for run in &review.runs {
+            text.push_str(&format!("    {run}\n"));
+        }
+    }
+    if let Some(warning) = &review.warning {
+        text.push_str(&format!("  Warning: {warning}\n"));
+    }
+    eprint!("{text}");
+    if confirmed {
+        return true;
+    }
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        eprintln!("Not installed: confirm on a terminal, or add --yes after reviewing the above.");
+        return false;
+    }
+    eprint!("Install it? [y/N] ");
+    let _ = io::stderr().flush();
+    let mut answer = String::new();
+    let _ = io::stdin().read_line(&mut answer);
+    matches!(answer.trim(), "y" | "Y" | "yes")
+}
+
 pub(crate) fn build_plugin_manager(
     cwd: &Path,
     loader: &ConfigLoader,
@@ -208,6 +265,8 @@ pub(crate) fn build_plugin_manager(
     plugin_config.bundled_root = plugin_settings
         .bundled_root()
         .map(|path| resolve_plugin_path(cwd, loader.config_home(), path));
+    plugin_config.allow = plugin_settings.allow().map(<[String]>::to_vec);
+    plugin_config.install_policy = plugin_settings.install_policy().map(str::to_string);
     PluginManager::new(plugin_config)
 }
 

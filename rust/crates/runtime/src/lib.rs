@@ -35,6 +35,7 @@ pub mod mcp_server;
 mod mcp_stdio;
 pub mod mcp_tool_bridge;
 mod memory;
+pub mod memory_provenance;
 pub mod model_server;
 mod oauth;
 pub mod permission_enforcer;
@@ -174,6 +175,7 @@ pub use memory::{
     render_memory_section, render_memory_section_for, set_anchor_hasher, touch_memory,
     AnchorHasher, MemoryEntry, MEMORY_INDEX,
 };
+pub use memory_provenance::{quarantined_memories, QuarantinedMemory};
 pub use oauth::{
     clear_oauth_credentials, code_challenge_s256, credentials_path, generate_pkce_pair,
     generate_state, load_credentials_entry, load_oauth_credentials, loopback_redirect_uri,
@@ -182,9 +184,10 @@ pub use oauth::{
     OAuthTokenExchangeRequest, OAuthTokenSet, PkceChallengeMethod, PkceCodePair,
 };
 pub use permissions::{
-    bash_approval_key, bash_command_destructive_risk, bash_command_risk, is_host_execution_request,
-    PermissionContext, PermissionMode, PermissionOutcome, PermissionOverride, PermissionPolicy,
-    PermissionPromptDecision, PermissionPrompter, PermissionRequest,
+    bash_approval_key, bash_command_destructive_risk, bash_command_risk, is_file_writing_tool,
+    is_host_execution_request, PermissionContext, PermissionMode, PermissionOutcome,
+    PermissionOverride, PermissionPolicy, PermissionPromptDecision, PermissionPrompter,
+    PermissionRequest,
 };
 pub use plugin_lifecycle::{
     DegradedMode, DiscoveryResult, PluginHealthcheck, PluginLifecycle, PluginLifecycleEvent,

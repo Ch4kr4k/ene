@@ -1,6 +1,40 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// Every program `manifest` can run, with when it runs, for the install
+/// review.
+pub(super) fn programs_of(manifest: &PluginManifest) -> Vec<String> {
+    let mut runs = Vec::new();
+    for (when, commands) in [
+        (
+            "before each tool call (PreToolUse hook)",
+            &manifest.hooks.pre_tool_use,
+        ),
+        (
+            "after each tool call (PostToolUse hook)",
+            &manifest.hooks.post_tool_use,
+        ),
+        (
+            "after each failed tool call (PostToolUseFailure hook)",
+            &manifest.hooks.post_tool_use_failure,
+        ),
+        ("when claw starts (Init)", &manifest.lifecycle.init),
+        ("when claw exits (Shutdown)", &manifest.lifecycle.shutdown),
+    ] {
+        for command in commands {
+            runs.push(format!("{command}  — {when}"));
+        }
+    }
+    for tool in &manifest.tools {
+        let command = std::iter::once(tool.command.as_str())
+            .chain(tool.args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        runs.push(format!("{command}  — as the tool `{}`", tool.name));
+    }
+    runs
+}
+
 #[must_use]
 pub fn builtin_plugins() -> Vec<PluginDefinition> {
     vec![PluginDefinition::Builtin(BuiltinPlugin {

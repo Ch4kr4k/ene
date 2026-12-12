@@ -119,6 +119,7 @@ fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bo
     TURNS_SINCE.store(0, Ordering::SeqCst);
     PAUSED_TOOL_CALLS.store(0, Ordering::SeqCst);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let untrusted = runtime::memory_provenance::untrusted_sources(&conversation);
     std::thread::spawn(move || {
         let prompt = learning::review_prompt(&cwd, &signals);
         let mut messages = crate::convert_messages(&conversation);
@@ -142,7 +143,7 @@ fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bo
         };
         let notice = match outcome {
             Ok(Some(reply)) => {
-                let (notice, logged) = report(&cwd, &reply, asked);
+                let (notice, logged) = report(&cwd, &reply, asked, &untrusted);
                 learning::record_review(&format!("({why}) {logged}"));
                 notice
             }
@@ -232,7 +233,12 @@ fn signals_summary(signals: &TurnSignals) -> String {
 
 /// Applies the review in `reply`: the line to show the user, if any, and
 /// the line for the review log.
-fn report(cwd: &std::path::Path, reply: &str, asked: bool) -> (Option<String>, String) {
+fn report(
+    cwd: &std::path::Path,
+    reply: &str,
+    asked: bool,
+    untrusted: &[String],
+) -> (Option<String>, String) {
     let reply = crate::without_tool_call_markup(reply);
     let review = match learning::parse_review(&reply) {
         Ok(review) => review,
@@ -243,7 +249,8 @@ fn report(cwd: &std::path::Path, reply: &str, asked: bool) -> (Option<String>, S
             )
         }
     };
-    let applied = learning::apply_review(cwd, &review);
+    // Memories from a conversation with untrusted content wait for review.
+    let applied = learning::apply_review_from(cwd, &review, untrusted);
     let saved = applied
         .iter()
         .filter(|change| change.ok)
