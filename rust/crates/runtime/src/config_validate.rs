@@ -621,7 +621,11 @@ pub fn validate_config_file(
     }
 
     for obsolete in OBSOLETE_FIELDS {
-        if object.contains_key(*obsolete) {
+        // `null` is how claw writes a cleared setting: nothing to remove.
+        if object
+            .get(*obsolete)
+            .is_some_and(|value| !matches!(value, JsonValue::Null))
+        {
             result.warnings.push(ConfigDiagnostic {
                 path: path_display.clone(),
                 field: (*obsolete).to_string(),
@@ -802,6 +806,12 @@ mod tests {
         assert!(result.warnings[0]
             .to_string()
             .contains("\"overflowToolResultChars\" no longer does anything (line 1); remove it"));
+
+        // `null` is how claw writes a cleared setting: no warning.
+        let cleared = r#"{"overflowToolResultChars": null}"#;
+        let parsed = JsonValue::parse(cleared).expect("valid json");
+        let result = validate_config_file(parsed.as_object().unwrap(), cleared, &test_path());
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
