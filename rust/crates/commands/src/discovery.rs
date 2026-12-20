@@ -882,3 +882,108 @@ pub(crate) fn parse_agent_frontmatter(
 
     (name, description, model, reasoning_effort)
 }
+
+/// Agent, skill and command files claw finds but cannot use, with why:
+/// `/status` lists them so a typo does not silently drop a definition.
+#[must_use]
+pub fn broken_definition_files(cwd: &Path) -> Vec<(PathBuf, String)> {
+    let mut broken = Vec::new();
+    let agent_roots = discover_definition_roots(cwd, "agents")
+        .into_iter()
+        .filter(|(_, root)| root.is_dir())
+        .collect::<Vec<_>>();
+    if let Ok(collection) = load_agents_from_roots_with_invalids(&agent_roots) {
+        broken.extend(
+            collection
+                .invalid_agents
+                .into_iter()
+                .map(|invalid| (invalid.path, invalid.reason)),
+        );
+    }
+    for (_, root) in &agent_roots {
+        for path in markdown_files(root) {
+            if let Some(reason) = frontmatter_problem(&path) {
+                if !broken.iter().any(|(seen, _)| *seen == path) {
+                    broken.push((path, reason));
+                }
+            }
+        }
+    }
+    for root in discover_skill_roots(cwd) {
+        let Ok(entries) = fs::read_dir(&root.path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match root.origin {
+                SkillOrigin::SkillsDir if path.is_dir() => {
+                    let skill = path.join("SKILL.md");
+                    if !skill.is_file() {
+                        if fs::read_dir(&path).is_ok_and(|mut files| files.next().is_some()) {
+                            broken.push((path, "skill folder has no SKILL.md".to_string()));
+                        }
+                        continue;
+                    }
+                    if let Some(reason) = frontmatter_problem(&skill) {
+                        broken.push((skill, reason));
+                    }
+                }
+                SkillOrigin::LegacyCommandsDir
+                    if path.extension().is_some_and(|ext| ext == "md") =>
+                {
+                    if let Some(reason) = frontmatter_problem(&path) {
+                        broken.push((path, reason));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    broken.sort();
+    broken
+}
+
+fn markdown_files(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why a definition file's frontmatter cannot be read, if it cannot.
+fn frontmatter_problem(path: &Path) -> Option<String> {
+    let contents = match fs::read(path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => return Some("not UTF-8 text".to_string()),
+        },
+        Err(error) => return Some(format!("cannot be read: {error}")),
+    };
+    let mut lines = contents.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        // No frontmatter is allowed for commands; skills need a description.
+        return None;
+    }
+    let mut closed = false;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            closed = true;
+            break;
+        }
+        if !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && !trimmed.starts_with('-')
+            && !line.starts_with([' ', '\t'])
+            && !trimmed.contains(':')
+        {
+            return Some(format!("frontmatter line is not `key: value`: {trimmed}"));
+        }
+    }
+    (!closed).then(|| "frontmatter is not closed with `---`".to_string())
+}

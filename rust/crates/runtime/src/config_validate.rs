@@ -166,6 +166,34 @@ struct DeprecatedField {
 
 const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
     FieldSpec {
+        name: "customHeadersHelper",
+        expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "customHeadersHelperTtlSecs",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "lockedEffortLevel",
+        expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "disableDirectMcpSkills",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
+        name: "autoMode",
+        expected: FieldType::Object,
+    },
+    FieldSpec {
+        name: "disableAllHooks",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
+        name: "disableSkillShellExecution",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
         name: "mcpServerStates",
         expected: FieldType::Object,
     },
@@ -332,6 +360,18 @@ const HOOKS_FIELDS: &[FieldSpec] = &[
         name: "PostToolUseFailure",
         expected: FieldType::HookArray,
     },
+    FieldSpec {
+        name: "UserPromptSubmit",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "Interrupt",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "PreSkillShellCommand",
+        expected: FieldType::HookArray,
+    },
 ];
 
 const PERMISSIONS_FIELDS: &[FieldSpec] = &[
@@ -342,6 +382,10 @@ const PERMISSIONS_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         name: "bashApproval",
         expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "webFetchAllowRulesSkipAsk",
+        expected: FieldType::Bool,
     },
     FieldSpec {
         name: "allow",
@@ -424,6 +468,10 @@ const SANDBOX_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         name: "hideSecrets",
         expected: FieldType::Bool,
+    },
+    FieldSpec {
+        name: "filesystem",
+        expected: FieldType::Object,
     },
 ];
 

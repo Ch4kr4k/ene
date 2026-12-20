@@ -5,21 +5,19 @@
 //! the terminal. The sidebar lists chats started here and, on its own tab,
 //! sessions started in the terminal, grouped under projects.
 
-mod agent;
-mod headless;
 mod markdown_view;
-mod sessions;
-mod settings;
-mod store;
 mod theme;
 mod update;
 mod view;
 #[allow(unused_imports)]
 use view::*;
 
+// The app's non-GUI parts live in the library, shared with `claw --web`.
+pub use claw_desktop::{agent, expand_path, headless, notify, sessions, settings, store};
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use iced::keyboard;
@@ -1065,13 +1063,6 @@ impl App {
     }
 }
 
-/// A desktop notification (`notify-send`), when available.
-fn notify(summary: &str, body: &str) {
-    let _ = std::process::Command::new("notify-send")
-        .args(["-a", "Claw", "-i", "claw", summary, body])
-        .spawn();
-}
-
 /// Lists every model claw can reach, in the background.
 fn list_models_task() -> Task<Message> {
     Task::perform(store::listed_models(), Message::ModelsListed)
@@ -1120,18 +1111,4 @@ async fn pick_skill_file() -> Option<PathBuf> {
         .pick_file()
         .await
         .map(|handle| handle.path().to_path_buf())
-}
-
-/// `~/x` -> `$HOME/x`; relative paths are taken from the home folder.
-pub fn expand_path(path: &str) -> PathBuf {
-    let home = sessions::home_dir();
-    if path == "~" {
-        home
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        home.join(rest)
-    } else if Path::new(path).is_absolute() {
-        PathBuf::from(path)
-    } else {
-        home.join(path)
-    }
 }

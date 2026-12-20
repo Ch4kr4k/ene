@@ -365,6 +365,7 @@ const CLI_OPTION_SUGGESTIONS: &[&str] = &[
     "--resume",
     "--acp",
     "-acp",
+    "--web",
     "--print",
     "--compact",
     "--base-commit",
@@ -419,6 +420,8 @@ fn main() {
     // Memory anchors are fingerprinted with the tools crate's symbol parser.
     runtime::set_anchor_hasher(tools::memory_anchor_hash);
     let result = run();
+    // Queued OpenTelemetry records go out before the process ends.
+    runtime::otel::shutdown();
     // Drop this process's model-server leases (stopping servers nobody else
     // uses) on every way out.
     runtime::model_server::release_all();
@@ -973,6 +976,7 @@ fn global_flag_without_value(flag: &str) -> bool {
             | "--print"
             | "--acp"
             | "-acp"
+            | "--web"
     )
 }
 
@@ -1247,6 +1251,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             desktop_agent::run(model, allowed_tools, permission_mode, resume, incognito)?;
         }
         CliAction::Desktop => launch_desktop_app()?,
+        CliAction::Web { options } => claw_web::run(&options)?,
+        CliAction::RunDueTasks => std::process::exit(claw_web::run_due_tasks()),
         CliAction::SessionList { output_format } => run_session_list(output_format)?,
         CliAction::State { output_format } => run_worker_state(output_format)?,
         CliAction::Init { output_format } => run_init(output_format)?,
@@ -2084,6 +2090,8 @@ fn is_known_top_level_subcommand(value: &str) -> bool {
             | "models"
             | "settings"
             | "diff"
+            | "web"
+            | "desktop"
     )
 }
 
@@ -3000,6 +3008,14 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
         "      Diagnose local auth, config, workspace, and sandbox health"
+    )?;
+    writeln!(
+        out,
+        "  claw --web [--port <port>] [--host <address>] [--no-open]"
+    )?;
+    writeln!(
+        out,
+        "      The chat app in your browser: projects, settings, scheduled tasks (alias: claw web)"
     )?;
     writeln!(out, "  claw acp [serve]")?;
     writeln!(

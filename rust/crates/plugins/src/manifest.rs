@@ -248,6 +248,8 @@ pub(super) fn build_plugin_manifest(
         lifecycle: raw.lifecycle,
         tools,
         commands,
+        dependencies: raw.dependencies,
+        optional_dependencies: raw.optional_dependencies,
     })
 }
 

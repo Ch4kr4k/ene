@@ -4,9 +4,9 @@ use super::{
     load_skills_from_roots, render_agents_report, render_agents_report_json,
     render_mcp_report_json_for, render_plugins_report, render_plugins_report_with_failures,
     render_skills_report, render_slash_command_help, render_slash_command_help_detail,
-    resolve_skill_path, resume_supported_slash_commands, slash_command_specs,
-    suggest_slash_commands, validate_slash_command_input, AgentCollection, DefinitionSource,
-    SkillOrigin, SkillRoot, SkillSlashDispatch, SlashCommand,
+    render_slash_command_help_search, resolve_skill_path, resume_supported_slash_commands,
+    slash_command_specs, suggest_slash_commands, validate_slash_command_input, AgentCollection,
+    DefinitionSource, SkillOrigin, SkillRoot, SkillSlashDispatch, SlashCommand,
 };
 use plugins::{
     PluginError, PluginKind, PluginLifecycle, PluginLoadFailure, PluginManager,
@@ -745,7 +745,7 @@ fn renders_help_from_shared_specs() {
     assert!(help.contains("/reflect [focus]"));
     assert!(help.contains("/fallback [model|off]"));
     assert!(help.contains("/learn [now|undo|pin <skill>|unpin <skill>|on|off]"));
-    assert_eq!(slash_command_specs().len(), 127);
+    assert_eq!(slash_command_specs().len(), 128);
     assert!(resume_supported_slash_commands().len() >= 32);
 }
 
@@ -1899,4 +1899,31 @@ fn lists_auto_installed_bundled_plugins_with_status() {
 
     let _ = fs::remove_dir_all(config_home);
     let _ = fs::remove_dir_all(bundled_root);
+}
+
+#[test]
+fn help_search_finds_commands_by_name_and_summary() {
+    assert_eq!(
+        SlashCommand::parse("/help diff"),
+        Ok(Some(SlashCommand::LocalAction {
+            name: "/help",
+            args: Some("diff".to_string()),
+        }))
+    );
+    let found = render_slash_command_help_search("changelog");
+    assert!(found.contains("/changelog"), "{found}");
+    let found = render_slash_command_help_search("review stack");
+    assert!(found.contains("/review"), "{found}");
+    assert!(render_slash_command_help_search("zzzz-nothing").starts_with("No commands match"));
+}
+
+#[test]
+fn plugin_builtin_tab_parses() {
+    assert_eq!(
+        SlashCommand::parse("/plugin builtin"),
+        Ok(Some(SlashCommand::Plugins {
+            action: Some("builtin".to_string()),
+            target: None,
+        }))
+    );
 }

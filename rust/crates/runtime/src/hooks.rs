@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::config::{RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig};
+use crate::config::{HookOnFailure, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig};
 use crate::permissions::PermissionOverride;
 
 const HOOK_PREVIEW_CHAR_LIMIT: usize = 160;
@@ -23,6 +23,9 @@ pub enum HookEvent {
     PreToolUse,
     PostToolUse,
     PostToolUseFailure,
+    UserPromptSubmit,
+    Interrupt,
+    PreSkillShellCommand,
 }
 
 impl HookEvent {
@@ -32,6 +35,9 @@ impl HookEvent {
             Self::PreToolUse => "PreToolUse",
             Self::PostToolUse => "PostToolUse",
             Self::PostToolUseFailure => "PostToolUseFailure",
+            Self::UserPromptSubmit => "UserPromptSubmit",
+            Self::Interrupt => "Interrupt",
+            Self::PreSkillShellCommand => "PreSkillShellCommand",
         }
     }
 }
@@ -154,12 +160,174 @@ impl HookRunResult {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HookRunner {
     config: RuntimeHookConfig,
+    /// The session's model, sent to hooks as `model`.
+    model: Option<String>,
+}
+
+/// What one hook run is about: the event, the name matchers are tested
+/// against (`None`: matchers are ignored), extra environment and the JSON
+/// sent on stdin.
+struct HookCall<'a> {
+    event: HookEvent,
+    subject: &'a str,
+    match_subject: bool,
+    env: Vec<(&'static str, String)>,
+    payload: Value,
 }
 
 impl HookRunner {
     #[must_use]
     pub fn new(config: RuntimeHookConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            model: None,
+        }
+    }
+
+    /// Sends `model` to every hook (the `model` field of its input).
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into()).filter(|model: &String| !model.is_empty());
+        self
+    }
+
+    #[must_use]
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    /// Whether any hook is configured for `event`.
+    #[must_use]
+    pub fn has(&self, event: HookEvent) -> bool {
+        !self.entries(event).is_empty()
+    }
+
+    fn entries(&self, event: HookEvent) -> &[RuntimeHookCommand] {
+        match event {
+            HookEvent::PreToolUse => self.config.pre_tool_use_entries(),
+            HookEvent::PostToolUse => self.config.post_tool_use_entries(),
+            HookEvent::PostToolUseFailure => self.config.post_tool_use_failure_entries(),
+            HookEvent::UserPromptSubmit => self.config.user_prompt_submit_entries(),
+            HookEvent::Interrupt => self.config.interrupt_entries(),
+            HookEvent::PreSkillShellCommand => self.config.pre_skill_shell_command_entries(),
+        }
+    }
+
+    /// Runs the `UserPromptSubmit` hooks before `prompt` is sent. A denied
+    /// result blocks the prompt; the messages of an allowed one are context
+    /// to send with it. `attachments` describes files and images sent with
+    /// the prompt (`{"type": "image", "path": ...}`).
+    #[must_use]
+    pub fn run_user_prompt_submit(&self, prompt: &str, attachments: &[Value]) -> HookRunResult {
+        let mut payload = json!({
+            "hook_event_name": HookEvent::UserPromptSubmit.as_str(),
+            "prompt": prompt,
+            "attachments": attachments,
+        });
+        self.add_model(&mut payload);
+        self.run_call(
+            HookCall {
+                event: HookEvent::UserPromptSubmit,
+                subject: "prompt",
+                match_subject: false,
+                env: vec![("HOOK_PROMPT", prompt.to_string())],
+                payload,
+            },
+            None,
+            None,
+        )
+    }
+
+    /// Runs the `Interrupt` hooks after the user stopped a turn. `reason`
+    /// says how (`"user"` for Esc or Ctrl+C).
+    #[must_use]
+    pub fn run_interrupt(&self, reason: &str) -> HookRunResult {
+        let mut payload = json!({
+            "hook_event_name": HookEvent::Interrupt.as_str(),
+            "reason": reason,
+        });
+        self.add_model(&mut payload);
+        self.run_call(
+            HookCall {
+                event: HookEvent::Interrupt,
+                subject: reason,
+                match_subject: false,
+                env: vec![("HOOK_INTERRUPT_REASON", reason.to_string())],
+                payload,
+            },
+            None,
+            None,
+        )
+    }
+
+    /// Runs the `PreSkillShellCommand` hooks before a skill's inline shell
+    /// command runs. Matchers are tested against the skill's name. A denied
+    /// result means the command must not run.
+    #[must_use]
+    pub fn run_pre_skill_shell_command(&self, skill: &str, command: &str) -> HookRunResult {
+        let mut payload = json!({
+            "hook_event_name": HookEvent::PreSkillShellCommand.as_str(),
+            "skill_name": skill,
+            "command": command,
+        });
+        self.add_model(&mut payload);
+        self.run_call(
+            HookCall {
+                event: HookEvent::PreSkillShellCommand,
+                subject: skill,
+                match_subject: true,
+                env: vec![
+                    ("HOOK_SKILL_NAME", skill.to_string()),
+                    ("HOOK_SKILL_COMMAND", command.to_string()),
+                ],
+                payload,
+            },
+            None,
+            None,
+        )
+    }
+
+    fn add_model(&self, payload: &mut Value) {
+        if let (Some(model), Some(object)) = (&self.model, payload.as_object_mut()) {
+            object.insert("model".to_string(), Value::String(model.clone()));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_tool_event(
+        &self,
+        event: HookEvent,
+        tool_name: &str,
+        tool_input: &str,
+        tool_output: Option<&str>,
+        is_error: bool,
+        abort_signal: Option<&HookAbortSignal>,
+        reporter: Option<&mut dyn HookProgressReporter>,
+    ) -> HookRunResult {
+        let mut payload = hook_payload(event, tool_name, tool_input, tool_output, is_error);
+        self.add_model(&mut payload);
+        let mut env = vec![
+            ("HOOK_TOOL_NAME", tool_name.to_string()),
+            ("HOOK_TOOL_INPUT", tool_input.to_string()),
+            (
+                "HOOK_TOOL_IS_ERROR",
+                if is_error { "1" } else { "0" }.to_string(),
+            ),
+        ];
+        if let Some(tool_output) = tool_output {
+            env.push(("HOOK_TOOL_OUTPUT", tool_output.to_string()));
+        }
+        self.run_call(
+            HookCall {
+                event,
+                subject: tool_name,
+                match_subject: true,
+                env,
+                payload,
+            },
+            abort_signal,
+            reporter,
+        )
     }
 
     #[must_use]
@@ -180,9 +348,8 @@ impl HookRunner {
         abort_signal: Option<&HookAbortSignal>,
         reporter: Option<&mut dyn HookProgressReporter>,
     ) -> HookRunResult {
-        Self::run_commands(
+        self.run_tool_event(
             HookEvent::PreToolUse,
-            self.config.pre_tool_use_entries(),
             tool_name,
             tool_input,
             None,
@@ -230,9 +397,8 @@ impl HookRunner {
         abort_signal: Option<&HookAbortSignal>,
         reporter: Option<&mut dyn HookProgressReporter>,
     ) -> HookRunResult {
-        Self::run_commands(
+        self.run_tool_event(
             HookEvent::PostToolUse,
-            self.config.post_tool_use_entries(),
             tool_name,
             tool_input,
             Some(tool_output),
@@ -280,9 +446,8 @@ impl HookRunner {
         abort_signal: Option<&HookAbortSignal>,
         reporter: Option<&mut dyn HookProgressReporter>,
     ) -> HookRunResult {
-        Self::run_commands(
+        self.run_tool_event(
             HookEvent::PostToolUseFailure,
-            self.config.post_tool_use_failure_entries(),
             tool_name,
             tool_input,
             Some(tool_error),
@@ -309,17 +474,15 @@ impl HookRunner {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn run_commands(
-        event: HookEvent,
-        commands: &[RuntimeHookCommand],
-        tool_name: &str,
-        tool_input: &str,
-        tool_output: Option<&str>,
-        is_error: bool,
+    fn run_call(
+        &self,
+        call: HookCall<'_>,
         abort_signal: Option<&HookAbortSignal>,
         mut reporter: Option<&mut dyn HookProgressReporter>,
     ) -> HookRunResult {
+        let event = call.event;
+        let subject = call.subject;
+        let commands = self.entries(event);
         if commands.is_empty() {
             return HookRunResult::allow(Vec::new());
         }
@@ -339,74 +502,68 @@ impl HookRunner {
             };
         }
 
-        let payload = hook_payload(event, tool_name, tool_input, tool_output, is_error).to_string();
+        let payload = call.payload.to_string();
         let mut result = HookRunResult::allow(Vec::new());
 
         for command in commands
             .iter()
-            .filter(|command| command.matches_tool(tool_name))
+            .filter(|command| !call.match_subject || command.matches_tool(subject))
         {
             let command_text = command.command();
+            let progress = |kind: fn(HookEvent, String, String) -> HookProgressEvent| {
+                kind(event, subject.to_string(), command_text.to_string())
+            };
             if let Some(reporter) = reporter.as_deref_mut() {
-                reporter.on_event(&HookProgressEvent::Started {
-                    event,
-                    tool_name: tool_name.to_string(),
-                    command: command_text.to_string(),
-                });
+                reporter.on_event(&progress(|event, tool_name, command| {
+                    HookProgressEvent::Started {
+                        event,
+                        tool_name,
+                        command,
+                    }
+                }));
+            }
+            let outcome = Self::run_command(command_text, &call, &payload, abort_signal);
+            if let Some(reporter) = reporter.as_deref_mut() {
+                let event = if matches!(outcome, HookCommandOutcome::Cancelled { .. }) {
+                    progress(|event, tool_name, command| HookProgressEvent::Cancelled {
+                        event,
+                        tool_name,
+                        command,
+                    })
+                } else {
+                    progress(|event, tool_name, command| HookProgressEvent::Completed {
+                        event,
+                        tool_name,
+                        command,
+                    })
+                };
+                reporter.on_event(&event);
             }
 
-            match Self::run_command(
-                command_text,
-                event,
-                tool_name,
-                tool_input,
-                tool_output,
-                is_error,
-                &payload,
-                abort_signal,
-            ) {
+            match outcome {
                 HookCommandOutcome::Allow { parsed } => {
-                    if let Some(reporter) = reporter.as_deref_mut() {
-                        reporter.on_event(&HookProgressEvent::Completed {
-                            event,
-                            tool_name: tool_name.to_string(),
-                            command: command_text.to_string(),
-                        });
-                    }
                     merge_parsed_hook_output(&mut result, parsed);
                 }
                 HookCommandOutcome::Deny { parsed } => {
-                    if let Some(reporter) = reporter.as_deref_mut() {
-                        reporter.on_event(&HookProgressEvent::Completed {
-                            event,
-                            tool_name: tool_name.to_string(),
-                            command: command_text.to_string(),
-                        });
-                    }
                     merge_parsed_hook_output(&mut result, parsed);
                     result.denied = true;
                     return result;
                 }
                 HookCommandOutcome::Failed { parsed } => {
-                    if let Some(reporter) = reporter.as_deref_mut() {
-                        reporter.on_event(&HookProgressEvent::Completed {
-                            event,
-                            tool_name: tool_name.to_string(),
-                            command: command_text.to_string(),
-                        });
-                    }
                     merge_parsed_hook_output(&mut result, parsed);
-                    result.failed = true;
-                    return result;
+                    match command.on_failure() {
+                        HookOnFailure::Continue => {}
+                        HookOnFailure::Block => {
+                            result.denied = true;
+                            return result;
+                        }
+                        HookOnFailure::Stop => {
+                            result.failed = true;
+                            return result;
+                        }
+                    }
                 }
                 HookCommandOutcome::Cancelled { message } => {
-                    if let Some(reporter) = reporter.as_deref_mut() {
-                        reporter.on_event(&HookProgressEvent::Cancelled {
-                            event,
-                            tool_name: tool_name.to_string(),
-                            command: command_text.to_string(),
-                        });
-                    }
                     result.cancelled = true;
                     result.messages.push(message);
                     return result;
@@ -417,27 +574,21 @@ impl HookRunner {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_command(
         command: &str,
-        event: HookEvent,
-        tool_name: &str,
-        tool_input: &str,
-        tool_output: Option<&str>,
-        is_error: bool,
+        call: &HookCall<'_>,
         payload: &str,
         abort_signal: Option<&HookAbortSignal>,
     ) -> HookCommandOutcome {
+        let event = call.event;
+        let tool_name = call.subject;
         let mut child = shell_command(command);
         child.stdin(Stdio::piped());
         child.stdout(Stdio::piped());
         child.stderr(Stdio::piped());
         child.env("HOOK_EVENT", event.as_str());
-        child.env("HOOK_TOOL_NAME", tool_name);
-        child.env("HOOK_TOOL_INPUT", tool_input);
-        child.env("HOOK_TOOL_IS_ERROR", if is_error { "1" } else { "0" });
-        if let Some(tool_output) = tool_output {
-            child.env("HOOK_TOOL_OUTPUT", tool_output);
+        for (key, value) in &call.env {
+            child.env(key, value);
         }
 
         match child.output_with_stdin(payload.as_bytes(), abort_signal) {
@@ -455,10 +606,13 @@ impl HookRunner {
                         }
                     }
                     Some(2) => HookCommandOutcome::Deny {
-                        parsed: parsed.with_fallback_message(format!(
-                            "{} hook denied tool `{tool_name}`",
-                            event.as_str()
-                        )),
+                        parsed: parsed.with_fallback_message(
+                            if call.match_subject && event != HookEvent::PreSkillShellCommand {
+                                format!("{} hook denied tool `{tool_name}`", event.as_str())
+                            } else {
+                                format!("{} hook denied `{tool_name}`", event.as_str())
+                            },
+                        ),
                     },
                     Some(code) => HookCommandOutcome::Failed {
                         parsed: parsed.with_fallback_message(format_hook_failure(
@@ -1137,6 +1291,111 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn user_prompt_submit_hooks_see_prompt_attachments_and_model() {
+        let config = RuntimeHookConfig::default().with_lifecycle_hooks(
+            vec![RuntimeHookCommand::new(shell_snippet(
+                r#"cat > /dev/null; printf 'ctx for %s' "$HOOK_PROMPT""#,
+            ))],
+            Vec::new(),
+            Vec::new(),
+        );
+        let runner = HookRunner::new(config).with_model("test-model");
+
+        let result =
+            runner.run_user_prompt_submit("hello", &[serde_json::json!({"type": "image"})]);
+
+        assert!(!result.is_denied());
+        assert_eq!(result.messages(), &["ctx for hello".to_string()]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn hook_payload_carries_model_and_attachments() {
+        let config = RuntimeHookConfig::default().with_lifecycle_hooks(
+            vec![RuntimeHookCommand::new(
+                r#"python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["model"], d["attachments"][0]["path"])'"#,
+            )],
+            Vec::new(),
+            Vec::new(),
+        );
+        let runner = HookRunner::new(config).with_model("m1");
+
+        let result = runner.run_user_prompt_submit(
+            "p",
+            &[serde_json::json!({"type": "image", "path": "a.png"})],
+        );
+
+        assert_eq!(result.messages(), &["m1 a.png".to_string()]);
+    }
+
+    #[test]
+    fn user_prompt_submit_block_denies_prompt() {
+        let config = RuntimeHookConfig::default().with_lifecycle_hooks(
+            vec![RuntimeHookCommand::new(shell_snippet(
+                r#"printf '%s' '{"decision":"block","reason":"no secrets"}'"#,
+            ))],
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let result = HookRunner::new(config).run_user_prompt_submit("my password", &[]);
+
+        assert!(result.is_denied());
+        assert_eq!(result.messages(), &["no secrets".to_string()]);
+    }
+
+    #[test]
+    fn interrupt_and_skill_shell_hooks_run() {
+        let config = RuntimeHookConfig::default().with_lifecycle_hooks(
+            Vec::new(),
+            vec![RuntimeHookCommand::new(shell_snippet(
+                r#"printf 'stopped by %s' "$HOOK_INTERRUPT_REASON""#,
+            ))],
+            vec![RuntimeHookCommand::with_matcher(
+                shell_snippet("printf 'no'; exit 2"),
+                Some("deploy*".to_string()),
+            )],
+        );
+        let runner = HookRunner::new(config);
+
+        assert_eq!(
+            runner.run_interrupt("user").messages(),
+            &["stopped by user".to_string()]
+        );
+        assert!(runner
+            .run_pre_skill_shell_command("deploy-prod", "kubectl apply")
+            .is_denied());
+        assert!(!runner
+            .run_pre_skill_shell_command("review", "git diff")
+            .is_denied());
+    }
+
+    #[test]
+    fn on_failure_continue_and_block() {
+        use crate::config::HookOnFailure;
+        let continuing = HookRunner::new(RuntimeHookConfig::from_hook_commands(
+            vec![
+                RuntimeHookCommand::new(shell_snippet("printf 'flaky'; exit 1"))
+                    .with_on_failure(HookOnFailure::Continue),
+                RuntimeHookCommand::new(shell_snippet("printf 'later'")),
+            ],
+            Vec::new(),
+            Vec::new(),
+        ));
+        let result = continuing.run_pre_tool_use("Bash", "{}");
+        assert!(!result.is_failed() && !result.is_denied());
+        assert!(result.messages().iter().any(|message| message == "later"));
+
+        let blocking = HookRunner::new(RuntimeHookConfig::from_hook_commands(
+            vec![RuntimeHookCommand::new(shell_snippet("exit 1"))
+                .with_on_failure(HookOnFailure::Block)],
+            Vec::new(),
+            Vec::new(),
+        ));
+        assert!(blocking.run_pre_tool_use("Bash", "{}").is_denied());
     }
 
     #[cfg(windows)]

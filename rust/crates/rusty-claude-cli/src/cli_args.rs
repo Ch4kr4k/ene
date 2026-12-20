@@ -16,8 +16,15 @@ pub(crate) enum CliAction {
         incognito: bool,
         allow_broad_cwd: bool,
     },
-    /// `claw desktop`: start the desktop app.
+    /// `claw desktop`: start the desktop app (the old iced window if it was
+    /// built, else `claw --web`).
     Desktop,
+    /// `claw --web` / `claw web`: the chat app in a browser.
+    Web {
+        options: claw_web::WebOptions,
+    },
+    /// `claw --run-due-tasks`: the systemd timer's run of due scheduled tasks.
+    RunDueTasks,
     DumpManifests {
         output_format: CliOutputFormat,
         manifests_dir: Option<PathBuf>,
@@ -400,6 +407,14 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
             }
             "--acp" | "-acp" => {
                 rest.push("acp".to_string());
+                index += 1;
+            }
+            "--web" if rest.is_empty() => {
+                rest.push("web".to_string());
+                index += 1;
+            }
+            flag if rest.is_empty() && flag == claw_web::RUN_DUE_FLAG => {
+                rest.push(claw_web::RUN_DUE_FLAG.to_string());
                 index += 1;
             }
             "--allowedTools" | "--allowed-tools" => {
@@ -866,6 +881,8 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
         }),
         "acp" => parse_acp_args(&rest[1..], output_format),
         "desktop" => Ok(CliAction::Desktop),
+        "web" => parse_web_args(&rest[1..]).map(|options| CliAction::Web { options }),
+        flag if flag == claw_web::RUN_DUE_FLAG && rest.len() == 1 => Ok(CliAction::RunDueTasks),
         "desktop-agent" => {
             let mut resume = None;
             let mut incognito = false;
@@ -1031,4 +1048,51 @@ Usage: claw prompt <text>  or  echo '<text>' | claw prompt".to_string());
             })
         }
     }
+}
+
+const WEB_USAGE: &str = "Usage: claw --web [--port <port>] [--host <address>] [--no-open]";
+
+/// `claw --web [--port N] [--host ADDR] [--no-open]`.
+pub(crate) fn parse_web_args(args: &[String]) -> Result<claw_web::WebOptions, String> {
+    let mut options = claw_web::WebOptions::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let mut value = |name: &str| {
+            inline
+                .clone()
+                .or_else(|| args.next().cloned())
+                .ok_or_else(|| {
+                    format!("missing_flag_value: missing value for {name}.\n{WEB_USAGE}")
+                })
+        };
+        match flag {
+            "--port" => {
+                let port = value("--port")?;
+                options.port = Some(port.parse::<u16>().map_err(|_| {
+                    format!("invalid_flag_value: --port expects a port number, got `{port}`.\n{WEB_USAGE}")
+                })?);
+            }
+            "--host" | "--bind" => {
+                let host = value("--host")?;
+                options.host = match host.as_str() {
+                    "localhost" => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                    other => other.parse().map_err(|_| {
+                        format!("invalid_flag_value: --host expects an IP address such as 127.0.0.1 or 0.0.0.0, got `{other}`.\n{WEB_USAGE}")
+                    })?,
+                };
+            }
+            "--no-open" => options.open = false,
+            "--open" => options.open = true,
+            _ => {
+                return Err(format!(
+                    "unexpected arguments after `claw --web`: {arg}\n{WEB_USAGE}"
+                ))
+            }
+        }
+    }
+    Ok(options)
 }

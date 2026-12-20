@@ -284,6 +284,33 @@ pub(super) fn parse_hooks_object_partial(
             config.post_tool_use_failure.push(command);
         },
     );
+    parse_hook_event_partial(
+        &mut config,
+        hooks,
+        "UserPromptSubmit",
+        context,
+        |config, command| {
+            config.user_prompt_submit.push(command);
+        },
+    );
+    parse_hook_event_partial(
+        &mut config,
+        hooks,
+        "Interrupt",
+        context,
+        |config, command| {
+            config.interrupt.push(command);
+        },
+    );
+    parse_hook_event_partial(
+        &mut config,
+        hooks,
+        "PreSkillShellCommand",
+        context,
+        |config, command| {
+            config.pre_skill_shell_command.push(command);
+        },
+    );
     for event in hooks.keys().filter(|event| !is_supported_hook_event(event)) {
         config.push_invalid_hook(RuntimeInvalidHookConfig {
             event: event.clone(),
@@ -298,7 +325,15 @@ pub(super) fn parse_hooks_object_partial(
 }
 
 pub(super) fn is_supported_hook_event(event: &str) -> bool {
-    matches!(event, "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+    matches!(
+        event,
+        "PreToolUse"
+            | "PostToolUse"
+            | "PostToolUseFailure"
+            | "UserPromptSubmit"
+            | "Interrupt"
+            | "PreSkillShellCommand"
+    )
 }
 
 pub(super) fn parse_hook_event_partial(
@@ -437,9 +472,31 @@ pub(super) fn parse_hook_event_partial(
                 });
                 continue;
             };
+            let on_failure = match hook_object.get("onFailure") {
+                None => HookOnFailure::Stop,
+                Some(value) => match value.as_str() {
+                    Some("stop") => HookOnFailure::Stop,
+                    Some("continue") => HookOnFailure::Continue,
+                    Some("block") => HookOnFailure::Block,
+                    _ => {
+                        config.push_invalid_hook(RuntimeInvalidHookConfig {
+                            event: event.to_string(),
+                            index: Some(index),
+                            hook_index: Some(hook_index),
+                            kind: "invalid_hooks_config".to_string(),
+                            error_field: "onFailure".to_string(),
+                            reason: format!(
+                                "{context}: field {event}[{index}].hooks[{hook_index}].onFailure must be \"stop\", \"continue\" or \"block\""
+                            ),
+                        });
+                        continue;
+                    }
+                },
+            };
             push_command(
                 config,
-                RuntimeHookCommand::with_matcher(command.to_string(), matcher.clone()),
+                RuntimeHookCommand::with_matcher(command.to_string(), matcher.clone())
+                    .with_on_failure(on_failure),
             );
         }
     }
@@ -475,8 +532,19 @@ pub(super) fn parse_optional_permission_rules(
     let Some(object) = root.as_object() else {
         return Ok(RuntimePermissionRuleConfig::default());
     };
+    let (soft_deny, hard_deny) = match object.get("autoMode").and_then(JsonValue::as_object) {
+        Some(auto_mode) => (
+            optional_string_array(auto_mode, "soft_deny", "merged settings.autoMode")?
+                .unwrap_or_default(),
+            optional_string_array(auto_mode, "hard_deny", "merged settings.autoMode")?
+                .unwrap_or_default(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
     let Some(permissions) = object.get("permissions").and_then(JsonValue::as_object) else {
-        return Ok(RuntimePermissionRuleConfig::default());
+        return Ok(
+            RuntimePermissionRuleConfig::default().with_auto_mode_rules(soft_deny, hard_deny)
+        );
     };
 
     let bash_approval =
@@ -510,6 +578,12 @@ pub(super) fn parse_optional_permission_rules(
         risky_bash_only,
         risky_bash_asks_in_every_mode,
         root_bash_is_risky,
+        soft_deny,
+        hard_deny,
+        web_fetch_allow_skips_ask: permissions
+            .get("webFetchAllowRulesSkipAsk")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -616,6 +690,15 @@ pub(super) fn parse_optional_sandbox_config(
         )?
         .unwrap_or_default(),
         hide_secrets: optional_bool(sandbox, "hideSecrets", "merged settings.sandbox")?,
+        allow_read: match sandbox.get("filesystem").and_then(JsonValue::as_object) {
+            Some(filesystem) => optional_string_array(
+                filesystem,
+                "allowRead",
+                "merged settings.sandbox.filesystem",
+            )?
+            .unwrap_or_default(),
+            None => Vec::new(),
+        },
     })
 }
 

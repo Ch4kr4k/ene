@@ -13,6 +13,32 @@ pub fn handle_plugins_slash_command(
     approve: &mut dyn FnMut(&InstallReview) -> bool,
 ) -> Result<PluginsCommandResult, PluginError> {
     match action {
+        // The Built-in tab: plugins that ship with claw.
+        Some("builtin" | "built-in") => {
+            let report = manager.plugin_registry_report()?;
+            let plugins = report
+                .summaries()
+                .into_iter()
+                .filter(|plugin| {
+                    matches!(
+                        plugin.metadata.kind,
+                        plugins::PluginKind::Builtin | plugins::PluginKind::Bundled
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut message = render_plugins_report(&plugins).replacen(
+                "Plugins",
+                "Built-in plugins (ship with claw; /plugin enable|disable <name>)",
+                1,
+            );
+            if plugins.is_empty() {
+                message = "Built-in plugins\n  None ship with this build.".to_string();
+            }
+            Ok(PluginsCommandResult {
+                message,
+                reload_runtime: false,
+            })
+        }
         None | Some("list") => {
             let report = manager.installed_plugin_registry_report()?;
             let plugins: Vec<_> = if let Some(filter) = target {

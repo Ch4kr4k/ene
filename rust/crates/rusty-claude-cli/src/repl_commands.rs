@@ -299,6 +299,10 @@ impl LiveCli {
             );
             return;
         };
+        if let Some(locked) = crate::locked_effort_level() {
+            println!("Reasoning effort is locked to {locked} by lockedEffortLevel; /effort cannot change it.");
+            return;
+        }
         match level.as_str() {
             "low" | "medium" | "high" => {
                 self.set_reasoning_effort(Some(level.clone()));
@@ -412,8 +416,16 @@ impl LiveCli {
             ("PreToolUse", hooks.pre_tool_use_entries()),
             ("PostToolUse", hooks.post_tool_use_entries()),
             ("PostToolUseFailure", hooks.post_tool_use_failure_entries()),
+            ("UserPromptSubmit", hooks.user_prompt_submit_entries()),
+            ("Interrupt", hooks.interrupt_entries()),
+            (
+                "PreSkillShellCommand",
+                hooks.pre_skill_shell_command_entries(),
+            ),
         ];
-        if groups.iter().all(|(_, entries)| entries.is_empty()) {
+        if config.all_hooks_disabled() {
+            println!("All hooks are off (disableAllHooks).");
+        } else if groups.iter().all(|(_, entries)| entries.is_empty()) {
             println!(
                 "No hooks configured. Add a \"hooks\" section to .claw/settings.json or ~/.claw/settings.json."
             );
@@ -421,8 +433,13 @@ impl LiveCli {
             println!("Hooks");
             for (event, entries) in groups {
                 for entry in entries {
+                    let on_failure = match entry.on_failure() {
+                        runtime::HookOnFailure::Stop => "",
+                        runtime::HookOnFailure::Continue => "  (onFailure: continue)",
+                        runtime::HookOnFailure::Block => "  (onFailure: block)",
+                    };
                     println!(
-                        "  {event:<19} {:<14} {}",
+                        "  {event:<21} {:<14} {}{on_failure}",
                         entry.matcher().unwrap_or("*"),
                         entry.command()
                     );
@@ -441,20 +458,16 @@ impl LiveCli {
         let mut parts = args.unwrap_or_default().split_whitespace();
         match (parts.next(), parts.next()) {
             (None | Some("list"), _) => {
-                let jobs = global_background_jobs().list();
-                if jobs.is_empty() {
-                    println!("No background jobs. The model starts them with bash(run_in_background=true).");
+                let rows = task_rows();
+                if rows.is_empty() {
+                    println!("Nothing running: no background jobs, sub-agents, scheduled tasks or /loop wake-up.");
                     return;
                 }
-                println!("Background jobs");
-                for job in jobs {
-                    let command: String = job.command.chars().take(70).collect();
+                println!("Tasks  (/tasks stop <id> stops one)");
+                for row in rows {
                     println!(
-                        "  {:<5} {:<24} {:>6}s  pid {:<7} {command}",
-                        job.id,
-                        job.state.to_string(),
-                        job.elapsed_secs,
-                        job.pid
+                        "  {:<10} {:<9} {:<10} {}",
+                        row.kind, row.id, row.state, row.detail
                     );
                 }
             }
@@ -498,8 +511,8 @@ impl LiveCli {
                     None => eprintln!("No background job to show."),
                 }
             }
-            (Some("stop" | "kill"), Some(id)) => match global_background_jobs().kill(id) {
-                Ok(read) => println!("[{}: {}]", read.id, read.state),
+            (Some("stop" | "kill" | "x"), Some(id)) => match stop_task(id) {
+                Ok(message) => println!("{message}"),
                 Err(error) => eprintln!("{error}"),
             },
             _ => eprintln!("usage: /tasks [list|view [id]|get <id>|stop <id>]"),
@@ -795,6 +808,131 @@ fn clipboard_image() -> Result<Vec<u8>, String> {
 
 /// Prompt sent for a prompt-backed slash command, or `None` if the command
 /// is not one of them.
+/// One row of `/tasks`: anything that runs on without the user.
+pub(crate) struct TaskRow {
+    pub(crate) kind: &'static str,
+    pub(crate) id: String,
+    pub(crate) state: String,
+    pub(crate) detail: String,
+}
+
+/// Background shell jobs, sub-agents, scheduled tasks and the `/loop`
+/// wake-up, in that order.
+pub(crate) fn task_rows() -> Vec<TaskRow> {
+    let mut rows = Vec::new();
+    for job in global_background_jobs().list() {
+        rows.push(TaskRow {
+            kind: "shell",
+            id: job.id.clone(),
+            state: job.state.to_string(),
+            detail: format!(
+                "{}s  {}",
+                job.elapsed_secs,
+                job.command.chars().take(60).collect::<String>()
+            ),
+        });
+    }
+    for (id, description, status) in tools::list_agents() {
+        rows.push(TaskRow {
+            kind: "agent",
+            id,
+            state: status,
+            detail: description.chars().take(60).collect(),
+        });
+    }
+    let scheduler = runtime::scheduler::global_scheduler();
+    for task in scheduler.list() {
+        rows.push(TaskRow {
+            kind: "scheduled",
+            id: task.id.clone(),
+            state: if task.recurring { "recurring" } else { "once" }.to_string(),
+            detail: format!(
+                "{}  next {}  {}",
+                task.expression,
+                task.next_run.format("%H:%M"),
+                task.prompt.chars().take(40).collect::<String>()
+            ),
+        });
+    }
+    if let Some((secs, reason)) = scheduler.wakeup() {
+        rows.push(TaskRow {
+            kind: "loop",
+            id: "wakeup".to_string(),
+            state: format!("in {secs}s"),
+            detail: reason.unwrap_or_default(),
+        });
+    }
+    rows
+}
+
+/// `/tasks stop <id>`: whatever `id` names.
+pub(crate) fn stop_task(id: &str) -> Result<String, String> {
+    if id == "wakeup" || id == "loop" {
+        return if runtime::scheduler::global_scheduler().cancel_wakeup() {
+            Ok("Cancelled the /loop wake-up.".to_string())
+        } else {
+            Err("No /loop wake-up is pending.".to_string())
+        };
+    }
+    if let Ok(task) = runtime::scheduler::global_scheduler().delete(id) {
+        return Ok(format!(
+            "Deleted scheduled task {} ({}).",
+            task.id, task.expression
+        ));
+    }
+    if tools::list_agents().iter().any(|(agent, _, _)| agent == id) {
+        return tools::stop_agent(id).map(|()| format!("Stopping sub-agent {id}."));
+    }
+    global_background_jobs()
+        .kill(id)
+        .map(|read| format!("[{}: {}]", read.id, read.state))
+        .map_err(|_| format!("Nothing called `{id}` is running (/tasks lists them)."))
+}
+
+/// The repository's review guides: every tracked `REVIEW.md`, each applying
+/// to files under its own folder (the root one to all), as Claude Code's
+/// `/code-review` reads them.
+fn review_guides() -> String {
+    let Ok(output) = std::process::Command::new("git")
+        .args(["ls-files", "--full-name", "--", "REVIEW.md", "*/REVIEW.md"])
+        .output()
+    else {
+        return String::new();
+    };
+    let Ok(root) = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+    else {
+        return String::new();
+    };
+    let root = std::path::PathBuf::from(String::from_utf8_lossy(&root.stdout).trim());
+    let mut text = String::new();
+    for path in String::from_utf8_lossy(&output.stdout).lines().take(20) {
+        let Ok(body) = std::fs::read_to_string(root.join(path)) else {
+            continue;
+        };
+        let folder = path.strip_suffix("REVIEW.md").unwrap_or_default();
+        let applies = if folder.is_empty() {
+            "every file".to_string()
+        } else {
+            format!("files under `{folder}`")
+        };
+        let body: String = body.chars().take(6_000).collect();
+        text.push_str(&format!(
+            "\n\n## {path} (applies to {applies})\n{}",
+            body.trim()
+        ));
+    }
+    if text.is_empty() {
+        text
+    } else {
+        format!(
+            "\n\nFollow the repository's review guides below for the files they cover; a guide in \
+             a deeper folder takes precedence over a shallower one.{text}"
+        )
+    }
+}
+
 pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<String> {
     let scope = scope.map(str::trim).filter(|s| !s.is_empty());
     let focus = scope.map_or_else(String::new, |s| format!("\n\nFocus: {s}"));
@@ -834,6 +972,43 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
              Be blunt and specific; no encouragement.",
             subject = scope.unwrap_or("the task described above")
         ),
+        "eval-builder" => {
+            let mut words = scope.unwrap_or_default().split_whitespace();
+            let action = words.next().unwrap_or("build");
+            let count = words
+                .next()
+                .and_then(|count| count.parse::<usize>().ok())
+                .unwrap_or(10)
+                .clamp(1, 50);
+            match action {
+                "run" | "report" => (
+                    "Run the code-review eval in `.claw/evals/review/` (cases.jsonl, one case per \
+                     line). For each case: create a throwaway worktree at the case's `base` commit \
+                     (`git worktree add --detach <tmp> <base>`), apply the case's `buggy_change` (the \
+                     commit that introduced the bug, `git cherry-pick --no-commit`), and review that \
+                     diff exactly as /code-review would, with a sub-agent that is not told the answer. \
+                     Score a case as caught when a finding names the file and the defect the case's \
+                     `expected` describes. Remove each worktree when done. Write `results.json` (per \
+                     case: id, caught, findings, false positives) and report recall, the number of \
+                     findings that were not the planted bug, and the 3 misses most worth studying. \
+                     Do not change the repository's own files."
+                )
+                .to_string(),
+                _ => format!(
+                    "Build an eval set for /code-review from this repository's history, in \
+                     `.claw/evals/review/cases.jsonl` (create the folder; keep cases already there). \
+                     Find up to {count} past bug fixes: commits whose message or linked PR says they \
+                     fix a bug (`git log --grep='fix' -i --no-merges`), whose fix is small and \
+                     self-contained. For each, find the commit that introduced the bug (`git log -L` \
+                     or `git blame` on the fixed lines, before the fix). Write one JSON line per case: \
+                     id, base (the introducing commit's parent), buggy_change (the introducing commit), \
+                     fix (the fixing commit), files, and expected (one sentence: the defect a reviewer \
+                     should have reported, from the fix). Skip cases where the introducing commit is \
+                     huge or unclear. Report the cases written, then say that `/eval-builder run` \
+                     scores /code-review on them. Do not change other files."
+                ),
+            }
+        }
         "diverge" => format!(
             "Think divergently about: {subject}\n\nDo not settle on the first good idea, and do not \
              change files. First diagnose the kind of problem (optimization, open design, stuck \
@@ -849,12 +1024,39 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
              a cheap test for each.",
             subject = scope.unwrap_or("the problem described above")
         ),
+        "review" if scope.is_some_and(|scope| scope.split_whitespace().any(|w| w == "--stack")) => {
+            let rest = scope
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter(|word| *word != "--stack")
+                .collect::<Vec<_>>()
+                .join(" ");
+            let focus = if rest.is_empty() {
+                String::new()
+            } else {
+                format!("\n\nFocus: {rest}")
+            };
+            format!(
+                "Review a stack of branches: the current branch and every branch it is stacked on, \
+                 down to the repository's default branch. Find the stack with `git log --oneline \
+                 --decorate <default>..HEAD` (local branch names in the decorations mark the layers; \
+                 `gh pr list --head <branch>` shows each layer's PR when there is one). Review each \
+                 layer's own diff against the layer below it (`git diff <lower>...<upper>`), bottom \
+                 first, plus any uncommitted changes on top. Look for correctness bugs, missing edge \
+                 cases, error handling gaps, and risky changes, and for problems that only appear \
+                 across layers (an API changed below and misused above). For each finding name the \
+                 layer, file and line, what goes wrong and when, and a suggested fix. Rank findings \
+                 by severity and skip pure style nits. Do not modify files.{guides}{focus}",
+                guides = review_guides()
+            )
+        }
         "review" => format!(
             "Review the current uncommitted changes in this repository (use `git status` and \
              `git diff`, plus `git diff --cached`; if the tree is clean, review the latest commit). \
              Look for correctness bugs, missing edge cases, error handling gaps, and risky changes. \
              For each finding give the file and line, what goes wrong and when, and a suggested fix. \
-             Rank findings by severity and skip pure style nits. Do not modify files.{focus}"
+             Rank findings by severity and skip pure style nits. Do not modify files.{guides}{focus}",
+            guides = review_guides()
         ),
         "security-review" => format!(
             "Perform a security review of {} Look for injection (shell, SQL, path traversal), \
@@ -1236,6 +1438,10 @@ mod tests {
             .unwrap()
             .contains("git diff"));
         assert!(prompt_for_command("bogus", None).is_none());
+        let stack = prompt_for_command("review", Some("--stack auth")).unwrap();
+        assert!(stack.contains("stack of branches"));
+        assert!(stack.contains("Focus: auth"));
+        assert!(!stack.contains("--stack"));
     }
 
     #[test]

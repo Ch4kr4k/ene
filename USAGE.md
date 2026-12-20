@@ -620,11 +620,31 @@ and no `type`):
   request, with the negotiated `MCP-Protocol-Version`; claw ends the session
   with a DELETE on exit. Stateless servers need neither.
 - HTTP 401/403 is reported as "authentication failed for MCP server" with
-  the server's name, and is not retried. Network errors and timeouts mark the server
+  the server's name, and is not retried. When it happens during a tool call
+  in an interactive session, claw asks you to sign in: a token you paste is
+  sent as `Authorization: Bearer …` for this session only (it replaces a
+  configured `Authorization` header) and the call is tried once more. Network errors and timeouts mark the server
   failed, as for a stdio server; the rest of the session keeps working.
 - Tool calls time out after 60 seconds.
 - `"type": "sse"` (the older HTTP+SSE transport) and `"type": "ws"` are not
   supported yet and are reported as such.
+
+Add a server from its JSON without editing files:
+
+```bash
+claw mcp add-json github '{"command": "github-mcp", "args": ["stdio"]}'
+cat server.json | claw mcp add-json --scope user docs -
+```
+
+`--scope` is `local` (default, `.claw/settings.local.json`), `project`
+(`.claw/settings.json`) or `user` (`~/.claw/settings.json`).
+
+A server's prompts are skills: `/github:review pr=12` runs one, and the model
+loads them with the Skill tool as `github:review` (`disableDirectMcpSkills`
+hides the `/` commands). `SubscribeMcpResource` asks a server to report changes
+to a resource; a reported change reaches the model as a notice. claw reads a
+server only while it waits for that server's answer, so a change arrives with
+the next request to it.
 
 MCP tools are deferred: the model sees them by name in `ToolSearch` and
 loads them before calling. `--allowedTools` takes `mcp__*` (every MCP tool)

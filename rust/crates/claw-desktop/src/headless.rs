@@ -1,8 +1,8 @@
 //! Scheduled tasks while the app is closed.
 //!
 //! With "Run while the app is closed" on (Settings → Scheduled tasks), the
-//! app installs a systemd user timer that runs `claw-desktop
-//! --run-due-tasks` every minute. That run does nothing while the app is
+//! app installs a systemd user timer that runs `claw --run-due-tasks` (or
+//! `claw-desktop --run-due-tasks` for the desktop window) every minute. That run does nothing while the app is
 //! open (the app runs the tasks itself); otherwise it runs each due task
 //! with `claw prompt` in the task's folder, notes when it ran, and shows a
 //! desktop notification with the start of the answer. Runs are logged to
@@ -24,7 +24,7 @@ fn pid_file() -> PathBuf {
     config_home().join("desktop.pid")
 }
 
-/// Notes that the app is open (it runs the scheduled tasks itself then).
+/// Notes that the app (the desktop window or `claw --web`) is open (it runs the scheduled tasks itself then).
 pub fn note_app_running() {
     let _ = fs::create_dir_all(config_home());
     let _ = fs::write(pid_file(), std::process::id().to_string());
@@ -42,8 +42,21 @@ fn app_running() -> bool {
     if pid == std::process::id() {
         return false;
     }
-    fs::read_to_string(format!("/proc/{pid}/comm"))
-        .is_ok_and(|name| name.trim().starts_with("claw-desktop"))
+    let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    if comm.trim().starts_with("claw-desktop") {
+        return true;
+    }
+    // `claw --web` (or `claw web`): any other claw process doesn't count.
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    comm.trim().starts_with("claw") && is_web_cmdline(&cmdline)
+}
+
+/// Whether a NUL-separated command line is `claw --web` or `claw web`.
+fn is_web_cmdline(cmdline: &[u8]) -> bool {
+    cmdline
+        .split(|byte| *byte == 0)
+        .skip(1)
+        .any(|arg| arg == b"--web" || arg == b"web")
 }
 
 /// Where a run of `task` notes its process while it runs, so the next
@@ -95,7 +108,7 @@ pub fn due_tasks(tasks: &[ScheduledTask], now_ms: u64, fallback_since_ms: u64) -
         .collect()
 }
 
-/// `claw-desktop --run-due-tasks`: see the module docs. Returns the exit
+/// `claw --run-due-tasks` / `claw-desktop --run-due-tasks`: see the module docs. Returns the exit
 /// code.
 pub fn run_due_tasks() -> i32 {
     if app_running() {
@@ -243,9 +256,9 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
 #[must_use]
 pub fn unit_files(exe: &str) -> (String, String) {
     let service = format!(
-        "[Unit]\nDescription=claw scheduled tasks (claw-desktop)\n\n[Service]\nType=oneshot\nExecStart=\"{exe}\" {RUN_DUE_FLAG}\nTimeoutStartSec=4h\n"
+        "[Unit]\nDescription=claw scheduled tasks\n\n[Service]\nType=oneshot\nExecStart=\"{exe}\" {RUN_DUE_FLAG}\nTimeoutStartSec=4h\n"
     );
-    let timer = "[Unit]\nDescription=Run claw's scheduled tasks while the desktop app is closed\n\n[Timer]\nOnCalendar=minutely\nAccuracySec=10s\n\n[Install]\nWantedBy=timers.target\n".to_string();
+    let timer = "[Unit]\nDescription=Run claw's scheduled tasks while the claw app is closed\n\n[Timer]\nOnCalendar=minutely\nAccuracySec=10s\n\n[Install]\nWantedBy=timers.target\n".to_string();
     (service, timer)
 }
 
@@ -275,6 +288,15 @@ pub fn set_timer(on: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn claw_web_counts_as_the_open_app() {
+        assert!(is_web_cmdline(b"/usr/bin/claw\0--web\0--port\08787\0"));
+        assert!(is_web_cmdline(b"claw\0web\0"));
+        assert!(!is_web_cmdline(b"claw\0prompt\0hi\0"));
+        // The program name itself is never the flag.
+        assert!(!is_web_cmdline(b"--web\0"));
+    }
 
     #[test]
     fn a_run_still_going_is_not_started_again() {

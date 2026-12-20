@@ -137,6 +137,12 @@ pub struct PluginManifest {
     pub tools: Vec<PluginToolManifest>,
     #[serde(default)]
     pub commands: Vec<PluginCommandManifest>,
+    /// Plugins this one needs: it is not loaded without them.
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    /// Plugins this one uses when they are there; loaded without them.
+    #[serde(rename = "optionalDependencies", default)]
+    pub optional_dependencies: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -246,6 +252,10 @@ struct RawPluginManifest {
     pub tools: Vec<RawPluginToolManifest>,
     #[serde(default)]
     pub commands: Vec<PluginCommandManifest>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(rename = "optionalDependencies", default)]
+    pub optional_dependencies: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -758,6 +768,60 @@ impl PluginRegistryReport {
     }
 }
 
+/// Moves plugins whose required `dependencies` are not all present to the
+/// load failures (repeatedly, since dropping one can strand another).
+/// Missing `optionalDependencies` never stop a plugin.
+fn drop_plugins_missing_dependencies(discovery: &mut PluginDiscovery) {
+    loop {
+        let present = discovery
+            .plugins
+            .iter()
+            .flat_map(|plugin| {
+                let metadata = plugin.metadata();
+                [metadata.name.clone(), metadata.id.clone()]
+            })
+            .collect::<BTreeSet<_>>();
+        let missing = discovery
+            .plugins
+            .iter()
+            .position(|plugin| !missing_dependencies(plugin.metadata(), &present).is_empty());
+        let Some(index) = missing else {
+            return;
+        };
+        let plugin = discovery.plugins.remove(index);
+        let metadata = plugin.metadata().clone();
+        let needed = missing_dependencies(&metadata, &present);
+        discovery.push_failure(PluginLoadFailure::new(
+            metadata.root.clone().unwrap_or_default(),
+            metadata.kind,
+            metadata.source.clone(),
+            PluginError::NotFound(format!(
+                "plugin `{}` needs plugin(s) not installed or not loaded: {}",
+                metadata.name,
+                needed.join(", ")
+            )),
+        ));
+    }
+}
+
+/// The required dependencies of a plugin that are not in `present`.
+fn missing_dependencies(metadata: &PluginMetadata, present: &BTreeSet<String>) -> Vec<String> {
+    let Some(root) = metadata.root.as_deref() else {
+        return Vec::new();
+    };
+    let Ok(manifest) = load_plugin_from_directory(root) else {
+        return Vec::new();
+    };
+    manifest
+        .dependencies
+        .into_iter()
+        .filter(|dependency| {
+            let name = dependency.split('@').next().unwrap_or(dependency);
+            !present.contains(dependency) && !present.contains(name)
+        })
+        .collect()
+}
+
 #[derive(Debug, Default)]
 struct PluginDiscovery {
     plugins: Vec<PluginDefinition>,
@@ -1185,6 +1249,7 @@ impl PluginManager {
         let external =
             self.discover_external_directory_plugins_with_failures(&discovery.plugins)?;
         discovery.extend(external);
+        drop_plugins_missing_dependencies(&mut discovery);
 
         Ok(self.build_registry_report(discovery))
     }

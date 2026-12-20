@@ -78,11 +78,74 @@ pub fn run_turn_with(
         agent_id,
         allowed_tools,
         max_iterations,
-        mut session,
+        session,
         prompt,
+        abort: own_abort,
         ..
     } = turn;
-    let abort = runtime::current_turn_abort();
+    // Esc on the parent's turn stops the sub-agent, and so does its own
+    // signal (`/tasks stop`): the parent's is copied onto its own.
+    let parent_abort = runtime::current_turn_abort();
+    let abort = match (own_abort, parent_abort) {
+        (Some(own), Some(parent)) => {
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (watched, finished) = (own.clone(), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while !finished.load(std::sync::atomic::Ordering::Relaxed) && !watched.is_aborted()
+                {
+                    if parent.is_aborted() {
+                        watched.abort();
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            });
+            let _guard = StopWatching(done);
+            return run_turn_inner(
+                make,
+                compact_at,
+                agent_id,
+                allowed_tools,
+                max_iterations,
+                session,
+                prompt,
+                Some(own),
+            );
+        }
+        (own, parent) => own.or(parent),
+    };
+    run_turn_inner(
+        make,
+        compact_at,
+        agent_id,
+        allowed_tools,
+        max_iterations,
+        session,
+        prompt,
+        abort,
+    )
+}
+
+/// Ends the parent-abort watcher when the run returns.
+struct StopWatching(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopWatching {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_turn_inner(
+    make: &mut dyn FnMut() -> Result<EngineConfig, String>,
+    compact_at: Option<u64>,
+    agent_id: String,
+    allowed_tools: std::collections::BTreeSet<String>,
+    max_iterations: usize,
+    mut session: Session,
+    prompt: String,
+    abort: Option<runtime::HookAbortSignal>,
+) -> (Result<String, String>, Session) {
     let mut replies_left = max_iterations;
     let mut compactions = 0;
     let mut input = prompt.clone();

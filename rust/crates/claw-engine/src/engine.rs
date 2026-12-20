@@ -229,6 +229,9 @@ pub struct TurnOutcome {
     pub context_full: Option<u64>,
     /// Why the root thread's last request failed, when the turn ended on it.
     pub failed: Option<String>,
+    /// A `UserPromptSubmit` hook blocked the prompt, for this reason; the
+    /// turn did not run and added no messages.
+    pub blocked: Option<String>,
 }
 
 /// Errors starting or running the engine.
@@ -332,6 +335,40 @@ impl Engine {
                 let _ = activity_tx.send(EngineEvent::Tool(activity));
             }),
         );
+        let lifecycle_hooks = self.config.hooks.clone();
+        // A UserPromptSubmit hook may block the prompt or add context to it.
+        let mut hook_context = Vec::new();
+        if let Some(hooks) = lifecycle_hooks
+            .clone()
+            .filter(|hooks| hooks.has(runtime::HookEvent::UserPromptSubmit))
+        {
+            let asked = prompt.clone();
+            let attachments = describe_attachments(&control.attachments);
+            let result = tokio::task::spawn_blocking(move || {
+                hooks.run_user_prompt_submit(&asked, &attachments)
+            })
+            .await
+            .map_err(|error| EngineError::Runtime(std::io::Error::other(error)))?;
+            if result.is_denied() {
+                let reason = result.messages().join("\n");
+                return Ok(TurnOutcome {
+                    blocked: Some(if reason.is_empty() {
+                        "a UserPromptSubmit hook blocked the prompt".to_string()
+                    } else {
+                        reason
+                    }),
+                    ..TurnOutcome::default()
+                });
+            }
+            if result.is_failed() {
+                eprintln!(
+                    "\x1b[2m(UserPromptSubmit hook failed: {})\x1b[0m",
+                    result.messages().join("; ")
+                );
+            } else {
+                hook_context.extend(result.messages().iter().cloned());
+            }
+        }
         if let Some(hooks) = self.config.hooks {
             host = host.with_hooks(hooks);
         }
@@ -430,6 +467,14 @@ impl Engine {
                 });
             }
         }
+        if !hook_context.is_empty() {
+            blocks.push(runtime::ContentBlock::Text {
+                text: format!(
+                    "[UserPromptSubmit hook context]\n{}",
+                    hook_context.join("\n")
+                ),
+            });
+        }
         let attachments = runtime::ConversationMessage {
             role: runtime::MessageRole::User,
             blocks,
@@ -449,6 +494,9 @@ impl Engine {
         let mut attached = HashSet::from([root_name.clone()]);
 
         let sender = system.sender();
+        runtime::otel::user_prompt(&prompt);
+        let turn_started = std::time::Instant::now();
+        let otel_model = self.config.model.clone();
         send_user_text(&sender, &root_id, prompt).await?;
 
         let mut summary = RunSummary::default();
@@ -551,6 +599,17 @@ impl Engine {
         }
         // Interrupts running completions and flushes their partial turns.
         system.shutdown().await;
+        if let Some(hooks) =
+            lifecycle_hooks.filter(|hooks| interrupted && hooks.has(runtime::HookEvent::Interrupt))
+        {
+            if let Ok(result) =
+                tokio::task::spawn_blocking(move || hooks.run_interrupt("user")).await
+            {
+                for message in result.messages() {
+                    eprintln!("\x1b[2m(Interrupt hook: {message})\x1b[0m");
+                }
+            }
+        }
         if stopped_looping.is_none() {
             stopped_looping = guards.stuck();
         }
@@ -610,6 +669,16 @@ impl Engine {
         {
             last.usage = Some(token_usage(&summary.usage));
         }
+        if runtime::otel::enabled() {
+            let usage = token_usage(&summary.usage);
+            runtime::otel::api_request(
+                &otel_model,
+                u64::from(usage.input_tokens) + u64::from(usage.cache_read_input_tokens),
+                u64::from(usage.output_tokens),
+                turn_started.elapsed(),
+            );
+            runtime::otel::assistant_response(&otel_model, &summary.final_text);
+        }
         Ok(TurnOutcome {
             summary,
             messages,
@@ -618,8 +687,31 @@ impl Engine {
             context_overflow,
             context_full,
             failed: failed.filter(|_| !interrupted),
+            blocked: None,
         })
     }
+}
+
+/// What a `UserPromptSubmit` hook is told about the blocks sent with the
+/// prompt: their kind and where they came from, never their bytes.
+fn describe_attachments(blocks: &[runtime::ContentBlock]) -> Vec<serde_json::Value> {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            runtime::ContentBlock::Image {
+                media_type, source, ..
+            } => Some(serde_json::json!({
+                "type": "image",
+                "media_type": media_type,
+                "path": source,
+            })),
+            runtime::ContentBlock::Text { text } => Some(serde_json::json!({
+                "type": "text",
+                "chars": text.chars().count(),
+            })),
+            _ => None,
+        })
+        .collect()
 }
 
 async fn send_user_text(

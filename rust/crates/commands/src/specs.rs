@@ -526,6 +526,13 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         resume_supported: false,
     },
     SlashCommandSpec {
+        name: "eval-builder",
+        aliases: &[],
+        summary: "Build and run an eval of /code-review on this repository's past bug fixes",
+        argument_hint: Some("[build|run|report] [count]"),
+        resume_supported: false,
+    },
+    SlashCommandSpec {
         name: "diverge",
         aliases: &[],
         summary: "Think divergently about a problem: varied techniques, diverse ideas, blind spots",
@@ -696,8 +703,8 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "review",
         aliases: &["code-review"],
-        summary: "Run a code review on current changes",
-        argument_hint: Some("[scope]"),
+        summary: "Run a code review on current changes (--stack: the branch and those it is stacked on; follows REVIEW.md files)",
+        argument_hint: Some("[--stack] [scope]"),
         resume_supported: false,
     },
     SlashCommandSpec {
@@ -799,9 +806,9 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         resume_supported: true,
     },
     SlashCommandSpec {
-        name: "release-notes",
-        aliases: &[],
-        summary: "Read the bundled Claw Code release notes",
+        name: "changelog",
+        aliases: &["release-notes"],
+        summary: "Read the bundled Claw Code changelog (was /release-notes)",
         argument_hint: None,
         resume_supported: false,
     },

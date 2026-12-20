@@ -55,10 +55,11 @@ pub(crate) fn execute_todo_write(input: TodoWriteInput) -> Result<TodoWriteOutpu
 
 pub(crate) fn execute_skill(input: SkillInput) -> Result<SkillOutput, String> {
     let skill_path = resolve_skill_path(&input.skill)?;
-    let prompt = std::fs::read_to_string(&skill_path).map_err(|error| error.to_string())?;
+    let raw = std::fs::read_to_string(&skill_path).map_err(|error| error.to_string())?;
     // Learned skills in use are kept, and shown to the next review.
     runtime::learning::record_skill_use(&input.skill);
-    let description = parse_skill_description(&prompt);
+    let description = parse_skill_description(&raw);
+    let prompt = crate::skill_shell::expand_skill(&input.skill, &raw);
 
     Ok(SkillOutput {
         skill: input.skill,
@@ -378,4 +379,15 @@ pub(crate) fn parse_skill_frontmatter_value(contents: &str, key: &str) -> Option
     }
 
     None
+}
+
+/// Whether a skill runs as a background agent: asked for by the call, or by
+/// `background: true` in its frontmatter; `background: false` keeps it in
+/// the conversation whatever the call asked.
+pub(crate) fn skill_runs_in_background(contents: &str, requested: bool) -> bool {
+    match parse_skill_frontmatter_value(contents, "background").as_deref() {
+        Some("false") => false,
+        Some("true") => true,
+        _ => requested,
+    }
 }

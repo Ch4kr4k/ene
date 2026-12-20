@@ -1421,3 +1421,48 @@ fn unknown_top_level_key_suggests_closest_match() {
 
     fs::remove_dir_all(root).expect("cleanup temp dir");
 }
+
+#[test]
+fn user_disable_all_hooks_wins_over_project_and_new_events_parse() {
+    let root = temp_dir();
+    let cwd = root.join("project");
+    let home = root.join("home").join(".claw");
+    fs::create_dir_all(&home).expect("home config dir");
+    fs::create_dir_all(cwd.join(".claw")).expect("project config dir");
+    fs::write(
+        cwd.join(".claw").join("settings.json"),
+        r#"{"disableAllHooks":false,"disableSkillShellExecution":false,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"ctx","onFailure":"continue"}]}],"Interrupt":["note"],"PreSkillShellCommand":[{"matcher":"deploy","hooks":[{"type":"command","command":"guard","onFailure":"block"}]}]}}"#,
+    )
+    .expect("write project settings");
+
+    let loaded = trusting(ConfigLoader::new(&cwd, &home))
+        .load()
+        .expect("config should load");
+    let hooks = loaded.hooks();
+    assert_eq!(hooks.user_prompt_submit_entries().len(), 1);
+    assert_eq!(
+        hooks.user_prompt_submit_entries()[0].on_failure(),
+        crate::config::HookOnFailure::Continue
+    );
+    assert_eq!(hooks.interrupt_entries()[0].command(), "note");
+    assert_eq!(
+        hooks.pre_skill_shell_command_entries()[0].on_failure(),
+        crate::config::HookOnFailure::Block
+    );
+    assert!(!hooks.has_invalid_hooks());
+    assert!(!loaded.feature_config().skill_shell_disabled());
+
+    fs::write(
+        home.join("settings.json"),
+        r#"{"disableAllHooks":true,"disableSkillShellExecution":true}"#,
+    )
+    .expect("write user settings");
+    let loaded = trusting(ConfigLoader::new(&cwd, &home))
+        .load()
+        .expect("config should load");
+    assert!(loaded.all_hooks_disabled());
+    assert!(loaded.hooks().is_empty());
+    assert!(loaded.feature_config().skill_shell_disabled());
+
+    fs::remove_dir_all(root).expect("cleanup temp dir");
+}

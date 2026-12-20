@@ -646,14 +646,27 @@ pub(crate) fn remember_workspace() {
     }
 }
 
-/// `claw desktop`: starts the desktop app (`claw-desktop`, installed next to
-/// the claw binary or on PATH) detached from this terminal.
+/// `claw desktop`: starts the old iced desktop window when it was built and
+/// installed (`claw-desktop` next to the claw binary or on PATH; it needs
+/// `cargo build -p claw-desktop --features gui`), else the same app in the
+/// browser, `claw --web`.
 pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
     let beside = env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("claw-desktop")))
         .filter(|path| path.is_file());
-    let program = beside.unwrap_or_else(|| PathBuf::from("claw-desktop"));
+    let on_path = || {
+        env::var_os("PATH").and_then(|paths| {
+            env::split_paths(&paths)
+                .map(|dir| dir.join("claw-desktop"))
+                .find(|path| path.is_file())
+        })
+    };
+    let Some(program) = beside.or_else(on_path) else {
+        eprintln!("The desktop window is not installed; opening claw --web instead.");
+        claw_web::run(&claw_web::WebOptions::default())?;
+        return Ok(());
+    };
     let mut command = std::process::Command::new(&program);
     command
         .stdin(std::process::Stdio::null())
@@ -665,12 +678,9 @@ pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
         // Its own session, so closing the terminal does not close the app.
         command.process_group(0);
     }
-    command.spawn().map_err(|error| {
-        format!(
-            "could not start {}: {error}. Install it with scripts/install-claw.sh",
-            program.display()
-        )
-    })?;
+    command
+        .spawn()
+        .map_err(|error| format!("could not start {}: {error}", program.display()))?;
     println!("Started claw desktop.");
     Ok(())
 }

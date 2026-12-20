@@ -456,11 +456,14 @@ impl OpenAiCompatClient {
                 build_request_body(request, self.config(), route.base_url, false),
             )
         };
-        let post = self
+        let mut post = self
             .http
             .post(endpoint)
             .header("content-type", "application/json")
             .json(&body);
+        for (header_name, header_value) in crate::custom_headers::helper_headers() {
+            post = post.header(header_name, header_value);
+        }
         let post = if self.config.api_key_env == super::opencode::API_KEY_ENV {
             super::opencode::identify(post, self.session_id.as_deref())
         } else {

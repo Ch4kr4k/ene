@@ -20,7 +20,8 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compos
 | `plugins` | lib | Plugin manifest and lifecycle. |
 | `telemetry` | lib | Request identity + analytics sinks. |
 | `compat-harness` | lib | Extracts upstream TS claude-code manifest/commands/tools for parity comparison. |
-| `claw-desktop` | bin (`claw-desktop`) | Iced desktop chat app; drives `claw desktop-agent` over JSON lines and reads sessions from disk. |
+| `claw-web` | lib | `claw --web`: the chat app served to a browser (axum + SSE, server-side Markdown/syntect/mermaid, token-cookie access). Linked into `claw`. |
+| `claw-desktop` | lib (+ bin behind feature `gui`) | Chat-app core shared with `claw-web` (agents, sessions, store, Settings, scheduled tasks); the iced window builds only with `--features gui`. |
 
 Dependency direction: `rusty-claude-cli` → tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
 

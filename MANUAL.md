@@ -115,86 +115,99 @@ edits show as a coloured diff. Replies and tool output keep a two-column
 margin on both sides and wrap inside it; wrapped lines keep their indent,
 list-bullet indent and the `|` gutter of tool output.
 
-### Desktop app
+### Web app (`claw --web`)
 
-`claw desktop` (or `claw-desktop`, or **Claw** in rofi and other app
-launchers) opens a chat window that works like Claude's desktop app. Each chat
-runs `claw desktop-agent` in its working folder, so settings, permissions,
-tools, models and sessions are the same as in the terminal.
+`claw --web` runs the chat app in your browser: a small server inside the
+`claw` binary, nothing else to install. It prints a link and opens it
+(`--no-open` doesn't); **Claw** in rofi and other app launchers does the same
+(installed by `scripts/install-claw.sh`). Starting it again while it runs just
+opens the browser to the running one. Ctrl+C in its terminal, or **Settings >
+General > Stop server**, stops it and every chat's agent.
 
-- **Look:** Solarized dark (or light, in Settings). Replies are Markdown with
-  syntax-highlighted code blocks (language label and **Copy**), long lines
-  wrap inside the block, and tool output is colored (diff lines, errors,
-  exit codes). Images in replies are shown: web URLs and local paths. The
-  model is told it can show pictures with `![...](url)` and WebFetch lists a
-  page's image URLs, so "find a picture of X" works. **Save** under an image
-  puts it in `~/Downloads` and then shows where (**Show** opens the folder).
-- **Selecting text:** formatted replies can't be selected with the mouse
-  directly (the toolkit has no text selection). **Copy** under a reply or
-  under your own message copies all of it. **Double-click** a message, or
-  **Select text** under it, to show it as plain text you can select with the
-  mouse and copy with Ctrl+C; **Done** goes back.
-- **Edit a message:** **Edit** under one of your messages puts it back in the
-  message box (a ✎ line says so; **Cancel** drops the edit). Sending it
-  replaces that message and every reply after it, in the app and in the
-  saved session, and claw answers the new version.
-- **Attach:** **Attach** adds `[Attached file: path]` lines to the message.
-  Attached images (PNG, JPEG, GIF, WebP) are also sent to the model as
-  pictures, so a vision model can see them; other files are read with the
-  tools.
-- **Chats and terminal sessions:** the sidebar has two tabs. **Chats** are the
-  ones started in the app (blue edge), **Terminal sessions** the ones started
-  with `claw` in a terminal (green edge). Click one to read and continue it.
-  **Find terminal sessions** searches your home folder for older ones; folders
-  where claw starts a session are remembered in `~/.claw/workspaces.txt`.
-- **Delete:** the ✕ next to a chat deletes it after a confirmation. **Select**
-  shows checkboxes to delete several at once (**All** selects the whole tab).
-- **Incognito:** **Incognito** (Ctrl+Shift+N) starts a chat that saves
-  nothing: no session file, and it is gone when the app closes.
-- **Sidebar:** ☰ in the header (or Ctrl+B) hides and shows it.
-- **Rename:** ✎ next to any chat in the sidebar (app chats and terminal
-  sessions, open or not), or the title in the header (✎), new chats
-  included. Enter or ✓ saves, Esc or ✕ cancels. A name given before the
-  first message is kept instead of the first message becoming the title.
-- **Delete** also removes the chat's undo checkpoints.
-- **Working folder:** new chats start in `~/ws/tmp` (when it exists; change it
-  in Settings > General). The folder button in a new chat's header picks
-  another. A saved chat keeps the folder it started in.
-- **Projects:** **+ New** under Projects creates a project: a name, a folder
-  (created if missing) and optional instructions, saved to
-  `<folder>/.claw/instructions.md` so claw follows them in that folder from the
-  terminal too. Chats in the folder are listed under the project; **+** starts
-  one, ⚙ edits the project. Removing a project keeps its folder and chats.
-- **Model:** the picker in the header switches models for the rest of the
-  chat. It lists the models your local llama.cpp server is serving right now
-  (`local/<name>`), your aliases with the model each points to
-  (`coder → local/qwen4-35b-a3b-uncensored`; aliases to local models the server no
-  longer has are left out), and `sonnet`/`opus`/`haiku` only when an
-  Anthropic key or `claw login` is set up.
+```
+claw --web                      # http://127.0.0.1:8787 (or the next free port)
+claw --web --port 9000          # a fixed port
+claw --web --host 0.0.0.0       # reachable from other machines (see Access)
+claw web                        # the same as claw --web
+```
+
+Each chat runs `claw desktop-agent` in its working folder, so settings,
+permissions, tools, models and sessions are the same as in the terminal.
+Chats live in the server: reloading the page, or opening a second tab, shows
+the same chats, and a reply keeps streaming while no tab is open.
+
+- **Access:** the link carries a token (kept in `~/.claw/web-token`, readable
+  only by you); opening it once stores it in the browser as a cookie, so later
+  visits need only the address. Every request needs it, the server answers
+  only to the names it listens as, and changes must come from the page itself,
+  so other web sites can't drive it. With `--host 0.0.0.0` anyone who can
+  reach the port *and* has the link can run commands as you, over plain HTTP:
+  prefer an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 host`).
+- **Replies** are Markdown rendered on the server: syntax-highlighted code
+  blocks (Solarized, language label, **Copy**), tables, task lists,
+  ```` ```mermaid ```` diagrams drawn as pictures (click to enlarge; the
+  source is under them), and images: web URLs and local paths (relative ones
+  from the chat's folder). Click an image to enlarge it, download it or open
+  it in a tab. HTML in a reply is shown as text, never run. Text selects and
+  copies like any web page; **Copy** under a message copies all of it.
+- **Tool calls** show as one row each (name, summary, running/done/failed);
+  click to see the output (diffs and errors colored, **Copy**) and the input.
+  Failed calls open by themselves. **Thinking** is folded unless Settings
+  says otherwise.
+- **Edit a message:** **Edit** under one of your messages (or ↑ in an empty
+  message box for the last one) puts it back in the message box; sending
+  replaces it and every reply after it, in the app and the saved session.
+  **Retry** under the last reply sends the last message again.
+- **Attach:** 📎, pasting, or dropping files on the message box uploads them
+  to `~/.claw/web-uploads/` and adds `[Attached file: path]` lines; images are
+  sent to the model as pictures (a model without vision gets `visionModel`'s
+  description) and show as thumbnails in your message.
+- **Chats and terminal sessions:** the sidebar's **Chats** are the ones
+  started in the app (blue edge), **Terminal sessions** the ones started with
+  `claw` in a terminal (green edge); click one to read and continue it. ⟳ at
+  the bottom looks through your home folder for older terminal sessions.
+  **Open** lists chats that have no session file yet (incognito ones, or a
+  first reply still running). Search filters by title and folder.
+- **Rename / delete:** ✎ and ✕ on a sidebar row (or click the title in the
+  header). **Select** deletes several at once; deleting also removes the
+  chat's undo checkpoints. ✕ in the header closes a chat: its agent ends, the
+  saved chat stays in the sidebar.
+- **Incognito** (🕶, Alt+Shift+N) starts a chat that saves nothing; it is gone
+  when closed or when the server stops.
+- **Working folder:** new chats start in the default folder (`~/ws/tmp` when
+  it exists; Settings > General). The 📁 chip in a new chat's header picks
+  another with a folder browser (of the machine claw runs on). A started chat
+  keeps its folder.
+- **Projects:** **＋ New** under Projects: a name, a folder (created if
+  missing) and instructions, saved to `<folder>/.claw/instructions.md` so claw
+  follows them there from the terminal too. Chats in the folder are listed
+  under the project; **＋** starts one, ⚙ edits or removes the project (its
+  folder and chats stay).
+- **Model:** the field in the header switches the chat's model; type to
+  filter. It offers what your local llama.cpp server serves now
+  (`local/<name>`), your aliases (`coder → local/…`), and every model of every
+  provider whose key is set (as `/model` lists them).
 - **Approvals:** commands that need approval show a card with **Allow once**,
   **Always allow** (for the rest of the chat) and **Deny**; questions from the
-  model show their options as buttons.
-- **Hints:** hovering a button shows what it does in a bubble; the keyboard
-  shortcuts are listed as keycaps in Settings > General > Keyboard and under
-  the message box.
-- **Background work:** while a chat has background shells or monitors
-  running, a "⚙ Running in the background" bar above the message box lists
-  them, with **Stop** for each and **Stop all**. When one finishes or reports,
-  claw continues on its own (a note says so). Closing the chat or quitting
-  ends them.
-- **Composer:** Enter sends, Shift+Enter adds a line; **Stop** ends the reply
-  and any command it is running (with everything that command started),
-  **Retry** under the last reply sends the last message again, **Attach**
-  adds file paths to the message; attached images are sent to the model with
-  it (a model that takes no images gets `visionModel`'s description).
-- **Edits:** a file write or edit shows as a coloured unified diff (the
-  model itself gets a one-line summary).
-- **Quit:** Ctrl+Q ends every chat's agent and closes the app. Closing the
-  window does the same.
+  model show their options as buttons, plus a field for your own answer.
+- **Background work:** while a chat has background shells or monitors, a
+  card above the message box lists them with **Stop** and **Stop all**. When
+  one finishes or reports, claw continues on its own (a note says so).
+- **Composer:** Enter sends, Shift+Enter adds a line. While claw works,
+  **Queue** sends a message it reads before its next step and **■ Stop**
+  (Ctrl+Shift+Backspace) ends the reply and any command it runs. Slash
+  commands such as `/compact`, `/btw` and `/fallback` work. A local model's
+  progress reading a long prompt shows as a bar.
+- **Notifications:** when a reply is ready or claw needs approval while the
+  tab is hidden (or the chat isn't the one on screen), the browser notifies
+  you (it asks for permission on your first message).
+- **Keys:** Ctrl+B sidebar, Alt+N new chat, Alt+Shift+N incognito, Ctrl+K
+  search, Ctrl+, settings, Esc cancels an edit, a rename or a dialog. Narrow
+  windows and phones get the sidebar as an overlay.
 - **Settings** (bottom of the sidebar, or Ctrl+,):
-  - *General:* default folder, theme, text size, notifications when a reply
-    finishes or claw needs approval while the window is in the background
-    (`notify-send`), thinking shown expanded.
+  - *General:* default folder, light/dark theme, text size, notifications,
+    thinking shown expanded, running scheduled tasks while claw web is not
+    running, finding terminal sessions, stopping the server.
   - *Skills:* install from a folder, a `SKILL.md`/`.md` file, a `.zip`/`.skill`
     archive or a git URL into `~/.claw/skills`; open or remove installed ones.
   - *MCP servers:* add a local server (a command line plus `KEY=value`
@@ -205,26 +218,33 @@ tools, models and sessions are the same as in the terminal.
     tools go to `permissions.deniedTools`, which claw refuses and no longer
     offers to the model.
   - *Scheduled tasks:* a name, a cron schedule (`0 9 * * *`, `*/30 * * * *`,
-    `@daily`, ...), a folder and a prompt. The app runs it in a new chat at
-    those times while it is open, and notifies you; **Run now** runs it at
-    once. **Run while the app is closed too** installs a systemd user timer
-    (`claw-scheduled-tasks.timer`, every minute) that runs due tasks with
-    `claw prompt` in their folder while no window is open, notifies you with
-    the start of the answer, and logs to `~/.claw/scheduled-tasks.log`; a
-    task missed while the computer was off runs once at the next tick, not
-    once per missed time. A task whose previous run is still going (longer
-    than its interval) is skipped until that run ends, in the app and by the
-    timer.
-    Turning it off removes the timer. Such runs have no one to approve
-    commands, so calls that need approval are refused.
+    `@daily`, presets in the list), a folder and a prompt. claw web runs it in
+    a new chat at those times and notifies you; **Run now** runs it at once.
+    **Run scheduled tasks while claw --web is not running** installs a
+    systemd user timer (`claw-scheduled-tasks.timer`, every minute) that runs
+    `claw --run-due-tasks`: due tasks run with `claw prompt` in their folder
+    while no app is open, notify you with the start of the answer, and log to
+    `~/.claw/scheduled-tasks.log`; a task missed while the computer was off
+    runs once at the next tick, not once per missed time. A task whose
+    previous run is still going is skipped until that run ends. Turning it off
+    removes the timer. Such runs have no one to approve commands, so calls
+    that need approval are refused.
 
 Commands run without a terminal, so prompts such as `emerge --ask` cannot be
 answered; claw tells the model to use non-interactive flags, and adds a hint
 to the output when a command fails that way.
 
 The app keeps its projects, chat titles, preferences and scheduled tasks in
-`~/.claw/desktop.json`; agent errors go to `~/.claw/desktop-agent.log`.
-`claw desktop-agent --incognito` is the mode incognito chats use.
+`~/.claw/desktop.json` (shared with the old desktop window); agent errors go to
+`~/.claw/desktop-agent.log`.
+
+#### The old desktop window
+
+The iced desktop app (`crates/claw-desktop`) is kept but no longer built by
+default. Build it with `cargo build -p claw-desktop --features gui` (needs GTK
+3), or `scripts/install-claw.sh --desktop`; then `claw desktop` or
+`claw-desktop` opens it. Without it, `claw desktop` opens `claw --web`. It
+shares projects, titles, preferences and scheduled tasks with the web app.
 
 ### Editors (ACP)
 
@@ -406,7 +426,7 @@ arrives (the input row shows `answering /btw…` meanwhile). A `local/` model
 served with `--parallel 1` (llama-gpu's default) answers it only once the
 running step is done, so claw waits up to 15 minutes for it there (3 for
 hosted models); set `auxiliaryModel` to answer side questions elsewhere at
-once. claw desktop works the
+once. claw --web works the
 same way: a message sent while the agent works is queued for its next step, and
 `/btw <question>` is answered without starting a turn.
 
@@ -526,6 +546,24 @@ match the whole command, and with a chain every risky command in it
 `bash(shutdown:*)` approves `shutdown -h +5` (and `sync && shutdown now` in
 full-access mode), but `shutdown now; rm -rf ~` still asks.
 
+Rules for MCP tools can match one argument: `mcp__github__create_pull_request(repo:acme*)`
+matches calls whose `repo` starts with `acme` (`*` is a wildcard here;
+`a.b` reaches into an object). `WebFetch(domain:docs.rs)` matches that host and
+its subdomains; with `"permissions": {"webFetchAllowRulesSkipAsk": true}` a
+fetch an allow rule matches never asks, even when an ask rule matches too.
+
+**Auto mode.** `autoMode.soft_deny` lists calls auto mode blocks but you may
+still allow: the prompt says why, and **y** lets that one run (an allow rule
+approves it in advance). `autoMode.hard_deny` calls are refused in every mode.
+`/auto-mode-setup autonomous` puts destructive commands in `soft_deny`:
+
+```json
+{ "autoMode": { "soft_deny": ["bash(git push --force:*)"], "hard_deny": ["bash(mkfs:*)"] } }
+```
+
+In the approval box, **Ctrl+X D** refuses the call at once (also while typing
+what to do instead) and moves on to the next prompt.
+
 ### SSH key passphrases
 
 Commands the agent runs have no terminal, so `ssh` (and `git push`/`pull`
@@ -557,7 +595,7 @@ remain read-only; the new editing operations require a live session.
 | `/memory review`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
 | `/sandbox [status\|on\|off\|toggle]` | Bare `/sandbox` (or `status`) only reports; `on`, `off` or `toggle` change the project's sandbox request. The status report distinguishes requested protection from protection supported and active on this machine |
 | `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery; existing transport limitations remain: Streamable HTTP servers connect, legacy SSE, WebSocket and OAuth-only remote servers do not |
-| `/release-notes` | Display the Claw changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
+| `/changelog` (was `/release-notes`) | Display the Claw changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
 | `/terminal-setup` | Install Shift+Enter in VS Code/Cursor terminal keybindings, preserving unrelated entries and creating a backup. Existing files must be strict JSON; JSONC comments or conflicting terminal bindings produce an error without changing the file. Other terminal types still need manual setup |
 | `/ide [status\|open [code\|cursor\|zed]]` | Show terminal/workspace information or launch an installed editor on this workspace; no IDE RPC connection is established |
 | `/heapdump` | Save a private JSON report of process memory metrics and session counts under `~/.claw/diagnostics`. This Rust process has no JavaScript heap; the report contains neither conversation text nor credentials |
@@ -682,15 +720,15 @@ request or change billing.
 
 | Command | What it does |
 |---|---|
-| `/help` | List commands |
-| `/status` | Model, permissions, workspace, loaded memory files |
+| `/help [words]` | List commands; with words, only the commands whose name, alias or summary has them all (`/help review stack`) |
+| `/status` | Model, permissions, workspace, loaded memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `CLAW_INLINE_IMAGES=0`, …) |
 | `/model [name]` | Switch the model. Without a name it opens a list: the current model, your aliases, and the models of every provider whose key is set (for OpenCode also a signed-in account), plus the local server's when it is running. A provider without a key is not listed; after removing a key, start claw from a new terminal, since an open one keeps the old variables. Each row shows the provider, context size and whether it's free. Type to filter (every word must match), ↑↓ and Enter to pick, Esc clears the filter, then cancels. Enter on text that matches nothing uses it as the model name. The list fits the terminal height, and the model lists load in the background when claw starts. A switch (from the list or `/model <name>`) is saved as `model` in `~/.claw/settings.json`, so claw starts with it next time |
 | `/permissions [mode]` | Show or switch the permission mode |
 | `/effort [low\|medium\|high\|default]` | Reasoning effort for models that support it |
 | `/fast [on\|off]` | Quicker replies: low reasoning effort, and the `fastModel` setting's model if you set one; `off` restores both |
 | `/clear [--confirm]` | Start a fresh session |
 | `/compact` | Summarize old history to free context. Hosted models write the summary themselves (objective, requirements, decisions, work state, files, next steps); local models get the one built from the messages, which costs no request |
-| `/fallback [model\|off]` | The model to switch to when the current one fails (rate limit, no credit, errors, silence, empty replies). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in claw desktop too |
+| `/fallback [model\|off]` | The model to switch to when the current one fails (rate limit, no credit, errors, silence, empty replies). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in `claw --web` too |
 | `/btw [question]` | Quick side question, answered from the conversation without tools; neither question nor answer is kept in the conversation or the saved session. Without a question, shows the last one |
 | `/recap` | One-line summary of the session (not kept in the conversation) |
 | `/goal [--fresh] [condition\|clear]` | Keep working across turns until the condition holds (up to 20 rounds; Esc pauses). The model can answer `GOAL BLOCKED: <reason>` for something only you can fix; blocked twice in a row, the goal pauses instead of using up its rounds. The goal is saved with the session, so it survives a restart or `/resume`. `--fresh` runs each round in a new session that starts with only the goal, the previous round's report and `.claw/goal-progress.md` (kept by the model): for long goals on a small local context window. Earlier rounds stay saved (`/resume`). No argument shows the goal |
@@ -731,7 +769,7 @@ mode on and starts planning that task.
 |---|---|
 | `/undo [list\|<n>]` | Revert the files changed by the last request; `list` shows the checkpoints, `<n>` (or `--to <n>`) reverts the newest *n* |
 | `/rewind [n]` | List checkpoints, or undo the last *n* requests |
-| `/diff [--stat\|--name-only]` | Current changes. On a terminal: totals, one row per file, then highlighted hunks (new files included; plain `git diff` when piped or with `NO_COLOR`). `--stat`: lines added/removed per file; `--name-only`: just the changed and untracked files |
+| `/diff [--stat\|--name-only\|<repo>]` | Current changes, one section per repository: the one you are in (or each repository directly inside a folder of them) and those of `/add-dir` directories; `/diff <repo>` shows one. On a terminal: totals, one row per file, then highlighted hunks (new files included; plain `git diff` when piped or with `NO_COLOR`). `--stat`: lines added/removed per file; `--name-only`: just the changed and untracked files |
 | `/files` | Files read, written or edited in this session |
 | `/add-dir <path>` | Let file tools work in another directory without asking |
 | `/commit`, `/pr`, `/issue` | Draft a commit, pull request or issue |
@@ -750,7 +788,9 @@ mode on and starts planning that task.
 | Command | What it does |
 |---|---|
 | `/plan [on\|off]` | Plan mode: read-only tools, the model replies with a plan. `/plan off` restores your previous permissions |
-| `/review [scope]`, `/security-review [scope]`, `/bughunter [scope]` | Ask the model for a review |
+| `/review [scope]`, `/security-review [scope]`, `/bughunter [scope]` | Ask the model for a review. `/code-review` follows every tracked `REVIEW.md` (a folder's applies to files under it, deeper ones win) |
+| `/code-review --stack [scope]` | Review the current branch and each branch it is stacked on, layer by layer down to the default branch |
+| `/eval-builder [build [n]\|run]` | Build an eval set for `/code-review` from up to `n` (10) past bug fixes in `.claw/evals/review/cases.jsonl`; `run` replays each buggy change in a throwaway worktree, reviews it blind, and reports recall |
 | `/simplify [focus]` | Have the model clean up the changed code (reuse, simpler logic, style) and apply it |
 | `/pr-comments [pr]` | Summarize a GitHub PR's comments with `gh` (default: the current branch's PR) |
 | `/todos` | Show the model's current todo list. Each change is also logged as a typed event (`task.created`, `task.started`, `task.completed`, `task.reopened`, `task.removed`, with the task and a timestamp) to `.clawd-todos.events.jsonl` beside `.clawd-todos.json`, for scripts and status tools; `claw init` gitignores both |
@@ -771,6 +811,8 @@ mode on and starts planning that task.
 | `/diffpanel [on\|off]` | Diff panel (full-screen only): uncommitted changes right of the conversation; see [Diffs and the diff panel](#diffs-and-the-diff-panel). Saved |
 | `/focus [on\|off]` | Focus view (full-screen only): your last prompt, one line per tool call with ✓/✗ and +/− lines for edits, and the final reply. The full conversation is kept; `/focus` again shows it. Saved |
 | `/background [prompt]` (`/bg`) | Move this conversation to a background claw process that keeps working (on the prompt, or else on the current task) and start fresh here. It cannot ask for permission, so actions that would ask are denied. A notice shows when it finishes |
+| `/server:prompt [args]` | Run a prompt an MCP server offers (its skills). Args are `key=value` pairs or text for the first argument. Tab completes them; the model loads them with the Skill tool as `server:prompt` |
+| `/plugin builtin` | The plugins that ship with claw |
 | `/list-agents` (`/peers`) | Background sessions with their status, plus background shells |
 | `/stop [id]` | Stop a background session (or background shell); without an id, the only running one |
 | `/summary` | Summary of the conversation |
@@ -783,10 +825,10 @@ mode on and starts planning that task.
 | Command | What it does |
 |---|---|
 | `/learn [now\|undo\|pin <skill>\|unpin <skill>\|on\|off]` | What the learning loop saved (learned skills with their use, recent changes); `now` reviews the conversation at once, `undo` reverts the last review or curator pass, `pin` keeps a skill from being archived (see [Learning loop](#learning-loop)) |
-| `/tasks [list\|view [id]\|get <id>\|stop <id>]` | Background jobs started by the agent; `view` watches one's output live |
+| `/tasks [list\|view [id]\|get <id>\|stop <id>]` | Everything that runs on without you: background shell jobs, sub-agents, scheduled tasks, the `/loop` wake-up (`wakeup`) and the active goal (`goal`). `stop <id>` (or `x <id>`) stops any one of them, leaving the others running; `view` watches a job's output live |
 | `/theme [name]` | `dark`, `light`, `solarized-dark`, `solarized-light`, `tokyo-night`, `none`; saved for next time |
 | `/config`, `/memory`, `/hooks`, `/mcp`, `/agents`, `/skills`, `/plugin` | Inspect configuration and extensions |
-| `/plugins install [--yes] <path or git URL>`, `claw plugins install` | Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
+| `/plugins install [--yes] <path, git URL or github:owner/repo>`, `claw plugins install` | A plugin's manifest may list `dependencies` (plugins it needs: without them it is not loaded and `/plugin list` says why) and `optionalDependencies` (used when present). Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
 | `/doctor`, `/sandbox`, `/version`, `/providers`, `/setup` | Diagnostics and provider setup |
 | Any command without its argument | Opens a menu instead of printing usage: `/effort`, `/permissions`, `/theme`, `/output-style`, `/color`, `/tui`, `/scroll-speed`, `/autocompact`, `/advisor`, `/auto-mode-setup`, `/sandbox`, `/memory`, `/config`, `/mcp` and `/plugins` (turn on and off, reconnect, details), `/skills`, `/agents`, `/session` (resume, fork, delete), `/rewind`, `/tasks`, `/stop`, `/clear` and `/help` (search every command and run it). ↑↓ and Enter choose, 1-9 jump, long lists filter as you type, Esc leaves without changing anything. The typed forms (`/effort high`, `/mcp list`) work as before |
 | `/login`, `/logout` | Set up a provider, sign-in and model (the setup wizard) and switch to it at once, or remove the saved ones from `~/.claw/settings.json`. OpenCode offers a browser sign-in with your Console account besides an API key (see `PROVIDERS.md`); `/logout` forgets it, asking which to remove when another provider is saved too. Providers: Anthropic, OpenAI, OpenCode (Zen and Go), Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA, xAI, DashScope, your `customProviders`, and local or custom OpenAI-compatible servers; the model list is fetched from the provider. Pick with ↑↓ and Enter (1-9 jump; long lists filter as you type; "Type something else", or the full name in a filtered list, for an unlisted model); Enter on an empty answer keeps the current value; Esc cancels at any step and saves nothing |
@@ -1564,10 +1606,16 @@ file works as a template.
 | `provider` | `{kind, apiKey, baseUrl, model}` (null) | Provider saved by `/login` |
 | `customProviders` | `{id: {baseUrl, apiKeyEnv, apiKey, label, maxOutputTokens}}` | Extra OpenAI-compatible providers (`id/model`) |
 | `modelServers` | `{provider: {start, stop, health, stopOnExit}}` | Start/stop a model server (llama-gpu for `local/`) |
-| `permissions` | `{defaultMode, bashApproval, allow, ask, deny, deniedTools}` | Permission mode and rules (section 6) |
-| `sandbox` | `{enabled, namespaceRestrictions (true), networkIsolation (false), filesystemMode ("workspace-only"\|"off"\|"allow-list"), allowedMounts, excludedCommands, hideSecrets (false)}` | Command sandbox |
+| `permissions` | `{defaultMode, bashApproval, allow, ask, deny, deniedTools, webFetchAllowRulesSkipAsk (false)}` | Permission mode and rules (section 6) |
+| `autoMode` | `{soft_deny: [rule], hard_deny: [rule]}` | Auto-mode blocks (section 6): `soft_deny` calls ask "allow anyway?", `hard_deny` calls are always refused |
+| `sandbox` | `{enabled, namespaceRestrictions (true), networkIsolation (false), filesystemMode ("workspace-only"\|"off"\|"allow-list"), allowedMounts, excludedCommands, hideSecrets (false), filesystem: {allowRead: [path]}}` | Command sandbox. `filesystem.allowRead`: paths `hideSecrets` hides that commands may still read (`~/.ssh/known_hosts`), mounted back read-only |
 | `trustedRoots` | `[path]` ([]) | Folders trusted without asking |
-| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure: [command]}` | Commands run around tool calls |
+| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Interrupt, PreSkillShellCommand: [command]}` | Hook commands (see [Hooks](#hooks)) |
+| `disableAllHooks` | bool (false) | No hook runs. `true` in your user settings wins over a project's settings |
+| `disableSkillShellExecution` | bool (false) | Skills' inline `` !`command` `` lines are not run. `true` in your user settings wins over a project's |
+| `disableDirectMcpSkills` | bool (false) | MCP servers' prompts are not offered as `/server:name` commands (the model can still load them as skills) |
+| `lockedEffortLevel` | `"low"` \| `"medium"` \| `"high"` (null) | Every request uses this reasoning effort; `/effort` and `--reasoning-effort` cannot change it |
+| `customHeadersHelper` | command (null) | Its output, a JSON object of header names to values, is added to every model request (a gateway token, a team tag). Rerun every `customHeadersHelperTtlSecs` (300) seconds |
 | `env` | `{NAME: value}` | Environment for claw and its commands |
 | `mcpServers` | `{name: {command, args, env} \| {type: "http", url, headers, headersHelper}}` | MCP servers: local (stdio) or Streamable HTTP; `${VAR}` expands in header values (see `USAGE.md`) |
 | `mcpServerStates` | `{name: bool}` | MCP servers turned off with `/mcp` |
@@ -1614,6 +1662,59 @@ when the last claw exits; see PROVIDERS.md. Example project file:
 
 Hooks, MCP servers and plugins are described in [`USAGE.md`](./USAGE.md).
 
+### Hooks
+
+A hook is a shell command claw runs at one point of a session. It gets a JSON
+object on stdin (`hook_event_name`, the event's fields, and `model`, the
+session's model) and the same facts as `HOOK_*` environment variables. Exit 0
+lets things go on (its output is shown, or, for `UserPromptSubmit`, sent with
+the prompt as context); exit 2, or JSON `{"decision": "block", "reason": …}`,
+blocks; any other exit is a failure.
+
+| Event | When | Matcher tested against | Blocking means |
+|---|---|---|---|
+| `PreToolUse` | Before a tool call (may also allow, ask or rewrite its input) | Tool name | The call is refused |
+| `PostToolUse` / `PostToolUseFailure` | After a tool call | Tool name | The model is told to stop |
+| `UserPromptSubmit` | Before a prompt is sent; stdin has `prompt` and `attachments` (images and files sent with it: kind and path, never their bytes) | (none) | The prompt is not sent; the reason is shown |
+| `Interrupt` | After you stop a turn (Esc, Ctrl+C); stdin has `reason` | (none) | (nothing to block) |
+| `PreSkillShellCommand` | Before a skill's inline `` !`command` `` runs; stdin has `skill_name`, `command` | Skill name | The command is not run |
+
+A hook object can say what its failure does with `"onFailure"`: `"stop"`
+(default: report it and run no further hooks), `"continue"` (report it and
+go on as if it passed) or `"block"` (treat it as a denial):
+
+```json
+{ "hooks": { "UserPromptSubmit": [
+  { "hooks": [{ "type": "command", "command": "scripts/redact-check.sh", "onFailure": "block" }] }
+] } }
+```
+
+`/hooks` lists them all; `disableAllHooks` turns them off.
+
+### Skills with shell commands
+
+A SKILL.md may contain `` !`command` ``; when the Skill tool loads it, each is
+replaced by the command's output (30 s at most, 10 000 characters), so the
+instructions start from live facts:
+
+```markdown
+---
+name: commit-helper
+description: Write the commit message for the staged change
+allowed-tools: Bash(git diff:*), Bash(git status)
+---
+Staged: !`git diff --cached --stat`
+```
+
+A command runs only when the skill's `allowed-tools` grants it (`Bash`,
+`Bash(<exact command>)` or `Bash(<prefix>:*)`; chained commands need `Bash`),
+`disableSkillShellExecution` is off and no `PreSkillShellCommand` hook denies
+it. Otherwise the text says why it did not run.
+
+`background: true` in a skill's frontmatter runs it as a background agent
+(the Skill tool's `run_in_background` asks for the same); `background: false`
+always keeps it in the conversation.
+
 ### Environment variables
 
 | Variable | Effect |
@@ -1632,7 +1733,7 @@ Hooks, MCP servers and plugins are described in [`USAGE.md`](./USAGE.md).
 | `CLAW_REASONING_REPLAY_MAX_CHARS` | How much of each earlier step's thinking (its end) goes back to a `local/` model within a turn; default 4000, `0` for all of it. Hosted models always get all of it |
 | `CLAW_THINKING_BUDGET` | Most tokens a `local/` model may think per reply (llama-server's `thinking_budget_tokens`); default half the reply budget, never more than the reply budget minus 1024; `-1` sends none |
 | `WGPU_POWER_PREF` | Which GPU the desktop app draws on: `low` (its default, a laptop's integrated GPU, leaving the discrete GPU's memory to a local model) or `high`. `ICED_BACKEND=tiny-skia` draws on the CPU instead |
-| `WINIT_X11_SCALE_FACTOR` | UI scale of the desktop app on X11. claw-desktop sets `1` when it is unset, so the window is the same size on a high-DPI laptop panel as on an external monitor; set e.g. `1.5` to scale it up (Settings → Text size changes only the text) |
+| `WINIT_X11_SCALE_FACTOR` | UI scale of the old desktop window (`--features gui`) on X11. claw-desktop sets `1` when it is unset, so the window is the same size on a high-DPI laptop panel as on an external monitor; set e.g. `1.5` to scale it up (Settings → Text size changes only the text) |
 | `CLAW_TEXT_TOOL_CALLS` | `0` stops running tool calls a model wrote as text (`<tool_call>…`, `<function=…>`) |
 | `CLAW_DEFER_TOOLS` | `0` sends every tool's full description, instead of listing the specialised tools by name in `ToolSearch` |
 | `CLAW_TOOL_RESULT_MAX_CHARS` | Cap on what one tool call sends to a local model (the launcher sets 12000). Hosted models get a quarter of their context window instead (4k–100k characters). A cut result is saved whole under `~/.claw/tool-output/` (kept a week) and the note tells the model where to read the rest |
@@ -1641,6 +1742,9 @@ Hooks, MCP servers and plugins are described in [`USAGE.md`](./USAGE.md).
 | `CLAW_MODELS_URL` | Where to fetch the catalog's `api.json` (default `https://models.dev`) |
 | `CLAW_SNAPSHOTS=0` | Turn off checkpoints |
 | `CLAW_THEME` | Theme, overriding the saved one |
+| `CLAW_SHOW_HIDDEN_CHARACTERS` | `1` shows characters that print as nothing in replies (zero-width spaces, direction overrides, Unicode tags) as `⟦U+XXXX⟧`, so text hidden in them can be seen |
+| `CLAW_PRINT_BACKGROUND_WAIT_SECS` | How long `claw -p --output-format json` waits for background work the turn started (default 600; 0: not at all). Each report starts another turn; the answers before the last are in `earlier_results` |
+| `CLAW_ENABLE_TELEMETRY` | `1` exports events to an OpenTelemetry collector over OTLP/HTTP (JSON), with `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`. Events: `claw.user_prompt` (length; the text with `OTEL_LOG_USER_PROMPTS=1`), `claw.tool_result` (an MCP tool's name only with `OTEL_LOG_TOOL_NAMES=1`), `claw.api_request` (model, tokens, time), `claw.assistant_response` (length). Off by default |
 | `CLAW_DIFF_PANEL=0` | No diff panel this run (`/diffpanel off` saves it) |
 | `CLAW_FULLSCREEN=0` | Inline view instead of the full-screen window (output stays in the terminal's history) |
 | `CLAW_MERMAID` | `0` prints ```` ```mermaid ```` blocks as code only, `text` always draws them as box-drawing text (default: an image where inline images work, text elsewhere) |

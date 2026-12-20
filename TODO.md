@@ -81,3 +81,67 @@ Prerequisites before starting:
   tasks, six of them modelled on failures `scripts/mine-sessions.py`
   found in real sessions. Next: keep mining as sessions accumulate, and
   run the optimizer with `--repeat 2` or more.
+
+## REA + Decepticon integration (started 2026-12-20)
+
+Port ranked patterns from two read-only source repos into claw-code, plus
+wire their skills/MCP into `~/.claw` (config only; the repo gets code changes
+only). Sources (never modified): REA `/home/chakrak/ws/gits/rea` (commit
+`ee526bd8d9`, npm `rea-agents@7.1.0`, MIT); Decepticon
+`/home/chakrak/ws/gits/Decepticon` (commit `06c5d4e7`, Apache-2.0). Full
+brief in the chat prompt of 2026-12-20. One phase per commit (local only);
+run `scripts/fmt.sh`, `cargo test` in `rust/` and the nearest `AGENTS.md`
+checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
+
+**Phase 0 — wiring (no repo code), partly done:**
+- [x] 0.1 `rea` stdio MCP server added to `~/.claw/settings.json` (abs npx
+  path; must be updated on nvm node bumps — claw spawns via
+  `Command::new(&transport.command)` with no PATH shim,
+  `runtime/src/mcp_stdio.rs:1289`). `scrolls` untouched; idempotent; mode 600.
+  Decepticon MCP intentionally NOT added (not installed; ask before running
+  their installer — entry would be
+  `"decepticon": {"command": "<abs>", "args": ["mcp", "serve"]}`).
+- [x] 0.2 REA skill `reverse-engineer-anything/` copied to `~/.claw/skills/`.
+- [x] 0.3 Decepticon operator skill `decepticon/` copied to `~/.claw/skills/`.
+- [ ] 0.4 Curate the 276-skill Decepticon corpus (standalone methodology only,
+  drop runtime-bound ones; ~80 cap; add `license: Apache-2.0`; write
+  `~/.claw/skills-manifest.md`). Surveyed into `~/ws/tmp/rea-wiring/survey.json`
+  (148 hit a binding marker; all 276 lack a license field). **Blocked on a
+  decision:** binding filter (keep-if-standalone vs strict) and category focus.
+- [ ] 0.5 Verify: `npx -y rea-agents@7.1.0 --version`; `/mcp` shows `rea`
+  connected + one engine-free REA tool call on a small file; `/skills` lists
+  the corpus + invoke one; re-run all for idempotence.
+
+**Phases 1–8 — code ports (not started):**
+- [ ] 1. Retained tool output with paging (highest value). Per-result byte
+  budget; over budget → write full output to `~/.claw/cache/…`, return
+  head/tail summary + path + offsets; page via the existing Read tool. Keep
+  truncation vs retention distinguishable. Model on REA `delivery.next` /
+  retained summaries (`rea/docs/reverse-engineering-tools.md`, `rea/src/server`,
+  `rea/src/application`). Tests + manual REPL run.
+- [ ] 2. MCP client/server deadline split: idle-read/first-byte timeout per
+  server (additive to `mcpServers`), so a long Ghidra analysis isn't killed;
+  surface "server still working/deadline" naming the server. Mirror
+  `api/src/http_client.rs`. Mock slow MCP server + tests.
+- [ ] 3. Classify MCP/plugin failures with remediation (boundary kind +
+  remedy), feeding ROADMAP pain point 6 and doctor/boot-preflight. Map onto
+  `mcpServerStates`/`/mcp`. Taxonomy from REA `error-contract.schema.json` /
+  `user-visible-errors.csv`.
+- [ ] 4. Prompt-injection shield for untrusted tool output: wrap non-user tool
+  results in `<untrusted_tool_output>` + one standing policy line; extend
+  `runtime/src/threats.rs` (do not fork); port Decepticon pattern corpus + 34
+  regression cases as fixtures; third-party notices for Apache-2.0.
+- [ ] 5. **DESIGN FIRST (needs approval before code):** engagement scope/RoE
+  as a session object consulted by the permission policy; violation = block +
+  report.
+- [ ] 6. Destructive-effect annotations on results (outlive-the-call side
+  effects), fed into checkpoint/`/undo`. Annotate, do not gate.
+- [ ] 7. Evidence provenance chain (source digests, tool, timestamp) for
+  security conclusions, built on Phase 1 retained records; no new storage.
+- [ ] 8. Benchmark scenarios into `evals/` (adapt Decepticon `benchmark/`
+  SCENARIOS/task configs, not the harness; check each benchmark's license
+  before vendoring). Goal: repeatable local-Qwen-driving-claw security eval.
+
+Out of scope: REA parsers/provider adapters, Decepticon LangGraph/SDK/Docker
+stack, `quantum-agent-*` crates, model-catalog data, adding claw to REA's
+`SupportedClients`, vendoring skills into the repo.

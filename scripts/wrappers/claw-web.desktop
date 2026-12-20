@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Claw
+GenericName=AI coding assistant
+Comment=Chat with claw in your browser: your local and API models, with access to your files and shell
+Exec=@BIN@ --web
+Icon=claw
+Terminal=false
+Categories=Development;Utility;
+Keywords=ai;chat;claw;llm;assistant;web;

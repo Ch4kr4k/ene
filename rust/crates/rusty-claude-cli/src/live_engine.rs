@@ -156,6 +156,17 @@ impl LiveCli {
                 return Err(Box::new(error));
             }
         };
+        if let Some(reason) = &outcome.blocked {
+            self.clear_inflight();
+            self.pending_attachments.clear();
+            spinner.fail(
+                "prompt blocked by a UserPromptSubmit hook",
+                TerminalRenderer::new().color_theme(),
+                &mut stdout,
+            )?;
+            eprintln!("{reason}");
+            return Ok(None);
+        }
         for message in outcome.messages.iter().cloned() {
             self.runtime.session_mut().push_message(message)?;
         }
@@ -340,6 +351,10 @@ impl LiveCli {
                 self.runtime.session_mut().push_message(message)?;
             }
             self.clear_inflight();
+            if let Some(reason) = outcome.blocked {
+                self.pending_attachments.clear();
+                return Err(format!("prompt blocked by a UserPromptSubmit hook: {reason}").into());
+            }
             let Some(next) = self.run_on(&sent, input, &outcome, &mut recovery) else {
                 break outcome;
             };
@@ -434,7 +449,7 @@ impl LiveCli {
         };
         let policy = permission_policy(self.permission_mode, &feature_config, &registry)?;
         let provider = engine_provider(&self.model, &self.session.id)?
-            .with_reasoning_effort(self.reasoning_effort.clone())
+            .with_reasoning_effort(locked_effort_level().or_else(|| self.reasoning_effort.clone()))
             // `/btw` side questions are answered from the last request.
             .with_request_observer(Arc::new(
                 |client: &api::ProviderClient, request: &api::MessageRequest| {
@@ -473,7 +488,8 @@ impl LiveCli {
         };
         // Sub-agents without an explicit model use this session's model.
         tools::set_default_agent_model(&self.model);
-        config.hooks = Some(runtime::HookRunner::from_feature_config(&feature_config));
+        config.hooks =
+            Some(runtime::HookRunner::from_feature_config(&feature_config).with_model(&self.model));
         config.runtime_tools = mcp_configured;
         config.tool_list = Some(tool_list);
         let resolver = Arc::clone(&cli_executor);

@@ -51,6 +51,8 @@ struct Prompt {
     cursor: usize,
     /// `Some` while the user types what to do instead (option 3).
     feedback: Option<String>,
+    /// Ctrl+X was pressed: the next key completes a chord (`d`: deny).
+    chord: bool,
 }
 
 const ROWS: usize = 3;
@@ -61,6 +63,7 @@ impl Prompt {
             request,
             cursor: 0,
             feedback: None,
+            chord: false,
         }
     }
 
@@ -71,6 +74,18 @@ impl Prompt {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('c' | 'd')) {
             return KeyOutcome::Done(Decision::Deny(None));
+        }
+        // Ctrl+X D: deny at once and go on to the next prompt, from any
+        // state (also while typing feedback).
+        if std::mem::take(&mut self.chord) {
+            if matches!(key.code, KeyCode::Char('d' | 'D')) {
+                return KeyOutcome::Done(Decision::Deny(None));
+            }
+            return KeyOutcome::Continue;
+        }
+        if ctrl && key.code == KeyCode::Char('x') {
+            self.chord = true;
+            return KeyOutcome::Continue;
         }
         if let Some(text) = &mut self.feedback {
             match key.code {
@@ -206,7 +221,7 @@ impl Prompt {
         let hint = if self.feedback.is_some() {
             "type what to do instead · Enter send · Esc back"
         } else {
-            "↑↓ move · Enter select · 1-3 pick · Esc refuse"
+            "↑↓ move · Enter select · 1-3 pick · Esc refuse · Ctrl+X D deny"
         };
         lines.push(paint(
             "\x1b[2m",
@@ -429,6 +444,27 @@ mod tests {
         assert_eq!(
             press(&mut p, KeyCode::Esc),
             KeyOutcome::Done(Decision::Deny(None))
+        );
+    }
+
+    #[test]
+    fn ctrl_x_d_denies_from_any_state() {
+        let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+        let mut p = prompt();
+        press(&mut p, KeyCode::Char('3'));
+        press(&mut p, KeyCode::Char('h'));
+        assert_eq!(p.handle_key(ctrl_x), KeyOutcome::Continue);
+        assert_eq!(
+            press(&mut p, KeyCode::Char('d')),
+            KeyOutcome::Done(Decision::Deny(None))
+        );
+        // Another key after Ctrl+X only cancels the chord.
+        let mut p = prompt();
+        p.handle_key(ctrl_x);
+        assert_eq!(press(&mut p, KeyCode::Char('q')), KeyOutcome::Continue);
+        assert_eq!(
+            press(&mut p, KeyCode::Enter),
+            KeyOutcome::Done(Decision::Allow)
         );
     }
 

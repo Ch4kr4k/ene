@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Claw
+Name=Claw (desktop window)
 GenericName=AI coding assistant
 Comment=Chat with claw: your local and API models, with access to your files and shell
 Exec=@BIN@

@@ -26,6 +26,22 @@ impl LiveCli {
                 None,
             )
         );
+        if let Ok(cwd) = env::current_dir() {
+            let broken = commands::broken_definition_files(&cwd);
+            if !broken.is_empty() {
+                println!("\nBroken definition files (not loaded)");
+                for (path, reason) in broken {
+                    println!("  {}  {reason}", path.display());
+                }
+            }
+            let off = turned_off_features(&cwd);
+            if !off.is_empty() {
+                println!("\nTurned off");
+                for (feature, by) in off {
+                    println!("  {feature:<28} {by}");
+                }
+            }
+        }
     }
 
     pub(crate) fn print_prompt_history(&self, count: Option<&str>) {
@@ -119,6 +135,15 @@ impl LiveCli {
         // configured-server reporter (`list`, `status`, ...).
         if matches!(args.map(str::trim), Some("serve")) {
             return run_mcp_serve();
+        }
+        if let Some(rest) = args.and_then(|args| args.trim().strip_prefix("add-json")) {
+            let message = mcp_add_json(rest, &env::current_dir()?, || {
+                let mut text = String::new();
+                io::stdin().read_to_string(&mut text)?;
+                Ok(text)
+            })?;
+            println!("{message}");
+            return Ok(());
         }
         let cwd = env::current_dir()?;
         match output_format {
@@ -350,12 +375,46 @@ impl LiveCli {
     /// (totals, one row per file, then highlighted hunks; new files
     /// included); piped, or with `NO_COLOR`, the plain `git diff` report.
     pub(crate) fn print_diff(mode: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+        let cwd = env::current_dir()?;
+        let roots = diff_roots(&cwd, &tools::additional_workspace_roots());
+        // `/diff <name>`: one repository's tab, by its label.
+        let (roots, mode) = match mode.map(str::trim) {
+            Some(name) if roots.len() > 1 && roots.iter().any(|(label, _)| label == name) => (
+                roots
+                    .into_iter()
+                    .filter(|(label, _)| label == name)
+                    .collect::<Vec<_>>(),
+                None,
+            ),
+            _ => (roots, mode),
+        };
+        if roots.len() <= 1 {
+            let root = roots.first().map_or(cwd, |(_, path)| path.clone());
+            return Self::print_diff_in(&root, mode);
+        }
+        let labels = roots
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect::<Vec<_>>();
+        println!(
+            "{} repositories: {}  (/diff <name> shows one)",
+            roots.len(),
+            labels.join(" | ")
+        );
+        for (label, root) in &roots {
+            println!("\n── {label} ({}) ──", root.display());
+            Self::print_diff_in(root, mode)?;
+        }
+        Ok(())
+    }
+
+    fn print_diff_in(root: &Path, mode: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(mode) = mode {
-            println!("{}", render_diff_summary_for(&env::current_dir()?, mode)?);
+            println!("{}", render_diff_summary_for(root, mode)?);
             return Ok(());
         }
         if io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none() {
-            let files = diff_panel::collect(&env::current_dir()?).unwrap_or_default();
+            let files = diff_panel::collect(root).unwrap_or_default();
             if !files.is_empty() {
                 let width = crossterm::terminal::size()
                     .map_or(100, |(cols, _)| usize::from(cols))
@@ -367,11 +426,173 @@ impl LiveCli {
                 return Ok(());
             }
         }
-        println!("{}", render_diff_report()?);
+        println!("{}", render_diff_report_for(root)?);
         Ok(())
     }
 
     pub(crate) fn print_version(output_format: CliOutputFormat) {
         let _ = crate::print_version(output_format);
     }
+}
+
+/// The git repositories `/diff` shows, each with a short label: the one the
+/// working directory is in (or, in a folder of repositories, each repository
+/// directly inside it), then those of directories added with `/add-dir`.
+/// Repositories are listed once, by their top-level directory.
+pub(crate) fn diff_roots(cwd: &Path, added: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    fn toplevel(dir: &Path) -> Option<PathBuf> {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(dir)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        Some(PathBuf::from(
+            String::from_utf8_lossy(&output.stdout).trim(),
+        ))
+    }
+    let mut candidates = Vec::new();
+    if let Some(top) = toplevel(cwd) {
+        candidates.push(top);
+    } else if let Ok(entries) = std::fs::read_dir(cwd) {
+        let mut repos = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.join(".git").exists())
+            .collect::<Vec<_>>();
+        repos.sort();
+        candidates.extend(repos);
+    }
+    candidates.extend(added.iter().filter_map(|dir| toplevel(dir)));
+    let mut roots: Vec<(String, PathBuf)> = Vec::new();
+    for path in candidates {
+        let path = path.canonicalize().unwrap_or(path);
+        if roots.iter().any(|(_, seen)| *seen == path) {
+            continue;
+        }
+        let base = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().to_string(),
+        );
+        let mut label = base.clone();
+        let mut n = 2;
+        while roots.iter().any(|(seen, _)| *seen == label) {
+            label = format!("{base}-{n}");
+            n += 1;
+        }
+        roots.push((label, path));
+    }
+    roots
+}
+
+/// Features a setting or environment variable has switched off, with what
+/// did it: `/status` shows them, so a missing feature is not a mystery.
+pub(crate) fn turned_off_features(cwd: &Path) -> Vec<(&'static str, String)> {
+    let mut off = Vec::new();
+    for (var, feature) in [
+        ("CLAW_INLINE_IMAGES", "inline images"),
+        ("CLAW_MERMAID", "mermaid diagrams"),
+        ("CLAW_DEFER_TOOLS", "deferred tool descriptions"),
+    ] {
+        if env::var(var).is_ok_and(|value| value.trim() == "0") {
+            off.push((feature, format!("{var}=0")));
+        }
+    }
+    if env::var_os("NO_COLOR").is_some() {
+        off.push(("colors", "NO_COLOR".to_string()));
+    }
+    if let Ok(config) = ConfigLoader::default_for(cwd).load() {
+        if config.all_hooks_disabled() {
+            off.push(("hooks", "disableAllHooks".to_string()));
+        }
+        if config.feature_config().skill_shell_disabled() {
+            off.push((
+                "skill shell commands",
+                "disableSkillShellExecution".to_string(),
+            ));
+        }
+        if config
+            .get("autoMemoryEnabled")
+            .and_then(|value| value.as_bool())
+            == Some(false)
+        {
+            off.push(("auto memory", "autoMemoryEnabled: false".to_string()));
+        }
+        if !config.sandbox().enabled.unwrap_or(true) {
+            off.push(("shell sandbox", "sandbox.enabled: false".to_string()));
+        }
+    }
+    off
+}
+
+/// `claw mcp add-json [--scope local|project|user] <name> <json|->`: adds an
+/// MCP server from its JSON config (`-` reads it from stdin) to the scope's
+/// settings file (default: `.claw/settings.local.json`).
+pub(crate) fn mcp_add_json(
+    args: &str,
+    cwd: &Path,
+    read_stdin: impl FnOnce() -> io::Result<String>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    const USAGE: &str = "usage: claw mcp add-json [--scope local|project|user] <name> <json|->";
+    let mut scope = "local";
+    let mut words = Vec::new();
+    let mut parts = args.split_whitespace().peekable();
+    while let Some(word) = parts.next() {
+        match word {
+            "--scope" | "-s" => scope = parts.next().ok_or(USAGE)?,
+            _ if words.is_empty() => words.push(word.to_string()),
+            _ => {
+                // The JSON is the rest of the line, spaces included.
+                let mut json = word.to_string();
+                for rest in parts.by_ref() {
+                    json.push(' ');
+                    json.push_str(rest);
+                }
+                words.push(json);
+            }
+        }
+    }
+    let [name, json] = words.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let json = if json == "-" {
+        read_stdin()?
+    } else {
+        json.clone()
+    };
+    let server: serde_json::Value = serde_json::from_str(json.trim())
+        .map_err(|error| format!("the server config is not valid JSON: {error}"))?;
+    let object = server
+        .as_object()
+        .ok_or("the server config must be a JSON object")?;
+    if !object.contains_key("command") && !object.contains_key("url") {
+        return Err("the server config needs a \"command\" (stdio) or a \"url\" (http/sse)".into());
+    }
+    let path = match scope {
+        "local" => cwd.join(".claw").join("settings.local.json"),
+        "project" => cwd.join(".claw").join("settings.json"),
+        "user" => runtime::default_config_home().join("settings.json"),
+        other => return Err(format!("unknown scope `{other}`; {USAGE}").into()),
+    };
+    let mut root: serde_json::Value = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let servers = root
+        .as_object_mut()
+        .ok_or("settings must be a JSON object")?
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("mcpServers must be a JSON object")?;
+    let replaced = servers.insert(name.clone(), server).is_some();
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
+    Ok(format!(
+        "{} MCP server `{name}` in {}.",
+        if replaced { "Replaced" } else { "Added" },
+        path.display()
+    ))
 }

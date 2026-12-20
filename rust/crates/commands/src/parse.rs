@@ -78,6 +78,7 @@ impl SlashCommand {
                 "reflect" => "/reflect",
                 "scope-check" => "/scope-check",
                 "diverge" => "/diverge",
+                "eval-builder" => "/eval-builder",
                 "debug" => "/debug",
                 "dataviz" => "/dataviz",
                 "import" => "/import",
@@ -95,7 +96,7 @@ impl SlashCommand {
             Self::Files => "/files",
             Self::Exit => "/exit",
             Self::Summary => "/summary",
-            Self::ReleaseNotes => "/release-notes",
+            Self::ReleaseNotes => "/changelog",
             Self::SecurityReview { .. } => "/security-review",
             Self::Undo => "/undo",
             Self::Retry => "/retry",
@@ -279,10 +280,11 @@ pub fn validate_slash_command_input(
                 args: remainder,
             }
         }
-        "help" => {
-            validate_no_args(command, &args)?;
-            SlashCommand::Help
-        }
+        "help" if remainder.is_some() => SlashCommand::LocalAction {
+            name: "/help",
+            args: remainder,
+        },
+        "help" => SlashCommand::Help,
         "status" => {
             validate_no_args(command, &args)?;
             SlashCommand::Status
@@ -372,6 +374,10 @@ pub fn validate_slash_command_input(
         "scope-check" | "scope" => SlashCommand::Prompted {
             name: "scope-check",
             args: Some(require_remainder(command, remainder, "<idea or task>")?),
+        },
+        "eval-builder" => SlashCommand::Prompted {
+            name: "eval-builder",
+            args: remainder,
         },
         "diverge" => SlashCommand::Prompted {
             name: "diverge",
@@ -542,7 +548,7 @@ pub fn validate_slash_command_input(
             validate_no_args(command, &args)?;
             SlashCommand::Summary
         }
-        "release-notes" => {
+        "changelog" | "release-notes" => {
             validate_no_args(command, &args)?;
             SlashCommand::ReleaseNotes
         }
@@ -810,6 +816,12 @@ pub(crate) fn parse_plugin_command(args: &[&str]) -> Result<SlashCommand, SlashC
             action: Some("list".to_string()),
             target: None,
         }),
+        ["builtin" | "built-in" | "--builtin"] | ["list", "--builtin" | "builtin"] => {
+            Ok(SlashCommand::Plugins {
+                action: Some("builtin".to_string()),
+                target: None,
+            })
+        }
         ["list", ..] => Err(usage_error("plugin list", "")),
         ["install"] => Err(usage_error("plugin install", "<path>")),
         ["install", target @ ..] => Ok(SlashCommand::Plugins {
@@ -1155,10 +1167,49 @@ pub fn suggest_slash_commands(input: &str, limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// `/help <query>`: the commands whose name, alias or summary contains every
+/// word of `query` (case ignored), best matches (by name) first.
 #[must_use]
+pub fn render_slash_command_help_search(query: &str) -> String {
+    let words = query
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('/').to_ascii_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    let mut hits = slash_command_specs()
+        .iter()
+        .filter_map(|spec| {
+            let names = std::iter::once(spec.name)
+                .chain(spec.aliases.iter().copied())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let haystack = format!("{names} {}", spec.summary).to_ascii_lowercase();
+            if !words.iter().all(|word| haystack.contains(word.as_str())) {
+                return None;
+            }
+            let name_hits = words
+                .iter()
+                .filter(|word| names.to_ascii_lowercase().contains(word.as_str()))
+                .count();
+            Some((std::cmp::Reverse(name_hits), spec.name, spec))
+        })
+        .collect::<Vec<_>>();
+    hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    if hits.is_empty() {
+        return format!("No commands match `{query}`. /help lists them all.");
+    }
+    let mut lines = vec![format!("Commands matching `{}`", query.trim())];
+    lines.extend(
+        hits.iter()
+            .map(|(_, _, spec)| format_slash_command_help_line(spec)),
+    );
+    lines.join("\n")
+}
+
 /// Render the slash-command help section, optionally excluding stub commands
 /// (commands that are registered in the spec list but not yet implemented).
 /// Pass an empty slice to include all commands.
+#[must_use]
 pub fn render_slash_command_help_filtered(exclude: &[&str]) -> String {
     let mut lines = vec![
         "Slash commands".to_string(),

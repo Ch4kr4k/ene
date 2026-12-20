@@ -304,6 +304,78 @@ impl RuntimeMcpState {
         self.degraded_report.clone()
     }
 
+    /// The prompts every connected server offers, as skills
+    /// (`server:name`). Servers without prompts are skipped.
+    pub(crate) fn list_prompts(&mut self) -> Vec<McpPromptSkill> {
+        let mut skills = Vec::new();
+        for server in self.server_names() {
+            let Ok(result) =
+                self.runtime
+                    .block_on(self.manager.request_value(&server, "prompts/list", None))
+            else {
+                continue;
+            };
+            skills.extend(parse_prompt_list(&server, &result));
+        }
+        skills
+    }
+
+    /// Fetches prompt `name` of `server` with `args` (the text after the
+    /// command: `key=value` pairs, or the whole text for its first argument)
+    /// and returns its messages as one prompt.
+    pub(crate) fn get_prompt(
+        &mut self,
+        server: &str,
+        name: &str,
+        args: &str,
+    ) -> Result<String, ToolError> {
+        let argument_names = self
+            .runtime
+            .block_on(self.manager.request_value(server, "prompts/list", None))
+            .ok()
+            .map(|result| parse_prompt_list(server, &result))
+            .and_then(|skills| skills.into_iter().find(|skill| skill.name == name))
+            .map(|skill| skill.arguments)
+            .unwrap_or_default();
+        let params = json!({
+            "name": name,
+            "arguments": prompt_arguments(&argument_names, args),
+        });
+        let result = self
+            .runtime
+            .block_on(
+                self.manager
+                    .request_value(server, "prompts/get", Some(params)),
+            )
+            .map_err(|error| ToolError::new(error.to_string()))?;
+        Ok(prompt_text(&result))
+    }
+
+    /// `resources/subscribe` (or `unsubscribe`) for `uri` on `server`.
+    pub(crate) fn subscribe_resource(
+        &mut self,
+        server: &str,
+        uri: &str,
+        unsubscribe: bool,
+    ) -> Result<String, ToolError> {
+        let method = if unsubscribe {
+            "resources/unsubscribe"
+        } else {
+            "resources/subscribe"
+        };
+        self.runtime
+            .block_on(
+                self.manager
+                    .request_value(server, method, Some(json!({ "uri": uri }))),
+            )
+            .map_err(|error| ToolError::new(error.to_string()))?;
+        Ok(if unsubscribe {
+            format!("No longer following {uri} on `{server}`.")
+        } else {
+            format!("Subscribed to {uri} on `{server}`: a notice comes when the server reports a change (it is seen with the next request to that server).")
+        })
+    }
+
     pub(crate) fn server_names(&self) -> Vec<String> {
         self.manager.server_names()
     }
@@ -313,10 +385,30 @@ impl RuntimeMcpState {
         qualified_tool_name: &str,
         arguments: Option<serde_json::Value>,
     ) -> Result<String, ToolError> {
-        let response = self
-            .runtime
-            .block_on(self.manager.call_tool(qualified_tool_name, arguments))
-            .map_err(|error| ToolError::new(error.to_string()))?;
+        let first = self.runtime.block_on(
+            self.manager
+                .call_tool(qualified_tool_name, arguments.clone()),
+        );
+        // The server asked for sign-in: ask for a token now and try once
+        // more, instead of failing the call.
+        let response = match first {
+            Err(runtime::McpServerManagerError::Authentication { server_name, .. }) => {
+                let token = crate::ask::ask_secret(&format!(
+                    "MCP server `{server_name}` needs you to sign in. Paste an access token for this session (Enter to skip): "
+                ))
+                .filter(|token| !token.trim().is_empty())
+                .ok_or_else(|| {
+                    ToolError::new(format!(
+                        "MCP server `{server_name}` refused the credentials (HTTP 401/403); fix its headers or headersHelper, or sign in when asked"
+                    ))
+                })?;
+                runtime::set_mcp_session_token(&server_name, Some(&token));
+                self.runtime
+                    .block_on(self.manager.call_tool(qualified_tool_name, arguments))
+                    .map_err(|error| ToolError::new(error.to_string()))?
+            }
+            other => other.map_err(|error| ToolError::new(error.to_string()))?,
+        };
         if let Some(error) = response.error {
             return Err(ToolError::new(format!(
                 "MCP tool `{qualified_tool_name}` returned JSON-RPC error: {} ({})",
@@ -484,6 +576,21 @@ pub(crate) fn mcp_wrapper_tool_definitions() -> Vec<RuntimeToolDefinition> {
             }),
             required_permission: PermissionMode::ReadOnly,
         },
+        RuntimeToolDefinition {
+            name: "SubscribeMcpResource".to_string(),
+            description: Some("Subscribe to (or with unsubscribe: true, stop following) changes of an MCP resource. When the server reports a change you get a notice at your next step; read the resource again then. Only for servers that support resource subscriptions.".to_string()),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "server": { "type": "string" },
+                    "uri": { "type": "string" },
+                    "unsubscribe": { "type": "boolean" }
+                },
+                "required": ["server", "uri"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
     ]
 }
 
@@ -525,4 +632,121 @@ pub(crate) fn ignore_ctrl_c_in_repl() {
             };
             runtime.block_on(async { while tokio::signal::ctrl_c().await.is_ok() {} });
         });
+}
+
+/// A prompt an MCP server offers, used as the skill `server:name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct McpPromptSkill {
+    pub(crate) server: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) arguments: Vec<String>,
+}
+
+impl McpPromptSkill {
+    pub(crate) fn qualified(&self) -> String {
+        format!("{}:{}", self.server, self.name)
+    }
+}
+
+pub(crate) fn parse_prompt_list(server: &str, result: &serde_json::Value) -> Vec<McpPromptSkill> {
+    result
+        .get("prompts")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|prompt| {
+            Some(McpPromptSkill {
+                server: server.to_string(),
+                name: prompt.get("name")?.as_str()?.to_string(),
+                description: prompt
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                arguments: prompt
+                    .get("arguments")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|argument| argument.get("name")?.as_str().map(str::to_string))
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// `key=value` pairs when every word is one and names an argument; else the
+/// whole text goes to the first argument.
+pub(crate) fn prompt_arguments(
+    names: &[String],
+    args: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    let args = args.trim();
+    if args.is_empty() {
+        return map;
+    }
+    let pairs = args
+        .split_whitespace()
+        .map(|word| word.split_once('='))
+        .collect::<Option<Vec<_>>>();
+    if let Some(pairs) = pairs.filter(|pairs| {
+        pairs
+            .iter()
+            .all(|(key, _)| names.is_empty() || names.iter().any(|name| name == key))
+    }) {
+        for (key, value) in pairs {
+            map.insert(key.to_string(), json!(value));
+        }
+    } else if let Some(first) = names.first() {
+        map.insert(first.clone(), json!(args));
+    }
+    map
+}
+
+/// The text of a `prompts/get` result: each message's text content, with
+/// its role when there is more than one message.
+pub(crate) fn prompt_text(result: &serde_json::Value) -> String {
+    let messages = result
+        .get("messages")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let several = messages.len() > 1;
+    let mut parts = Vec::new();
+    for message in &messages {
+        let content = message.get("content");
+        let blocks = match content {
+            Some(serde_json::Value::Array(blocks)) => blocks.clone(),
+            Some(block) => vec![block.clone()],
+            None => Vec::new(),
+        };
+        let text = blocks
+            .iter()
+            .filter_map(|block| {
+                block
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        block
+                            .pointer("/resource/text")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                    })
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if several {
+            let role = message
+                .get("role")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("user");
+            parts.push(format!("[{role}]\n{text}"));
+        } else {
+            parts.push(text);
+        }
+    }
+    parts.join("\n\n")
 }

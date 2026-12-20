@@ -781,7 +781,30 @@ pub(crate) fn run_todo_write(input: TodoWriteInput) -> Result<String, String> {
 }
 
 pub(crate) fn run_skill(input: SkillInput) -> Result<String, String> {
-    to_pretty_json(execute_skill(input)?)
+    let path = crate::todo_skill::resolve_skill_path(&input.skill)?;
+    let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    if !crate::todo_skill::skill_runs_in_background(&contents, input.run_in_background) {
+        return to_pretty_json(execute_skill(input)?);
+    }
+    let skill = execute_skill(SkillInput {
+        run_in_background: false,
+        ..input
+    })?;
+    let mut prompt = format!(
+        "Follow the instructions of the skill `{}` below.\n\n{}",
+        skill.skill, skill.prompt
+    );
+    if let Some(args) = skill.args.as_deref().filter(|args| !args.trim().is_empty()) {
+        prompt.push_str(&format!("\n\nArguments: {args}"));
+    }
+    to_pretty_json(crate::agent::execute_agent(AgentInput {
+        description: format!("skill {}", skill.skill),
+        prompt,
+        subagent_type: None,
+        name: None,
+        model: None,
+        run_in_background: true,
+    })?)
 }
 
 pub(crate) fn run_agent(input: AgentInput) -> Result<String, String> {

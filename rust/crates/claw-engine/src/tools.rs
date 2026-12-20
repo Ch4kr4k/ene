@@ -210,6 +210,7 @@ impl ToolHost {
         input: &serde_json::Value,
     ) -> (String, bool) {
         let input_text = serde_json::to_string(input).unwrap_or_default();
+        let started = std::time::Instant::now();
         let mut reporter = self.hook_progress.as_ref().map(ProgressReporter);
         let pre = self.hooks.as_ref().map(|hooks| {
             hooks.run_pre_tool_use_with_context(
@@ -354,6 +355,7 @@ impl ToolHost {
                 output.push_str(&note);
             }
         }
+        runtime::otel::tool_result(name, !is_error, started.elapsed());
         self.report(ToolActivity::Finished {
             thread: thread.to_string(),
             name: name.to_string(),

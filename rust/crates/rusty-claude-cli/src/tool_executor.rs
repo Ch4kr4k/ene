@@ -252,6 +252,21 @@ pub(crate) fn run_mcp_tool(
                     None => mcp_state.list_resources_for_all_servers(),
                 }
             }
+            "SubscribeMcpResource" => {
+                let server = value
+                    .get("server")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| ToolError::new("missing required field `server`"))?;
+                let uri = value
+                    .get("uri")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| ToolError::new("missing required field `uri`"))?;
+                let unsubscribe = value
+                    .get("unsubscribe")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                mcp_state.subscribe_resource(server, uri, unsubscribe)
+            }
             "ReadMcpResourceTool" => {
                 let input: ReadMcpResourceRequest = serde_json::from_value(value)
                     .map_err(|error| ToolError::new(format!("invalid tool input JSON: {error}")))?;
@@ -259,6 +274,42 @@ pub(crate) fn run_mcp_tool(
             }
             _ => mcp_state.call_tool(tool_name, Some(value)),
         }
+    }
+}
+
+impl CliToolExecutor {
+    /// The Skill tool on `server:name`, when `server` is an MCP server: the
+    /// server's prompt is the skill.
+    fn mcp_skill(
+        &self,
+        tool_name: &str,
+        value: &serde_json::Value,
+    ) -> Option<Result<String, ToolError>> {
+        if tool_name != "Skill" {
+            return None;
+        }
+        let skill = value.get("skill")?.as_str()?;
+        let (server, name) = skill.trim_start_matches('/').split_once(':')?;
+        let mcp_state = self.mcp_state.as_ref()?;
+        let mut state = mcp_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.server_names().iter().any(|known| known == server) {
+            return None;
+        }
+        let args = value
+            .get("args")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        Some(state.get_prompt(server, name, args).map(|prompt| {
+            serde_json::to_string_pretty(&json!({
+                "skill": skill,
+                "source": format!("mcp server {server}"),
+                "args": args,
+                "prompt": prompt,
+            }))
+            .unwrap_or(prompt)
+        }))
     }
 }
 
@@ -283,8 +334,11 @@ impl CliToolExecutor {
                  yourself to read a particular part, or offset=0 for the start.]\n{page}"
             ));
         }
-        let value = serde_json::from_str(input)
+        let value: serde_json::Value = serde_json::from_str(input)
             .map_err(|error| ToolError::new(format!("invalid tool input JSON: {error}")))?;
+        if let Some(result) = self.mcp_skill(tool_name, &value) {
+            return self.report_result(tool_name, input, result);
+        }
         if tool_name == "AskUserQuestion" && desktop_agent::is_active() {
             return self.report_result(
                 tool_name,

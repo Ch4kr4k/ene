@@ -5889,3 +5889,134 @@ fn stub_commands_absent_from_resume_safe_help() {
 
     assert!(resume_roots.contains(&"status"));
 }
+
+#[test]
+fn web_flag_and_subcommand_parse_their_options() {
+    let args = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    match parse_args(&args(&["--web"])).expect("--web parses") {
+        CliAction::Web { options } => assert_eq!(options, claw_web::WebOptions::default()),
+        other => panic!("expected web, got {other:?}"),
+    }
+    match parse_args(&args(&[
+        "web",
+        "--port",
+        "9000",
+        "--host",
+        "0.0.0.0",
+        "--no-open",
+    ]))
+    .expect("web options parse")
+    {
+        CliAction::Web { options } => {
+            assert_eq!(options.port, Some(9000));
+            assert!(options.host.is_unspecified());
+            assert!(!options.open);
+        }
+        other => panic!("expected web, got {other:?}"),
+    }
+    match parse_args(&args(&["--web", "--port=8800"])).expect("inline value parses") {
+        CliAction::Web { options } => assert_eq!(options.port, Some(8800)),
+        other => panic!("expected web, got {other:?}"),
+    }
+    assert!(parse_args(&args(&["--web", "--port", "nope"])).is_err());
+    assert!(parse_args(&args(&["--web", "--bogus"])).is_err());
+    assert_eq!(
+        parse_args(&args(&["--run-due-tasks"])).expect("timer flag parses"),
+        CliAction::RunDueTasks
+    );
+}
+
+#[test]
+fn diff_roots_list_each_repository_of_a_multi_repo_folder_once() {
+    let root = std::env::temp_dir().join(format!("claw-diff-roots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for name in ["api", "web"] {
+        let repo = root.join(name);
+        std::fs::create_dir_all(&repo).expect("repo dir");
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .expect("git init");
+        assert!(status.success());
+    }
+    std::fs::create_dir_all(root.join("notes")).expect("plain dir");
+
+    let roots = crate::live_reports::diff_roots(&root, &[root.join("web")]);
+    let labels = roots
+        .iter()
+        .map(|(label, _)| label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, vec!["api", "web"]);
+
+    let inside = crate::live_reports::diff_roots(&root.join("api"), &[]);
+    assert_eq!(inside.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn completion_offers_values_from_argument_hints() {
+    assert_eq!(
+        crate::tool_display::hint_values(Some("[low|medium|high]")),
+        vec!["low", "medium", "high"]
+    );
+    assert!(crate::tool_display::hint_values(Some("<path>")).is_empty());
+    let candidates = slash_command_completion_candidates_with_sessions("sonnet", None, Vec::new());
+    for expected in [
+        "/effort high",
+        "/tui fullscreen",
+        "/color blue",
+        "/advisor off",
+    ] {
+        assert!(
+            candidates.iter().any(|c| c == expected),
+            "missing {expected}"
+        );
+    }
+}
+
+#[test]
+fn mcp_add_json_writes_the_server_into_the_scope_file() {
+    let dir = std::env::temp_dir().join(format!("claw-mcp-add-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let message = crate::live_reports::mcp_add_json(
+        r#" github {"command": "gh-mcp", "args": ["--stdio"]}"#,
+        &dir,
+        || unreachable!(),
+    )
+    .expect("add");
+    assert!(message.starts_with("Added"));
+    let message = crate::live_reports::mcp_add_json(" --scope project docs -", &dir, || {
+        Ok(r#"{"url": "https://example.com/mcp"}"#.to_string())
+    })
+    .expect("add from stdin");
+    assert!(message.contains("settings.json"));
+    let local: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(".claw/settings.local.json")).expect("local"),
+    )
+    .expect("json");
+    assert_eq!(local["mcpServers"]["github"]["args"][0], "--stdio");
+    assert!(crate::live_reports::mcp_add_json(" bad {}", &dir, || unreachable!()).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_prompts_become_skills_with_arguments() {
+    let list = serde_json::json!({"prompts": [
+        {"name": "review", "description": "Review a PR", "arguments": [{"name": "pr"}, {"name": "focus"}]},
+        {"name": "standup"}
+    ]});
+    let skills = crate::mcp_state::parse_prompt_list("github", &list);
+    assert_eq!(skills[0].qualified(), "github:review");
+    assert_eq!(skills[0].arguments, vec!["pr", "focus"]);
+    let names = skills[0].arguments.clone();
+    let pairs = crate::mcp_state::prompt_arguments(&names, "pr=12 focus=auth");
+    assert_eq!(pairs["pr"], "12");
+    let whole = crate::mcp_state::prompt_arguments(&names, "12 and the auth code");
+    assert_eq!(whole["pr"], "12 and the auth code");
+    let text = crate::mcp_state::prompt_text(&serde_json::json!({"messages": [
+        {"role": "user", "content": {"type": "text", "text": "Review PR 12"}}
+    ]}));
+    assert_eq!(text, "Review PR 12");
+}

@@ -154,6 +154,16 @@ pub(crate) fn forget_available_models() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
+/// The provider model lists if they were fetched already; never fetches.
+pub(crate) fn fetched_available_models() -> Vec<(&'static str, Vec<String>)> {
+    AVAILABLE_MODELS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, models)| models.clone())
+        .unwrap_or_default()
+}
+
 /// The provider model lists, fetched once per 10 minutes.
 pub(crate) fn cached_available_models() -> Vec<(&'static str, Vec<String>)> {
     let mut cache = AVAILABLE_MODELS

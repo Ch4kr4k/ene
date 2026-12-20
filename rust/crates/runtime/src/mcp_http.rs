@@ -39,6 +39,36 @@ const ERROR_BODY_SNIPPET_CHARS: usize = 200;
 /// manager can report it as such instead of as a retryable transport error.
 pub(crate) const AUTH_FAILURE_KIND: io::ErrorKind = io::ErrorKind::PermissionDenied;
 
+/// Tokens the user gave at a sign-in prompt, by server: sent as
+/// `Authorization: Bearer …` on the next connection, for this process only.
+static SESSION_TOKENS: std::sync::Mutex<BTreeMap<String, String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Sets (or with `None` clears) the session token of MCP server `server`;
+/// the server's next connection sends it in place of a configured
+/// `Authorization` header.
+pub fn set_mcp_session_token(server: &str, token: Option<&str>) {
+    let mut tokens = SESSION_TOKENS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match token.map(str::trim).filter(|token| !token.is_empty()) {
+        Some(token) => {
+            tokens.insert(server.to_string(), token.to_string());
+        }
+        None => {
+            tokens.remove(server);
+        }
+    }
+}
+
+fn session_token(server: &str) -> Option<String> {
+    SESSION_TOKENS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(server)
+        .cloned()
+}
+
 #[derive(Debug)]
 pub struct McpHttpClient {
     server_name: String,
@@ -60,6 +90,10 @@ impl McpHttpClient {
             .collect::<BTreeMap<_, _>>();
         if let Some(helper) = transport.headers_helper.as_deref() {
             raw_headers.extend(run_headers_helper(server_name, &transport.url, helper).await?);
+        }
+        if let Some(token) = session_token(server_name) {
+            raw_headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
+            raw_headers.insert("Authorization".to_string(), format!("Bearer {token}"));
         }
 
         let mut headers = HeaderMap::new();
@@ -251,6 +285,9 @@ impl McpHttpClient {
                 };
                 let complete = pending.drain(..=end).collect::<Vec<_>>();
                 for event in parser.push_chunk(&String::from_utf8_lossy(&complete)) {
+                    if let Ok(value) = serde_json::from_str::<JsonValue>(&event.data) {
+                        crate::mcp_events::observe(&self.server_name, &value);
+                    }
                     if let Some(message) = matching_sse_message(&event.data, id) {
                         return Ok(message);
                     }
@@ -764,6 +801,31 @@ mod tests {
     }
 
     #[test]
+    fn a_session_token_from_the_sign_in_prompt_is_sent_after_a_401() {
+        let options = MockOptions {
+            expected_authorization: Some("Bearer typed-token".to_string()),
+            ..MockOptions::default()
+        };
+        block_on(async {
+            let (url, _recorded) = start_mock_server(options).await;
+            let mut servers = http_servers(&url, &[]);
+            let server = servers.remove("remote").expect("remote");
+            servers.insert("signin-remote".to_string(), server);
+            let mut manager = McpServerManager::from_servers(&servers);
+            let error = manager.discover_tools().await.expect_err("401 first");
+            assert!(matches!(
+                error,
+                McpServerManagerError::Authentication { .. }
+            ));
+
+            super::set_mcp_session_token("signin-remote", Some("typed-token"));
+            let tools = manager.discover_tools().await.expect("signed in");
+            assert_eq!(tools.len(), 1);
+            super::set_mcp_session_token("signin-remote", None);
+        });
+    }
+
+    #[test]
     fn a_token_fixed_after_a_401_is_used_on_the_next_call() {
         let options = MockOptions {
             expected_authorization: Some("Bearer right-token".to_string()),
@@ -786,7 +848,10 @@ mod tests {
             }
             let mut manager = McpServerManager::from_servers(&servers);
             let error = manager.discover_tools().await.expect_err("401 first");
-            assert!(matches!(error, McpServerManagerError::Authentication { .. }));
+            assert!(matches!(
+                error,
+                McpServerManagerError::Authentication { .. }
+            ));
             // Not retried within the failed call.
             assert_eq!(recorded.lock().unwrap().len(), 1);
 

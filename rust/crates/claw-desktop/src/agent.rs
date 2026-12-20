@@ -1,5 +1,6 @@
 //! One `claw desktop-agent` process per open chat. Its JSON-line events are
-//! forwarded to the UI through a single subscription; commands are written
+//! forwarded to the front end through one channel ([`take_events`], or the
+//! iced subscription [`events`] with the `gui` feature); commands are written
 //! to its stdin.
 
 use std::io::{BufRead, BufReader, Write};
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(feature = "gui")]
 use iced::futures::SinkExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -34,15 +36,21 @@ fn bus() -> &'static Bus {
     })
 }
 
+/// Every agent event, in order, for the one front end that takes it; `None`
+/// once taken.
+pub fn take_events() -> Option<UnboundedReceiver<AgentEvent>> {
+    bus()
+        .receiver
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
 /// The stream behind the app's subscription: every agent event, in order.
+#[cfg(feature = "gui")]
 pub fn events() -> impl iced::futures::Stream<Item = AgentEvent> {
     iced::stream::channel(100, async |mut output| {
-        let receiver = bus()
-            .receiver
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        let Some(mut receiver) = receiver else {
+        let Some(mut receiver) = take_events() else {
             return;
         };
         while let Some(event) = receiver.recv().await {
@@ -53,11 +61,24 @@ pub fn events() -> impl iced::futures::Stream<Item = AgentEvent> {
     })
 }
 
-/// The claw launcher to run: `$CLAW_DESKTOP_CLAW`, else `~/.local/bin/claw`
-/// (the wrapper that points `local/` models at llama-gpu), else `claw`.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs agents (and `claw __list-models`, and scheduled tasks) with
+/// `program` instead of looking for one: `claw --web` passes its own
+/// executable, which already has the launcher's environment.
+pub fn set_claw_program(program: PathBuf) {
+    let _ = PROGRAM.set(program);
+}
+
+/// The claw launcher to run: `$CLAW_DESKTOP_CLAW`, else the one given to
+/// [`set_claw_program`], else `~/.local/bin/claw` (the wrapper that points
+/// `local/` models at llama-gpu), else `claw`.
 pub fn claw_program() -> PathBuf {
     if let Some(program) = std::env::var_os("CLAW_DESKTOP_CLAW") {
         return PathBuf::from(program);
+    }
+    if let Some(program) = PROGRAM.get() {
+        return program.clone();
     }
     let wrapper = crate::sessions::home_dir().join(".local/bin/claw");
     if wrapper.is_file() {

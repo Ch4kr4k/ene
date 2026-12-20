@@ -219,6 +219,31 @@ pub struct RuntimeFeatureConfig {
     api_timeout: ApiTimeoutConfig,
     rules_import: RulesImportConfig,
     provider: RuntimeProviderConfig,
+    /// `disableSkillShellExecution`: skills' inline `` !`command` `` lines
+    /// are left as text instead of being run.
+    skill_shell_disabled: bool,
+}
+
+/// Settings that a user's own `~/.claw/settings.json` turns on for every
+/// project: a project's `.claw/settings.json` cannot turn them back off.
+const USER_WINS_FLAGS: &[&str] = &["disableAllHooks", "disableSkillShellExecution"];
+
+/// Applies [`USER_WINS_FLAGS`]: a flag set to `true` in a user-level file
+/// stays `true` in the merged settings whatever later files say.
+fn apply_user_wins_flags(merged: &mut BTreeMap<String, JsonValue>, entries: &[ConfigEntry]) {
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.source == ConfigSource::User)
+    {
+        let Ok(OptionalConfigFile::Loaded(parsed)) = read_optional_json_object(&entry.path) else {
+            continue;
+        };
+        for flag in USER_WINS_FLAGS {
+            if parsed.object.get(*flag).and_then(JsonValue::as_bool) == Some(true) {
+                merged.insert((*flag).to_string(), JsonValue::Bool(true));
+            }
+        }
+    }
 }
 
 /// Controls which external AI coding framework rules are imported into the system prompt.
@@ -296,7 +321,25 @@ pub struct RuntimeHookConfig {
     pre_tool_use: Vec<RuntimeHookCommand>,
     post_tool_use: Vec<RuntimeHookCommand>,
     post_tool_use_failure: Vec<RuntimeHookCommand>,
+    /// Run before a prompt is sent; may block it or add context.
+    user_prompt_submit: Vec<RuntimeHookCommand>,
+    /// Run when the user interrupts a turn (Esc, Ctrl+C).
+    interrupt: Vec<RuntimeHookCommand>,
+    /// Run before a skill's inline `` !`command` `` runs; may deny it.
+    pre_skill_shell_command: Vec<RuntimeHookCommand>,
     invalid_hooks: Vec<RuntimeInvalidHookConfig>,
+}
+
+/// What a failing hook (non-zero exit other than 2, or a crash) does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HookOnFailure {
+    /// Stop the remaining hooks and report the failure (the default).
+    #[default]
+    Stop,
+    /// Report the failure and run the remaining hooks as if it had passed.
+    Continue,
+    /// Treat the failure as a denial: block the tool call or prompt.
+    Block,
 }
 
 /// A hook command plus optional tool matcher from object-style hook config.
@@ -304,6 +347,7 @@ pub struct RuntimeHookConfig {
 pub struct RuntimeHookCommand {
     command: String,
     matcher: Option<String>,
+    on_failure: HookOnFailure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +380,14 @@ pub struct RuntimePermissionRuleConfig {
     /// Running as root (`sudo`, `doas`, ...) counts as risky. False only for
     /// `bashApproval: "destructive"`.
     root_bash_is_risky: bool,
+    /// `autoMode.soft_deny`: calls these rules match are blocked unless the
+    /// user approves them at a prompt (allow rules still pre-approve them).
+    soft_deny: Vec<String>,
+    /// `autoMode.hard_deny`: calls these rules match are always blocked.
+    hard_deny: Vec<String>,
+    /// `permissions.webFetchAllowRulesSkipAsk`: a WebFetch call an allow
+    /// rule matches runs without asking, even when an ask rule matches too.
+    web_fetch_allow_skips_ask: bool,
 }
 
 impl Default for RuntimePermissionRuleConfig {
@@ -348,6 +400,9 @@ impl Default for RuntimePermissionRuleConfig {
             risky_bash_only: true,
             risky_bash_asks_in_every_mode: false,
             root_bash_is_risky: true,
+            soft_deny: Vec::new(),
+            hard_deny: Vec::new(),
+            web_fetch_allow_skips_ask: false,
         }
     }
 }
@@ -1033,14 +1088,23 @@ fn collect_config_key_paths_for_value(prefix: &str, value: &JsonValue, keys: &mu
 }
 
 fn build_runtime_config(
-    merged: BTreeMap<String, JsonValue>,
+    mut merged: BTreeMap<String, JsonValue>,
     loaded_entries: Vec<ConfigEntry>,
     mcp: McpConfigCollection,
 ) -> Result<RuntimeConfig, ConfigError> {
+    apply_user_wins_flags(&mut merged, &loaded_entries);
     let merged_value = JsonValue::Object(merged.clone());
+    let flag = |key: &str| merged.get(key).and_then(JsonValue::as_bool) == Some(true);
+    let hooks = parse_optional_hooks_config(&merged_value)?;
+    let hooks = if flag("disableAllHooks") {
+        hooks.without_hooks()
+    } else {
+        hooks
+    };
 
     let feature_config = RuntimeFeatureConfig {
-        hooks: parse_optional_hooks_config(&merged_value)?,
+        hooks,
+        skill_shell_disabled: flag("disableSkillShellExecution"),
         plugins: parse_optional_plugin_config(&merged_value)?,
         mcp,
         oauth: parse_optional_oauth_config(&merged_value, "merged settings.oauth")?,
@@ -1091,6 +1155,12 @@ impl RuntimeConfig {
     #[must_use]
     pub fn loaded_entries(&self) -> &[ConfigEntry] {
         &self.loaded_entries
+    }
+
+    /// `disableAllHooks` is on (a user-level `true` wins over projects).
+    #[must_use]
+    pub fn all_hooks_disabled(&self) -> bool {
+        self.get("disableAllHooks").and_then(JsonValue::as_bool) == Some(true)
     }
 
     #[must_use]
@@ -1191,6 +1261,12 @@ impl RuntimeFeatureConfig {
     #[must_use]
     pub fn provider(&self) -> &RuntimeProviderConfig {
         &self.provider
+    }
+
+    /// `disableSkillShellExecution` is on.
+    #[must_use]
+    pub fn skill_shell_disabled(&self) -> bool {
+        self.skill_shell_disabled
     }
 
     #[must_use]
@@ -1368,7 +1444,19 @@ impl RuntimeHookCommand {
         Self {
             command: command.into(),
             matcher: None,
+            on_failure: HookOnFailure::Stop,
         }
+    }
+
+    #[must_use]
+    pub fn with_on_failure(mut self, on_failure: HookOnFailure) -> Self {
+        self.on_failure = on_failure;
+        self
+    }
+
+    #[must_use]
+    pub fn on_failure(&self) -> HookOnFailure {
+        self.on_failure
     }
 
     #[must_use]
@@ -1383,6 +1471,7 @@ impl RuntimeHookCommand {
                     Some(trimmed.to_string())
                 }
             }),
+            on_failure: HookOnFailure::Stop,
         }
     }
 
@@ -1437,7 +1526,60 @@ impl RuntimeHookConfig {
             pre_tool_use,
             post_tool_use,
             post_tool_use_failure,
+            user_prompt_submit: Vec::new(),
+            interrupt: Vec::new(),
+            pre_skill_shell_command: Vec::new(),
             invalid_hooks: Vec::new(),
+        }
+    }
+
+    /// Adds hooks for the events beyond the three tool events.
+    #[must_use]
+    pub fn with_lifecycle_hooks(
+        mut self,
+        user_prompt_submit: Vec<RuntimeHookCommand>,
+        interrupt: Vec<RuntimeHookCommand>,
+        pre_skill_shell_command: Vec<RuntimeHookCommand>,
+    ) -> Self {
+        self.user_prompt_submit = user_prompt_submit;
+        self.interrupt = interrupt;
+        self.pre_skill_shell_command = pre_skill_shell_command;
+        self
+    }
+
+    #[must_use]
+    pub fn user_prompt_submit_entries(&self) -> &[RuntimeHookCommand] {
+        &self.user_prompt_submit
+    }
+
+    #[must_use]
+    pub fn interrupt_entries(&self) -> &[RuntimeHookCommand] {
+        &self.interrupt
+    }
+
+    #[must_use]
+    pub fn pre_skill_shell_command_entries(&self) -> &[RuntimeHookCommand] {
+        &self.pre_skill_shell_command
+    }
+
+    /// Whether any hook of any event is configured.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pre_tool_use.is_empty()
+            && self.post_tool_use.is_empty()
+            && self.post_tool_use_failure.is_empty()
+            && self.user_prompt_submit.is_empty()
+            && self.interrupt.is_empty()
+            && self.pre_skill_shell_command.is_empty()
+    }
+
+    /// The same config with every hook removed (`disableAllHooks`); invalid
+    /// entries are kept so `/doctor` still reports them.
+    #[must_use]
+    pub fn without_hooks(&self) -> Self {
+        Self {
+            invalid_hooks: self.invalid_hooks.clone(),
+            ..Self::default()
         }
     }
 
@@ -1474,6 +1616,12 @@ impl RuntimeHookConfig {
         extend_unique_hook_commands(
             &mut self.post_tool_use_failure,
             other.post_tool_use_failure_entries(),
+        );
+        extend_unique_hook_commands(&mut self.user_prompt_submit, &other.user_prompt_submit);
+        extend_unique_hook_commands(&mut self.interrupt, &other.interrupt);
+        extend_unique_hook_commands(
+            &mut self.pre_skill_shell_command,
+            &other.pre_skill_shell_command,
         );
         self.invalid_hooks
             .extend(other.invalid_hooks.iter().cloned());
@@ -1572,7 +1720,39 @@ impl RuntimePermissionRuleConfig {
             risky_bash_only: false,
             risky_bash_asks_in_every_mode: false,
             root_bash_is_risky: true,
+            soft_deny: Vec::new(),
+            hard_deny: Vec::new(),
+            web_fetch_allow_skips_ask: false,
         }
+    }
+
+    /// Sets the `autoMode.soft_deny` and `autoMode.hard_deny` rules.
+    #[must_use]
+    pub fn with_auto_mode_rules(mut self, soft_deny: Vec<String>, hard_deny: Vec<String>) -> Self {
+        self.soft_deny = soft_deny;
+        self.hard_deny = hard_deny;
+        self
+    }
+
+    #[must_use]
+    pub fn with_web_fetch_allow_skipping_ask(mut self, enabled: bool) -> Self {
+        self.web_fetch_allow_skips_ask = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn soft_deny(&self) -> &[String] {
+        &self.soft_deny
+    }
+
+    #[must_use]
+    pub fn hard_deny(&self) -> &[String] {
+        &self.hard_deny
+    }
+
+    #[must_use]
+    pub fn web_fetch_allow_skips_ask(&self) -> bool {
+        self.web_fetch_allow_skips_ask
     }
 
     /// Only privileged or destructive bash commands need approval.

@@ -104,6 +104,16 @@ pub(crate) fn run_repl(
                     cli.persist_session()?;
                     break;
                 }
+                // `/server:prompt args`: a skill an MCP server offers.
+                if let Some(prompt) = cli.mcp_skill_prompt(&trimmed) {
+                    editor.push_history(input);
+                    cli.record_prompt_history(&trimmed);
+                    match prompt {
+                        Ok(prompt) => report_repl_turn_error(cli.run_turn(&prompt)),
+                        Err(error) => eprintln!("error: {error}"),
+                    }
+                    continue;
+                }
                 match SlashCommand::parse(&trimmed) {
                     Ok(Some(SlashCommand::Exit)) => {
                         cli.reflect_before_exit();

@@ -916,6 +916,13 @@ impl TerminalRenderer {
 
     #[must_use]
     pub fn render_markdown(&self, markdown: &str) -> String {
+        let revealed;
+        let markdown = if show_hidden_characters() {
+            revealed = reveal_hidden_characters(markdown);
+            revealed.as_str()
+        } else {
+            markdown
+        };
         let normalized = normalize_nested_fences(markdown);
         let mut output = String::new();
         let mut state = RenderState::default();
@@ -2401,5 +2408,66 @@ mod tests {
 
         let output = String::from_utf8_lossy(&out);
         assert!(output.contains("Working"));
+    }
+}
+
+/// `CLAW_SHOW_HIDDEN_CHARACTERS=1`: replies show characters that print as
+/// nothing (zero-width, direction overrides, Unicode tags) as `⟦U+XXXX⟧`,
+/// so text hidden in them, e.g. by a prompt injection, can be seen.
+pub(crate) fn show_hidden_characters() -> bool {
+    [
+        "CLAW_SHOW_HIDDEN_CHARACTERS",
+        "CLAUDE_CODE_SHOW_HIDDEN_CHARACTERS",
+    ]
+    .iter()
+    .any(|name| std::env::var(name).is_ok_and(|value| matches!(value.trim(), "1" | "true")))
+}
+
+/// Whether `ch` prints as nothing (or reorders the text around it).
+pub(crate) fn is_hidden_character(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x00AD
+            | 0x034F
+            | 0x061C
+            | 0x115F..=0x1160
+            | 0x17B4..=0x17B5
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0x3164
+            | 0xFEFF
+            | 0xFFA0
+            | 0xE0000..=0xE007F
+    )
+}
+
+/// `text` with each hidden character written as `⟦U+XXXX⟧`.
+pub(crate) fn reveal_hidden_characters(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_hidden_character(ch) {
+            out.push_str(&format!("⟦U+{:04X}⟧", u32::from(ch)));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod hidden_character_tests {
+    #[test]
+    fn hidden_characters_are_made_visible() {
+        assert_eq!(
+            super::reveal_hidden_characters("a\u{200B}b\u{202E}c\u{E0041}"),
+            "a⟦U+200B⟧b⟦U+202E⟧c⟦U+E0041⟧"
+        );
+        assert_eq!(
+            super::reveal_hidden_characters("plain é 日本"),
+            "plain é 日本"
+        );
     }
 }

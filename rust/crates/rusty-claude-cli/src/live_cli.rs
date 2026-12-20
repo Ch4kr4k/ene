@@ -55,6 +55,13 @@ impl LiveCli {
     }
 
     pub(crate) fn set_reasoning_effort(&mut self, effort: Option<String>) {
+        if let Some(locked) = locked_effort_level() {
+            if effort.as_deref().is_some_and(|wanted| wanted != locked) {
+                eprintln!("Reasoning effort is locked to {locked} (lockedEffortLevel).");
+            }
+            self.reasoning_effort = Some(locked);
+            return;
+        }
         self.reasoning_effort = effort;
     }
 
@@ -103,17 +110,97 @@ impl LiveCli {
         )
     }
 
+    /// The prompt of `/server:name args` when `server` is a connected MCP
+    /// server (its prompts are skills), unless `disableDirectMcpSkills`.
+    pub(crate) fn mcp_skill_prompt(
+        &self,
+        input: &str,
+    ) -> Option<Result<String, Box<dyn std::error::Error>>> {
+        let rest = input.strip_prefix('/')?;
+        let (command, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let (server, name) = command.split_once(':')?;
+        let mcp_state = self.runtime.mcp_state.as_ref()?;
+        let mut state = mcp_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.server_names().iter().any(|known| known == server) {
+            return None;
+        }
+        if direct_mcp_skills_disabled() {
+            return Some(Err(
+                "MCP skills are not offered as commands here (disableDirectMcpSkills)".into(),
+            ));
+        }
+        Some(
+            state
+                .get_prompt(server, name, args)
+                .map_err(|error| error.to_string().into()),
+        )
+    }
+
     pub(crate) fn repl_completion_candidates(
         &self,
     ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        Ok(slash_command_completion_candidates_with_sessions(
+        let mut candidates = slash_command_completion_candidates_with_sessions(
             &self.model,
             Some(&self.session.id),
             list_managed_sessions()?
                 .into_iter()
                 .map(|session| session.id)
                 .collect(),
-        ))
+        );
+        // Values known without asking anyone: MCP servers from settings,
+        // and model names once /model has fetched them.
+        if let Ok(config) = ConfigLoader::default_for(env::current_dir()?).load() {
+            for name in config.mcp().servers().keys() {
+                for action in ["show", "enable", "disable", "reconnect"] {
+                    candidates.push(format!("/mcp {action} {name}"));
+                }
+            }
+            for alias in config.aliases().keys() {
+                candidates.push(format!("/model {alias}"));
+                candidates.push(format!("/advisor {alias}"));
+            }
+        }
+        if let Some(mcp_state) = self
+            .runtime
+            .mcp_state
+            .as_ref()
+            .filter(|_| !direct_mcp_skills_disabled())
+        {
+            // Asked once a minute at most; skipped while a tool holds the
+            // servers.
+            static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
+                std::sync::Mutex::new(None);
+            let mut cache = CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stale = cache
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(60));
+            if stale {
+                if let Ok(mut state) = mcp_state.try_lock() {
+                    let names = state
+                        .list_prompts()
+                        .iter()
+                        .map(|skill| format!("/{}", skill.qualified()))
+                        .collect();
+                    *cache = Some((std::time::Instant::now(), names));
+                }
+            }
+            if let Some((_, names)) = cache.as_ref() {
+                candidates.extend(names.iter().cloned());
+            }
+        }
+        for (_, models) in crate::model_reports::fetched_available_models() {
+            for model in models {
+                candidates.push(format!("/model {model}"));
+                candidates.push(format!("/advisor {model}"));
+            }
+        }
+        candidates.sort();
+        candidates.dedup();
+        Ok(candidates)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -315,7 +402,20 @@ impl LiveCli {
                 false
             }
             SlashCommand::Tasks { args } => {
-                Self::run_tasks(args.as_deref());
+                let listing = args
+                    .as_deref()
+                    .is_none_or(|args| matches!(args.trim(), "" | "list"));
+                if args.as_deref().map(str::trim) == Some("stop goal") {
+                    self.run_goal(Some("clear"))?;
+                } else {
+                    Self::run_tasks(args.as_deref());
+                }
+                if listing {
+                    if let Some(goal) = &self.goal {
+                        let goal: String = goal.chars().take(60).collect();
+                        println!("  {:<10} {:<9} {:<10} {goal}", "goal", "goal", "active");
+                    }
+                }
                 false
             }
             SlashCommand::Files => {
@@ -373,7 +473,7 @@ impl LiveCli {
                 report_repl_turn_error(self.run_turn(&prompt));
                 false
             }
-            SlashCommand::ReleaseNotes => self.run_local_action("/release-notes", None)?,
+            SlashCommand::ReleaseNotes => self.run_local_action("/changelog", None)?,
             SlashCommand::Summary => {
                 let name = command.slash_name().trim_start_matches('/').to_string();
                 let prompt = repl_commands::prompt_for_command(&name, None).unwrap_or_default();
@@ -424,4 +524,31 @@ impl LiveCli {
         ))?;
         self.persist_session()
     }
+}
+
+/// `disableDirectMcpSkills`: MCP servers' prompts are not offered as
+/// `/server:name` commands (the model can still load them as skills).
+pub(crate) fn direct_mcp_skills_disabled() -> bool {
+    env::current_dir()
+        .ok()
+        .and_then(|cwd| ConfigLoader::default_for(&cwd).load().ok())
+        .and_then(|config| {
+            config
+                .get("disableDirectMcpSkills")
+                .and_then(|value| value.as_bool())
+        })
+        == Some(true)
+}
+
+/// `lockedEffortLevel` (`low`, `medium` or `high`): every request uses it
+/// and `/effort` cannot change it. Meant for a managed or user settings file.
+pub(crate) fn locked_effort_level() -> Option<String> {
+    let cwd = env::current_dir().ok()?;
+    let config = ConfigLoader::default_for(&cwd).load().ok()?;
+    let level = config
+        .get("lockedEffortLevel")?
+        .as_str()?
+        .trim()
+        .to_ascii_lowercase();
+    matches!(level.as_str(), "low" | "medium" | "high").then_some(level)
 }

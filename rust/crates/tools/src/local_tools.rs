@@ -859,6 +859,8 @@ pub(crate) mod agents {
         status: &'static str,
         /// Messages that arrived while it ran.
         inbox: Vec<String>,
+        /// Stops the current run.
+        stop: runtime::HookAbortSignal,
     }
 
     static AGENTS: Mutex<BTreeMap<String, Record>> = Mutex::new(BTreeMap::new());
@@ -879,8 +881,35 @@ pub(crate) mod agents {
                 session: None,
                 status: "running",
                 inbox: Vec::new(),
+                stop: runtime::HookAbortSignal::new(),
             });
         record.status = "running";
+        // A new run gets a fresh signal; an old stop must not end it.
+        record.stop = runtime::HookAbortSignal::new();
+    }
+
+    /// The signal that stops the agent's current run.
+    pub(crate) fn stop_signal(id: &str) -> runtime::HookAbortSignal {
+        agents()
+            .get(id)
+            .map(|record| record.stop.clone())
+            .unwrap_or_default()
+    }
+
+    /// Stops agent `id` if it is running.
+    pub(crate) fn stop(id: &str) -> Result<(), String> {
+        let agents = agents();
+        let record = agents
+            .get(id)
+            .ok_or_else(|| format!("no sub-agent `{id}`"))?;
+        if record.status != "running" {
+            return Err(format!(
+                "sub-agent `{id}` is not running ({})",
+                record.status
+            ));
+        }
+        record.stop.abort();
+        Ok(())
     }
 
     /// A run of a sub-agent ended: keeps its conversation for SendMessage
@@ -898,6 +927,7 @@ pub(crate) mod agents {
                     session: None,
                     status: "running",
                     inbox: Vec::new(),
+                    stop: runtime::HookAbortSignal::new(),
                 });
             record.session = Some(session);
             record.status = if result.is_ok() {

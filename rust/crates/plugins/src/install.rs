@@ -67,7 +67,19 @@ pub(super) fn resolve_local_source(source: &str) -> Result<PathBuf, PluginError>
 }
 
 pub(super) fn parse_install_source(source: &str) -> Result<PluginInstallSource, PluginError> {
+    // `github:owner/repo` (and `gh:`) is a GitHub repository.
+    if let Some(repo) = source
+        .strip_prefix("github:")
+        .or_else(|| source.strip_prefix("gh:"))
+        .filter(|repo| repo.split('/').count() == 2 && !repo.contains(".."))
+    {
+        return Ok(PluginInstallSource::GitUrl {
+            url: format!("https://github.com/{}.git", repo.trim_end_matches(".git")),
+        });
+    }
     if source.starts_with("http://")
+        || source.starts_with("ssh://")
+        || source.starts_with("git://")
         || source.starts_with("https://")
         || source.starts_with("git@")
         || Path::new(source)

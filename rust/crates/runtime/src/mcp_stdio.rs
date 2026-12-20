@@ -840,6 +840,76 @@ impl McpServerManager {
         }
     }
 
+    /// Sends any request to `server_name` and returns its raw result: for
+    /// methods without a typed wrapper (`prompts/list`, `prompts/get`).
+    pub async fn request_value(
+        &mut self,
+        server_name: &str,
+        method: &'static str,
+        params: Option<JsonValue>,
+    ) -> Result<JsonValue, McpServerManagerError> {
+        let mut attempts = 0;
+        loop {
+            match self
+                .request_value_once(server_name, method, params.clone())
+                .await
+            {
+                Ok(value) => return Ok(value),
+                Err(error) if attempts == 0 && Self::is_retryable_error(&error) => {
+                    self.reset_server(server_name).await?;
+                    attempts += 1;
+                }
+                Err(error) => {
+                    if Self::should_reset_server(&error) {
+                        self.reset_server(server_name).await?;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    async fn request_value_once(
+        &mut self,
+        server_name: &str,
+        method: &'static str,
+        params: Option<JsonValue>,
+    ) -> Result<JsonValue, McpServerManagerError> {
+        self.ensure_server_ready(server_name).await?;
+        let request_id = self.take_request_id();
+        let response = {
+            let server = self.server_mut(server_name)?;
+            let connection = server.connection.as_mut().ok_or_else(|| {
+                McpServerManagerError::InvalidResponse {
+                    server_name: server_name.to_string(),
+                    method,
+                    details: "server connection missing after initialization".to_string(),
+                }
+            })?;
+            Self::run_process_request(
+                server_name,
+                method,
+                MCP_LIST_TOOLS_TIMEOUT_MS,
+                connection.request::<_, JsonValue>(request_id, method, params),
+            )
+            .await?
+        };
+        if let Some(error) = response.error {
+            return Err(McpServerManagerError::JsonRpc {
+                server_name: server_name.to_string(),
+                method,
+                error,
+            });
+        }
+        response
+            .result
+            .ok_or_else(|| McpServerManagerError::InvalidResponse {
+                server_name: server_name.to_string(),
+                method,
+                details: "missing result payload".to_string(),
+            })
+    }
+
     pub async fn shutdown(&mut self) -> Result<(), McpServerManagerError> {
         let server_names = self.servers.keys().cloned().collect::<Vec<_>>();
         for server_name in server_names {
@@ -1282,6 +1352,8 @@ pub struct McpStdioProcess {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// The server's name in notices about its events.
+    server_label: String,
 }
 
 impl McpStdioProcess {
@@ -1308,7 +1380,15 @@ impl McpStdioProcess {
             child,
             stdin,
             stdout: BufReader::new(stdout),
+            server_label: transport.command.clone(),
         })
+    }
+
+    /// Names the server in notices about its events (default: its command).
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.server_label = label.into();
+        self
     }
 
     pub async fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -1415,7 +1495,18 @@ impl McpStdioProcess {
     }
 
     pub async fn read_response<T: DeserializeOwned>(&mut self) -> io::Result<JsonRpcResponse<T>> {
-        self.read_jsonrpc_message().await
+        // Notifications and server requests can come before the response:
+        // note them (resource updates become notices) and read on.
+        loop {
+            let payload = self.read_frame().await?;
+            let value: JsonValue = serde_json::from_slice(&payload)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if crate::mcp_events::observe(&self.server_label, &value) {
+                continue;
+            }
+            return serde_json::from_value(value)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+        }
     }
 
     pub async fn request<TParams: Serialize, TResult: DeserializeOwned>(
@@ -1519,7 +1610,8 @@ impl McpStdioProcess {
 
 pub fn spawn_mcp_stdio_process(bootstrap: &McpClientBootstrap) -> io::Result<McpStdioProcess> {
     match &bootstrap.transport {
-        McpClientTransport::Stdio(transport) => McpStdioProcess::spawn(transport),
+        McpClientTransport::Stdio(transport) => McpStdioProcess::spawn(transport)
+            .map(|process| process.with_label(&bootstrap.server_name)),
         other => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(

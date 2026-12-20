@@ -102,6 +102,12 @@ pub struct PermissionPolicy {
     allow_rules: Vec<PermissionRule>,
     deny_rules: Vec<PermissionRule>,
     ask_rules: Vec<PermissionRule>,
+    /// `autoMode.soft_deny`: blocked unless the user approves at a prompt.
+    soft_deny_rules: Vec<PermissionRule>,
+    /// `autoMode.hard_deny`: always blocked.
+    hard_deny_rules: Vec<PermissionRule>,
+    /// `permissions.webFetchAllowRulesSkipAsk`.
+    web_fetch_allow_skips_ask: bool,
     /// Judge bash commands by content: approval only for privileged or
     /// destructive ones (`bashApproval: "risky"`).
     risky_bash_only: bool,
@@ -128,6 +134,9 @@ impl PermissionPolicy {
             allow_rules: Vec::new(),
             deny_rules: Vec::new(),
             ask_rules: Vec::new(),
+            soft_deny_rules: Vec::new(),
+            hard_deny_rules: Vec::new(),
+            web_fetch_allow_skips_ask: false,
             risky_bash_only: false,
             risky_bash_asks_in_every_mode: false,
             root_bash_is_risky: true,
@@ -174,6 +183,17 @@ impl PermissionPolicy {
             .iter()
             .map(|rule| PermissionRule::parse(rule))
             .collect();
+        self.soft_deny_rules = config
+            .soft_deny()
+            .iter()
+            .map(|rule| PermissionRule::parse(rule))
+            .collect();
+        self.hard_deny_rules = config
+            .hard_deny()
+            .iter()
+            .map(|rule| PermissionRule::parse(rule))
+            .collect();
+        self.web_fetch_allow_skips_ask = config.web_fetch_allow_skips_ask();
         // #94: normalize denied tool names to lowercase to match runtime convention
         self.denied_tools = config
             .denied_tools()
@@ -264,6 +284,16 @@ impl PermissionPolicy {
             };
         }
 
+        if let Some(rule) = Self::find_matching_restriction(&self.hard_deny_rules, tool_name, input)
+        {
+            return PermissionOutcome::Deny {
+                reason: format!(
+                    "Auto mode blocks {tool_name}: autoMode.hard_deny rule '{}'",
+                    rule.raw
+                ),
+            };
+        }
+
         if self.sandbox_enabled && is_host_execution_request(tool_name, input) {
             if context.override_decision() == Some(PermissionOverride::Deny) {
                 return PermissionOutcome::Deny {
@@ -282,7 +312,7 @@ impl PermissionPolicy {
 
         let current_mode = self.active_mode();
         let required_mode = self.required_mode_for_input(tool_name, input);
-        let ask_rule = Self::find_matching_restriction(&self.ask_rules, tool_name, input);
+        let mut ask_rule = Self::find_matching_restriction(&self.ask_rules, tool_name, input);
         // A bash allow rule only counts when it also covers every risky
         // command in a chain: `bash(git:*)` must not approve `git status; rm -rf ~`.
         let allow_rule =
@@ -291,6 +321,31 @@ impl PermissionPolicy {
                     || bash_command_of(input)
                         .is_none_or(|command| self.uncovered_bash_risk(&command).is_none())
             });
+        if self.web_fetch_allow_skips_ask
+            && tool_name.eq_ignore_ascii_case("webfetch")
+            && allow_rule.is_some()
+        {
+            ask_rule = None;
+        }
+        // Auto mode blocked it; the user may still let it run. An allow rule
+        // for the call is that approval given in advance.
+        if allow_rule.is_none() && context.override_decision() != Some(PermissionOverride::Deny) {
+            if let Some(rule) =
+                Self::find_matching_restriction(&self.soft_deny_rules, tool_name, input)
+            {
+                return Self::prompt_or_deny(
+                    tool_name,
+                    input,
+                    current_mode,
+                    required_mode,
+                    Some(format!(
+                        "Auto mode blocked this (autoMode.soft_deny rule '{}'). Allow it anyway?",
+                        rule.raw
+                    )),
+                    prompter,
+                );
+            }
+        }
 
         match context.override_decision() {
             Some(PermissionOverride::Deny) => {
@@ -845,6 +900,14 @@ enum PermissionRuleMatcher {
     Any,
     Exact(String),
     Prefix(String),
+    /// `mcp__server__tool(param:pattern)`: one named argument of an MCP
+    /// tool, matched with `*` wildcards (Claude Code 2.1.352).
+    Param {
+        key: String,
+        pattern: String,
+    },
+    /// `WebFetch(domain:example.com)`: the URL's host or a subdomain of it.
+    Domain(String),
 }
 
 impl PermissionRule {
@@ -858,7 +921,19 @@ impl PermissionRule {
                 let tool_name = trimmed[..open].trim();
                 let content = &trimmed[open + 1..close];
                 if !tool_name.is_empty() {
-                    let matcher = parse_rule_matcher(content);
+                    let lower = tool_name.to_ascii_lowercase();
+                    let matcher = if let Some(domain) = content
+                        .trim()
+                        .strip_prefix("domain:")
+                        .filter(|_| lower == "webfetch")
+                    {
+                        PermissionRuleMatcher::Domain(domain.trim().to_ascii_lowercase())
+                    } else if lower.starts_with("mcp__") {
+                        parse_mcp_param_matcher(content)
+                            .unwrap_or_else(|| parse_rule_matcher(content))
+                    } else {
+                        parse_rule_matcher(content)
+                    };
                     return Self {
                         raw: trimmed.to_string(),
                         // #94: normalize tool name to lowercase to match runtime convention
@@ -886,6 +961,12 @@ impl PermissionRule {
 
         match &self.matcher {
             PermissionRuleMatcher::Any => true,
+            PermissionRuleMatcher::Param { key, pattern } => {
+                mcp_param_value(input, key).is_some_and(|value| glob_matches(pattern, &value))
+            }
+            PermissionRuleMatcher::Domain(domain) => {
+                extract_permission_subject(input).is_some_and(|url| url_host_matches(&url, domain))
+            }
             PermissionRuleMatcher::Exact(_) | PermissionRuleMatcher::Prefix(_) => {
                 extract_permission_subject(input)
                     .is_some_and(|candidate| self.matches_subject(&candidate))
@@ -898,8 +979,81 @@ impl PermissionRule {
             PermissionRuleMatcher::Any => true,
             PermissionRuleMatcher::Exact(expected) => subject == expected,
             PermissionRuleMatcher::Prefix(prefix) => subject.starts_with(prefix.as_str()),
+            PermissionRuleMatcher::Param { pattern, .. } => glob_matches(pattern, subject),
+            PermissionRuleMatcher::Domain(domain) => url_host_matches(subject, domain),
         }
     }
+}
+
+/// `repo:acme*` → key `repo`, pattern `acme*`. The key must look like an
+/// argument name, so other rule contents keep their meaning.
+fn parse_mcp_param_matcher(content: &str) -> Option<PermissionRuleMatcher> {
+    let unescaped = unescape_rule_content(content.trim());
+    let (key, pattern) = unescaped.split_once(':')?;
+    let key = key.trim();
+    let valid_key = key
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
+    valid_key.then(|| PermissionRuleMatcher::Param {
+        key: key.to_string(),
+        pattern: pattern.trim().to_string(),
+    })
+}
+
+/// The value of argument `key` (dots reach into objects) as text: strings
+/// as they are, other values as JSON.
+fn mcp_param_value(input: &str, key: &str) -> Option<String> {
+    let root = serde_json::from_str::<Value>(input).ok()?;
+    let mut value = &root;
+    for part in key.split('.') {
+        value = value.get(part)?;
+    }
+    Some(match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    })
+}
+
+/// Whether `url`'s host is `domain` or one of its subdomains.
+fn url_host_matches(url: &str, domain: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let domain = domain.trim_start_matches("*.");
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+/// `*` matches any run of characters; everything else is literal.
+fn glob_matches(pattern: &str, value: &str) -> bool {
+    let parts = pattern.split('*').collect::<Vec<_>>();
+    if parts.len() == 1 {
+        return pattern == value;
+    }
+    let mut rest = value;
+    let first = parts[0];
+    let Some(after_first) = rest.strip_prefix(first) else {
+        return false;
+    };
+    rest = after_first;
+    let last = parts[parts.len() - 1];
+    for part in &parts[1..parts.len() - 1] {
+        match rest.find(part) {
+            Some(index) => rest = &rest[index + part.len()..],
+            None => return false,
+        }
+    }
+    rest.len() >= last.len() && rest.ends_with(last)
 }
 
 fn parse_rule_matcher(content: &str) -> PermissionRuleMatcher {
@@ -1072,6 +1226,123 @@ mod tests {
             ),
             PermissionOutcome::Deny { .. }
         ));
+    }
+
+    #[test]
+    fn auto_mode_soft_and_hard_deny() {
+        let rules = RuntimePermissionRuleConfig::new(
+            vec!["bash(git push --force origin scratch)".to_string()],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .with_auto_mode_rules(
+            vec!["bash(git push --force:*)".to_string()],
+            vec!["bash(mkfs:*)".to_string()],
+        );
+        let policy =
+            PermissionPolicy::new(PermissionMode::DangerFullAccess).with_permission_rules(&rules);
+
+        assert!(matches!(
+            policy.authorize("bash", r#"{"command":"mkfs /dev/sda"}"#, None),
+            PermissionOutcome::Deny { reason } if reason.contains("hard_deny")
+        ));
+        // Soft deny asks; without a prompter that is a denial.
+        assert!(matches!(
+            policy.authorize(
+                "bash",
+                r#"{"command":"git push --force origin main"}"#,
+                None
+            ),
+            PermissionOutcome::Deny { .. }
+        ));
+        let mut prompter = RecordingPrompter {
+            seen: Vec::new(),
+            allow: true,
+        };
+        assert_eq!(
+            policy.authorize(
+                "bash",
+                r#"{"command":"git push --force origin main"}"#,
+                Some(&mut prompter)
+            ),
+            PermissionOutcome::Allow
+        );
+        assert!(prompter.seen[0]
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("soft_deny")));
+        // An allow rule approves it in advance.
+        assert_eq!(
+            policy.authorize(
+                "bash",
+                r#"{"command":"git push --force origin scratch"}"#,
+                None
+            ),
+            PermissionOutcome::Allow
+        );
+    }
+
+    #[test]
+    fn web_fetch_domain_rules_and_allow_skipping_ask() {
+        let rules = RuntimePermissionRuleConfig::new(
+            vec!["WebFetch(domain:docs.rs)".to_string()],
+            Vec::new(),
+            vec!["WebFetch".to_string()],
+            Vec::new(),
+        );
+        let base = PermissionPolicy::new(PermissionMode::DangerFullAccess)
+            .with_tool_requirement("WebFetch", PermissionMode::ReadOnly);
+        let asking = base.clone().with_permission_rules(&rules);
+        assert!(matches!(
+            asking.authorize("WebFetch", r#"{"url":"https://docs.rs/serde"}"#, None),
+            PermissionOutcome::Deny { .. }
+        ));
+        let skipping = base.with_permission_rules(&rules.with_web_fetch_allow_skipping_ask(true));
+        assert_eq!(
+            skipping.authorize("WebFetch", r#"{"url":"https://api.docs.rs/x"}"#, None),
+            PermissionOutcome::Allow
+        );
+        assert!(matches!(
+            skipping.authorize("WebFetch", r#"{"url":"https://evil-docs.rs/x"}"#, None),
+            PermissionOutcome::Deny { .. }
+        ));
+    }
+
+    #[test]
+    fn mcp_rules_can_match_one_argument() {
+        let rules = RuntimePermissionRuleConfig::new(
+            Vec::new(),
+            vec!["mcp__github__create_pull_request(repo:acme*)".to_string()],
+            Vec::new(),
+            Vec::new(),
+        );
+        let policy = PermissionPolicy::new(PermissionMode::DangerFullAccess)
+            .with_tool_requirement("mcp__github__create_pull_request", PermissionMode::ReadOnly)
+            .with_permission_rules(&rules);
+
+        assert!(matches!(
+            policy.authorize(
+                "mcp__github__create_pull_request",
+                r#"{"repo":"acme/web","title":"x"}"#,
+                None
+            ),
+            PermissionOutcome::Deny { .. }
+        ));
+        assert_eq!(
+            policy.authorize(
+                "mcp__github__create_pull_request",
+                r#"{"repo":"other/web","title":"x"}"#,
+                None
+            ),
+            PermissionOutcome::Allow
+        );
+        assert!(super::glob_matches("a*c*e", "abcde"));
+        assert!(!super::glob_matches("a*c", "abcd"));
+        assert_eq!(
+            super::mcp_param_value(r#"{"o":{"n":3}}"#, "o.n").as_deref(),
+            Some("3")
+        );
     }
 
     #[test]

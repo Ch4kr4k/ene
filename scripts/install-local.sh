@@ -4,7 +4,8 @@
 # Usage:
 #   scripts/install-local.sh            # build + install `claw`
 #   scripts/install-local.sh --all      # also install claw-analog
-#   scripts/install-local.sh --desktop  # also install the claw-desktop app
+#   scripts/install-local.sh --desktop  # also build and install the old claw-desktop window
+#                                       # (feature `gui`; `claw --web` needs nothing extra)
 #   scripts/install-local.sh --debug    # use a debug build instead of release
 #
 # Environment:
@@ -41,6 +42,8 @@ cargo_args=(build --manifest-path "$RUST_DIR/Cargo.toml" --locked)
 [[ "$PROFILE" == "release" ]] && cargo_args+=(--release)
 for bin in "${BINS[@]}"; do
     cargo_args+=(--bin "$bin")
+    # The iced window is behind claw-desktop's `gui` feature.
+    [[ "$bin" == "claw-desktop" ]] && cargo_args+=(--features claw-desktop/gui)
 done
 
 # Inject GIT_SHA so `claw version` reports provenance.

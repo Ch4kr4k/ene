@@ -2,6 +2,7 @@
 #![allow(clippy::result_large_err)]
 
 mod client;
+mod custom_headers;
 mod error;
 mod http_client;
 mod json_repair;

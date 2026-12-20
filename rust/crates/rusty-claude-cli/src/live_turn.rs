@@ -176,11 +176,21 @@ impl LiveCli {
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let summary = self.run_engine_turn_quiet(input)?;
+        let mut summary = self.run_engine_turn_quiet(input)?;
+        // Background work the turn started (shell jobs, sub-agents) reports
+        // back with a notice; each one starts another turn, as in the REPL.
+        // The answers of the turns before the last are `earlier_results`.
+        let mut earlier_results = Vec::new();
+        let deadline = std::time::Instant::now() + background_wait_limit();
+        while let Some(notices) = wait_for_background_notices(deadline) {
+            earlier_results.push(final_assistant_text(&summary));
+            summary = self.run_engine_turn_quiet(&Self::with_job_notices(&notices))?;
+        }
         println!(
             "{}",
             json!({
                 "message": final_assistant_text(&summary),
+                "earlier_results": earlier_results,
                 "model": self.model,
                 "iterations": summary.iterations,
                 "auto_compaction": summary.auto_compaction.map(|event| json!({
@@ -316,5 +326,37 @@ impl LiveCli {
     ) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", format_issue_report(context));
         Ok(())
+    }
+}
+
+/// How long `-p` waits for background work to report back:
+/// `CLAW_PRINT_BACKGROUND_WAIT_SECS` (default 600; 0 never waits).
+fn background_wait_limit() -> Duration {
+    Duration::from_secs(
+        env::var("CLAW_PRINT_BACKGROUND_WAIT_SECS")
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(600),
+    )
+}
+
+/// Waits until background work reports back (a notice is queued) and
+/// returns a prompt for the next turn, or `None` once nothing is running and
+/// nothing is queued, or at `deadline`.
+fn wait_for_background_notices(deadline: std::time::Instant) -> Option<String> {
+    let jobs = runtime::global_background_jobs();
+    loop {
+        if jobs.has_notices() {
+            return Some("Background work you started has finished (see above). Continue the task with its results.".to_string());
+        }
+        let agents_running = tools::list_agents()
+            .iter()
+            .any(|(_, _, status)| status == "running");
+        if (jobs.running_ids().is_empty() && !agents_running)
+            || std::time::Instant::now() >= deadline
+        {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
 }

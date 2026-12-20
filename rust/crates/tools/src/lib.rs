@@ -959,6 +959,11 @@ enum TodoStatus {
 struct SkillInput {
     skill: String,
     args: Option<String>,
+    /// Run the skill as a background agent instead of loading it into the
+    /// conversation. A skill whose frontmatter says `background: false`
+    /// always stays in the conversation.
+    #[serde(default)]
+    run_in_background: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1631,6 +1636,7 @@ mod search_fallback;
 mod session_search;
 pub use session_search::session_files;
 mod signals;
+mod skill_shell;
 mod social;
 mod todo_events;
 

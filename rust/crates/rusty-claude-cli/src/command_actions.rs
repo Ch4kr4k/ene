@@ -259,7 +259,8 @@ API accounts manage limits with their API provider; this command does not change
             "/memory" => self.edit_memory(args)?,
             "/sandbox" => self.edit_sandbox(args)?,
             "/mcp" => self.edit_mcp(args)?,
-            "/release-notes" => print!("{}", include_str!("../CHANGELOG.md")),
+            "/help" => println!("{}", commands::render_slash_command_help_search(args)),
+            "/changelog" | "/release-notes" => print!("{}", include_str!("../CHANGELOG.md")),
             "/terminal-setup" => install_terminal_binding()?,
             "/heapdump" => self.write_diagnostics()?,
             "/ide" => ide(args)?,
@@ -347,7 +348,7 @@ API accounts manage limits with their API provider; this command does not change
             "" => {
                 let config = runtime::ConfigLoader::default_for(env::current_dir()?).load()?;
                 println!(
-                    "Auto-approval presets (saved to {}):\n  careful     workspace-write; every shell command asks\n  balanced    workspace-write; only risky shell commands ask; common read-only and build/test commands allowed\n  autonomous  full access; only risky shell commands ask; destructive commands denied\nCurrent rules:",
+                    "Auto-approval presets (saved to {}):\n  careful     workspace-write; every shell command asks\n  balanced    workspace-write; only risky shell commands ask; common read-only and build/test commands allowed\n  autonomous  full access; only risky shell commands ask; destructive commands blocked unless you allow them at the prompt (autoMode.soft_deny)\nCurrent rules:",
                     path.display()
                 );
                 print!("{}", render_permission_rules(config.permission_rules()));
@@ -364,9 +365,14 @@ API accounts manage limits with their API provider; this command does not change
             "permissions.bashApproval",
             json!(preset.bash_approval()),
         )?;
-        for (bucket, rules) in [("allow", preset.allow()), ("deny", preset.deny())] {
+        // Destructive commands go to autoMode.soft_deny: blocked, but the
+        // prompt lets the user allow one anyway.
+        for (bucket, rules) in [
+            ("permissions.allow", preset.allow()),
+            ("autoMode.soft_deny", preset.deny()),
+        ] {
             let mut current: Vec<Value> = root
-                .pointer(&format!("/permissions/{bucket}"))
+                .pointer(&format!("/{}", bucket.replace('.', "/")))
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
@@ -375,11 +381,7 @@ API accounts manage limits with their API provider; this command does not change
                     current.push(json!(rule));
                 }
             }
-            set_nested(
-                &mut root,
-                &format!("permissions.{bucket}"),
-                Value::Array(current),
-            )?;
+            set_nested(&mut root, bucket, Value::Array(current))?;
         }
         write_local_settings(&path, &root)?;
         self.refresh_settings()?;
@@ -679,6 +681,8 @@ fn render_permission_rules(rules: &runtime::RuntimePermissionRuleConfig) -> Stri
         ("ask", rules.ask()),
         ("deny", rules.deny()),
         ("denied tools", rules.denied_tools()),
+        ("auto mode soft deny (asks)", rules.soft_deny()),
+        ("auto mode hard deny", rules.hard_deny()),
     ] {
         out.push_str(&format!("  {label}\n"));
         if list.is_empty() {
@@ -867,37 +871,39 @@ impl AutoPreset {
         match self {
             Self::Careful => &[],
             Self::Balanced | Self::Autonomous => &[
-                "bash(git status*)",
-                "bash(git diff*)",
-                "bash(git log*)",
-                "bash(git show*)",
-                "bash(ls*)",
-                "bash(cargo build*)",
-                "bash(cargo check*)",
-                "bash(cargo test*)",
-                "bash(cargo clippy*)",
-                "bash(npm test*)",
-                "bash(npm run build*)",
-                "bash(pytest*)",
-                "bash(go test*)",
-                "bash(make*)",
+                "bash(git status:*)",
+                "bash(git diff:*)",
+                "bash(git log:*)",
+                "bash(git show:*)",
+                "bash(ls:*)",
+                "bash(cargo build:*)",
+                "bash(cargo check:*)",
+                "bash(cargo test:*)",
+                "bash(cargo clippy:*)",
+                "bash(npm test:*)",
+                "bash(npm run build:*)",
+                "bash(pytest:*)",
+                "bash(go test:*)",
+                "bash(make:*)",
             ],
         }
     }
 
+    /// Destructive commands auto mode blocks (`autoMode.soft_deny`): each
+    /// asks "allow anyway?". `:*` makes a rule a prefix (a bare `*` would
+    /// be literal text).
     fn deny(self) -> &'static [&'static str] {
         match self {
             Self::Careful | Self::Balanced => &[],
             Self::Autonomous => &[
-                "bash(rm -rf /*)",
-                "bash(rm -rf ~*)",
-                "bash(git push --force*)",
-                "bash(git push -f*)",
-                "bash(git reset --hard*)",
-                "bash(git clean -fd*)",
-                "bash(sudo *)",
-                "bash(mkfs*)",
-                "bash(dd if=*)",
+                "bash(rm -rf:*)",
+                "bash(rm -fr:*)",
+                "bash(git push --force:*)",
+                "bash(git push -f:*)",
+                "bash(git reset --hard:*)",
+                "bash(git clean:*)",
+                "bash(mkfs:*)",
+                "bash(dd :*)",
             ],
         }
     }

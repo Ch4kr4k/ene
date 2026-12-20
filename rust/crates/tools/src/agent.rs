@@ -219,6 +219,9 @@ pub struct SubagentTurn {
     /// The agent's conversation so far (empty for a new agent).
     pub session: Session,
     pub prompt: String,
+    /// Set to stop this agent (`/tasks stop <id>`); the runner also stops
+    /// it when the parent's turn is interrupted.
+    pub abort: Option<runtime::HookAbortSignal>,
 }
 
 /// Runs sub-agent turns in place of the built-in loop (the CLI installs
@@ -287,7 +290,30 @@ pub(crate) fn run_agent_conversation(
         max_iterations: DEFAULT_AGENT_MAX_ITERATIONS,
         session,
         prompt,
+        abort: Some(local_tools::agents::stop_signal(&job.manifest.agent_id)),
     })
+}
+
+/// The sub-agents of this session: (id, description, status).
+#[must_use]
+pub fn list_agents() -> Vec<(String, String, String)> {
+    local_tools::agents::rows()
+        .into_iter()
+        .map(|row| {
+            let field = |key: &str| {
+                row.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            (field("id"), field("description"), field("status"))
+        })
+        .collect()
+}
+
+/// Stops a running sub-agent; its run ends as failed ("stopped").
+pub fn stop_agent(id: &str) -> Result<(), String> {
+    local_tools::agents::stop(id)
 }
 
 pub(crate) fn build_agent_system_prompt(

@@ -19,6 +19,7 @@ pulldown-cmark = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 resvg = "0.45"
 claw-engine = { path = "../claw-engine" }
+claw-web = { path = "../claw-web" }
 runtime = { path = "../runtime" }
 plugins = { path = "../plugins" }
 serde = { version = "1", features = ["derive"] }

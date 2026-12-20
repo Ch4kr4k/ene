@@ -712,6 +712,7 @@ fn subagent_turn(allowed: &[&str], max_iterations: usize) -> tools::SubagentTurn
         max_iterations,
         session: runtime::Session::new(),
         prompt: "go".to_string(),
+        abort: None,
     }
 }
 

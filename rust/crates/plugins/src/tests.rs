@@ -1604,3 +1604,66 @@ fn plugin_lifecycle_handles_parallel_execution() {
     // Cleanup
     let _ = fs::remove_dir_all(base_dir);
 }
+
+fn write_dependent_plugin(root: &Path, name: &str, required: &[&str], optional: &[&str]) {
+    let list = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    write_file(
+        root.join(MANIFEST_RELATIVE_PATH).as_path(),
+        format!(
+            "{{\"name\": \"{name}\", \"version\": \"1.0.0\", \"description\": \"d\", \"dependencies\": [{}], \"optionalDependencies\": [{}]}}",
+            list(required),
+            list(optional)
+        )
+        .as_str(),
+    );
+}
+
+#[test]
+fn plugins_missing_required_dependencies_are_not_loaded() {
+    let config_home = temp_dir("deps-home");
+    let external = temp_dir("deps-external");
+    write_dependent_plugin(&external.join("base"), "base", &[], &["absent-extra"]);
+    write_dependent_plugin(&external.join("addon"), "addon", &["base"], &[]);
+    write_dependent_plugin(&external.join("orphan"), "orphan", &["absent"], &[]);
+    write_dependent_plugin(&external.join("chained"), "chained", &["orphan"], &[]);
+    let mut config = PluginManagerConfig::new(&config_home);
+    config.external_dirs = vec![external.clone()];
+    let report = PluginManager::new(config)
+        .plugin_registry_report()
+        .expect("report");
+    let loaded = report
+        .summaries()
+        .into_iter()
+        .map(|summary| summary.metadata.name)
+        .collect::<Vec<_>>();
+    assert!(loaded.contains(&"base".to_string()), "{loaded:?}");
+    assert!(loaded.contains(&"addon".to_string()), "{loaded:?}");
+    assert!(!loaded.contains(&"orphan".to_string()), "{loaded:?}");
+    assert!(!loaded.contains(&"chained".to_string()), "{loaded:?}");
+    assert!(report
+        .failures()
+        .iter()
+        .any(|failure| failure.to_string().contains("absent")));
+    let _ = std::fs::remove_dir_all(config_home);
+    let _ = std::fs::remove_dir_all(external);
+}
+
+#[test]
+fn github_shorthand_installs_from_github() {
+    match super::install::parse_install_source("github:acme/claw-plugin").expect("source") {
+        PluginInstallSource::GitUrl { url } => {
+            assert_eq!(url, "https://github.com/acme/claw-plugin.git");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(matches!(
+        super::install::parse_install_source("ssh://git@example.com/p.git"),
+        Ok(PluginInstallSource::GitUrl { .. })
+    ));
+}

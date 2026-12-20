@@ -29,6 +29,7 @@ pub mod line_diff;
 pub mod lsp_client;
 mod mcp;
 mod mcp_client;
+pub mod mcp_events;
 mod mcp_http;
 pub mod mcp_lifecycle_hardened;
 pub mod mcp_server;
@@ -38,6 +39,7 @@ mod memory;
 pub mod memory_provenance;
 pub mod model_server;
 mod oauth;
+pub mod otel;
 pub mod permission_enforcer;
 mod permissions;
 pub mod plugin_lifecycle;
@@ -113,12 +115,13 @@ pub use config::{
     save_user_provider_settings, save_user_setting, save_user_setting_value,
     set_session_mcp_servers, suppress_config_warnings_for_json_mode, ApiTimeoutConfig, ConfigEntry,
     ConfigError, ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource,
-    McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig, McpOAuthConfig,
-    McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig, McpStdioServerConfig, McpTransport,
-    McpWebSocketServerConfig, OAuthConfig, ProviderFallbackConfig, ResolvedPermissionMode,
-    RulesImportConfig, RuntimeConfig, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig,
-    RuntimeInvalidHookConfig, RuntimePermissionRuleConfig, RuntimePluginConfig,
-    RuntimeProviderConfig, ScopedMcpServerConfig, UntrustedConfigFile, CLAW_SETTINGS_SCHEMA_NAME,
+    HookOnFailure, McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig,
+    McpOAuthConfig, McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig,
+    McpStdioServerConfig, McpTransport, McpWebSocketServerConfig, OAuthConfig,
+    ProviderFallbackConfig, ResolvedPermissionMode, RulesImportConfig, RuntimeConfig,
+    RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig, RuntimeInvalidHookConfig,
+    RuntimePermissionRuleConfig, RuntimePluginConfig, RuntimeProviderConfig, ScopedMcpServerConfig,
+    UntrustedConfigFile, CLAW_SETTINGS_SCHEMA_NAME,
 };
 pub use config_validate::{
     check_unsupported_format, format_diagnostics, validate_config_file, ConfigDiagnostic,
@@ -155,7 +158,7 @@ pub use mcp_client::{
     McpClientAuth, McpClientBootstrap, McpClientTransport, McpManagedProxyTransport,
     McpRemoteTransport, McpSdkTransport, McpStdioTransport,
 };
-pub use mcp_http::McpHttpClient;
+pub use mcp_http::{set_mcp_session_token, McpHttpClient};
 pub use mcp_lifecycle_hardened::{
     McpDegradedReport, McpErrorSurface, McpFailedServer, McpLifecyclePhase, McpLifecycleState,
     McpLifecycleValidator, McpPhaseResult,

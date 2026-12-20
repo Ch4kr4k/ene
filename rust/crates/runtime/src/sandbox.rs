@@ -40,6 +40,11 @@ pub struct SandboxConfig {
     /// system-bus sockets. Off by default (ssh, docker and GUI programs need
     /// them); see [`HOME_SECRETS`].
     pub hide_secrets: Option<bool>,
+    /// `sandbox.filesystem.allowRead`: paths `hideSecrets` hides that
+    /// commands may still read (mounted back read-only), e.g.
+    /// `~/.ssh/known_hosts` or `~/.config/gh`.
+    #[serde(default)]
+    pub allow_read: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -52,6 +57,9 @@ pub struct SandboxRequest {
     /// See [`SandboxConfig::hide_secrets`].
     #[serde(default)]
     pub hide_secrets: bool,
+    /// See [`SandboxConfig::allow_read`].
+    #[serde(default)]
+    pub allow_read: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -149,6 +157,7 @@ impl SandboxConfig {
                 .unwrap_or_default(),
             allowed_mounts: allowed_mounts_override.unwrap_or_else(|| self.allowed_mounts.clone()),
             hide_secrets: self.hide_secrets.unwrap_or(false),
+            allow_read: self.allow_read.clone(),
         }
     }
 }
@@ -486,6 +495,15 @@ fn protect_execution_paths(args: &mut Vec<String>, root: &Path) {
     }
 }
 
+/// `~/x` against `$HOME`; other paths as they are.
+#[cfg(target_os = "linux")]
+fn expand_home_path(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
 fn bubblewrap_command(
     command: &str,
     cwd: &Path,
@@ -546,6 +564,18 @@ fn bubblewrap_command(
             // folder stays visible and writable.
             hide_host_secrets(&mut args, uid);
             clear_environment(&mut args);
+            // allowRead: hidden paths the user lets commands read.
+            for path in &request.allow_read {
+                let path = expand_home_path(path);
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                let target = path.to_string_lossy().into_owned();
+                args.extend(["--ro-bind".to_string(), target.clone(), target]);
+            }
         }
         // Order matters, bwrap mounts in sequence: read-only root, writable
         // roots, then the execution paths read-only on top of them.
@@ -607,6 +637,31 @@ mod tests {
             .any(|marker| marker == "/proc/1/cgroup:docker"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn allow_read_mounts_hidden_paths_back_read_only() {
+        use super::{bubblewrap_command, SandboxRequest};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("claw-allow-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("known_hosts");
+        fs::write(&file, "host").expect("file");
+        let request = SandboxRequest {
+            enabled: true,
+            hide_secrets: true,
+            allow_read: vec![file.display().to_string()],
+            ..SandboxRequest::default()
+        };
+        if let Ok(command) = bubblewrap_command("true", &dir, &request) {
+            let target = file.display().to_string();
+            assert!(command
+                .args
+                .windows(3)
+                .any(|w| w[0] == "--ro-bind" && w[1] == target && w[2] == target));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn resolves_request_with_overrides() {
         let config = SandboxConfig {
@@ -617,6 +672,7 @@ mod tests {
             allowed_mounts: vec!["logs".to_string()],
             excluded_commands: Vec::new(),
             hide_secrets: None,
+            allow_read: Vec::new(),
         };
 
         let request = config.resolve_request(

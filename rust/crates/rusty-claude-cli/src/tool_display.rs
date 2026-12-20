@@ -20,6 +20,10 @@ pub(crate) fn slash_command_completion_candidates_with_sessions(
                 completions.insert(format!("/{alias}"));
             }
         }
+        // `[low|medium|high]` hints list the values: Tab completes them.
+        for value in hint_values(spec.argument_hint) {
+            completions.insert(format!("/{} {value}", spec.name));
+        }
     }
 
     for candidate in [
@@ -84,6 +88,30 @@ pub(crate) fn slash_command_completion_candidates_with_sessions(
     }
 
     completions.into_iter().collect()
+}
+
+/// The literal values of a command's first argument, from its hint:
+/// `[low|medium|high]` gives all three; `<path>` or `[scope]` give none.
+pub(crate) fn hint_values(hint: Option<&str>) -> Vec<&str> {
+    let Some(hint) = hint else {
+        return Vec::new();
+    };
+    let first = hint.split_whitespace().next().unwrap_or_default();
+    let inner = first
+        .trim_start_matches(['[', '<'])
+        .trim_end_matches([']', '>']);
+    if !inner.contains('|') {
+        return Vec::new();
+    }
+    inner
+        .split('|')
+        .filter(|value| {
+            !value.is_empty()
+                && value
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        })
+        .collect()
 }
 
 pub(crate) const TOOL_LABEL_STYLE: &str = "\x1b[1;36m";

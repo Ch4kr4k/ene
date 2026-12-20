@@ -11,7 +11,7 @@ Line numbers below are approximate landmarks; the big files move often.
 
 ```text
 claw-code/
-├── rust/                 # canonical Cargo workspace (14 crates) → `claw` binary
+├── rust/                 # canonical Cargo workspace (15 crates) → `claw` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
@@ -187,7 +187,8 @@ Key points:
   (`rusty-claude-cli/src/mermaid.rs`, called from `render.rs` when a fence
   closes, streamed or not) sends that SVG through `term_image::show_bytes`,
   or uses `mermaid-text` for box-drawing text when the terminal has no
-  graphics. claw-desktop (`markdown_view.rs`) hands the SVG to iced's `svg`
+  graphics. claw-web (`render.rs`) embeds the SVG as an `<img>` (dark and light
+  variants); the optional claw-desktop window (`markdown_view.rs`) hands it to iced's `svg`
   widget, cached by source and theme, and falls back to the highlighted code
   block while the source does not parse.
 - **Diffs and the diff panel.** Write and edit tools report unified-diff
@@ -534,6 +535,25 @@ turn's prompt, that prompt is appended verbatim to the summary message.
 `permissions.bashApproval: "risky"` limits bash prompts to privileged or
 destructive commands.
 
+`autoMode.hard_deny` rules are checked right after `deny` and always refuse;
+`autoMode.soft_deny` rules, checked once the allow rule is known, prompt
+("allow anyway?") unless an allow rule matched. Rules on `mcp__*` tools may
+match one argument (`(key:glob)`, `PermissionRuleMatcher::Param`), and
+`WebFetch(domain:…)` a URL host (`Domain`).
+
+### Hooks
+
+`runtime/src/hooks.rs` runs every hook event through one path
+(`HookRunner::run_call` with a `HookCall`: event, subject for matchers, env,
+JSON payload). Tool events are run by `claw-engine/src/tools.rs`;
+`UserPromptSubmit` (may block the turn: `TurnOutcome::blocked`, or add
+context with the prompt's attachments) and `Interrupt` by
+`claw-engine/src/engine.rs`; `PreSkillShellCommand` by
+`tools/src/skill_shell.rs` when the Skill tool expands a skill's
+`` !`command` `` lines. Each hook command carries its `onFailure`.
+`disableAllHooks` and `disableSkillShellExecution` are `USER_WINS_FLAGS` in
+`runtime/src/config.rs`: a user-level `true` survives the merge.
+
 ## Prompt assembly and memory
 
 `runtime/src/prompt.rs` builds the system prompt from:
@@ -669,35 +689,67 @@ directory, the only place the sandbox lets the script reach.
 | Project config | `.claw.json`, `.claw/settings.json`, `.claw/settings.local.json` (see [`USAGE.md`](./USAGE.md#config-file-resolution-order)); only presentation keys apply until trusted |
 | Project config trust | `~/.claw/trusted-project-configs.json` (mode 0600): canonical path → SHA-256 of the parsed file, written only by `claw trust` and user edits through claw (`runtime/src/project_trust.rs`) |
 | Known workspaces | `~/.claw/workspaces.txt`: every folder claw started a session in, for the desktop app |
-| Desktop app state | `~/.claw/desktop.json` (projects, chat titles, which sessions the app started, preferences, scheduled tasks); `~/.claw/desktop.pid` (the open window: `claw-desktop --run-due-tasks`, run by `~/.config/systemd/user/claw-scheduled-tasks.timer`, leaves tasks to it; see `claw-desktop/src/headless.rs`); project instructions in `<folder>/.claw/instructions.md`; skills, MCP servers and turned-off tools go to claw's own `~/.claw/skills` and `~/.claw/settings.json` |
+| Desktop app state | `~/.claw/desktop.json` (projects, chat titles, which sessions the app started, preferences, scheduled tasks); `~/.claw/desktop.pid` (the running app, `claw --web` or the desktop window: `claw --run-due-tasks`, run by `~/.config/systemd/user/claw-scheduled-tasks.timer`, leaves tasks to it; see `claw-desktop/src/headless.rs`); `~/.claw/web-token` (mode 0600, the web app's access token); `~/.claw/web-uploads/` (files attached in the web app); project instructions in `<folder>/.claw/instructions.md`; skills, MCP servers and turned-off tools go to claw's own `~/.claw/skills` and `~/.claw/settings.json` |
 
-## Desktop app
+## Web app (and the optional desktop window)
 
-`crates/claw-desktop` (Iced) is a front end only. Each open chat starts
-`claw desktop-agent [--resume <session.jsonl>]` (`rusty-claude-cli/src/desktop_agent.rs`)
-in the chat's folder, through the `~/.local/bin/claw` launcher, and talks JSON
-lines over its stdin/stdout. Each turn runs on the engine with `LiveCli`'s
-`engine_config` (`desktop_engine_attempt`); `EngineView` turns the engine's
-events into the app's (`text`, `thinking`, `tool_call`, `tool_result`, child
-replies as `notice`), `DesktopPermissionPrompter` sends approvals to the app
-and waits for the answer, and `cancel` trips the turn's `HookAbortSignal`
-like Esc. The app
-reads session files directly for the sidebar and history
-(`claw-desktop/src/sessions.rs`), so terminal sessions appear there too.
+`claw --web` (crate `claw-web`, linked into the `claw` binary) serves the chat
+app to a browser. The server holds the state; the page (`claw-web/assets/`,
+plain JavaScript, no libraries, so it works offline) shows it:
+
+```
+browser ──GET /api/state, /api/chat/:id──▶ claw-web (axum, one Mutex<Web>)
+        ◀──────── /api/events (SSE) ─────  │  per chat: claw desktop-agent
+        ──POST /api/chat/:id/send …──────▶ │  (JSON lines on stdin/stdout)
+```
+
+- `state.rs` (`Web`): open chats, sessions on disk, projects, preferences,
+  Settings and scheduled tasks. Agent events update a chat and go out on the
+  event stream; streaming text is coalesced and flushed every 80 ms. Every
+  chat event carries the chat's `seq`, and a snapshot carries the `seq` it was
+  taken at, so a page that fetches a chat skips events it already has.
+- `render.rs`: replies become HTML on the server with pulldown-cmark; code is
+  highlighted by syntect with CSS classes (Solarized dark/light, `/hl.css`),
+  mermaid blocks become `<img>` data URLs from `mermaid-rs-renderer` (both
+  themes; an unfinished block in a streaming reply stays code), both cached by
+  content. Raw HTML is escaped, links keep only http(s)/mailto/in-page targets,
+  local images and file links go through `/api/file`.
+- `server.rs`: access control. The token (`~/.claw/web-token`) arrives once
+  as `/?token=` and becomes an HttpOnly SameSite=Strict cookie; the Host header
+  must be one the server listens as (DNS rebinding); POSTs need `X-Claw: 1`
+  and a same-origin Origin (CSRF). Pages get a strict CSP (`script-src
+  'self'`); `/api/file` serves media as itself and everything else as
+  `text/plain`, under `CSP: sandbox`.
+- `lib.rs`: binds 127.0.0.1:8787 (or the next free port, or reuses a running
+  instance), sets `claw_desktop::agent::set_claw_program(current_exe)` so
+  agents, `__list-models` and scheduled runs use this claw, refreshes sessions
+  and models every 8 s, runs due tasks every 30 s, and ends every agent on
+  Ctrl+C or Quit.
+
+The non-GUI core is crate `claw-desktop` built as a library: `agent.rs`
+(one `claw desktop-agent [--resume <session.jsonl>] [--incognito]` per chat,
+`rusty-claude-cli/src/desktop_agent.rs`), `sessions.rs` (reads session files,
+so terminal sessions appear too), `store.rs` (`~/.claw/desktop.json`, model
+choices), `settings.rs` (edits claw's `settings.json`: `mcpServers`,
+`permissions.deniedTools`, keeping a `.bak`; installs skills) and
+`headless.rs` (scheduled tasks via `runtime::scheduler::CronSchedule`, the
+systemd timer, `claw --run-due-tasks`). Each turn of the agent runs on the
+engine with `LiveCli`'s `engine_config` (`desktop_engine_attempt`);
+`EngineView` turns the engine's events into the app's (`text`, `thinking`,
+`tool_call`, `tool_result`, child replies as `notice`),
+`DesktopPermissionPrompter` sends approvals to the app and waits for the
+answer, and `cancel` trips the turn's `HookAbortSignal` like Esc.
 
 `--incognito` clears the session's persistence path and removes the file
 `LiveCli::new` wrote, and the turn skips `persist_session`, so nothing reaches
 disk. The agent adds a system-prompt section telling the model it can show
 images with Markdown and that commands have no terminal.
 
-In the app, `markdown_view.rs` is a custom `markdown::Viewer`: code blocks are
-highlighted with `iced::highlighter` (Solarized dark, InspiredGitHub in light
-mode; results cached by content hash), wrap instead of scrolling, and images
-load asynchronously (reqwest or the file system) into a URL-keyed cache.
-`settings.rs` edits claw's `settings.json` (`mcpServers`,
-`permissions.deniedTools`, keeping a `.bak`) and installs skills. Scheduled
-tasks are checked every 30 s with `runtime::scheduler::CronSchedule` and run
-as new chats, so they only run while the app is open.
+The iced desktop window (`claw-desktop/src/main.rs`, `view.rs`,
+`update.rs`, `markdown_view.rs`, `theme.rs`) is behind the crate's `gui`
+feature and its binary has `required-features = ["gui"]`, so a normal
+workspace build compiles none of iced, rfd or GTK. CI lints it with
+`cargo clippy -p claw-desktop --features gui`.
 
 ## Checkpoints and undo
 
@@ -708,6 +760,15 @@ by any tool, including shell side effects, even after a restart. `/diff` uses
 the session's first snapshot as its baseline.
 
 ## Background jobs
+
+`/tasks` (`repl_commands::task_rows`) lists shell jobs, sub-agents
+(`tools::list_agents`; each run gets a `HookAbortSignal` in
+`SubagentTurn::abort`, which `/tasks stop` sets and the engine runner joins
+with the parent turn's), scheduled tasks and the `/loop` wake-up.
+MCP servers' notifications are handed to `runtime::mcp_events` while claw
+reads their responses; resource updates become background notices.
+`runtime::otel` exports events as OTLP/HTTP JSON log records from a
+background thread when `CLAW_ENABLE_TELEMETRY=1`.
 
 `bash` with `run_in_background: true` registers the process in the global
 job registry instead of waiting for it. The model reads output with

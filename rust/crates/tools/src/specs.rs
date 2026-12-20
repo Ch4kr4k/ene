@@ -393,12 +393,13 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "Skill",
-            description: "Load a local skill definition and its instructions.",
+            description: "Load a local skill definition and its instructions. Inline !`command` lines the skill's allowed-tools grants are replaced by their output. Set run_in_background to run the skill as a background agent (you are notified with its result) instead of loading it here; skills marked `background: true` run that way by default.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "skill": { "type": "string" },
-                    "args": { "type": "string" }
+                    "args": { "type": "string" },
+                    "run_in_background": { "type": "boolean", "description": "Run the skill as a background agent" }
                 },
                 "required": ["skill"],
                 "additionalProperties": false

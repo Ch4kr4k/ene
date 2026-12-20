@@ -504,6 +504,9 @@ impl AnthropicClient {
         for (header_name, header_value) in self.request_profile.header_pairs() {
             request_builder = request_builder.header(header_name, header_value);
         }
+        for (header_name, header_value) in crate::custom_headers::helper_headers() {
+            request_builder = request_builder.header(header_name, header_value);
+        }
         request_builder
     }
 
