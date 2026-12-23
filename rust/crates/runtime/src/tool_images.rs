@@ -1,5 +1,5 @@
 //! Images a tool hands to the model (a screenshot, say). Tool results are
-//! text, so a tool names a picture with a line `claw-image: /path.png` in its
+//! text, so a tool names a picture with a line `ene-image: /path.png` in its
 //! output; the image is then attached to the tool result message as vision
 //! input. Only the newest few are kept in the conversation: every request
 //! resends them, and an old screenshot is rarely worth its tokens.
@@ -7,14 +7,14 @@
 use crate::session::{ContentBlock, ConversationMessage, MessageRole};
 
 /// Starts the output line that names an image file.
-pub const TOOL_IMAGE_MARKER: &str = "claw-image: ";
+pub const TOOL_IMAGE_MARKER: &str = "ene-image: ";
 /// Tool images kept in the conversation; older ones are dropped.
 pub const KEEP_TOOL_IMAGES: usize = 2;
 /// Larger files are not attached.
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Estimated tokens one tool result may carry, text and images together
 /// (after deepseek-harness's shared spill budget): a result naming many
-/// screenshots no longer sends them all. `CLAW_TOOL_RESULT_MAX_CHARS`
+/// screenshots no longer sends them all. `ENE_TOOL_RESULT_MAX_CHARS`
 /// (a quarter of it, in tokens) lowers it.
 const DEFAULT_RESULT_TOKEN_BUDGET: usize = 25_000;
 /// What an image costs when its size cannot be read: the most a provider
@@ -22,7 +22,7 @@ const DEFAULT_RESULT_TOKEN_BUDGET: usize = 25_000;
 const MAX_IMAGE_TOKENS: usize = 1_600;
 
 fn result_token_budget() -> usize {
-    std::env::var("CLAW_TOOL_RESULT_MAX_CHARS")
+    std::env::var("ENE_TOOL_RESULT_MAX_CHARS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|chars| *chars > 0)
@@ -155,7 +155,7 @@ pub fn drop_old_tool_images(messages: &mut [ConversationMessage], keep: usize) {
     }
 }
 
-fn media_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn media_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
@@ -165,7 +165,36 @@ fn media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+/// Standard or URL-safe base64, padded or not; `None` for anything else.
+#[must_use]
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        Some(u32::from(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        }))
+    };
+    let clean: Vec<u8> = text
+        .bytes()
+        .filter(|c| !c.is_ascii_whitespace() && *c != b'=')
+        .collect();
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        let mut acc = 0_u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            acc |= value(c)? << (18 - 6 * i);
+        }
+        let bytes = acc.to_be_bytes();
+        out.extend_from_slice(&bytes[1..chunk.len()]);
+    }
+    Some(out)
+}
+
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -201,7 +230,7 @@ mod tests {
 
     #[test]
     fn images_over_the_results_budget_are_named_instead_of_attached() {
-        let dir = std::env::temp_dir().join(format!("claw-image-budget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-image-budget-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let paths = (0..20)
             .map(|i| {
@@ -237,7 +266,7 @@ mod tests {
 
     #[test]
     fn named_images_are_attached_and_old_ones_dropped() {
-        let dir = std::env::temp_dir().join(format!("claw-tool-images-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-tool-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("shot.png");
         std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();

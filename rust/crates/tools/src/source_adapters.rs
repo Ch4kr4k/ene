@@ -134,7 +134,7 @@ fn decode(part: &str) -> String {
 fn client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent("claw-code/0.1 (WebFetch source adapter)")
+        .user_agent("ene/0.1 (WebFetch source adapter)")
         .build()
         .map_err(|error| error.to_string())
 }

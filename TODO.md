@@ -1,30 +1,33 @@
 # TODO
 
-## Claw desktop app
+## Ene desktop app (window deprecated 2026-12-23)
 
-**Built (2026-10-17):** `crates/claw-desktop` + `claw desktop-agent`, with a
+`ene --web` replaced the iced window, whose code stays behind the `gui`
+feature of `ene-desktop`. What follows is history.
+
+**Built (2026-10-17):** `crates/ene-desktop` + `ene desktop-agent`, with a
 custom JSON-lines protocol instead of ACP (see MANUAL "Desktop app" and
 ARCHITECTURE "Desktop app"). Since then: Solarized theme, chat/terminal tabs,
 multi-delete, incognito, collapsible sidebar, highlighted code, images,
 Settings (skills, MCP, tools, scheduled tasks, notifications). Done
 2026-11-24: edits shown as unified diffs, scheduled tasks while the app is
-closed (systemd user timer → `claw-desktop --run-due-tasks`); attached
+closed (systemd user timer → `ene-desktop --run-due-tasks`); attached
 images already reached the model (and now reach text-only models as
-`visionModel` descriptions). Done 2026-12-12: ACP for Zed (`claw acp serve`, MANUAL "Editors (ACP)"). Still open: a WebSocket gateway.
+`visionModel` descriptions). Done 2026-12-12: ACP for Zed (`ene acp serve`, MANUAL "Editors (ACP)"). Still open: a WebSocket gateway.
 
 Original plan:
 
-A native desktop window for claw, launched with `claw desktop` and from an
+A native desktop window for ene, launched with `ene desktop` and from an
 app-launcher entry (`.desktop` file + icon in `~/.local/share/applications`;
 the session runs dwm, so it shows up in rofi/dmenu-style launchers).
 
 Design (agreed 2026-10-16):
 
-- **Backend: claw as an ACP agent.** Implement the stubbed `claw acp`
+- **Backend: ene as an ACP agent.** Implement the stubbed `ene acp`
   (Agent Client Protocol, JSON-RPC over stdio): sessions, streamed text,
-  tool-call updates, permission requests (from claw's approval prompts),
-  cancel (claw's interrupt), model list and switching. The app runs
-  `claw acp` as a child process, so the REPL, settings, sandbox,
+  tool-call updates, permission requests (from ene's approval prompts),
+  cancel (ene's interrupt), model list and switching. The app runs
+  `ene acp` as a child process, so the REPL, settings, sandbox,
   permissions, sessions and `/model` routing stay shared. Zed can host it
   too, which is the first test before any GUI exists.
 - **Front end: Iced** (pure Rust, native window, wgpu), as a new crate in the
@@ -36,7 +39,7 @@ Design (agreed 2026-10-16):
   permission cards (Allow once / Always / Deny); prompt editor; status bar
   with model picker (local + API), context use, tok/s, llama-gpu health
   (`llama-gpu-switch status`) and Stop.
-- **Machine access:** same as the terminal claw; an access-level picker
+- **Machine access:** same as the terminal ene; an access-level picker
   (sandboxed / ask for destructive / full access) maps to the existing
   settings.
 - **Later:** if several clients must share one live session or remote access
@@ -45,11 +48,11 @@ Design (agreed 2026-10-16):
   model.
 
 Order: ACP server, then the Iced app (chat, input, approvals, status bar),
-then polish (diffs, session resume, `claw desktop` command, launcher entry).
+then polish (diffs, session resume, `ene desktop` command, launcher entry).
 
 ## Harnyx-style harness optimization (later)
 
-Added 2026-10-19, deferred on purpose. An optimization loop around claw's
+Added 2026-10-19, deferred on purpose. An optimization loop around ene's
 harness rather than the model: mine batches of failed tasks, have an
 "engineer" model propose an executable patch to one of four lifecycle hooks
 (initialize context, hint before a decision, validate/rewrite/veto an
@@ -62,20 +65,20 @@ Prerequisites before starting:
   2026-11-24:** `evals/` (six tasks with hidden checks and reference
   solutions) and `scripts/run-evals.py` (pass rate, time, tokens, baseline
   comparison); see `evals/README.md`. Next: more tasks mined from failed
-  sessions in `.claw/sessions/` (LeanGate's type-check results and
+  sessions in `.ene/sessions/` (LeanGate's type-check results and
   `RepoSignals` failures can be graders).
 - Explicit hook points in the engine's turn for the four lifecycle stages.
-  **Done 2026-11-24:** `claw_engine::harness`: `init_context`, `hint`,
-  `check_action`, `recover` executables in `CLAW_HARNESS_DIR` (JSON in, JSON
+  **Done 2026-11-24:** `ene_engine::harness`: `init_context`, `hint`,
+  `check_action`, `recover` executables in `ENE_HARNESS_DIR` (JSON in, JSON
   out; a failing hook is skipped), `scripts/run-evals.py --harness DIR`,
   an example in `evals/harness/example/`; see `docs/harness-hooks.md`.
 - A sandboxed runner so patched harnesses cannot touch the real workspace.
   **Done 2026-11-24:** `scripts/run-evals.py --sandbox` (on by default with
-  `--harness`) runs claw and its hooks under bubblewrap: everything
-  read-only, `~/.claw` a throwaway overlay, private `/tmp`, only the task's
+  `--harness`) runs ene and its hooks under bubblewrap: everything
+  read-only, `~/.ene` a throwaway overlay, private `/tmp`, only the task's
   scratch dir writable, network shared.
 - The loop. **Done 2026-11-24:** `scripts/optimize-harness.py` (baseline,
-  then rounds of: failed runs → engineer claw turn writes a candidate →
+  then rounds of: failed runs → engineer ene turn writes a candidate →
   overfit and smoke checks → sandboxed suite run → keep if more passes and
   no fewer holdout passes); see `evals/README.md`. Suite grown to 12
   tasks, six of them modelled on failures `scripts/mine-sessions.py`
@@ -84,8 +87,8 @@ Prerequisites before starting:
 
 ## REA + Decepticon integration (started 2026-12-20)
 
-Port ranked patterns from two read-only source repos into claw-code, plus
-wire their skills/MCP into `~/.claw` (config only; the repo gets code changes
+Port ranked patterns from two read-only source repos into ene, plus
+wire their skills/MCP into `~/.ene` (config only; the repo gets code changes
 only). Sources (never modified): REA `/home/chakrak/ws/gits/rea` (commit
 `ee526bd8d9`, npm `rea-agents@7.1.0`, MIT); Decepticon
 `/home/chakrak/ws/gits/Decepticon` (commit `06c5d4e7`, Apache-2.0). Full
@@ -94,18 +97,18 @@ run `scripts/fmt.sh`, `cargo test` in `rust/` and the nearest `AGENTS.md`
 checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
 
 **Phase 0 — wiring (no repo code), partly done:**
-- [x] 0.1 `rea` stdio MCP server added to `~/.claw/settings.json` (abs npx
-  path; must be updated on nvm node bumps — claw spawns via
+- [x] 0.1 `rea` stdio MCP server added to `~/.ene/settings.json` (abs npx
+  path; must be updated on nvm node bumps — ene spawns via
   `Command::new(&transport.command)` with no PATH shim,
   `runtime/src/mcp_stdio.rs:1289`). `scrolls` untouched; idempotent; mode 600.
   Decepticon MCP intentionally NOT added (not installed; ask before running
   their installer — entry would be
   `"decepticon": {"command": "<abs>", "args": ["mcp", "serve"]}`).
-- [x] 0.2 REA skill `reverse-engineer-anything/` copied to `~/.claw/skills/`.
-- [x] 0.3 Decepticon operator skill `decepticon/` copied to `~/.claw/skills/`.
+- [x] 0.2 REA skill `reverse-engineer-anything/` copied to `~/.ene/skills/`.
+- [x] 0.3 Decepticon operator skill `decepticon/` copied to `~/.ene/skills/`.
 - [ ] 0.4 Curate the 276-skill Decepticon corpus (standalone methodology only,
   drop runtime-bound ones; ~80 cap; add `license: Apache-2.0`; write
-  `~/.claw/skills-manifest.md`). Surveyed into `~/ws/tmp/rea-wiring/survey.json`
+  `~/.ene/skills-manifest.md`). Surveyed into `~/ws/tmp/rea-wiring/survey.json`
   (148 hit a binding marker; all 276 lack a license field). **Blocked on a
   decision:** binding filter (keep-if-standalone vs strict) and category focus.
 - [ ] 0.5 Verify: `npx -y rea-agents@7.1.0 --version`; `/mcp` shows `rea`
@@ -114,7 +117,7 @@ checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
 
 **Phases 1–8 — code ports (not started):**
 - [ ] 1. Retained tool output with paging (highest value). Per-result byte
-  budget; over budget → write full output to `~/.claw/cache/…`, return
+  budget; over budget → write full output to `~/.ene/cache/…`, return
   head/tail summary + path + offsets; page via the existing Read tool. Keep
   truncation vs retention distinguishable. Model on REA `delivery.next` /
   retained summaries (`rea/docs/reverse-engineering-tools.md`, `rea/src/server`,
@@ -140,8 +143,8 @@ checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
   security conclusions, built on Phase 1 retained records; no new storage.
 - [ ] 8. Benchmark scenarios into `evals/` (adapt Decepticon `benchmark/`
   SCENARIOS/task configs, not the harness; check each benchmark's license
-  before vendoring). Goal: repeatable local-Qwen-driving-claw security eval.
+  before vendoring). Goal: repeatable local-Qwen-driving-ene security eval.
 
 Out of scope: REA parsers/provider adapters, Decepticon LangGraph/SDK/Docker
-stack, `quantum-agent-*` crates, model-catalog data, adding claw to REA's
+stack, `quantum-agent-*` crates, model-catalog data, adding ene to REA's
 `SupportedClients`, vendoring skills into the repo.

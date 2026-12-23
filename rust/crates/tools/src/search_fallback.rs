@@ -18,14 +18,14 @@ use serde_json::Value;
 
 use super::{decode_html_entities, SearchHit};
 
-/// What claw's searches identify as: a bot, honestly, in the usual format.
-pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (compatible; claw-code/0.1; +web search tool)";
+/// What ene's searches identify as: a bot, honestly, in the usual format.
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (compatible; ene/0.1; +web search tool)";
 /// Brave and Bing only serve result pages to browsers.
 const BROWSER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 /// How long DuckDuckGo is left alone after its bot check.
 const DUCKDUCKGO_BACKOFF: Duration = Duration::from_secs(30 * 60);
-/// Where SearXNG listens unless `CLAW_SEARXNG_URL` says otherwise.
+/// Where SearXNG listens unless `ENE_SEARXNG_URL` says otherwise.
 const DEFAULT_SEARXNG: &str = "http://127.0.0.1:8888";
 
 static DUCKDUCKGO_BLOCKED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
@@ -44,11 +44,11 @@ pub(crate) fn block_duckduckgo() {
         Some(Instant::now() + DUCKDUCKGO_BACKOFF);
 }
 
-/// Results from the local SearXNG (`CLAW_SEARXNG_URL`, default
+/// Results from the local SearXNG (`ENE_SEARXNG_URL`, default
 /// 127.0.0.1:8888; `off` skips it), named after the engines that answered.
 /// `None` when it is not running or found nothing.
 pub(crate) fn searxng(query: &str) -> Option<(String, Vec<SearchHit>)> {
-    let base = std::env::var("CLAW_SEARXNG_URL").unwrap_or_else(|_| DEFAULT_SEARXNG.to_string());
+    let base = std::env::var("ENE_SEARXNG_URL").unwrap_or_else(|_| DEFAULT_SEARXNG.to_string());
     if base.trim().is_empty() || base.eq_ignore_ascii_case("off") {
         return None;
     }

@@ -1,17 +1,17 @@
 __pycache__/
 archive/
 .omx/
-.clawd-agents/
+.ene-agents/
 # Claude Code local artifacts
 .claude/settings.local.json
 .claude/sessions/
-# Claw Code local artifacts
+# Ene local artifacts
 .claude
 .claude.json
-.claw
-.claw.json
-.clawd-todos.json
-.clawd-todos.events.jsonl
+.ene
+.ene.json
+.ene-todos.json
+.ene-todos.events.jsonl
 .dockerignore
 .git
 .github
@@ -19,9 +19,9 @@ archive/
 .port_sessions
 .sandbox-home
 .sandbox-tmp
-.claw/settings.local.json
-.claw/sessions/
-.claw/rules.local/
+.ene/settings.local.json
+.ene/sessions/
+.ene/rules.local/
 .clawhip/
 status-help.txt
 # Legacy Python port session scratch artifacts
@@ -29,27 +29,27 @@ status-help.txt
 # Build output at any depth (rust/target, crate-level targets)
 target/
 ./rust/target
-# Claw sandbox dirs created in the working directory, agent sessions at any depth
+# Ene sandbox dirs created in the working directory, agent sessions at any depth
 .sandbox-home/
 .sandbox-tmp/
 **/.claude/sessions/
-**/.claw/sessions/
-**/.claw/checkpoints/
+**/.ene/sessions/
+**/.ene/checkpoints/
 # RAG service index
-.claw-rag/
+.ene-rag/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
 # Hidden config files that may contain secrets, keys, or sensitive settings
 .claude.json
-.claw.json
+.ene.json
 .claude-workspace.json
 .omc/
 .omx/
-# Claw workspace local configs (root and per-crate)
-rust/.clawd-todos.json
-rust/.clawd-todos.events.jsonl
-rust/.claw.json
+# Ene workspace local configs (root and per-crate)
+rust/.ene-todos.json
+rust/.ene-todos.events.jsonl
+rust/.ene.json
 
 # Explicitly track all dotfiles except .gitignore (which is tracked by default)
 !.gitignore
@@ -57,3 +57,6 @@ rust/.claw.json
 evals/results/
 evals/optimize/
 evals/mined/
+# Shared defaults, kept in git although `.ene.json` is ignored elsewhere
+!/.ene.json
+!/rust/.ene.json

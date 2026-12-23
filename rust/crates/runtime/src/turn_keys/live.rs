@@ -24,7 +24,7 @@ use unicode_width::UnicodeWidthChar;
 
 /// An instruction for the relay inside the output: an APC string, which
 /// terminals ignore should one ever get through.
-pub(super) const MARK_START: &[u8] = b"\x1b_claw:";
+pub(super) const MARK_START: &[u8] = b"\x1b_ene:";
 pub(super) const MARK_END: &[u8] = b"\x1b\\";
 /// Synchronized output: the terminal shows the erase and redraw at once.
 const SYNC_START: &[u8] = b"\x1b[?2026h";
@@ -114,7 +114,7 @@ fn redirect_output() -> io::Result<Redirect> {
     });
     let thread_relay = Arc::clone(&relay);
     thread::Builder::new()
-        .name("claw-turn-output".to_string())
+        .name("ene-turn-output".to_string())
         .spawn(move || run_relay(&thread_relay, reader))?;
     rustix::stdio::dup2_stdout(&writer)?;
     if let Err(error) = rustix::stdio::dup2_stderr(&writer) {
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn instructions_are_split_from_output_even_across_reads() {
-        let (events, rest) = split_marks(b"one\n\x1b_claw:pause\x1b\\two\x1b_cl");
+        let (events, rest) = split_marks(b"one\n\x1b_ene:pause\x1b\\two\x1b_e");
         assert_eq!(
             events,
             vec![
@@ -508,9 +508,9 @@ mod tests {
                 Event::Output(b"two".to_vec()),
             ]
         );
-        assert_eq!(rest, b"\x1b_cl");
+        assert_eq!(rest, b"\x1b_e");
         let mut next = rest;
-        next.extend_from_slice(b"aw:end\x1b\\");
+        next.extend_from_slice(b"ne:end\x1b\\");
         assert_eq!(
             split_marks(&next),
             (vec![Event::Mark(b"end".to_vec())], Vec::new())
@@ -539,18 +539,21 @@ mod tests {
         let first = captured.take();
         assert!(first.starts_with("\x1b[?25l"));
         let block_rows = screen.drawn.len();
-        assert_eq!(block_rows, 6, "blank, activity, rule, input, rule, status");
+        assert_eq!(
+            block_rows, 7,
+            "blank, activity, blank, rule, input, rule, status"
+        );
 
         screen.write_output(b"hello");
         let out = captured.take();
-        // Erases the six rows, then shows the unfinished line in the block.
-        assert!(out.contains("\r\x1b[5A\x1b[J"), "{out:?}");
+        // Erases the seven rows, then shows the unfinished line in the block.
+        assert!(out.contains("\r\x1b[6A\x1b[J"), "{out:?}");
         assert!(out.contains("hello\x1b[0m\r\n"));
-        assert_eq!(screen.drawn.len(), 7);
+        assert_eq!(screen.drawn.len(), 8);
 
         screen.write_output(b" world\nnext");
         let out = captured.take();
-        assert!(out.contains("\r\x1b[6A\x1b[J"), "{out:?}");
+        assert!(out.contains("\r\x1b[7A\x1b[J"), "{out:?}");
         assert!(out.contains("hello world\nnext\x1b[0m\r\n"), "{out:?}");
         assert_eq!(screen.partial, b"next");
     }
@@ -597,7 +600,7 @@ mod tests {
             out.starts_with("\x1b[?25l"),
             "already at a line start: {out:?}"
         );
-        assert_eq!(screen.drawn.len(), 6);
+        assert_eq!(screen.drawn.len(), 7);
 
         screen.apply(Command::End);
         let out = captured.take();

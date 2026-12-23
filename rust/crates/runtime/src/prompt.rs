@@ -301,13 +301,13 @@ fn instruction_file_source(path: &Path) -> &'static str {
         .and_then(|name| name.to_str());
 
     match (parent_name, file_name) {
-        (Some(".claw"), Some("CLAUDE.md")) => "claw_claude_md",
+        (Some(".ene"), Some("CLAUDE.md")) => "ene_claude_md",
         (Some(".claude"), Some("CLAUDE.md")) => "claude_claude_md",
         (_, Some("CLAUDE.md")) => "claude_md",
-        (_, Some("CLAW.md")) => "claw_md",
+        (_, Some("ENE.md")) => "ene_md",
         (_, Some("AGENTS.md")) => "agents_md",
         (_, Some("CLAUDE.local.md")) => "claude_local_md",
-        (Some(".claw"), Some("instructions.md")) => "claw_instructions",
+        (Some(".ene"), Some("instructions.md")) => "ene_instructions",
         _ => "rule_file",
     }
 }
@@ -319,7 +319,7 @@ fn discover_instruction_files(
     directories.reverse();
 
     let mut files = Vec::new();
-    // User-level instructions (`~/.claw/CLAUDE.md`, `~/.claw/AGENTS.md`) apply
+    // User-level instructions (`~/.ene/CLAUDE.md`, `~/.ene/AGENTS.md`) apply
     // in every directory; project files come after them and can refine them.
     let config_home = default_config_home();
     for candidate in [config_home.join("CLAUDE.md"), config_home.join("AGENTS.md")] {
@@ -330,21 +330,22 @@ fn discover_instruction_files(
         push_context_file(&mut files, claude_home.join("CLAUDE.md"))?;
         push_rules_dir(&mut files, claude_home.join("rules"))?;
     }
+    push_rules_dir(&mut files, config_home.join("rules"))?;
     for dir in directories {
         for candidate in [
             dir.join("CLAUDE.md"),
-            dir.join("CLAW.md"),
+            dir.join("ENE.md"),
             dir.join("AGENTS.md"),
             dir.join("CLAUDE.local.md"),
-            dir.join(".claw").join("CLAUDE.md"),
-            dir.join(".claw").join("AGENTS.md"),
+            dir.join(".ene").join("CLAUDE.md"),
+            dir.join(".ene").join("AGENTS.md"),
             dir.join(".claude").join("CLAUDE.md"),
-            dir.join(".claw").join("instructions.md"),
+            dir.join(".ene").join("instructions.md"),
         ] {
             push_context_file(&mut files, candidate)?;
         }
-        push_rules_dir(&mut files, dir.join(".claw").join("rules"))?;
-        push_rules_dir(&mut files, dir.join(".claw").join("rules.local"))?;
+        push_rules_dir(&mut files, dir.join(".ene").join("rules"))?;
+        push_rules_dir(&mut files, dir.join(".ene").join("rules.local"))?;
         push_rules_dir(&mut files, dir.join(".claude").join("rules"))?;
         push_framework_imports(&mut files, &dir, rules_import)?
     }
@@ -476,9 +477,61 @@ fn push_rules_dir(files: &mut Vec<ContextFile>, dir: PathBuf) -> std::io::Result
         .collect::<Vec<_>>();
     paths.sort();
     for path in paths {
-        push_context_file(files, path)?;
+        // One for certain files comes with the first of them.
+        let scoped = fs::read_to_string(&path)
+            .is_ok_and(|content| crate::path_rules::parse(&path, &content).is_some());
+        if !scoped {
+            push_context_file(files, path)?;
+        }
     }
     Ok(())
+}
+
+/// The rule files that apply to certain files only, for work in `cwd`.
+pub(crate) fn path_rules(cwd: &Path) -> Vec<crate::path_rules::PathRule> {
+    let rules_import = ConfigLoader::default_for(cwd)
+        .load()
+        .map(|config| config.rules_import().clone())
+        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = claude_config_home()
+        .map(|home| home.join("rules"))
+        .into_iter()
+        .collect();
+    dirs.push(default_config_home().join("rules"));
+    for dir in instruction_discovery_dirs(cwd).into_iter().rev() {
+        dirs.push(dir.join(".ene").join("rules"));
+        dirs.push(dir.join(".ene").join("rules.local"));
+        dirs.push(dir.join(".claude").join("rules"));
+        if rules_import.should_import("cursor") {
+            dirs.push(dir.join(".cursor").join("rules"));
+        }
+    }
+    let mut rules: Vec<crate::path_rules::PathRule> = Vec::new();
+    for dir in dirs {
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && is_supported_rule_file(path))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let rule = fs::read_to_string(&path)
+                .ok()
+                .and_then(|content| crate::path_rules::parse(&path, &content));
+            if let Some(rule) = rule.filter(|rule| rules.iter().all(|seen| seen.path != rule.path))
+            {
+                rules.push(rule);
+            }
+        }
+    }
+    rules
+}
+
+/// The project's root, which the paths of rules are relative to.
+pub(crate) fn project_root(cwd: &Path) -> PathBuf {
+    nearest_git_root(cwd).unwrap_or_else(|| cwd.to_path_buf())
 }
 
 fn is_supported_rule_file(path: &Path) -> bool {
@@ -962,7 +1015,7 @@ fn render_config_section(config: &RuntimeConfig) -> String {
     let mut lines = vec!["# Runtime config".to_string()];
     if config.loaded_entries().is_empty() {
         lines.extend(prepend_bullets(vec![
-            "No Claw Code settings files loaded.".to_string()
+            "No Ene settings files loaded.".to_string()
         ]));
         return lines.join("\n");
     }
@@ -1076,8 +1129,8 @@ fn get_actions_section() -> String {
     [
         "# Executing actions with care".to_string(),
         "Carefully consider reversibility and blast radius. Local, reversible actions like editing files or running tests are usually fine. Actions that affect shared systems, publish state, delete data, or otherwise have high blast radius should be explicitly authorized by the user or durable workspace instructions.".to_string(),
-        "Before any `git commit` or `git push`, check what is about to leave the machine. Run `git status` and stage files by path; do not use `git add -A`/`git add .` until you have looked at every untracked file it would pick up. Never commit secrets or sensitive files: `.env*`, credentials and tokens, private keys (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`), cloud/kube configs, shell histories, agent session logs (`.claw/sessions/`, `*.jsonl` transcripts), databases, model weights and other large binaries, build output. When you find one, leave it unstaged, add it to `.gitignore`, and tell the user. Before pushing, list the outgoing changes (`git log --stat @{upstream}..HEAD`, or every commit when the branch has no upstream) and search their added lines for secret-looking content (`BEGIN .*PRIVATE KEY`, `api[_-]?key`, `secret`, `token`, `password`); if anything sensitive is already in a commit, stop and ask the user instead of pushing, since pushed history is hard to retract.".to_string(),
-        "Never put a password or passphrase the user gives you into a command line, file or script, and do not start `ssh-agent` or feed `ssh-add` yourself. When `ssh` or `git` needs a key passphrase, claw asks the user on the terminal.".to_string(),
+        "Before any `git commit` or `git push`, check what is about to leave the machine. Run `git status` and stage files by path; do not use `git add -A`/`git add .` until you have looked at every untracked file it would pick up. Never commit secrets or sensitive files: `.env*`, credentials and tokens, private keys (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`), cloud/kube configs, shell histories, agent session logs (`.ene/sessions/`, `*.jsonl` transcripts), databases, model weights and other large binaries, build output. When you find one, leave it unstaged, add it to `.gitignore`, and tell the user. Before pushing, list the outgoing changes (`git log --stat @{upstream}..HEAD`, or every commit when the branch has no upstream) and search their added lines for secret-looking content (`BEGIN .*PRIVATE KEY`, `api[_-]?key`, `secret`, `token`, `password`); if anything sensitive is already in a commit, stop and ask the user instead of pushing, since pushed history is hard to retract.".to_string(),
+        "Never put a password or passphrase the user gives you into a command line, file or script, and do not start `ssh-agent` or feed `ssh-add` yourself. When `ssh` or `git` needs a key passphrase, ene asks the user on the terminal.".to_string(),
     ]
     .join("\n")
 }
@@ -1186,23 +1239,23 @@ mod tests {
         crate::test_env_lock()
     }
 
-    /// Discovers project context with `CLAW_CONFIG_HOME` pointed at an empty
-    /// directory, so the developer's own `~/.claw` instruction files are not
+    /// Discovers project context with `ENE_CONFIG_HOME` pointed at an empty
+    /// directory, so the developer's own `~/.ene` instruction files are not
     /// picked up.
     fn discover_without_user_instructions(cwd: &Path) -> ProjectContext {
         let _guard = env_lock();
-        let original_claw_home = std::env::var("CLAW_CONFIG_HOME").ok();
+        let original_ene_home = std::env::var("ENE_CONFIG_HOME").ok();
         let original_claude_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
-        std::env::set_var("CLAW_CONFIG_HOME", cwd.join("no-user-config"));
+        std::env::set_var("ENE_CONFIG_HOME", cwd.join("no-user-config"));
         std::env::set_var(
             "CLAUDE_CONFIG_DIR",
             std::path::Path::new(&cwd.join("no-user-config")).join("claude-home"),
         );
         let context = ProjectContext::discover(cwd, "2026-03-31");
-        if let Some(value) = original_claw_home {
-            std::env::set_var("CLAW_CONFIG_HOME", value);
+        if let Some(value) = original_ene_home {
+            std::env::set_var("ENE_CONFIG_HOME", value);
         } else {
-            std::env::remove_var("CLAW_CONFIG_HOME");
+            std::env::remove_var("ENE_CONFIG_HOME");
         }
         match original_claude_dir {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1281,14 +1334,14 @@ mod tests {
         .expect("write");
 
         let _guard = env_lock();
-        let original_claw_home = std::env::var("CLAW_CONFIG_HOME").ok();
+        let original_ene_home = std::env::var("ENE_CONFIG_HOME").ok();
         let original_claude_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
-        std::env::set_var("CLAW_CONFIG_HOME", root.join("no-claw-home"));
+        std::env::set_var("ENE_CONFIG_HOME", root.join("no-ene-home"));
         std::env::set_var("CLAUDE_CONFIG_DIR", &claude_home);
         let context = ProjectContext::discover(&project, "2026-03-31");
-        match original_claw_home {
-            Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-            None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        match original_ene_home {
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
         }
         match original_claude_dir {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1318,10 +1371,10 @@ mod tests {
     }
 
     #[test]
-    fn discovers_claw_rules_files_in_sorted_order() {
+    fn discovers_ene_rules_files_in_sorted_order() {
         let root = temp_dir();
-        let rules = root.join(".claw").join("rules");
-        let local_rules = root.join(".claw").join("rules.local");
+        let rules = root.join(".ene").join("rules");
+        let local_rules = root.join(".ene").join("rules.local");
         fs::create_dir_all(&rules).expect("rules dir");
         fs::create_dir_all(&local_rules).expect("local rules dir");
         fs::write(rules.join("b.txt"), "b rule").expect("write b rule");
@@ -1343,12 +1396,12 @@ mod tests {
     #[test]
     fn rules_import_none_suppresses_external_framework_rules() {
         let root = temp_dir();
-        fs::create_dir_all(root.join(".claw").join("rules")).expect("rules dir");
+        fs::create_dir_all(root.join(".ene").join("rules")).expect("rules dir");
         fs::write(
-            root.join(".claw").join("rules").join("project.md"),
-            "claw rule",
+            root.join(".ene").join("rules").join("project.md"),
+            "ene rule",
         )
-        .expect("write claw rule");
+        .expect("write ene rule");
         fs::write(root.join(".cursorrules"), "cursor rule").expect("write cursor rule");
 
         let context = ProjectContext::discover_with_rules_import(
@@ -1359,7 +1412,7 @@ mod tests {
         .expect("context should load");
         let rendered = render_instruction_files(&context.instruction_files);
 
-        assert!(rendered.contains("claw rule"));
+        assert!(rendered.contains("ene rule"));
         assert!(!rendered.contains("cursor rule"));
         fs::remove_dir_all(root).expect("cleanup temp dir");
     }
@@ -1392,7 +1445,7 @@ mod tests {
     #[test]
     fn discovers_user_level_instruction_files_before_project_files() {
         let root = temp_dir();
-        let config_home = root.join("claw-home");
+        let config_home = root.join("ene-home");
         let project = root.join("project");
         fs::create_dir_all(&config_home).expect("config home");
         fs::create_dir_all(&project).expect("project dir");
@@ -1400,18 +1453,18 @@ mod tests {
         fs::write(project.join("AGENTS.md"), "project rules").expect("write project rules");
 
         let _guard = env_lock();
-        let original_claw_home = std::env::var("CLAW_CONFIG_HOME").ok();
+        let original_ene_home = std::env::var("ENE_CONFIG_HOME").ok();
         let original_claude_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
-        std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+        std::env::set_var("ENE_CONFIG_HOME", &config_home);
         std::env::set_var(
             "CLAUDE_CONFIG_DIR",
             std::path::Path::new(&&config_home).join("claude-home"),
         );
         let context = ProjectContext::discover(&project, "2026-03-31");
-        if let Some(value) = original_claw_home {
-            std::env::set_var("CLAW_CONFIG_HOME", value);
+        if let Some(value) = original_ene_home {
+            std::env::set_var("ENE_CONFIG_HOME", value);
         } else {
-            std::env::remove_var("CLAW_CONFIG_HOME");
+            std::env::remove_var("ENE_CONFIG_HOME");
         }
         match original_claude_dir {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1432,24 +1485,24 @@ mod tests {
     fn discovers_instruction_files_from_ancestor_chain() {
         let root = temp_dir();
         let nested = root.join("apps").join("api");
-        fs::create_dir_all(nested.join(".claw")).expect("nested claw dir");
+        fs::create_dir_all(nested.join(".ene")).expect("nested ene dir");
         fs::create_dir(root.join(".git")).expect("git boundary");
         fs::write(root.join("CLAUDE.md"), "root instructions").expect("write root instructions");
         fs::write(root.join("CLAUDE.local.md"), "local instructions")
             .expect("write local instructions");
         fs::create_dir_all(root.join("apps")).expect("apps dir");
-        fs::create_dir_all(root.join("apps").join(".claw")).expect("apps claw dir");
+        fs::create_dir_all(root.join("apps").join(".ene")).expect("apps ene dir");
         fs::write(root.join("apps").join("CLAUDE.md"), "apps instructions")
             .expect("write apps instructions");
         fs::write(
-            root.join("apps").join(".claw").join("instructions.md"),
+            root.join("apps").join(".ene").join("instructions.md"),
             "apps dot claude instructions",
         )
         .expect("write apps dot claude instructions");
-        fs::write(nested.join(".claw").join("CLAUDE.md"), "nested rules")
+        fs::write(nested.join(".ene").join("CLAUDE.md"), "nested rules")
             .expect("write nested rules");
         fs::write(
-            nested.join(".claw").join("instructions.md"),
+            nested.join(".ene").join("instructions.md"),
             "nested instructions",
         )
         .expect("write nested instructions");
@@ -1512,11 +1565,11 @@ mod tests {
     }
 
     #[test]
-    fn discovers_claude_claw_agents_and_dot_claude_instruction_files_together() {
+    fn discovers_claude_ene_agents_and_dot_claude_instruction_files_together() {
         let root = temp_dir();
         fs::create_dir_all(root.join(".claude")).expect("dot claude dir");
         fs::write(root.join("CLAUDE.md"), "claude instructions").expect("write CLAUDE.md");
-        fs::write(root.join("CLAW.md"), "claw instructions").expect("write CLAW.md");
+        fs::write(root.join("ENE.md"), "ene instructions").expect("write ENE.md");
         fs::write(root.join("AGENTS.md"), "agents instructions").expect("write AGENTS.md");
         fs::write(
             root.join(".claude").join("CLAUDE.md"),
@@ -1534,10 +1587,10 @@ mod tests {
 
         assert_eq!(
             sources,
-            vec!["claude_md", "claw_md", "agents_md", "claude_claude_md"]
+            vec!["claude_md", "ene_md", "agents_md", "claude_claude_md"]
         );
         assert!(rendered.contains("claude instructions"));
-        assert!(rendered.contains("claw instructions"));
+        assert!(rendered.contains("ene instructions"));
         assert!(rendered.contains("agents instructions"));
         assert!(rendered.contains("dot claude instructions"));
         fs::remove_dir_all(root).expect("cleanup temp dir");
@@ -1623,7 +1676,7 @@ mod tests {
     #[test]
     fn displays_context_paths_compactly() {
         assert_eq!(
-            display_context_path(Path::new("/tmp/project/.claw/CLAUDE.md")),
+            display_context_path(Path::new("/tmp/project/.ene/CLAUDE.md")),
             "CLAUDE.md"
         );
     }
@@ -1783,10 +1836,10 @@ mod tests {
     #[test]
     fn load_system_prompt_reads_claude_files_and_config() {
         let root = temp_dir();
-        fs::create_dir_all(root.join(".claw")).expect("claw dir");
+        fs::create_dir_all(root.join(".ene")).expect("ene dir");
         fs::write(root.join("CLAUDE.md"), "Project rules").expect("write instructions");
         fs::write(
-            root.join(".claw").join("settings.json"),
+            root.join(".ene").join("settings.json"),
             r#"{"permissionMode":"acceptEdits"}"#,
         )
         .expect("write settings");
@@ -1795,10 +1848,10 @@ mod tests {
         ensure_valid_cwd();
         let previous = std::env::current_dir().expect("cwd");
         let original_home = std::env::var("HOME").ok();
-        let original_claw_home = std::env::var("CLAW_CONFIG_HOME").ok();
+        let original_ene_home = std::env::var("ENE_CONFIG_HOME").ok();
         let original_claude_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
         std::env::set_var("HOME", &root);
-        std::env::set_var("CLAW_CONFIG_HOME", root.join("missing-home"));
+        std::env::set_var("ENE_CONFIG_HOME", root.join("missing-home"));
         std::env::set_var(
             "CLAUDE_CONFIG_DIR",
             std::path::Path::new(&root.join("missing-home")).join("claude-home"),
@@ -1823,10 +1876,10 @@ mod tests {
         } else {
             std::env::remove_var("HOME");
         }
-        if let Some(value) = original_claw_home {
-            std::env::set_var("CLAW_CONFIG_HOME", value);
+        if let Some(value) = original_ene_home {
+            std::env::set_var("ENE_CONFIG_HOME", value);
         } else {
-            std::env::remove_var("CLAW_CONFIG_HOME");
+            std::env::remove_var("ENE_CONFIG_HOME");
         }
         match original_claude_dir {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1841,10 +1894,10 @@ mod tests {
     #[test]
     fn load_system_prompt_respects_rules_import_config() {
         let root = temp_dir();
-        fs::create_dir_all(root.join(".claw")).expect("claw dir");
+        fs::create_dir_all(root.join(".ene")).expect("ene dir");
         fs::write(root.join(".cursorrules"), "cursor rule").expect("write cursor rule");
         fs::write(
-            root.join(".claw").join("settings.json"),
+            root.join(".ene").join("settings.json"),
             r#"{"rulesImport":"none"}"#,
         )
         .expect("write settings");
@@ -1861,10 +1914,10 @@ mod tests {
         ensure_valid_cwd();
         let previous = std::env::current_dir().expect("cwd");
         let original_home = std::env::var("HOME").ok();
-        let original_claw_home = std::env::var("CLAW_CONFIG_HOME").ok();
+        let original_ene_home = std::env::var("ENE_CONFIG_HOME").ok();
         let original_claude_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
         std::env::set_var("HOME", &root);
-        std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+        std::env::set_var("ENE_CONFIG_HOME", &config_home);
         std::env::set_var(
             "CLAUDE_CONFIG_DIR",
             std::path::Path::new(&root.join("missing-home")).join("claude-home"),
@@ -1885,10 +1938,10 @@ mod tests {
         } else {
             std::env::remove_var("HOME");
         }
-        if let Some(value) = original_claw_home {
-            std::env::set_var("CLAW_CONFIG_HOME", value);
+        if let Some(value) = original_ene_home {
+            std::env::set_var("ENE_CONFIG_HOME", value);
         } else {
-            std::env::remove_var("CLAW_CONFIG_HOME");
+            std::env::remove_var("ENE_CONFIG_HOME");
         }
         match original_claude_dir {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1947,10 +2000,10 @@ mod tests {
     #[test]
     fn renders_claude_code_style_sections_with_project_context() {
         let root = temp_dir();
-        fs::create_dir_all(root.join(".claw")).expect("claw dir");
+        fs::create_dir_all(root.join(".ene")).expect("ene dir");
         fs::write(root.join("CLAUDE.md"), "Project rules").expect("write CLAUDE.md");
         fs::write(
-            root.join(".claw").join("settings.json"),
+            root.join(".ene").join("settings.json"),
             r#"{"permissionMode":"acceptEdits"}"#,
         )
         .expect("write settings");
@@ -1980,7 +2033,7 @@ mod tests {
     #[test]
     fn sandbox_section_names_writable_roots_and_disappears_when_off() {
         let root = temp_dir();
-        // User settings: a project's sandbox settings need `claw trust`.
+        // User settings: a project's sandbox settings need `ene trust`.
         let home = root.join("home");
         fs::create_dir_all(&home).expect("home dir");
         let prompt_with = |settings: &str| {
@@ -2028,9 +2081,9 @@ mod tests {
     fn discovers_dot_claude_instructions_markdown() {
         let root = temp_dir();
         let nested = root.join("apps").join("api");
-        fs::create_dir_all(nested.join(".claw")).expect("nested claw dir");
+        fs::create_dir_all(nested.join(".ene")).expect("nested ene dir");
         fs::write(
-            nested.join(".claw").join("instructions.md"),
+            nested.join(".ene").join("instructions.md"),
             "instruction markdown",
         )
         .expect("write instructions.md");
@@ -2039,7 +2092,7 @@ mod tests {
         assert!(context
             .instruction_files
             .iter()
-            .any(|file| file.path.ends_with(".claw/instructions.md")));
+            .any(|file| file.path.ends_with(".ene/instructions.md")));
         assert!(
             render_instruction_files(&context.instruction_files).contains("instruction markdown")
         );

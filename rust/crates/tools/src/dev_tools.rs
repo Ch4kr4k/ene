@@ -2,7 +2,7 @@
 //! - `GoogleDork`: builds a search-operator query (site:, filetype:,
 //!   intitle:, inurl:, intext:, exclusions, exact phrases, dates) and runs
 //!   it through the WebSearch backend, with ready links for Google and Bing.
-//! - `Checkpoint`: git snapshots of the work tree (in claw's own snapshot
+//! - `Checkpoint`: git snapshots of the work tree (in ene's own snapshot
 //!   repository, never the project's history) before risky edits, with
 //!   list, diff and restore, so a batch of changes can be undone.
 //! - `Diagnostics`: runs the project's type checkers, linters and
@@ -47,7 +47,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "Checkpoint",
-            description: "Snapshots of the working tree for undo, kept in claw's own git snapshot store (the project's git history and index are not touched; untracked files are included, ignored ones are not). action \"save\" before a risky batch of edits (give a label); \"list\" shows this session's checkpoints; \"diff\" shows what changed since a checkpoint; \"restore\" puts files back to a checkpoint (it first saves the current state, returned as undo_id, so a restore can itself be undone). Restore only reverts files that changed since the checkpoint.",
+            description: "Snapshots of the working tree for undo, kept in ene's own git snapshot store (the project's git history and index are not touched; untracked files are included, ignored ones are not). action \"save\" before a risky batch of edits (give a label); \"list\" shows this session's checkpoints; \"diff\" shows what changed since a checkpoint; \"restore\" puts files back to a checkpoint (it first saves the current state, returned as undo_id, so a restore can itself be undone). Restore only reverts files that changed since the checkpoint.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -200,7 +200,7 @@ fn google_dork(input: DorkInput) -> Result<String, String> {
             }
         }
         out["backend_note"] = json!(
-            "Results come from the WebSearch backend (DuckDuckGo unless CLAWD_WEB_SEARCH_BASE_URL is set), which honours site:, filetype:, intitle: and inurl: but not every Google operator; google_url runs the exact query on Google."
+            "Results come from the WebSearch backend (DuckDuckGo unless ENE_WEB_SEARCH_BASE_URL is set), which honours site:, filetype:, intitle: and inurl: but not every Google operator; google_url runs the exact query on Google."
         );
     }
     to_pretty_json(out)
@@ -247,7 +247,7 @@ fn checkpoint(input: CheckpointInput) -> Result<String, String> {
                 .filter(|label| !label.trim().is_empty())
                 .unwrap_or_else(|| "checkpoint".to_string());
             let id = snapshots
-                .snapshot(&format!("claw checkpoint: {label}"))
+                .snapshot(&format!("ene checkpoint: {label}"))
                 .ok_or("could not take a snapshot")?;
             let at = now();
             saved.push(Saved {
@@ -287,7 +287,7 @@ fn checkpoint(input: CheckpointInput) -> Result<String, String> {
         "restore" => {
             let id = resolve_id(&saved, &root, input.id.as_deref())?;
             let current = snapshots
-                .snapshot("claw checkpoint: before restore")
+                .snapshot("ene checkpoint: before restore")
                 .ok_or("could not snapshot the current state")?;
             let actions: Vec<String> = snapshots
                 .restore(&id, &current)
@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn checkpoint_saves_diffs_and_restores() {
         let _lock = crate::test_env_guard();
-        let dir = std::env::temp_dir().join(format!("claw-checkpoint-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-checkpoint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
@@ -724,7 +724,7 @@ mod tests {
         git(&["init", "-q"]);
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
         let config = dir.join("config-home");
-        std::env::set_var("CLAW_CONFIG_HOME", &config);
+        std::env::set_var("ENE_CONFIG_HOME", &config);
         let call = |input: serde_json::Value| -> serde_json::Value {
             let text = super::execute("Checkpoint", &input).unwrap().unwrap();
             serde_json::from_str(&text).unwrap()
@@ -740,7 +740,7 @@ mod tests {
         let restored = call(serde_json::json!({"action": "restore", "path": path}));
         assert!(restored["undo_id"].is_string(), "{restored}");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
-        std::env::remove_var("CLAW_CONFIG_HOME");
+        std::env::remove_var("ENE_CONFIG_HOME");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-//! `ExecuteCode`: the model writes one Python script that calls claw's
+//! `ExecuteCode`: the model writes one Python script that calls ene's
 //! read-only tools as functions, instead of making the calls one step at a
 //! time. Ten searches, reads and filters that cost ten model steps (each one
 //! a full request, slow on a local model) become one, and only what the
@@ -6,7 +6,7 @@
 //! programmatic tool calling.
 //!
 //! The script runs like a bash command (sandboxed, Esc stops it, with a
-//! timeout), and so is approved like one. Its tool calls come back to claw
+//! timeout), and so is approved like one. Its tool calls come back to ene
 //! over a Unix socket in a temporary folder in the working directory (the
 //! one place the sandbox can reach), and only the read-only tools in
 //! [`RPC_TOOLS`] can be called: anything that changes files the script can
@@ -51,7 +51,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         .collect::<Vec<_>>()
         .join(", ");
     let description = format!(
-        "Run a Python 3 script that calls claw's read-only tools as functions, to do many \
+        "Run a Python 3 script that calls ene's read-only tools as functions, to do many \
          searches, reads and filters in one step instead of one tool call each. Only what the \
          script prints comes back to you, so print a compact summary, not whole files. In the \
          script, call {functions} (already imported). Each takes the same \
@@ -96,28 +96,55 @@ pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String
     })
 }
 
-fn helper_module() -> String {
+fn helper_module(extra: &str, names: &str) -> String {
     let mut module = String::from(
-        r#""""claw's tools, callable from an ExecuteCode script."""
+        r#""""ene's tools, callable from an ExecuteCode script."""
 import json as _json
 import os as _os
 import socket as _socket
+import threading as _threading
+
+_lock = _threading.Lock()
 
 
 class ToolError(Exception):
     pass
 
 
+def _connect(sock):
+    # Socket paths are limited to 107 bytes, so the folder goes by its open
+    # descriptor. Without /proc, connect from inside the folder; that moves
+    # every thread of the script, hence the lock.
+    folder = _os.environ["ENE_RPC_DIR"]
+    if _os.path.isdir("/proc/self/fd"):
+        fd = _os.open(folder, _os.O_RDONLY)
+        try:
+            sock.connect("/proc/self/fd/%d/rpc.sock" % fd)
+        finally:
+            _os.close(fd)
+        return
+    with _lock:
+        here = _os.getcwd()
+        _os.chdir(folder)
+        try:
+            sock.connect("rpc.sock")
+        finally:
+            _os.chdir(here)
+
+
 def call(tool, **arguments):
-    """Calls a claw tool by name; returns its result (parsed if JSON)."""
-    sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-    # Socket paths are limited to 107 bytes: connect from inside its folder.
-    here = _os.getcwd()
-    _os.chdir(_os.environ["CLAW_RPC_DIR"])
+    """Calls an ene tool by name; returns its result (parsed if JSON)."""
+    result = call_text(tool, **arguments)
     try:
-        sock.connect("rpc.sock")
-    finally:
-        _os.chdir(here)
+        return _json.loads(result)
+    except (ValueError, TypeError):
+        return result
+
+
+def call_text(tool, **arguments):
+    """Calls an ene tool by name; returns its result as text."""
+    sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    _connect(sock)
     try:
         sock.sendall((_json.dumps({"tool": tool, "input": arguments}) + "\n").encode())
         data = b""
@@ -131,11 +158,7 @@ def call(tool, **arguments):
     reply = _json.loads(data.decode() or '{"ok": false, "error": "no reply"}')
     if not reply.get("ok"):
         raise ToolError(reply.get("error", "tool call failed"))
-    result = reply.get("result", "")
-    try:
-        return _json.loads(result)
-    except (ValueError, TypeError):
-        return result
+    return reply.get("result", "")
 
 "#,
     );
@@ -159,8 +182,10 @@ def agent(prompt, subagent_type=None, description=None, model=None):
             "\ndef {function}(**arguments):\n    return call({tool:?}, **arguments)\n"
         ));
     }
+    module.push_str(extra);
     module.push_str(&format!(
-        "\n__all__ = ['call', 'ToolError', 'agent', {}]\n",
+        "\n__all__ = ['call', 'ToolError', 'agent', {names}{}{}]\n",
+        if names.is_empty() { "" } else { ", " },
         RPC_TOOLS
             .iter()
             .map(|(_, function)| format!("'{function}'"))
@@ -179,29 +204,69 @@ impl Drop for RunDir {
     }
 }
 
+/// Answers a script's call; `None` leaves it to the tools every script has.
+pub(crate) type Handler = Arc<dyn Fn(&str, &Value) -> Option<Result<String, String>> + Send + Sync>;
+
+/// A script to run with ene's tools.
+pub(crate) struct Script<'a> {
+    pub(crate) code: &'a str,
+    /// Python added to the helper module, and the names it exports
+    /// (quoted, separated by commas).
+    pub(crate) helper: &'a str,
+    pub(crate) names: &'a str,
+    pub(crate) timeout_secs: u64,
+    pub(crate) max_calls: usize,
+    /// Stops it and what it started; the running turn's signal when none.
+    pub(crate) abort: Option<runtime::HookAbortSignal>,
+    pub(crate) handler: Option<Handler>,
+}
+
+pub(crate) struct Finished {
+    pub(crate) text: String,
+    pub(crate) ok: bool,
+}
+
 fn run(input: &ExecuteCodeInput) -> Result<String, String> {
+    run_script(Script {
+        code: &input.code,
+        helper: "",
+        names: "",
+        timeout_secs: input.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS).max(1),
+        max_calls: MAX_TOOL_CALLS,
+        abort: None,
+        handler: None,
+    })
+    .map(|finished| finished.text)
+}
+
+pub(crate) fn run_script(script: Script<'_>) -> Result<Finished, String> {
     static RUNS: AtomicU64 = AtomicU64::new(0);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let dir = RunDir(cwd.join(format!(
-        ".claw-exec-{}-{}",
+        ".ene-exec-{}-{}",
         std::process::id(),
         RUNS.fetch_add(1, Ordering::Relaxed)
     )));
     std::fs::create_dir_all(&dir.0).map_err(|error| error.to_string())?;
-    std::fs::write(dir.0.join("claw_tools.py"), helper_module())
-        .map_err(|error| error.to_string())?;
-    std::fs::write(dir.0.join("script.py"), &input.code).map_err(|error| error.to_string())?;
+    // Keeps the folder out of `git status` while the script runs.
+    std::fs::write(dir.0.join(".gitignore"), "*\n").map_err(|error| error.to_string())?;
+    std::fs::write(
+        dir.0.join("ene_tools.py"),
+        helper_module(script.helper, script.names),
+    )
+    .map_err(|error| error.to_string())?;
+    std::fs::write(dir.0.join("script.py"), script.code).map_err(|error| error.to_string())?;
     // The tools are preloaded, so a script that forgets the import still
     // works; compiled from its own file, its tracebacks keep its lines.
     std::fs::write(
         dir.0.join("run.py"),
-        "import sys as _sys\nfrom claw_tools import *\n_path = _sys.argv[1]\n\
+        "import sys as _sys\nfrom ene_tools import *\n_path = _sys.argv[1]\n\
          __file__ = _path\nexec(compile(open(_path).read(), _path, 'exec'))\n",
     )
     .map_err(|error| error.to_string())?;
     // A socket path may be at most 107 bytes, which a deep working
     // directory exceeds; both ends use a path relative to their working
-    // directory instead (claw's is `cwd`, the helper changes into the
+    // directory instead (ene's is `cwd`, the helper changes into the
     // folder to connect).
     let folder = dir.0.file_name().map(PathBuf::from).unwrap_or_default();
     let listener =
@@ -212,13 +277,19 @@ fn run(input: &ExecuteCodeInput) -> Result<String, String> {
 
     let done = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
+    let _scope = script.abort.as_ref().map(runtime::TurnAbortScope::enter);
     let server = {
-        let (done, calls) = (Arc::clone(&done), Arc::clone(&calls));
-        std::thread::spawn(move || serve(&listener, &done, &calls))
+        let done = Arc::clone(&done);
+        let server = Server {
+            calls: Arc::clone(&calls),
+            max_calls: script.max_calls,
+            abort: runtime::current_turn_abort(),
+            handler: script.handler,
+        };
+        std::thread::spawn(move || serve(&listener, &done, &server))
     };
-    let timeout = input.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS).max(1);
     let command = format!(
-        "cd {} && CLAW_RPC_DIR={} PYTHONPATH={}${{PYTHONPATH:+:$PYTHONPATH}} PYTHONDONTWRITEBYTECODE=1 python3 {} {}",
+        "cd {} && ENE_RPC_DIR={} PYTHONPATH={}${{PYTHONPATH:+:$PYTHONPATH}} PYTHONDONTWRITEBYTECODE=1 python3 {} {}",
         quote(&cwd),
         quote(&dir.0),
         quote(&dir.0),
@@ -227,7 +298,7 @@ fn run(input: &ExecuteCodeInput) -> Result<String, String> {
     );
     let output = execute_bash(BashCommandInput {
         command,
-        timeout: Some(timeout * 1000),
+        timeout: Some(script.timeout_secs * 1000),
         description: Some("ExecuteCode".to_string()),
         run_in_background: None,
         dangerously_disable_sandbox: None,
@@ -247,6 +318,7 @@ fn run(input: &ExecuteCodeInput) -> Result<String, String> {
         text.push_str(stderr);
     }
     let text = runtime::tool_spill::spill_long(&text, MAX_OUTPUT_CHARS, "execute-code");
+    let ok = output.return_code_interpretation.is_none() && !output.interrupted;
     let status = output
         .return_code_interpretation
         .unwrap_or_else(|| "exit code 0".to_string());
@@ -255,7 +327,7 @@ fn run(input: &ExecuteCodeInput) -> Result<String, String> {
     } else {
         ""
     };
-    Ok(format!(
+    let text = format!(
         "{}\n[{status}{interrupted}; {} tool call(s)]",
         if text.is_empty() {
             "(no output)"
@@ -263,24 +335,36 @@ fn run(input: &ExecuteCodeInput) -> Result<String, String> {
             &text
         },
         calls.load(Ordering::Relaxed)
-    ))
+    );
+    Ok(Finished { text, ok })
 }
 
-fn serve(listener: &UnixListener, done: &AtomicBool, calls: &Arc<AtomicUsize>) {
+/// What answers a script's calls.
+#[derive(Clone)]
+struct Server {
+    calls: Arc<AtomicUsize>,
+    max_calls: usize,
+    abort: Option<runtime::HookAbortSignal>,
+    handler: Option<Handler>,
+}
+
+fn serve(listener: &UnixListener, done: &AtomicBool, server: &Server) {
     while !done.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _)) => {
                 // Each call on its own thread, so a script's parallel
                 // sub-agents run at the same time.
-                let calls = Arc::clone(calls);
+                let server = server.clone();
                 std::thread::spawn(move || {
+                    // Sub-agents it starts stop with the script.
+                    let _scope = server.abort.as_ref().map(runtime::TurnAbortScope::enter);
                     let _ = stream.set_nonblocking(false);
                     let mut reader = BufReader::new(&stream);
                     let mut line = String::new();
                     if reader.read_line(&mut line).is_err() {
                         return;
                     }
-                    let reply = answer(&line, &calls);
+                    let reply = answer(&line, &server);
                     let mut stream = &stream;
                     let _ = stream.write_all(format!("{reply}\n").as_bytes());
                 });
@@ -293,20 +377,26 @@ fn serve(listener: &UnixListener, done: &AtomicBool, calls: &Arc<AtomicUsize>) {
     }
 }
 
-fn answer(line: &str, calls: &AtomicUsize) -> Value {
+fn answer(line: &str, server: &Server) -> Value {
     let request = match serde_json::from_str::<Value>(line) {
         Ok(request) => request,
         Err(error) => return json!({"ok": false, "error": format!("bad request: {error}")}),
     };
     let tool = request["tool"].as_str().unwrap_or_default();
-    if tool != "Agent" && !RPC_TOOLS.iter().any(|(name, _)| *name == tool) {
+    let input = request.get("input").cloned().unwrap_or_else(|| json!({}));
+    let max_calls = server.max_calls;
+    if server.calls.fetch_add(1, Ordering::Relaxed) >= max_calls {
+        return json!({"ok": false, "error": format!("more than {max_calls} tool calls")});
+    }
+    let handled = server
+        .handler
+        .as_ref()
+        .and_then(|handler| handler(tool, &input));
+    if handled.is_none() && tool != "Agent" && !RPC_TOOLS.iter().any(|(name, _)| *name == tool) {
+        server.calls.fetch_sub(1, Ordering::Relaxed);
         return json!({"ok": false, "error": format!("{tool} cannot be called from a script")});
     }
-    if calls.fetch_add(1, Ordering::Relaxed) >= MAX_TOOL_CALLS {
-        return json!({"ok": false, "error": format!("more than {MAX_TOOL_CALLS} tool calls")});
-    }
-    let input = request.get("input").cloned().unwrap_or_else(|| json!({}));
-    match super::execute_tool(tool, &input) {
+    match handled.unwrap_or_else(|| super::execute_tool(tool, &input)) {
         Ok(result) => json!({"ok": true, "result": result}),
         Err(error) => json!({"ok": false, "error": error}),
     }
@@ -318,12 +408,11 @@ fn quote(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, helper_module, RPC_TOOLS};
-    use std::sync::atomic::AtomicUsize;
+    use super::{answer, helper_module, Server, RPC_TOOLS};
 
     #[test]
     fn the_helper_defines_a_function_per_tool() {
-        let module = helper_module();
+        let module = helper_module("", "");
         for (tool, function) in RPC_TOOLS {
             assert!(module.contains(&format!(
                 "def {function}(**arguments):\n    return call(\"{tool}\""
@@ -333,6 +422,10 @@ mod tests {
 
     #[test]
     fn a_script_calls_tools_and_only_its_output_comes_back() {
+        // Other tests change the working directory, which the run is in.
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let input = super::ExecuteCodeInput {
             code: "r = glob_search(pattern='Cargo.toml')\nprint('found', type(r).__name__)\n\
                    try:\n    call('write_file', path='x', content='y')\n\
@@ -347,18 +440,33 @@ mod tests {
             "{output}"
         );
         assert!(output.contains("1 tool call(s)"), "{output}");
+        // Calls from many threads all arrive.
+        let threads = super::ExecuteCodeInput {
+            code: "import os\nfrom concurrent.futures import ThreadPoolExecutor\nhere = os.getcwd()\n\
+                   def one(n):\n    glob_search(pattern='Cargo.toml')\n    return os.getcwd() == here\n\
+                   with ThreadPoolExecutor(16) as pool:\n    print('ok', sum(pool.map(one, range(64))))\n"
+                .to_string(),
+            timeout: Some(60),
+        };
+        let output = super::run(&threads).expect("script runs");
+        assert!(output.contains("ok 64"), "{output}");
         let leftovers = std::fs::read_dir(".").unwrap().flatten().any(|entry| {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with(".claw-exec-")
+                .starts_with(".ene-exec-")
         });
         assert!(!leftovers, "the run folder is removed");
     }
 
     #[test]
     fn only_read_only_tools_can_be_called() {
-        let calls = AtomicUsize::new(0);
+        let calls = Server {
+            calls: std::sync::Arc::default(),
+            max_calls: 10,
+            abort: None,
+            handler: None,
+        };
         let reply = answer(
             r#"{"tool":"write_file","input":{"path":"x","content":"y"}}"#,
             &calls,

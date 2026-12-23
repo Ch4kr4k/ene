@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Harness optimization: let a model improve claw's harness, keep what helps.
+"""Harness optimization: let a model improve ene's harness, keep what helps.
 
 Step 4 of the plan in TODO.md (after the task suite in evals/, the harness
 hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
 
   1. Run the task suite with the starting harness (none, or --start DIR):
      the baseline, and the current best.
-  2. Each round, an "engineer" (claw itself, with --engineer-model, in a
+  2. Each round, an "engineer" (ene itself, with --engineer-model, in a
      sandboxed workspace) gets the hook protocol, the best harness so far,
      the failed runs (what the model did, what the check said) and the
      earlier rounds, and writes a candidate harness.
@@ -25,7 +25,7 @@ winning harness) and report.json.
   scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored --rounds 3 \\
       --repeat 2 --holdout csv-answer
 
-Cost: rounds x (one engineer turn + tasks x repeat claw runs); about
+Cost: rounds x (one engineer turn + tasks x repeat ene runs); about
 30 minutes per suite run on the local model.
 """
 
@@ -112,8 +112,8 @@ def failures_report(tasks, results, holdout):
             mask_hidden((result.get("check_output") or "")[-1500:]),
             "```",
         ]
-        if result.get("claw_error"):
-            lines += ["", "claw's error:", "```", result["claw_error"], "```"]
+        if result.get("ene_error"):
+            lines += ["", "ene's error:", "```", result["ene_error"], "```"]
         lines.append("")
     passed = sorted({result["task"] for result in results if result["passed"] and result["task"] not in holdout})
     lines += ["# Runs that passed (keep them passing)", "", ", ".join(passed) or "(none)", ""]
@@ -135,7 +135,7 @@ def history_report(rounds):
 
 
 ENGINEER_PROMPT = f"""{ENGINEER_MARK}
-You improve the harness of a coding agent (claw), not the agent's model.
+You improve the harness of a coding agent (ene), not the agent's model.
 Read HARNESS.md (the hook protocol), FAILURES.md (runs of a task suite that
 failed with the current harness: what the model did and what the check
 said), HISTORY.md (earlier attempts) and the current harness in
@@ -172,15 +172,15 @@ def prepare_engineer(workspace, best_dir, tasks, results, holdout, rounds):
 
 def run_engineer(opts, workspace):
     command = [
-        opts.claw, "--permission-mode", "workspace-write",
+        opts.ene, "--permission-mode", "workspace-write",
         *(["--model", opts.engineer_model] if opts.engineer_model else []),
         "--output-format", "json", "prompt", ENGINEER_PROMPT,
     ]
     if opts.sandbox:
-        readable = [Path(opts.claw)] if opts.claw.startswith("/tmp/") else []
+        readable = [Path(opts.ene)] if opts.ene.startswith("/tmp/") else []
         command = EVALS.sandbox_command(command, workspace, readable=readable, writable=[])
     env = dict(os.environ)
-    env.pop("CLAW_HARNESS_DIR", None)
+    env.pop("ENE_HARNESS_DIR", None)
     try:
         done = subprocess.run(
             command, cwd=workspace, env=env, capture_output=True, text=True,
@@ -196,11 +196,11 @@ def run_engineer(opts, workspace):
     report = EVALS.last_json_object(done.stdout) or {}
     (workspace / "ENGINEER-REPLY.md").write_text(str(report.get("message") or done.stdout[-4000:]), encoding="utf-8")
     if done.returncode != 0:
-        return False, f"the engineer's claw run failed: {(done.stderr or done.stdout).strip()[-500:]}"
+        return False, f"the engineer's ene run failed: {(done.stderr or done.stdout).strip()[-500:]}"
     return True, ""
 
 
-# Sample inputs per hook, as claw sends them (docs/harness-hooks.md). Several
+# Sample inputs per hook, as ene sends them (docs/harness-hooks.md). Several
 # per stage: a hook that only works on the one input it was tried on (a hint
 # hook that fails on the first request of a turn, with no calls yet) used to
 # pass and then fail on every real turn.
@@ -310,7 +310,7 @@ def validate(candidate, tasks, sandbox):
 
 def evaluate(opts, tasks, harness, out_file):
     run_args = SimpleNamespace(
-        claw=opts.claw, model=opts.model, repeat=opts.repeat, timeout=opts.timeout,
+        ene=opts.ene, model=opts.model, repeat=opts.repeat, timeout=opts.timeout,
         keep=False, harness=str(harness) if harness else None, sandbox=opts.sandbox,
         out=str(out_file.parent),
     )
@@ -321,7 +321,7 @@ def evaluate(opts, tasks, harness, out_file):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--claw", default=os.environ.get("CLAW_BIN", "claw"))
+    parser.add_argument("--ene", default=os.environ.get("ENE_BIN", "ene"))
     parser.add_argument("--model", help="the model the tasks run on")
     parser.add_argument("--engineer-model", help="the model that writes candidates (default: --model)")
     parser.add_argument("--rounds", type=int, default=3)
@@ -335,15 +335,15 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=900, help="seconds per task run")
     parser.add_argument("--engineer-timeout", type=int, default=1800)
     parser.add_argument("--sandbox", choices=["on", "off"], default="on",
-                        help="bubblewrap for every claw run and hook (default on: candidates are untrusted code)")
+                        help="bubblewrap for every ene run and hook (default on: candidates are untrusted code)")
     opts = parser.parse_args(argv)
 
-    if os.sep in opts.claw:
-        opts.claw = str(Path(opts.claw).resolve())
-    elif shutil.which(opts.claw):
-        opts.claw = shutil.which(opts.claw)
-    if not Path(opts.claw).is_file():
-        print(f"claw binary not found: {opts.claw}", file=sys.stderr)
+    if os.sep in opts.ene:
+        opts.ene = str(Path(opts.ene).resolve())
+    elif shutil.which(opts.ene):
+        opts.ene = shutil.which(opts.ene)
+    if not Path(opts.ene).is_file():
+        print(f"ene binary not found: {opts.ene}", file=sys.stderr)
         return 2
     opts.sandbox = opts.sandbox == "on"
     if opts.sandbox and shutil.which("bwrap") is None:
@@ -360,7 +360,7 @@ def main(argv=None):
         print(f"unknown --holdout task(s): {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    # Absolute: the sandbox binds these paths, and claw runs elsewhere.
+    # Absolute: the sandbox binds these paths, and ene runs elsewhere.
     out = (Path(opts.out) if opts.out else ROOT / "evals" / "optimize" / stamp).resolve()
     out.mkdir(parents=True, exist_ok=True)
 

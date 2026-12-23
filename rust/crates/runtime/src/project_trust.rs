@@ -1,7 +1,7 @@
 //! Trust gate for config files found in the working directory.
 //!
-//! `.claw.json`, `.claw/settings.json` and `.claw/settings.local.json` in the
-//! directory claw starts in are written by whoever wrote that directory: a
+//! `.ene.json`, `.ene/settings.json` and `.ene/settings.local.json` in the
+//! directory ene starts in are written by whoever wrote that directory: a
 //! cloned repository, a CTF archive, an evidence image, or the agent itself
 //! (the `Config` tool writes `settings.local.json`). Without a gate, such a
 //! file can turn the sandbox off, raise the permission mode, add hooks and
@@ -9,8 +9,8 @@
 //!
 //! Until the user trusts a file, only presentation keys are taken from it.
 //! Trust is pinned to the file's content: any change, by anyone, drops it
-//! back to untrusted until the user approves the new content (`claw trust`).
-//! Edits the user makes through claw itself (`/permissions`, `/config`,
+//! back to untrusted until the user approves the new content (`ene trust`).
+//! Edits the user makes through ene itself (`/permissions`, `/config`,
 //! `/init`) re-approve the file, but only when it was trusted before.
 
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::json::JsonValue;
 
-/// Keys an untrusted project file may set. They change how claw looks, never
+/// Keys an untrusted project file may set. They change how ene looks, never
 /// what runs on this machine, how it is confined, or where data is sent.
 const UNTRUSTED_ALLOWED_KEYS: &[&str] = &[
     "$schema",
@@ -57,11 +57,11 @@ fn trust_key(path: &Path) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// The directory a project file belongs to: `repo` for both `repo/.claw.json`
-/// and `repo/.claw/settings.json`.
+/// The directory a project file belongs to: `repo` for both `repo/.ene.json`
+/// and `repo/.ene/settings.json`.
 fn workspace_of(file: &Path) -> Option<&Path> {
     let parent = file.parent()?;
-    if parent.file_name().is_some_and(|name| name == ".claw") {
+    if parent.file_name().is_some_and(|name| name == ".ene") {
         parent.parent()
     } else {
         Some(parent)
@@ -105,7 +105,7 @@ fn ignored_mark(digest: &str) -> String {
 }
 
 /// Whether the user saw this exact content and chose to keep ignoring it, so
-/// claw need not bring it up again.
+/// ene need not bring it up again.
 #[must_use]
 pub(crate) fn is_ignored(
     config_home: &Path,
@@ -125,8 +125,8 @@ pub(crate) fn ignore(config_home: &Path, path: &Path, digest: &str) -> std::io::
 }
 
 /// Records the user's approval of `path` with content `digest`. Call only
-/// from an explicit user action (`claw trust`, or a settings edit the user
-/// made through claw), never from a tool the model can invoke.
+/// from an explicit user action (`ene trust`, or a settings edit the user
+/// made through ene), never from a tool the model can invoke.
 pub(crate) fn trust(config_home: &Path, path: &Path, digest: &str) -> std::io::Result<()> {
     let key = trust_key(path).ok_or_else(|| std::io::Error::other("config file not found"))?;
     let mut store = read_trust_store(config_home);
@@ -182,7 +182,7 @@ pub(crate) fn restrict_untrusted(object: &mut BTreeMap<String, JsonValue>) -> Ve
 #[must_use]
 pub(crate) fn untrusted_warning(path: &Path, dropped: &[String]) -> String {
     format!(
-        "{}: untrusted project config, ignored {}. Review the file, then run `claw trust` in this directory; any later change needs a new approval.",
+        "{}: untrusted project config, ignored {}. Review the file, then run `ene trust` in this directory; any later change needs a new approval.",
         path.display(),
         dropped.join(", "),
     )
@@ -230,11 +230,11 @@ mod tests {
 
     #[test]
     fn ignoring_a_file_never_trusts_it_and_ends_with_a_change() {
-        let root = std::env::temp_dir().join(format!("claw-ignore-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("ene-ignore-{}", std::process::id()));
         let (home, repo) = (root.join("home"), root.join("repo"));
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&repo).unwrap();
-        let path = repo.join(".claw.json");
+        let path = repo.join(".ene.json");
         fs::write(&path, "{}").unwrap();
         let seen = object(r#"{"model":"x"}"#);
         assert!(!is_ignored(&home, &path, &seen));
@@ -251,10 +251,10 @@ mod tests {
     #[test]
     fn trust_is_pinned_to_content() {
         let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home/.claw");
+        let home = root.path().join("home/.ene");
         let repo = root.path().join("repo");
-        fs::create_dir_all(repo.join(".claw")).unwrap();
-        let path = repo.join(".claw/settings.json");
+        fs::create_dir_all(repo.join(".ene")).unwrap();
+        let path = repo.join(".ene/settings.json");
         fs::write(&path, "{}").unwrap();
 
         let approved = object(r#"{"hooks":{"PreToolUse":["make lint"]}}"#);
@@ -270,11 +270,11 @@ mod tests {
     fn workspace_cannot_vouch_for_itself() {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
-        // The config home inside the workspace, as when claw runs in $HOME.
-        let home = repo.join(".claw");
+        // The config home inside the workspace, as when ene runs in $HOME.
+        let home = repo.join(".ene");
         fs::create_dir_all(&home).unwrap();
         let obj = object(r#"{"sandbox":{"enabled":false}}"#);
-        for path in [home.join("settings.local.json"), repo.join(".claw.json")] {
+        for path in [home.join("settings.local.json"), repo.join(".ene.json")] {
             fs::write(&path, "{}").unwrap();
             trust(&home, &path, &config_digest(&obj)).unwrap();
             assert!(!is_trusted(&home, &path, &obj), "{}", path.display());

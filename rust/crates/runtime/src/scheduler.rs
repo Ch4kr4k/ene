@@ -3,12 +3,20 @@
 //! pending wake-up of a self-paced `/loop` (`ScheduleWakeup`). Nothing runs
 //! here: the REPL asks for due prompts while it is idle and runs them as
 //! turns, so a scheduled prompt never interrupts a running one.
+//!
+//! Cron tasks outlive the session ([`Scheduler::keep_in`]): each session
+//! writes its own to a file it holds locked, and the next session in that
+//! folder takes over the files no running session holds.
 
 use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, Write};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
+use serde::{Deserialize, Serialize};
 
 /// A parsed five-field cron expression: minute, hour, day of month, month,
 /// day of week (0 or 7 is Sunday). Fields take `*`, numbers, `a-b` ranges,
@@ -141,14 +149,52 @@ fn number(text: &str, low: u32, high: u32, name: &str) -> Result<u32, String> {
 }
 
 /// A cron task: its prompt and when it next runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CronTask {
     pub id: String,
     pub expression: String,
     pub prompt: String,
     pub recurring: bool,
+    #[serde(with = "seconds")]
     pub next_run: DateTime<Local>,
     pub runs: u64,
+}
+
+/// A time as Unix seconds (chrono is built without serde).
+mod seconds {
+    use chrono::{DateTime, Local, TimeZone};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        time: &DateTime<Local>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_i64(time.timestamp())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<DateTime<Local>, D::Error> {
+        Local
+            .timestamp_opt(i64::deserialize(deserializer)?, 0)
+            .single()
+            .ok_or_else(|| serde::de::Error::custom("not a time"))
+    }
+}
+
+/// A session's cron tasks as kept on disk.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Kept {
+    cwd: String,
+    tasks: Vec<CronTask>,
+}
+
+/// The file this session keeps its tasks in. It stays locked while the
+/// session lives, which tells others its tasks are being run.
+#[derive(Debug)]
+struct Store {
+    file: File,
+    cwd: String,
 }
 
 /// A prompt that is due now.
@@ -171,6 +217,7 @@ pub struct Scheduler {
     tasks: Mutex<BTreeMap<String, CronTask>>,
     wakeup: Mutex<Option<Wakeup>>,
     next_id: Mutex<u64>,
+    store: Mutex<Option<Store>>,
 }
 
 /// The session's scheduler, shared by the cron tools, `ScheduleWakeup` and
@@ -184,6 +231,74 @@ pub fn global_scheduler() -> &'static Scheduler {
 const MAX_TASKS: usize = 50;
 
 impl Scheduler {
+    /// Keeps the cron tasks in the folder `dir` from now on, and takes over
+    /// those that earlier sessions in `cwd` left there. Returns how many.
+    pub fn keep_in(&self, dir: &Path, cwd: &Path) -> std::io::Result<usize> {
+        fs::create_dir_all(dir)?;
+        let cwd = cwd.to_string_lossy().into_owned();
+        let mut left = Vec::new();
+        for path in fs::read_dir(dir)?.filter_map(Result::ok).map(|e| e.path()) {
+            let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&path) else {
+                continue;
+            };
+            if file.try_lock().is_err() {
+                continue;
+            }
+            let mut text = String::new();
+            let _ = file.read_to_string(&mut text);
+            let kept: Kept = serde_json::from_str(&text).unwrap_or_default();
+            if kept.tasks.is_empty() || kept.cwd == cwd {
+                // Deleted under the lock, so no other session takes it too.
+                fs::remove_file(&path)?;
+                left.extend(kept.tasks);
+            }
+        }
+        let stamp = Local::now().timestamp_nanos_opt().unwrap_or_default();
+        let path = dir.join(format!("{}-{stamp}.json", std::process::id()));
+        let file = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.lock()?;
+        *lock(&self.store) = Some(Store { file, cwd });
+        let count = left.len();
+        {
+            let mut tasks = lock(&self.tasks);
+            for mut task in left {
+                let mut next = lock(&self.next_id);
+                *next += 1;
+                task.id = format!("cron{next}");
+                tasks.insert(task.id.clone(), task);
+            }
+        }
+        self.save();
+        Ok(count)
+    }
+
+    /// Writes the tasks to this session's file, if it has one.
+    fn save(&self) {
+        let tasks: Vec<CronTask> = lock(&self.tasks).values().cloned().collect();
+        if let Some(store) = lock(&self.store).as_mut() {
+            let kept = Kept {
+                cwd: store.cwd.clone(),
+                tasks,
+            };
+            // In place: the lock is on this file.
+            let written = serde_json::to_vec(&kept)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| {
+                    store.file.set_len(0)?;
+                    store.file.rewind()?;
+                    store.file.write_all(&bytes)?;
+                    store.file.flush()
+                });
+            if let Err(error) = written {
+                eprintln!("scheduled tasks could not be saved: {error}");
+            }
+        }
+    }
+
     /// Adds a cron task; returns it with its first run time.
     pub fn add_cron(
         &self,
@@ -218,12 +333,19 @@ impl Scheduler {
             runs: 0,
         };
         tasks.insert(id, task.clone());
+        drop(tasks);
+        self.save();
         Ok(task)
     }
 
     pub fn delete(&self, id: &str) -> Result<CronTask, String> {
         let mut tasks = lock(&self.tasks);
-        tasks.remove(id).ok_or_else(|| {
+        if let Some(task) = tasks.remove(id) {
+            drop(tasks);
+            self.save();
+            return Ok(task);
+        }
+        Err({
             let ids: Vec<&String> = tasks.keys().collect();
             if ids.is_empty() {
                 format!("no scheduled task `{id}`; none are scheduled")
@@ -312,6 +434,9 @@ impl Scheduler {
                 tasks.remove(&id);
             }
         }
+        if !due.is_empty() {
+            self.save();
+        }
         let mut wakeup = lock(&self.wakeup);
         if wakeup.as_ref().is_some_and(|w| w.at <= Instant::now()) {
             if let Some(w) = wakeup.take() {
@@ -389,6 +514,32 @@ mod tests {
         assert_eq!(due[0].prompt, "check again");
         assert!(!scheduler.has_due());
         assert!(scheduler.take_due().is_empty());
+    }
+
+    #[test]
+    fn the_next_session_in_a_folder_takes_over_the_tasks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let here = std::path::Path::new("/work/here");
+        let first = Scheduler::default();
+        assert_eq!(first.keep_in(dir.path(), here).unwrap(), 0);
+        first.add_cron("0 9 * * *", "morning report", true).unwrap();
+        let gone = first.add_cron("0 9 * * *", "deleted", true).unwrap();
+        first.delete(&gone.id).unwrap();
+        // Another session while the first runs: the tasks stay with it.
+        let second = Scheduler::default();
+        assert_eq!(second.keep_in(dir.path(), here).unwrap(), 0);
+        let expected = first.list()[0].next_run.timestamp();
+        drop(first);
+        let elsewhere = Scheduler::default();
+        let other = std::path::Path::new("/work/other");
+        assert_eq!(elsewhere.keep_in(dir.path(), other).unwrap(), 0);
+        let third = Scheduler::default();
+        assert_eq!(third.keep_in(dir.path(), here).unwrap(), 1);
+        let task = &third.list()[0];
+        assert_eq!(task.prompt, "morning report");
+        assert_eq!(task.next_run.timestamp(), expected);
+        // Taken over once.
+        assert_eq!(Scheduler::default().keep_in(dir.path(), here).unwrap(), 0);
     }
 
     #[test]

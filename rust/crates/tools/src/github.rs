@@ -187,7 +187,7 @@ impl Api {
     fn new() -> Result<Self, String> {
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
-            .user_agent("claw-code (GitHub tool)")
+            .user_agent("ene (GitHub tool)")
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {

@@ -13,7 +13,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::render::{current_theme, ThemeName};
 
 const RESET: &str = "\x1b[0m";
-const DIM: &str = "\x1b[38;5;245m";
+const DIM: &str = "\x1b[38;5;248m";
 
 /// A hunk of a unified diff: where it starts in the old and new file
 /// (1-based) and its lines, each starting with `' '`, `'-'` or `'+'`.
@@ -104,15 +104,18 @@ pub(crate) fn line_counts(hunks: &[Hunk]) -> (usize, usize) {
         })
 }
 
+/// `1 line`, `3 lines`.
+pub(crate) fn line_count(count: usize) -> String {
+    if count == 1 {
+        "1 line".to_string()
+    } else {
+        format!("{count} lines")
+    }
+}
+
 /// `Added 3 lines, removed 1 line`, as Claude Code words it.
 pub(crate) fn change_summary(added: usize, removed: usize) -> String {
-    let lines = |count: usize| {
-        if count == 1 {
-            "1 line".to_string()
-        } else {
-            format!("{count} lines")
-        }
-    };
+    let lines = line_count;
     match (added, removed) {
         (0, 0) => "No changes".to_string(),
         (added, 0) => format!("Added {}", lines(added)),
@@ -168,7 +171,8 @@ pub(crate) fn render(hunks: &[Hunk], layout: Layout<'_>) -> Vec<String> {
             ));
         }
         let (mut old_number, mut new_number) = (hunk.old_start, hunk.new_start);
-        for line in &hunk.lines {
+        let changed = changed_words(&hunk.lines);
+        for (line, changed) in hunk.lines.iter().zip(&changed) {
             let (kind, text) = match line.chars().next() {
                 Some('+') => (Kind::Added, &line[1..]),
                 Some('-') => (Kind::Removed, &line[1..]),
@@ -199,6 +203,7 @@ pub(crate) fn render(hunks: &[Hunk], layout: Layout<'_>) -> Vec<String> {
                 kind,
                 number,
                 &cells,
+                changed,
                 &indent,
                 number_width,
                 layout.width,
@@ -217,21 +222,71 @@ pub(crate) fn render(hunks: &[Hunk], layout: Layout<'_>) -> Vec<String> {
     rows
 }
 
+/// A file's text as numbered rows `width` columns wide, each with the line
+/// it belongs to; line `marked` stands out.
+pub(crate) fn file_rows(
+    text: &str,
+    path: &str,
+    width: usize,
+    marked: Option<usize>,
+) -> Vec<(usize, String)> {
+    let colors = Colors::current();
+    let number_width = text.lines().count().max(1).to_string().len();
+    let mut highlighter = Highlighter::for_path(path);
+    let mut rows = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let cells = highlighter.cells(&expand_tabs(line));
+        let drawn = line_rows(
+            Kind::Context,
+            number,
+            &cells,
+            &[],
+            " ",
+            number_width,
+            width,
+            &colors,
+        );
+        for row in drawn {
+            let row = if marked == Some(number) {
+                format!("{}{row}", colors.marked)
+            } else {
+                row
+            };
+            rows.push((number, row));
+        }
+    }
+    rows
+}
+
 /// One diff line as one or more rows: the number and marker, then the code;
-/// what does not fit continues on rows that start with the marker.
+/// what does not fit continues on rows that start with the marker. The
+/// characters `changed` marks get a stronger background.
+#[allow(clippy::too_many_arguments)]
 fn line_rows(
     kind: Kind,
     number: usize,
     cells: &[(Option<[u8; 3]>, char)],
+    changed: &[bool],
     indent: &str,
     number_width: usize,
     width: usize,
     colors: &Colors,
 ) -> Vec<String> {
-    let (marker, background, marker_color) = match kind {
-        Kind::Added => ('+', colors.added_background, colors.added_marker),
-        Kind::Removed => ('-', colors.removed_background, colors.removed_marker),
-        Kind::Context => (' ', None, None),
+    let (marker, background, marker_color, word_background) = match kind {
+        Kind::Added => (
+            '+',
+            colors.added_background,
+            colors.added_marker,
+            colors.added_word,
+        ),
+        Kind::Removed => (
+            '-',
+            colors.removed_background,
+            colors.removed_marker,
+            colors.removed_word,
+        ),
+        Kind::Context => (' ', None, None, None),
     };
     let start_row = |prefix: String| {
         let mut row = String::new();
@@ -259,14 +314,21 @@ fn line_rows(
     ));
     let mut used = first_prefix_width;
     let mut current: Option<[u8; 3]> = None;
-    for &(color, ch) in cells {
+    let mut in_word = false;
+    for (index, &(color, ch)) in cells.iter().enumerate() {
         let ch_width = ch.width().unwrap_or(0);
         if used + ch_width > width && used > indent.len() + 1 {
             rows.push(finish_row(row, used, width));
             row = start_row(format!("{indent}{}", marker_text(marker)));
             used = indent.len() + 1;
             current = None;
+            in_word = false;
         }
+        let word = changed.get(index).copied().unwrap_or(false);
+        if let (true, Some(strong), Some(plain)) = (word != in_word, word_background, background) {
+            row.push_str(if word { strong } else { plain });
+        }
+        in_word = word;
         if color != current {
             match color {
                 Some([r, g, b]) => row.push_str(&format!("\x1b[38;2;{r};{g};{b}m")),
@@ -277,8 +339,116 @@ fn line_rows(
         row.push(ch);
         used += ch_width;
     }
+    if let (true, Some(background)) = (in_word, background) {
+        row.push_str(background);
+    }
     rows.push(finish_row(row, used, width));
     rows
+}
+
+/// For each line of a hunk, which characters (tabs expanded, marker left
+/// out) differ from the line it replaces: the first removed line is compared
+/// with the first added one after it, and so on. Empty for lines with no
+/// counterpart or little in common with it.
+fn changed_words(lines: &[String]) -> Vec<Vec<bool>> {
+    let mut changed = vec![Vec::new(); lines.len()];
+    let run = |from: usize, marker: char| {
+        lines[from..]
+            .iter()
+            .take_while(|line| line.starts_with(marker))
+            .count()
+    };
+    let mut at = 0;
+    while at < lines.len() {
+        let removed = run(at, '-');
+        let added = run(at + removed, '+');
+        for index in 0..removed.min(added) {
+            let (old, new) = (at + index, at + removed + index);
+            if let Some((old_marks, new_marks)) = word_changes(
+                &expand_tabs(&lines[old][1..]),
+                &expand_tabs(&lines[new][1..]),
+            ) {
+                changed[old] = old_marks;
+                changed[new] = new_marks;
+            }
+        }
+        at += (removed + added).max(1);
+    }
+    changed
+}
+
+/// The characters of `old` and of `new` that are not in the other; `None`
+/// when so much differs that marking it would not help.
+fn word_changes(old: &str, new: &str) -> Option<(Vec<bool>, Vec<bool>)> {
+    const MOST_WORDS: usize = 400;
+    let (old_words, new_words) = (words(old), words(new));
+    if old_words.len() > MOST_WORDS || new_words.len() > MOST_WORDS {
+        return None;
+    }
+    // Longest common subsequence, from the ends.
+    let columns = new_words.len() + 1;
+    let mut common = vec![0_u16; (old_words.len() + 1) * columns];
+    for i in (0..old_words.len()).rev() {
+        for j in (0..new_words.len()).rev() {
+            common[i * columns + j] = if old_words[i] == new_words[j] {
+                common[(i + 1) * columns + j + 1] + 1
+            } else {
+                common[(i + 1) * columns + j].max(common[i * columns + j + 1])
+            };
+        }
+    }
+    let (mut old_marks, mut new_marks) = (Vec::new(), Vec::new());
+    let mark = |marks: &mut Vec<bool>, word: &str, differs: bool| {
+        marks.extend(word.chars().map(|_| differs));
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < old_words.len() || j < new_words.len() {
+        if i < old_words.len() && j < new_words.len() && old_words[i] == new_words[j] {
+            mark(&mut old_marks, old_words[i], false);
+            mark(&mut new_marks, new_words[j], false);
+            i += 1;
+            j += 1;
+        } else if j == new_words.len()
+            || (i < old_words.len() && common[(i + 1) * columns + j] >= common[i * columns + j + 1])
+        {
+            mark(&mut old_marks, old_words[i], true);
+            i += 1;
+        } else {
+            mark(&mut new_marks, new_words[j], true);
+            j += 1;
+        }
+    }
+    let differing = old_marks
+        .iter()
+        .chain(&new_marks)
+        .filter(|mark| **mark)
+        .count();
+    // More than two fifths changed: it reads as another line.
+    (differing * 5 <= (old_marks.len() + new_marks.len()) * 2).then_some((old_marks, new_marks))
+}
+
+/// `text` in words, runs of spaces and single other characters.
+fn words(text: &str) -> Vec<&str> {
+    let kind = |ch: char| match ch {
+        ch if ch.is_alphanumeric() || ch == '_' => 0,
+        ch if ch.is_whitespace() => 1,
+        _ => 2,
+    };
+    let mut words = Vec::new();
+    let mut start = 0;
+    let mut last = None;
+    for (at, ch) in text.char_indices() {
+        let now = kind(ch);
+        if last.is_some_and(|last| last != now || now == 2) {
+            words.push(&text[start..at]);
+            start = at;
+        }
+        last = Some(now);
+    }
+    if start < text.len() {
+        words.push(&text[start..]);
+    }
+    words
 }
 
 /// Pads a row out to `width` (keeping its background) and resets.
@@ -320,10 +490,15 @@ fn expand_tabs(text: &str) -> String {
 struct Colors {
     added_background: Option<&'static str>,
     removed_background: Option<&'static str>,
+    /// Behind the words that changed.
+    added_word: Option<&'static str>,
+    removed_word: Option<&'static str>,
     added_marker: Option<&'static str>,
     removed_marker: Option<&'static str>,
     /// Foreground for text the highlighter leaves uncoloured.
     default_foreground: &'static str,
+    /// Background of a line that was asked for.
+    marked: &'static str,
     highlight: bool,
 }
 
@@ -333,25 +508,34 @@ impl Colors {
             ThemeName::None => Self {
                 added_background: None,
                 removed_background: None,
+                added_word: None,
+                removed_word: None,
                 added_marker: None,
                 removed_marker: None,
                 default_foreground: "",
+                marked: "\x1b[7m",
                 highlight: false,
             },
             ThemeName::Light | ThemeName::SolarizedLight => Self {
                 added_background: Some("\x1b[48;2;214;245;214m"),
                 removed_background: Some("\x1b[48;2;250;218;218m"),
+                added_word: Some("\x1b[48;2;168;230;168m"),
+                removed_word: Some("\x1b[48;2;245;176;176m"),
                 added_marker: Some("\x1b[38;2;30;120;30m"),
                 removed_marker: Some("\x1b[38;2;170;30;30m"),
                 default_foreground: "\x1b[39m",
+                marked: "\x1b[48;2;228;228;238m",
                 highlight: true,
             },
             ThemeName::Dark | ThemeName::Solarized | ThemeName::TokyoNight => Self {
                 added_background: Some("\x1b[48;2;2;40;0m"),
                 removed_background: Some("\x1b[48;2;61;1;0m"),
-                added_marker: Some("\x1b[38;2;80;200;80m"),
-                removed_marker: Some("\x1b[38;2;220;90;90m"),
+                added_word: Some("\x1b[48;2;4;71;0m"),
+                removed_word: Some("\x1b[48;2;92;2;0m"),
+                added_marker: Some("\x1b[38;2;120;225;120m"),
+                removed_marker: Some("\x1b[38;2;225;115;115m"),
                 default_foreground: "\x1b[39m",
+                marked: "\x1b[48;2;55;55;75m",
                 highlight: true,
             },
         }
@@ -390,10 +574,14 @@ impl Highlighter {
         let syntax = syntaxes
             .find_syntax_by_extension(extension)
             .or_else(|| syntaxes.find_syntax_by_extension(file_name));
-        let theme = theme_set()
-            .themes
-            .get(current_theme().syntax_theme_name())
-            .or_else(|| theme_set().themes.get("base16-ocean.dark"));
+        let theme = if current_theme() == ThemeName::Dark {
+            Some(crate::syntax_themes::monokai())
+        } else {
+            theme_set()
+                .themes
+                .get(current_theme().syntax_theme_name())
+                .or_else(|| theme_set().themes.get("base16-ocean.dark"))
+        };
         let inner = syntax
             .zip(theme)
             .map(|(syntax, theme)| HighlightLines::new(syntax, theme));
@@ -524,5 +712,26 @@ mod tests {
         );
         assert_eq!(rows.len(), 3);
         assert!(plain(&rows[2]).contains("+3 more lines"));
+    }
+
+    #[test]
+    fn only_the_words_that_changed_are_marked() {
+        let marked = |line: &str, marks: &[bool]| -> String {
+            line.chars()
+                .zip(marks)
+                .filter_map(|(ch, mark)| mark.then_some(ch))
+                .collect()
+        };
+        let (old, new) = ("let total = count(a, b);", "let total = sum(a, b);");
+        let (old_marks, new_marks) = super::word_changes(old, new).expect("alike");
+        assert_eq!(marked(old, &old_marks), "count");
+        assert_eq!(marked(new, &new_marks), "sum");
+        assert_eq!(super::word_changes("one thing", "другое совсем"), None);
+
+        let lines = ["-x = 1", "+x = 2", "+y = 3", " z"].map(str::to_string);
+        let changed = super::changed_words(&lines);
+        assert_eq!(changed[0], [false, false, false, false, true]);
+        assert_eq!(changed[1], changed[0]);
+        assert!(changed[2].is_empty() && changed[3].is_empty());
     }
 }

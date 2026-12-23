@@ -1,10 +1,10 @@
 //! Messages an MCP server sends on its own: notifications in between the
-//! responses claw waits for. Changes to a subscribed resource
+//! responses ene waits for. Changes to a subscribed resource
 //! (`notifications/resources/updated`, after `resources/subscribe`) and to
 //! a server's lists (`notifications/*/list_changed`) become notices the
 //! model sees at its next step, like a finished background job.
 //!
-//! claw reads a server only while it waits for one of its responses, so an
+//! ene reads a server only while it waits for one of its responses, so an
 //! event arrives with the next request to that server, not on its own.
 
 use serde_json::Value;

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -307,7 +308,7 @@ impl PermissionPolicy {
             }
             return Self::prompt_or_deny(tool_name, input, self.active_mode(),
                 PermissionMode::DangerFullAccess,
-                Some("Run this exact command on the host, outside Claw's sandbox. This approval is separate from ordinary Bash permissions.".to_string()), prompter);
+                Some("Run this exact command on the host, outside Ene's sandbox. This approval is separate from ordinary Bash permissions.".to_string()), prompter);
         }
 
         let current_mode = self.active_mode();
@@ -631,6 +632,7 @@ fn bash_risk(command: &str, root_is_risky: bool) -> Option<String> {
     for segment in risk_segments(command) {
         let mut words = segment.split_whitespace().collect::<Vec<_>>();
         let base_name = |word: &str| word.rsplit('/').next().unwrap_or(word).to_string();
+        words.drain(..launcher_words(&words));
         if !root_is_risky {
             // Judge what runs as root, not the act of running as root.
             while words
@@ -647,9 +649,10 @@ fn bash_risk(command: &str, root_is_risky: bool) -> Option<String> {
                 words.drain(..index.min(words.len()));
             }
         }
+        words.drain(..launcher_words(&words));
         let Some(first) = words
             .first()
-            .map(|word| base_name(word.trim_start_matches(['\'', '"'])))
+            .map(|word| base_name(word.trim_start_matches(['\'', '"', '\\'])))
         else {
             continue;
         };
@@ -669,16 +672,32 @@ fn bash_risk(command: &str, root_is_risky: bool) -> Option<String> {
             ));
         }
         let risky = match first {
-            "find" => has("-delete") || has("-exec") && words.contains(&"rm"),
+            "find" => {
+                has("-delete")
+                    || words.windows(2).any(|pair| {
+                        matches!(pair[0], "-exec" | "-execdir" | "-ok" | "-okdir")
+                            && DESTRUCTIVE_COMMANDS.contains(&base_name(pair[1]).as_str())
+                    })
+            }
             "chmod" | "chown" | "chgrp" => has_short('R') || has("--recursive"),
             "git" => {
-                let sub = words.iter().skip(1).find(|word| !word.starts_with('-'));
-                match sub.copied() {
+                let sub = git_subcommand(&words);
+                let forced = has("-f") || has("--force");
+                match sub {
                     Some("reset") => has("--hard"),
                     Some("clean") => has_short('f') || has("--force"),
-                    Some("push") => has("--force") || has("-f") || has("--force-with-lease"),
-                    Some("branch") => has("-D") || has("--delete") && has("--force"),
-                    Some("checkout" | "restore") => has("--") || has(".") || has("--force"),
+                    Some("push") => {
+                        forced
+                            || has("--delete")
+                            || has("-d")
+                            || has("--mirror")
+                            || words.iter().any(|word| {
+                                word.starts_with('+') || word.starts_with("--force-with-lease")
+                            })
+                    }
+                    Some("branch") => has("-D") || has("--delete") && forced,
+                    Some("checkout" | "restore") => has("--") || has(".") || forced,
+                    Some("switch") => forced || has("--discard-changes"),
                     Some("stash") => has("drop") || has("clear"),
                     _ => false,
                 }
@@ -689,6 +708,57 @@ fn bash_risk(command: &str, root_is_risky: bool) -> Option<String> {
         };
         if risky {
             return Some(format!("may destroy data ({first}): {segment}"));
+        }
+    }
+    None
+}
+
+/// How many leading words only start the command after them: `!`, and
+/// programs like `timeout 5` or `xargs -n 1` with their options.
+fn launcher_words(words: &[&str]) -> usize {
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        // The options that take the next word as their value.
+        let with_value: &[&str] = match word.rsplit('/').next().unwrap_or(word) {
+            "!" | "nohup" | "setsid" | "eval" | "exec" | "command" | "builtin" | "busybox"
+            | "time" => &[],
+            "timeout" => &["-k", "-s", "--kill-after", "--signal"],
+            "nice" => &["-n", "--adjustment"],
+            "ionice" => &["-c", "-n", "--class", "--classdata"],
+            "stdbuf" => &["-i", "-o", "-e"],
+            "env" => &["-u", "-C", "--unset", "--chdir"],
+            "watch" => &["-n", "--interval"],
+            "xargs" => &["-n", "-P", "-I", "-L", "-s", "-d", "-a", "-E"],
+            _ => break,
+        };
+        at += 1;
+        while let Some(word) = words.get(at) {
+            if with_value.contains(word) {
+                at += 2;
+            } else if word.starts_with('-')
+                || word.contains('=')
+                || word.starts_with(|c: char| c.is_ascii_digit())
+            {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    at.min(words.len())
+}
+
+/// The subcommand of a `git` command, past options like `-C dir`.
+fn git_subcommand<'a>(words: &[&'a str]) -> Option<&'a str> {
+    let mut words = words.iter().skip(1);
+    while let Some(word) = words.next() {
+        if matches!(
+            *word,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace"
+        ) {
+            words.next();
+        } else if !word.starts_with('-') {
+            return Some(word);
         }
     }
     None
@@ -783,12 +853,19 @@ const FILE_WRITING_TOOLS: &[&str] = &[
 
 /// Whether writing `path` plants something that runs on the host later,
 /// outside the sandbox: anything under `.git` (hooks, `core.hooksPath`,
-/// `core.fsmonitor`), direnv's `.envrc`, or claw's own project config and
-/// trust store (`claw trust`). The
+/// `core.fsmonitor`), direnv's `.envrc`, or ene's own project config and
+/// trust store (`ene trust`). The
 /// sandbox mounts these read-only for shell commands; the file tools run in
-/// claw itself, so they ask instead.
+/// ene itself, so they ask instead.
+///
+/// Judged by where the write lands as well as by its name: a shell command
+/// can leave a link to `.git/hooks` in the workspace.
 fn runs_outside_the_sandbox(path: &str) -> bool {
-    let path = crate::expand_home(path);
+    names_host_config(&crate::expand_home(path))
+        || resolve_from_cwd(path).is_none_or(|path| names_host_config(&path))
+}
+
+fn names_host_config(path: &Path) -> bool {
     let names = path
         .components()
         .filter_map(|component| component.as_os_str().to_str())
@@ -798,9 +875,10 @@ fn runs_outside_the_sandbox(path: &str) -> bool {
     names.contains(&".git")
         || matches!(
             file,
-            ".envrc" | ".claw.json" | "trusted-project-configs.json"
+            ".envrc" | ".ene.json" | "trusted-project-configs.json"
         )
-        || (parent == Some(".claw") && file.starts_with("settings"))
+        || (parent == Some(".ene") && file.starts_with("settings"))
+        || names.ends_with(&[".config", "ene", "settings.json"])
 }
 
 /// Whether `path` (`~` expanded, relative to the current directory) exists.
@@ -825,35 +903,48 @@ fn path_inside_cwd(path: &str) -> bool {
         return false;
     };
     let cwd = cwd.canonicalize().unwrap_or(cwd);
-    let expanded = crate::expand_home(path);
-    let absolute = if expanded.is_absolute() {
-        expanded
-    } else {
-        cwd.join(expanded)
-    };
-    // Canonicalize the deepest existing ancestor; the rest may not exist yet.
-    let mut existing = absolute.as_path();
-    let mut rest = Vec::new();
-    while !existing.exists() {
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_os_string());
-                existing = parent;
+    resolve_from_cwd(path).is_some_and(|path| path.starts_with(&cwd))
+}
+
+/// Where writing `path` (`~` expanded, relative to the current directory)
+/// ends up: links are followed, also ones to a file that does not exist yet.
+/// `None` when that cannot be told (a loop of links).
+fn resolve_from_cwd(path: &str) -> Option<PathBuf> {
+    const MAX_LINKS: usize = 40;
+    let mut absolute = std::env::current_dir().ok()?.join(crate::expand_home(path));
+    for _ in 0..MAX_LINKS {
+        // Canonicalize the deepest existing ancestor; the rest may not exist
+        // yet.
+        let mut existing = absolute.as_path();
+        let mut rest = Vec::new();
+        while !existing.exists() {
+            let parent = existing.parent()?;
+            rest.push(existing.components().next_back()?.as_os_str().to_owned());
+            existing = parent;
+        }
+        let mut resolved = existing.canonicalize().ok()?;
+        let mut names = rest.into_iter().rev();
+        let mut link = None;
+        for name in names.by_ref() {
+            if name == ".." {
+                resolved.pop();
+                continue;
             }
-            _ => break,
-        }
-    }
-    let mut resolved = existing
-        .canonicalize()
-        .unwrap_or_else(|_| existing.to_path_buf());
-    for name in rest.into_iter().rev() {
-        if name == ".." {
-            resolved.pop();
-        } else if name != "." {
             resolved.push(name);
+            if let Ok(target) = std::fs::read_link(&resolved) {
+                link = Some(target);
+                break;
+            }
         }
+        let Some(target) = link else {
+            return Some(resolved);
+        };
+        // A link to something missing: go on from where it points.
+        resolved.pop();
+        absolute = resolved.join(target);
+        absolute.extend(names);
     }
-    resolved.starts_with(&cwd)
+    None
 }
 
 /// The simple commands in a shell line: split at `;`, `&`, `|`, newlines,
@@ -1195,7 +1286,7 @@ mod tests {
                 .reason
                 .as_ref()
                 .unwrap()
-                .contains("outside Claw's sandbox"));
+                .contains("outside Ene's sandbox"));
             prompter.allow = false;
             assert!(matches!(
                 policy.authorize("bash", input, Some(&mut prompter)),
@@ -1693,9 +1784,10 @@ mod tests {
             ".git/config",
             "sub/.git/hooks/post-checkout",
             ".envrc",
-            ".claw.json",
-            ".claw/settings.json",
-            ".claw/settings.local.json",
+            ".ene.json",
+            ".ene/settings.json",
+            ".ene/settings.local.json",
+            ".config/ene/settings.json",
         ] {
             for tool in ["write_file", "edit_file"] {
                 assert!(
@@ -1710,7 +1802,7 @@ mod tests {
         for path in [
             "src/git.rs",
             ".gitignore",
-            ".claw/skills/x/SKILL.md",
+            ".ene/skills/x/SKILL.md",
             "envrc",
         ] {
             assert_eq!(
@@ -1740,7 +1832,7 @@ mod tests {
         assert_eq!(
             policy.authorize(
                 "write_file",
-                &input("/tmp/claw-permission-test-does-not-exist/new.txt"),
+                &input("/tmp/ene-permission-test-does-not-exist/new.txt"),
                 None
             ),
             PermissionOutcome::Allow
@@ -1756,10 +1848,10 @@ mod tests {
     fn updating_memory_files_never_asks() {
         let _env = crate::test_env_lock();
         let home =
-            std::env::temp_dir().join(format!("claw-permission-memory-{}", std::process::id()));
-        let original = std::env::var_os("CLAW_CONFIG_HOME");
+            std::env::temp_dir().join(format!("ene-permission-memory-{}", std::process::id()));
+        let original = std::env::var_os("ENE_CONFIG_HOME");
         let original_claude = std::env::var_os("CLAUDE_CONFIG_DIR");
-        std::env::set_var("CLAW_CONFIG_HOME", &home);
+        std::env::set_var("ENE_CONFIG_HOME", &home);
         // Never the real ~/.claude, should memory ever look there again.
         std::env::set_var("CLAUDE_CONFIG_DIR", home.join("no-claude"));
         let dir = crate::memory::memory_dir(&std::env::current_dir().expect("cwd"));
@@ -1777,8 +1869,8 @@ mod tests {
             policy.authorize("edit_file", &input(&escape.display().to_string()), None);
 
         match original {
-            Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-            None => std::env::remove_var("CLAW_CONFIG_HOME"),
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
         }
         match original_claude {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
@@ -1994,5 +2086,69 @@ mod tests {
         // A privilege wrapper still keeps the program it runs.
         assert_eq!(super::bash_approval_key("sudo kill 1234"), "sudo kill");
         assert_eq!(super::bash_approval_key("sudo rm -rf /tmp/x"), "sudo rm");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_to_files_that_run_on_the_host_are_seen_through() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        symlink(".git/hooks", root.join("folder")).unwrap();
+        // Nothing is there yet: writing through the link creates it.
+        symlink(".git/hooks/pre-commit", root.join("missing")).unwrap();
+        symlink("missing", root.join("twice")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
+        symlink("src", root.join("source")).unwrap();
+        let host = |name: &str| super::runs_outside_the_sandbox(root.join(name).to_str().unwrap());
+        for name in ["folder/pre-commit", "missing", "twice", "loop", ".envrc"] {
+            assert!(host(name), "{name}");
+        }
+        for name in ["src/a.rs", "source/a.rs", "new/dir/a.rs"] {
+            assert!(!host(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn destructive_commands_are_found_behind_options_and_launchers() {
+        for command in [
+            "git -C repo reset --hard",
+            "git -c a=b push --force",
+            "git --git-dir x clean -fd",
+            "git push origin +main",
+            "git push origin --delete main",
+            "git push --force-with-lease=main origin",
+            "git switch --discard-changes main",
+            "find . -exec /bin/rm {} +",
+            "find . -execdir rm {} +",
+            "ls | xargs -n 1 rm",
+            "timeout -k 1 5 rm x",
+            "nice -n 5 rm x",
+            "stdbuf -oL rm x",
+            "env -u HOME A=b rm x",
+            "eval rm x",
+            "\\rm x",
+            "! rm x",
+            "timeout 5 sudo ls",
+        ] {
+            assert!(super::bash_command_risk(command).is_some(), "{command}");
+        }
+        for command in ["timeout 5 sudo rm x", "sudo timeout 5 rm x"] {
+            let risk = super::bash_command_destructive_risk(command);
+            assert!(risk.is_some(), "{command}");
+        }
+        for command in [
+            "git -C repo status",
+            "git -C reset log",
+            "git push origin main",
+            "find . -name rm -exec cat {} +",
+            "timeout 60 cargo test",
+            "xargs grep kill",
+            "env A=b cargo build",
+        ] {
+            assert_eq!(super::bash_command_risk(command), None, "{command}");
+        }
     }
 }

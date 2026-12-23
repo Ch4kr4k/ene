@@ -3,7 +3,7 @@ services:
     image: qdrant/qdrant:latest
     # Localhost only: Docker's published ports bypass the host firewall, and
     # neither Qdrant nor the RAG service has authentication (set
-    # QDRANT__SERVICE__API_KEY here and CLAW_RAG_QDRANT_API_KEY below to add
+    # QDRANT__SERVICE__API_KEY here and ENE_RAG_QDRANT_API_KEY below to add
     # a Qdrant key).
     ports:
       - "127.0.0.1:6333:6333"
@@ -22,15 +22,15 @@ services:
   rag-serve:
     build:
       context: ./rust
-      dockerfile: crates/claw-rag-service/Dockerfile
+      dockerfile: crates/ene-rag-service/Dockerfile
     command: ["serve", "--db", "/data/index.sqlite"]
     environment:
       # Use mock embeddings by default for local dev; override in your shell for real providers.
-      CLAW_RAG_MOCK_PROVIDERS: "1"
-      CLAW_RAG_DB: "/data/index.sqlite"
-      CLAW_RAG_HOST: "0.0.0.0"
-      CLAW_RAG_QDRANT_URL: "http://qdrant:6334"
-      CLAW_RAG_QDRANT_COLLECTION: "claw_rag_chunks"
+      ENE_RAG_MOCK_PROVIDERS: "1"
+      ENE_RAG_DB: "/data/index.sqlite"
+      ENE_RAG_HOST: "0.0.0.0"
+      ENE_RAG_QDRANT_URL: "http://qdrant:6334"
+      ENE_RAG_QDRANT_COLLECTION: "ene_rag_chunks"
     ports:
       - "127.0.0.1:8787:8787"
     depends_on:
@@ -42,14 +42,14 @@ services:
   rag-ingest:
     build:
       context: ./rust
-      dockerfile: crates/claw-rag-service/Dockerfile
+      dockerfile: crates/ene-rag-service/Dockerfile
     # Index the repo mounted below; without --workspace nothing is ingested.
     command: ["ingest", "--db", "/data/index.sqlite", "--workspace", "/workspaces/main"]
     environment:
-      CLAW_RAG_MOCK_PROVIDERS: "1"
-      CLAW_RAG_DB: "/data/index.sqlite"
-      CLAW_RAG_QDRANT_URL: "http://qdrant:6334"
-      CLAW_RAG_QDRANT_COLLECTION: "claw_rag_chunks"
+      ENE_RAG_MOCK_PROVIDERS: "1"
+      ENE_RAG_DB: "/data/index.sqlite"
+      ENE_RAG_QDRANT_URL: "http://qdrant:6334"
+      ENE_RAG_QDRANT_COLLECTION: "ene_rag_chunks"
     depends_on:
       qdrant:
         condition: service_healthy

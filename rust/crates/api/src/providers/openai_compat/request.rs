@@ -35,17 +35,17 @@ pub fn model_requires_reasoning_content_in_history(model: &str) -> bool {
 }
 
 /// How much of one step's reasoning goes back to a local model, from its
-/// end (where the conclusion is): `CLAW_REASONING_REPLAY_MAX_CHARS`, `0` for
+/// end (where the conclusion is): `ENE_REASONING_REPLAY_MAX_CHARS`, `0` for
 /// all of it; 4,000 by default. Local windows are small: Qwen thought 36k
 /// characters in one step, and replaying all of it took ~9k tokens of a 32k
-/// window on every later step of the turn (the original claw-code replayed
+/// window on every later step of the turn (the original ene replayed
 /// none, and Qwen lost its plan between steps). Hosted models get it whole.
 pub(super) fn replayed_reasoning(model: &str, thinking: String) -> String {
     const LOCAL_DEFAULT: usize = 4_000;
     if !model.starts_with("local/") {
         return thinking;
     }
-    let max = std::env::var("CLAW_REASONING_REPLAY_MAX_CHARS")
+    let max = std::env::var("ENE_REASONING_REPLAY_MAX_CHARS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(LOCAL_DEFAULT);

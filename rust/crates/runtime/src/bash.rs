@@ -112,6 +112,13 @@ fn consume_host_approval(input: &BashCommandInput, cwd: &std::path::Path) -> boo
 /// Executes a shell command with the requested sandbox settings.
 pub fn execute_bash(input: BashCommandInput) -> io::Result<BashCommandOutput> {
     let cwd = env::current_dir()?;
+    // Rules of Engagement: refuse a command that reaches an out-of-scope
+    // target before it runs (only when an engagement.json is present).
+    if let Some(engagement) = crate::engagement::Engagement::load(&cwd) {
+        if let Err(reason) = engagement.check(&input.command) {
+            return Ok(scope_denied_output(&reason, &input));
+        }
+    }
     // With the sandbox switched off in settings every command already runs on
     // the host, so asking to leave the sandbox needs no separate approval.
     if input.dangerously_disable_sandbox == Some(true)
@@ -121,7 +128,8 @@ pub fn execute_bash(input: BashCommandInput) -> io::Result<BashCommandOutput> {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied,
             "host execution requires explicit approval for this exact command; ordinary Bash approvals do not authorize disabling the sandbox"));
     }
-    let sandbox_status = sandbox_status_for_input(&input, &cwd)?;
+    let mut sandbox_status = sandbox_status_for_input(&input, &cwd)?;
+    crate::sandbox_ask::before(&input.command, &cwd, &mut sandbox_status);
 
     if input.run_in_background.unwrap_or(false) {
         let command = prepare_command(&input.command, &cwd, &sandbox_status)?;
@@ -152,6 +160,31 @@ pub fn execute_bash(input: BashCommandInput) -> io::Result<BashCommandOutput> {
     let abort = TURN_ABORT.with(|signal| signal.borrow().clone());
     let runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(execute_bash_async(input, sandbox_status, cwd, abort))
+}
+
+/// The result for a command the Rules-of-Engagement scope refused to run.
+fn scope_denied_output(reason: &str, input: &BashCommandInput) -> BashCommandOutput {
+    BashCommandOutput {
+        stdout: String::new(),
+        stderr: format!(
+            "[ene] Refused by the Rules of Engagement: {reason}. The command was not run. \
+             Stay within the authorised scope in engagement.json, or adjust that file if the \
+             target is in fact in scope."
+        ),
+        raw_output_path: None,
+        interrupted: true,
+        is_image: None,
+        background_task_id: None,
+        backgrounded_by_user: None,
+        assistant_auto_backgrounded: None,
+        dangerously_disable_sandbox: input.dangerously_disable_sandbox,
+        return_code_interpretation: Some("blocked".to_string()),
+        no_output_expected: None,
+        structured_content: None,
+        persisted_output_path: None,
+        persisted_output_size: None,
+        sandbox_status: None,
+    }
 }
 
 thread_local! {
@@ -197,10 +230,64 @@ pub fn current_turn_abort() -> Option<crate::HookAbortSignal> {
     TURN_ABORT.with(|signal| signal.borrow().clone())
 }
 
+/// The no-output (idle) ceiling, in milliseconds, for a foreground command
+/// that did not set its own `timeout`. Without any deadline such a command can
+/// hang the turn for ever — a scanner or brute force wedged on an unresponsive
+/// target, a server started in the foreground — because nothing is in state
+/// `T`, so [`stopped_too_long`] never fires. The ceiling is the backstop; it is
+/// measured from the command's last byte of output (see [`output_idle_for`]),
+/// so a job that keeps printing is never cut off. Long silent jobs should use
+/// `run_in_background` or set an explicit `timeout`. `ENE_BASH_MAX_SECS`
+/// overrides the default; `0` removes the ceiling (the old behaviour). An
+/// explicit `timeout` always wins and stays a hard wall-clock limit.
+fn default_command_ceiling_ms() -> Option<u64> {
+    const DEFAULT_SECS: u64 = 600;
+    let secs = match std::env::var("ENE_BASH_MAX_SECS") {
+        Ok(value) => value.trim().parse::<u64>().unwrap_or(DEFAULT_SECS),
+        Err(_) => DEFAULT_SECS,
+    };
+    (secs > 0).then_some(secs * 1000)
+}
+
+/// Resolves once `stdout` and `stderr` together have gone `idle` without a
+/// single new byte: the progress-aware safety deadline for a foreground
+/// command with no `timeout` of its own (see [`default_command_ceiling_ms`]).
+/// Any new output resets the clock, so a command that keeps printing runs on
+/// and only a genuinely stalled one trips it.
+async fn output_idle_for(stdout: &SharedBuf, stderr: &SharedBuf, idle: Duration) {
+    let poll = idle
+        .min(Duration::from_millis(250))
+        .max(Duration::from_millis(10));
+    let total = || {
+        let out = stdout.lock().map(|buf| buf.len()).unwrap_or(0);
+        let err = stderr.lock().map(|buf| buf.len()).unwrap_or(0);
+        out + err
+    };
+    let mut last_len = total();
+    let mut last_change = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(poll).await;
+        let now_len = total();
+        if now_len != last_len {
+            last_len = now_len;
+            last_change = std::time::Instant::now();
+        } else if last_change.elapsed() >= idle {
+            return;
+        }
+    }
+}
+
 /// Why a command was ended early.
 enum Ended {
+    /// It ran past its deadline: the explicit `timeout`, or — when it set none
+    /// — ene's [`default_command_ceiling_ms`] safety ceiling.
     Timeout,
     Stopped,
+    /// Its whole process group sat stopped (SIGTTIN/SIGTTOU/SIGSTOP, state
+    /// `T`) long enough to count as wedged — almost always a program waiting
+    /// to read from a terminal ene does not provide. ene killed it rather
+    /// than wait forever on a command with no timeout.
+    StuckStopped,
 }
 
 /// Resolves when `abort` is set; never without one.
@@ -211,6 +298,81 @@ pub(crate) async fn aborted(abort: Option<crate::HookAbortSignal>) {
     while !abort.is_aborted() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Resolves once the command's whole process group has sat *stopped* (every
+/// live member in state `T`) without interruption for [`STUCK_GRACE`]. That
+/// is the signature of a program wedged on a terminal read it can never
+/// satisfy (a passphrase prompt with no TTY, a write blocked by SIGTTOU): it
+/// makes no progress and never exits, so a command with no timeout would hang
+/// the turn forever. `setsid` prevents the common case up front; this is the
+/// backstop for what slips through (background jobs, platforms without
+/// `setsid`, the write side). It never fires on a running or sleeping group,
+/// so a long build or a genuine wait is untouched. Linux only (reads /proc);
+/// elsewhere it waits forever and changes nothing.
+#[cfg(target_os = "linux")]
+async fn stopped_too_long(pid: Option<u32>) {
+    const POLL: Duration = Duration::from_secs(1);
+    /// How long the group must stay fully stopped before ene gives up on it.
+    const STUCK_GRACE: Duration = Duration::from_secs(10);
+    let Some(pgid) = pid.and_then(|pid| i32::try_from(pid).ok()) else {
+        return std::future::pending().await;
+    };
+    let mut stopped_since: Option<std::time::Instant> = None;
+    loop {
+        tokio::time::sleep(POLL).await;
+        if group_fully_stopped(pgid) {
+            let since = stopped_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= STUCK_GRACE {
+                return;
+            }
+        } else {
+            stopped_since = None;
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn stopped_too_long(_pid: Option<u32>) {
+    std::future::pending().await
+}
+
+/// Whether every live member of process group `pgid` is stopped (state `T`),
+/// and there is at least one. A mix of states, or any runnable/sleeping
+/// member, means the group is still doing something and returns `false`.
+#[cfg(target_os = "linux")]
+fn group_fully_stopped(pgid: i32) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let mut found = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.parse::<i32>().is_err() {
+            continue; // not a pid directory
+        }
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue; // the process is gone, or not ours to read
+        };
+        // Fields after the final ')' are space-separated and free of the comm
+        // field's parentheses: state (3), ppid (4), pgrp (5), ...
+        let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start()) else {
+            continue;
+        };
+        let mut fields = after_comm.split_whitespace();
+        let state = fields.next();
+        let _ppid = fields.next();
+        let pgrp = fields.next().and_then(|value| value.parse::<i32>().ok());
+        if pgrp != Some(pgid) {
+            continue;
+        }
+        found = true;
+        if state != Some("T") {
+            return false;
+        }
+    }
+    found
 }
 
 /// Signals the command's whole process group (the shell and everything it
@@ -306,9 +468,15 @@ async fn execute_bash_async(
     detect_and_emit_ship_prepared(&input.command);
 
     let mut command = prepare_tokio_command(&input.command, &cwd, &sandbox_status)?;
-    // Its own process group, so stopping it reaches everything it started.
+    // Give the command its own process group so stop_group/KillShell reach
+    // everything it starts. When prepare_command wrapped it in `setsid` the new
+    // session already is that group (and the leader keeps our child's pid, so
+    // group signalling still works) — calling process_group(0) on top would
+    // make `setsid` a group leader and force it to fork, so we skip it there.
     #[cfg(unix)]
-    command.process_group(0);
+    if setsid_bin().is_none() {
+        command.process_group(0);
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -320,16 +488,32 @@ async fn execute_bash_async(
     // it runs, and waiting for them hung the turn for hours.
     let (stdout_buf, stdout_reader) = drain(child.stdout.take());
     let (stderr_buf, stderr_reader) = drain(child.stderr.take());
+    // An explicit timeout is a hard wall-clock limit. With none, a command
+    // still gets a safety deadline so it can never hang the turn for ever —
+    // but a progress-aware one: it fires only after the command has produced
+    // no output for the ceiling, so a long job that is still writing (a build,
+    // a scan printing hits) runs on, while one truly wedged (asleep on an
+    // unresponsive target, nothing in state `T`) is stopped.
+    let ceiling_ms = default_command_ceiling_ms();
+    let idle_stdout = stdout_buf.clone();
+    let idle_stderr = stderr_buf.clone();
     let deadline = async {
         match input.timeout {
             Some(timeout_ms) => tokio::time::sleep(Duration::from_millis(timeout_ms)).await,
-            None => std::future::pending().await,
+            None => match ceiling_ms {
+                Some(idle_ms) => {
+                    output_idle_for(&idle_stdout, &idle_stderr, Duration::from_millis(idle_ms))
+                        .await;
+                }
+                None => std::future::pending().await,
+            },
         }
     };
     let (status, ended) = tokio::select! {
         status = child.wait() => (status?, None),
         () = deadline => (stop_group(pid, &mut child).await?, Some(Ended::Timeout)),
         () = aborted(abort) => (stop_group(pid, &mut child).await?, Some(Ended::Stopped)),
+        () = stopped_too_long(pid) => (stop_group(pid, &mut child).await?, Some(Ended::StuckStopped)),
     };
     if let (Some(Ended::Timeout), Some(timeout_ms)) = (&ended, input.timeout) {
         return Ok(timeout_output(&input, timeout_ms, sandbox_status));
@@ -353,7 +537,32 @@ async fn execute_bash_async(
         if !stderr.is_empty() && !stderr.ends_with('\n') {
             stderr.push('\n');
         }
-        stderr.push_str("[claw] The user stopped this command.");
+        let note = match &ended {
+            Some(Ended::StuckStopped) => {
+                "[ene] This command sat stopped (SIGTTIN/SIGTTOU) and made no progress, \
+                 so ene killed it. It was almost certainly waiting to read from a terminal \
+                 that is not available here (e.g. a password prompt). Re-run it \
+                 non-interactively: pass the secret with a flag, a file, or stdin, or use a \
+                 tool that does not prompt. For ssh/scp or git over ssh, set \
+                 ENE_SSH_PASSWORD=… on the command and ene answers the password prompt \
+                 for you; for sudo, run `sudo -A …` with ENE_SUDO_PASSWORD=… set."
+                    .to_string()
+            }
+            // Reached only without an explicit timeout (that case returned
+            // above): the progress-aware safety ceiling tripped.
+            Some(Ended::Timeout) => format!(
+                "[ene] This command produced no output for {}s and had not finished, so ene \
+                 stopped it — it was most likely wedged (e.g. a scan or brute force stalled on \
+                 an unresponsive target), and the turn would otherwise have hung. If it is meant \
+                 to run long, start it with run_in_background and poll its output; or pass an \
+                 explicit timeout for a longer foreground wait. (A command that keeps printing \
+                 is never cut off; set ENE_BASH_MAX_SECS to change the idle ceiling, 0 to \
+                 remove it.)",
+                ceiling_ms.unwrap_or(0) / 1000
+            ),
+            _ => "[ene] The user stopped this command.".to_string(),
+        };
+        stderr.push_str(&note);
     }
     if sandbox_status.active {
         if let Some(note) = hidden_device_note(&input.command) {
@@ -363,7 +572,14 @@ async fn execute_bash_async(
             stderr.push_str(&note);
         }
     }
-    if sandbox_status.active && status.code() != Some(0) {
+    let asked = crate::sandbox_ask::after(&input.command, &stderr, &cwd, &sandbox_status);
+    if let Some(note) = &asked {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str(note);
+    }
+    if sandbox_status.active && status.code() != Some(0) && asked.is_none() {
         if let Some(note) = sandbox_block_note(&stderr) {
             if !stderr.is_empty() && !stderr.ends_with('\n') {
                 stderr.push('\n');
@@ -424,7 +640,7 @@ async fn stop_group(
 /// How long the output may stay open after the shell has exited.
 const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
-const BACKGROUND_HOLDS_OUTPUT_NOTE: &str = "[claw] The command finished, but a program it started in the background (`&`) still holds its output open, so claw stopped reading it; the program keeps running. To start a long-running program, use run_in_background, or redirect its output: `prog > /tmp/prog.log 2>&1 &`.";
+const BACKGROUND_HOLDS_OUTPUT_NOTE: &str = "[ene] The command finished, but a program it started in the background (`&`) still holds its output open, so ene stopped reading it; the program keeps running. To start a long-running program, use run_in_background, or redirect its output: `prog > /tmp/prog.log 2>&1 &`.";
 
 type SharedBuf = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 
@@ -605,22 +821,92 @@ pub fn shell_program() -> &'static str {
     })
 }
 
+/// Path to the `setsid(1)` helper, if present, resolved once.
+///
+/// Running a command through `setsid` puts it in a brand-new session with no
+/// controlling terminal. That matters because a program which reads a secret
+/// straight from `/dev/tty` — `unzip -P`, `7z`, `gpg`, `ssh` with no askpass —
+/// is, under a bare `process_group(0)`, a *background* process group on ene's
+/// terminal: its `/dev/tty` read raises SIGTTIN, the process stops (state `T`),
+/// `child.wait()` never returns, and a command with no timeout wedges the turn
+/// forever (observed hanging `unzip` on an encrypted archive). With no
+/// controlling terminal the `/dev/tty` open fails fast and the program errors
+/// out instead of hanging. `setsid` is util-linux, effectively always present
+/// on Linux/WSL; where it is missing (e.g. stock macOS) we fall back to the
+/// plain process group and keep the previous behaviour.
+#[cfg(unix)]
+fn setsid_bin() -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static SETSID: OnceLock<Option<&'static str>> = OnceLock::new();
+    *SETSID.get_or_init(|| {
+        for candidate in ["/usr/bin/setsid", "/bin/setsid"] {
+            if std::path::Path::new(candidate).is_file() {
+                return Some(candidate);
+            }
+        }
+        // Fall back to a PATH lookup.
+        if let Ok(path) = env::var("PATH") {
+            for dir in env::split_paths(&path) {
+                if dir.join("setsid").is_file() {
+                    return Some("setsid");
+                }
+            }
+        }
+        None
+    })
+}
+
+#[cfg(not(unix))]
+fn setsid_bin() -> Option<&'static str> {
+    None
+}
+
 fn prepare_command(
     command: &str,
     cwd: &std::path::Path,
     sandbox_status: &SandboxStatus,
 ) -> io::Result<Command> {
-    let mut prepared =
-        if let Some(launcher) = build_linux_sandbox_command(command, cwd, sandbox_status)? {
-            let mut prepared = Command::new(launcher.program);
-            prepared.args(launcher.args).envs(launcher.env);
+    // The program + args we actually want to run, before any setsid wrapper,
+    // plus any environment the sandbox launcher needs.
+    let (program, args, launcher_env): (
+        std::ffi::OsString,
+        Vec<std::ffi::OsString>,
+        Vec<(String, String)>,
+    ) = if let Some(launcher) = build_linux_sandbox_command(command, cwd, sandbox_status)? {
+        (
+            launcher.program.into(),
+            launcher.args.into_iter().map(Into::into).collect(),
+            launcher.env.into_iter().collect(),
+        )
+    } else {
+        (
+            shell_program().into(),
+            vec!["-c".into(), command.into()],
+            Vec::new(),
+        )
+    };
+
+    // Detach from the controlling terminal via `setsid -w` when available, so a
+    // /dev/tty passphrase prompt fails fast instead of stopping the child with
+    // SIGTTIN and hanging the turn (see [`setsid_bin`]). `-w` makes setsid
+    // propagate the program's exit status. Our spawned child is never a process
+    // group leader, so setsid execs in place rather than forking, keeping the
+    // program on our child's pid — group signalling (stop_group/KillShell) and
+    // exit-code capture both keep working.
+    let mut prepared = match setsid_bin() {
+        Some(setsid) => {
+            let mut prepared = Command::new(setsid);
+            prepared.arg("-w").arg(program).args(args);
             prepared
-        } else {
-            let mut prepared = Command::new(shell_program());
-            prepared.arg("-c").arg(command);
+        }
+        None => {
+            let mut prepared = Command::new(program);
+            prepared.args(args);
             prepared
-        };
-    // No terminal to type an SSH key passphrase on: ssh asks through claw.
+        }
+    };
+    prepared.envs(launcher_env);
+    // No terminal to type an SSH key passphrase on: ssh asks through ene.
     prepared
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -659,7 +945,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Points `CLAW_CONFIG_HOME` at an empty folder for the test's lifetime,
+    /// Points `ENE_CONFIG_HOME` at an empty folder for the test's lifetime,
     /// so the user's own settings (say, the sandbox switched off) cannot leak in.
     struct IsolatedConfigHome {
         _lock: std::sync::MutexGuard<'static, ()>,
@@ -671,15 +957,15 @@ mod tests {
         fn new() -> Self {
             let lock = crate::test_env_lock();
             let dir = std::env::temp_dir().join(format!(
-                "claw-bash-config-{}-{}",
+                "ene-bash-config-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_nanos())
             ));
-            std::fs::create_dir_all(dir.join(".claw")).unwrap();
-            let previous = std::env::var_os("CLAW_CONFIG_HOME");
-            std::env::set_var("CLAW_CONFIG_HOME", dir.join(".claw"));
+            std::fs::create_dir_all(dir.join(".ene")).unwrap();
+            let previous = std::env::var_os("ENE_CONFIG_HOME");
+            std::env::set_var("ENE_CONFIG_HOME", dir.join(".ene"));
             Self {
                 _lock: lock,
                 previous,
@@ -691,8 +977,8 @@ mod tests {
     impl Drop for IsolatedConfigHome {
         fn drop(&mut self) {
             match self.previous.take() {
-                Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-                None => std::env::remove_var("CLAW_CONFIG_HOME"),
+                Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+                None => std::env::remove_var("ENE_CONFIG_HOME"),
             }
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -701,7 +987,7 @@ mod tests {
     #[test]
     fn stopping_the_turn_ends_the_command_and_its_children() {
         let _config = IsolatedConfigHome::new();
-        let marker = std::env::temp_dir().join(format!("claw-stop-{}", std::process::id()));
+        let marker = std::env::temp_dir().join(format!("ene-stop-{}", std::process::id()));
         let _ = std::fs::remove_file(&marker);
         let input: BashCommandInput = serde_json::from_value(serde_json::json!({
             "command": format!("(sleep 3; touch {}) & sleep 30", marker.display()),
@@ -926,6 +1212,176 @@ mod tests {
             "Command hung and was cut off by the timeout!"
         );
     }
+
+    #[test]
+    fn reading_the_controlling_terminal_does_not_hang() {
+        // A program that reads a passphrase straight from /dev/tty (unzip -P,
+        // 7z, gpg) must not wedge the turn. With no controlling terminal the
+        // open fails and the command returns at once, well inside the timeout;
+        // the old bare process group let it SIGTTIN-stop and hang forever.
+        let output = execute_bash(BashCommandInput {
+            command: String::from("head -c 1 /dev/tty"),
+            timeout: Some(5_000),
+            description: None,
+            run_in_background: Some(false),
+            dangerously_disable_sandbox: Some(true),
+            namespace_restrictions: None,
+            isolate_network: None,
+            filesystem_mode: None,
+            allowed_mounts: None,
+        })
+        .expect("bash command should execute cleanly");
+
+        assert!(
+            !output.interrupted,
+            "A /dev/tty read hung until the timeout instead of failing fast"
+        );
+    }
+
+    #[test]
+    fn default_command_ceiling_reads_the_env() {
+        let _lock = crate::test_env_lock();
+        let previous = std::env::var_os("ENE_BASH_MAX_SECS");
+        std::env::remove_var("ENE_BASH_MAX_SECS");
+        assert_eq!(super::default_command_ceiling_ms(), Some(600_000));
+        std::env::set_var("ENE_BASH_MAX_SECS", "5");
+        assert_eq!(super::default_command_ceiling_ms(), Some(5_000));
+        std::env::set_var("ENE_BASH_MAX_SECS", "0");
+        assert_eq!(super::default_command_ceiling_ms(), None);
+        std::env::set_var("ENE_BASH_MAX_SECS", "garbage");
+        assert_eq!(super::default_command_ceiling_ms(), Some(600_000));
+        match previous {
+            Some(value) => std::env::set_var("ENE_BASH_MAX_SECS", value),
+            None => std::env::remove_var("ENE_BASH_MAX_SECS"),
+        }
+    }
+
+    fn ceiling_input(command: &str) -> BashCommandInput {
+        BashCommandInput {
+            command: command.to_string(),
+            timeout: None,
+            description: None,
+            run_in_background: Some(false),
+            dangerously_disable_sandbox: Some(true),
+            namespace_restrictions: None,
+            isolate_network: None,
+            filesystem_mode: None,
+            allowed_mounts: None,
+        }
+    }
+
+    #[test]
+    fn a_silent_never_exiting_foreground_command_hits_the_idle_ceiling() {
+        // A command with no explicit timeout that produces no output and never
+        // exits must be stopped, not hang the turn for ever. (The hydra/ssh
+        // stall that motivated this: a process asleep on the network, so the
+        // state-`T` backstop never fires.)
+        let _lock = crate::test_env_lock();
+        let previous = std::env::var_os("ENE_BASH_MAX_SECS");
+        std::env::set_var("ENE_BASH_MAX_SECS", "1");
+        let output =
+            execute_bash(ceiling_input("sleep 30")).expect("bash command should execute cleanly");
+        match &previous {
+            Some(value) => std::env::set_var("ENE_BASH_MAX_SECS", value),
+            None => std::env::remove_var("ENE_BASH_MAX_SECS"),
+        }
+
+        assert!(output.interrupted, "the ceiling did not stop the command");
+        assert!(
+            output.stderr.contains("no output"),
+            "missing the idle-ceiling guidance: {}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn a_command_that_keeps_printing_is_not_cut_off_by_the_idle_ceiling() {
+        // Progress-aware: output resets the idle clock, so a job still printing
+        // runs to completion even though each quiet gap is under the ceiling.
+        let _lock = crate::test_env_lock();
+        let previous = std::env::var_os("ENE_BASH_MAX_SECS");
+        std::env::set_var("ENE_BASH_MAX_SECS", "2");
+        let output = execute_bash(ceiling_input(
+            "for i in 1 2 3 4 5 6; do echo tick; sleep 0.5; done; echo done",
+        ))
+        .expect("bash command should execute cleanly");
+        match &previous {
+            Some(value) => std::env::set_var("ENE_BASH_MAX_SECS", value),
+            None => std::env::remove_var("ENE_BASH_MAX_SECS"),
+        }
+
+        assert!(
+            !output.interrupted,
+            "a command printing every 0.5s was wrongly cut off by the 2s idle ceiling: {}",
+            output.stderr
+        );
+        assert!(output.stdout.contains("done"), "command did not finish");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn group_fully_stopped_tracks_sigstop() {
+        // The stuck-command backstop must see a process group as stopped only
+        // while it actually is: true under SIGSTOP, false again after SIGCONT.
+        use std::os::unix::process::CommandExt;
+        use std::process::Command as StdCommand;
+
+        let mut cmd = StdCommand::new("sh");
+        cmd.arg("-c").arg("sleep 30");
+        cmd.process_group(0); // pgid == child pid, like the real runner
+        let mut child = cmd.spawn().expect("spawn sleeper");
+        let pid = i32::try_from(child.id()).unwrap();
+        let group = rustix::process::Pid::from_raw(pid).unwrap();
+
+        assert!(
+            !super::group_fully_stopped(pid),
+            "a freshly spawned sleeper should not look stopped"
+        );
+
+        rustix::process::kill_process_group(group, rustix::process::Signal::STOP)
+            .expect("send SIGSTOP");
+        let mut stopped = false;
+        for _ in 0..100 {
+            if super::group_fully_stopped(pid) {
+                stopped = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(stopped, "group did not register as stopped after SIGSTOP");
+
+        rustix::process::kill_process_group(group, rustix::process::Signal::CONT).ok();
+        let mut resumed = false;
+        for _ in 0..100 {
+            if !super::group_fully_stopped(pid) {
+                resumed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(resumed, "group still looked stopped after SIGCONT");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_is_wrapped_in_setsid_when_available() {
+        // When setsid(1) is present the child must run under it, so it has no
+        // controlling terminal (see setsid_bin). `-w` propagates the exit code.
+        let Some(setsid) = super::setsid_bin() else {
+            return; // platform without setsid keeps the plain process group
+        };
+        let prepared = super::prepare_command(
+            "echo hi",
+            std::path::Path::new("."),
+            &super::SandboxStatus::default(),
+        )
+        .expect("prepare_command should succeed");
+
+        assert_eq!(prepared.get_program(), std::ffi::OsStr::new(setsid));
+        assert_eq!(prepared.get_args().next(), Some(std::ffi::OsStr::new("-w")));
+    }
 }
 
 /// Maximum output bytes before truncation (16 KiB, matching upstream).
@@ -979,7 +1435,7 @@ fn hidden_device_note(command: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "[sandbox] This command ran in claw's sandbox, whose /dev holds only basic devices (null, zero, random, tty, pts, shm). Host devices such as {} are hidden here even if they exist on the machine, so \"No such file or directory\" or an empty listing says nothing about the host. To check or use them, rerun the command with dangerouslyDisableSandbox=true (the user is asked to approve it).",
+        "[sandbox] This command ran in ene's sandbox, whose /dev holds only basic devices (null, zero, random, tty, pts, shm). Host devices such as {} are hidden here even if they exist on the machine, so \"No such file or directory\" or an empty listing says nothing about the host. To check or use them, rerun the command with dangerouslyDisableSandbox=true (the user is asked to approve it).",
         hidden.join(", ")
     ))
 }
@@ -1001,21 +1457,21 @@ fn sandbox_block_note(stderr: &str) -> Option<&'static str> {
     ];
     if NO_ROOT_SIGNS.iter().any(|sign| lower.contains(sign)) {
         return Some(
-            "[sandbox] This command ran in claw's sandbox, where sudo, su, doas and pkexec cannot gain root (the sandbox sets \"no new privileges\" and shows root's files as owned by nobody, uid 65534). sudo is not broken on the machine. If the command is needed, rerun the same command with dangerouslyDisableSandbox=true: the user is asked to approve running it on the host, where sudo works.",
+            "[sandbox] This command ran in ene's sandbox, where sudo, su, doas and pkexec cannot gain root (the sandbox sets \"no new privileges\" and shows root's files as owned by nobody, uid 65534). sudo is not broken on the machine. If the command is needed, rerun the same command with dangerouslyDisableSandbox=true: the user is asked to approve running it on the host, where sudo works.",
         );
     }
     let blocked = lower.contains("read-only file system")
         || lower.contains("operation not permitted")
         || (lower.contains("permission denied") && !lower.contains("permission denied (publickey"));
     blocked.then_some(
-        "[sandbox] This command ran in claw's sandbox, where only the workspace (and /tmp) is writable and .git/hooks, .git/config, .envrc and claw's settings files are read-only, so this failure may come from the sandbox rather than the machine. If the command is needed, rerun the same command with dangerouslyDisableSandbox=true: the user is asked to approve running it on the host.",
+        "[sandbox] This command ran in ene's sandbox, where only the workspace (and /tmp) is writable and .git/hooks, .git/config, .envrc and ene's settings files are read-only, so this failure may come from the sandbox rather than the machine. If the command is needed, rerun the same command with dangerouslyDisableSandbox=true: the user is asked to approve running it on the host.",
     )
 }
 
 /// A note for a command that failed because it wanted a terminal to ask
 /// the user something (`emerge --ask`, `sudo` asking for a password, ...).
 /// Commands run with stdin closed and no terminal, so the model should
-/// rerun them non-interactively; claw does the asking itself.
+/// rerun them non-interactively; ene does the asking itself.
 fn no_terminal_note(stdout: &str, stderr: &str) -> Option<&'static str> {
     const SIGNS: [&str; 7] = [
         "should only be used in a terminal",
@@ -1029,11 +1485,11 @@ fn no_terminal_note(stdout: &str, stderr: &str) -> Option<&'static str> {
     let lower = format!("{stdout}\n{stderr}").to_lowercase();
     if lower.contains("permission denied (publickey") {
         return Some(
-            "[claw] ssh could not use a key. When a key has a passphrase, claw asks the user for it on the terminal as ssh needs it, so a refusal here means they cancelled, mistyped it, or the key is not on the server. Do not start ssh-agent, pass the passphrase to ssh-add or write askpass scripts; ask the user to rerun it or to run `! ssh-add` themselves.",
+            "[ene] ssh could not use a key. When a key has a passphrase, ene asks the user for it on the terminal as ssh needs it, so a refusal here means they cancelled, mistyped it, or the key is not on the server. Do not start ssh-agent, pass the passphrase to ssh-add or write askpass scripts; ask the user to rerun it or to run `! ssh-add` themselves.",
         );
     }
     SIGNS.iter().any(|sign| lower.contains(sign)).then_some(
-        "[claw] Commands run without a terminal, so they cannot prompt or read answers. Rerun it non-interactively: drop `--ask`/`-a` (emerge), add `-y`/`--yes`/`--noconfirm`, or use `sudo -n`. claw already asks the user before risky commands, so no extra confirmation step is needed.",
+        "[ene] Commands run without a terminal, so they cannot prompt or read answers. Rerun it non-interactively: drop `--ask`/`-a` (emerge), add `-y`/`--yes`/`--noconfirm`, or use `sudo -n`. ene already asks the user before risky commands, so no extra confirmation step is needed.",
     )
 }
 

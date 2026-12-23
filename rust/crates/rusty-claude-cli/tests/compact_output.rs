@@ -30,9 +30,9 @@ fn compact_flag_prints_only_final_assistant_text_without_tool_call_details() {
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(workspace.join("fixture.txt"), "alpha parity line\n").expect("fixture should write");
 
-    // when we run claw in compact text mode against a tool-using scenario
+    // when we run ene in compact text mode against a tool-using scenario
     let prompt = format!("{SCENARIO_PREFIX}read_file_roundtrip");
-    let output = run_claw(
+    let output = run_ene(
         &workspace,
         &config_home,
         &home,
@@ -98,9 +98,9 @@ fn compact_flag_streaming_text_only_emits_final_message_text() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
 
-    // when we invoke claw with --compact for the streaming text scenario
+    // when we invoke ene with --compact for the streaming text scenario
     let prompt = format!("{SCENARIO_PREFIX}streaming_text");
-    let output = run_claw(
+    let output = run_ene(
         &workspace,
         &config_home,
         &home,
@@ -148,9 +148,9 @@ fn text_prompt_mode_prints_final_assistant_text_after_spinner() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
 
-    // when we invoke claw in normal text prompt mode for the streaming text scenario
+    // when we invoke ene in normal text prompt mode for the streaming text scenario
     let prompt = format!("{SCENARIO_PREFIX}streaming_text");
-    let output = run_claw(
+    let output = run_ene(
         &workspace,
         &config_home,
         &home,
@@ -178,8 +178,8 @@ fn text_prompt_mode_prints_final_assistant_text_after_spinner() {
         "text prompt stdout should include the assistant text ({stdout:?})"
     );
     assert!(
-        plain_stdout.contains("done in"),
-        "text prompt stdout should still include spinner completion ({stdout:?})"
+        plain_stdout.contains(" · done "),
+        "text prompt stdout should end with how long it took ({stdout:?})"
     );
     assert!(
         plain_stdout
@@ -207,7 +207,7 @@ fn compact_flag_with_json_output_emits_structured_json() {
     fs::create_dir_all(&home).expect("home should exist");
 
     let prompt = format!("{SCENARIO_PREFIX}streaming_text");
-    let output = run_claw(
+    let output = run_ene(
         &workspace,
         &config_home,
         &home,
@@ -264,7 +264,7 @@ fn prompt_subcommand_reads_prompt_from_stdin_when_no_positional_arg_423() {
     fs::create_dir_all(&home).expect("home should exist");
 
     let prompt = format!("{SCENARIO_PREFIX}streaming_text\n");
-    let output = run_claw_with_stdin(
+    let output = run_ene_with_stdin(
         &workspace,
         &config_home,
         &home,
@@ -320,7 +320,7 @@ fn prompt_subcommand_stdin_flag_appends_pipe_context_423() {
     fs::create_dir_all(&home).expect("home should exist");
 
     let prompt_context = format!("{SCENARIO_PREFIX}streaming_text\n");
-    let output = run_claw_with_stdin(
+    let output = run_ene_with_stdin(
         &workspace,
         &config_home,
         &home,
@@ -370,7 +370,7 @@ fn compact_subcommand_json_fails_fast_when_stdin_closed() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
 
-    let output = run_claw_closed_stdin_with_timeout(
+    let output = run_ene_closed_stdin_with_timeout(
         &workspace,
         &config_home,
         &home,
@@ -398,7 +398,7 @@ fn compact_subcommand_json_fails_fast_when_stdin_closed() {
         parsed["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("claw compact"),
+            .contains("ene compact"),
         "message should name compact: {parsed}"
     );
     // #749: hint must be non-empty (was null before fix — same class as #738/#745/#746)
@@ -424,7 +424,7 @@ fn compact_subcommand_text_fails_fast_when_stdin_closed() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
 
-    let output = run_claw_closed_stdin_with_timeout(
+    let output = run_ene_closed_stdin_with_timeout(
         &workspace,
         &config_home,
         &home,
@@ -446,33 +446,33 @@ fn compact_subcommand_text_fails_fast_when_stdin_closed() {
         stderr.contains("[error-kind: interactive_only]"),
         "{stderr}"
     );
-    assert!(stderr.contains("claw compact"), "{stderr}");
+    assert!(stderr.contains("ene compact"), "{stderr}");
 
     fs::remove_dir_all(&workspace).expect("workspace cleanup should succeed");
 }
 
-fn run_claw(
+fn run_ene(
     cwd: &std::path::Path,
     config_home: &std::path::Path,
     home: &std::path::Path,
     base_url: &str,
     args: &[&str],
 ) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_claw"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ene"));
     command
         .current_dir(cwd)
         .env_clear()
         .env("ANTHROPIC_API_KEY", "test-compact-key")
         .env("ANTHROPIC_BASE_URL", base_url)
-        .env("CLAW_CONFIG_HOME", config_home)
+        .env("ENE_CONFIG_HOME", config_home)
         .env("HOME", home)
         .env("NO_COLOR", "1")
         .env("PATH", "/usr/bin:/bin")
         .args(args);
-    command.output().expect("claw should launch")
+    command.output().expect("ene should launch")
 }
 
-fn run_claw_with_stdin(
+fn run_ene_with_stdin(
     cwd: &std::path::Path,
     config_home: &std::path::Path,
     home: &std::path::Path,
@@ -480,12 +480,12 @@ fn run_claw_with_stdin(
     args: &[&str],
     stdin: &str,
 ) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_claw"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ene"))
         .current_dir(cwd)
         .env_clear()
         .env("ANTHROPIC_API_KEY", "test-compact-key")
         .env("ANTHROPIC_BASE_URL", base_url)
-        .env("CLAW_CONFIG_HOME", config_home)
+        .env("ENE_CONFIG_HOME", config_home)
         .env("HOME", home)
         .env("NO_COLOR", "1")
         .env("PATH", "/usr/bin:/bin")
@@ -494,7 +494,7 @@ fn run_claw_with_stdin(
         .stderr(Stdio::piped())
         .args(args)
         .spawn()
-        .expect("claw should launch");
+        .expect("ene should launch");
     child
         .stdin
         .as_mut()
@@ -505,17 +505,17 @@ fn run_claw_with_stdin(
     child.wait_with_output().expect("output should collect")
 }
 
-fn run_claw_closed_stdin_with_timeout(
+fn run_ene_closed_stdin_with_timeout(
     cwd: &std::path::Path,
     config_home: &std::path::Path,
     home: &std::path::Path,
     args: &[&str],
     timeout: Duration,
 ) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_claw"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ene"))
         .current_dir(cwd)
         .env_clear()
-        .env("CLAW_CONFIG_HOME", config_home)
+        .env("ENE_CONFIG_HOME", config_home)
         .env("HOME", home)
         .env("NO_COLOR", "1")
         .env("PATH", "/usr/bin:/bin")
@@ -524,7 +524,7 @@ fn run_claw_closed_stdin_with_timeout(
         .stderr(Stdio::piped())
         .args(args)
         .spawn()
-        .expect("claw should launch");
+        .expect("ene should launch");
 
     let start = Instant::now();
     loop {
@@ -537,7 +537,7 @@ fn run_claw_closed_stdin_with_timeout(
                 .wait_with_output()
                 .expect("killed output should collect");
             panic!(
-                "claw did not exit within {:?}\nstdout:\n{}\nstderr:\n{}",
+                "ene did not exit within {:?}\nstdout:\n{}\nstderr:\n{}",
                 timeout,
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
@@ -554,7 +554,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .as_millis();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "claw-compact-{label}-{}-{millis}-{counter}",
+        "ene-compact-{label}-{}-{millis}-{counter}",
         std::process::id()
     ))
 }

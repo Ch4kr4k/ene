@@ -138,18 +138,18 @@ fn a_long_turn_is_compacted_between_its_steps() {
             std::thread::spawn(move || serve(stream, &requests));
         }
     });
-    let root = std::env::temp_dir().join(format!("claw-long-turn-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ene-long-turn-{}", std::process::id()));
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_claw"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ene"))
         .current_dir(&work)
         .env_clear()
         .env("HOME", &root)
-        .env("CLAW_CONFIG_HOME", root.join("config"))
+        .env("ENE_CONFIG_HOME", root.join("config"))
         .env("PATH", "/usr/bin:/bin")
         .env("OPENAI_API_KEY", "test-key")
-        .env("CLAW_LOCAL_BASE_URL", url)
-        .env("CLAW_CONTEXT_WINDOW", WINDOW.to_string())
+        .env("ENE_LOCAL_BASE_URL", url)
+        .env("ENE_CONTEXT_WINDOW", WINDOW.to_string())
         .args([
             "--model",
             "local/fake",
@@ -161,7 +161,7 @@ fn a_long_turn_is_compacted_between_its_steps() {
         ])
         .stdin(Stdio::null())
         .output()
-        .expect("claw runs");
+        .expect("ene runs");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");

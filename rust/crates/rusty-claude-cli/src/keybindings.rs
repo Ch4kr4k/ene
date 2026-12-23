@@ -1,4 +1,4 @@
-//! User keybindings for the input box: `~/.claw/keybindings.json` maps key
+//! User keybindings for the input box: `~/.ene/keybindings.json` maps key
 //! chords to editor actions, slash commands or text, ahead of the built-in
 //! keys. `/keybindings` creates the file and lists what is bound.
 //!

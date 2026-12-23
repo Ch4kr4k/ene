@@ -45,6 +45,10 @@ pub struct SandboxConfig {
     /// `~/.ssh/known_hosts` or `~/.config/gh`.
     #[serde(default)]
     pub allow_read: Vec<String>,
+    /// `sandbox.filesystem.ask`: paths commands cannot open until the user
+    /// allows it; see [`crate::sandbox_ask`].
+    #[serde(default)]
+    pub ask: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -60,6 +64,9 @@ pub struct SandboxRequest {
     /// See [`SandboxConfig::allow_read`].
     #[serde(default)]
     pub allow_read: Vec<String>,
+    /// See [`SandboxConfig::ask`].
+    #[serde(default)]
+    pub ask: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -158,6 +165,7 @@ impl SandboxConfig {
             allowed_mounts: allowed_mounts_override.unwrap_or_else(|| self.allowed_mounts.clone()),
             hide_secrets: self.hide_secrets.unwrap_or(false),
             allow_read: self.allow_read.clone(),
+            ask: self.ask.clone(),
         }
     }
 }
@@ -340,8 +348,8 @@ fn writable_mounts(request: &SandboxRequest, cwd: &Path) -> std::io::Result<Vec<
 }
 
 /// Files in a writable root that make something run outside the sandbox
-/// later: git hooks and config (`core.hooksPath`, `core.fsmonitor`), claw's
-/// own project config, direnv. A missing claw config file stays creatable;
+/// later: git hooks and config (`core.hooksPath`, `core.fsmonitor`), ene's
+/// own project config, direnv. A missing ene config file stays creatable;
 /// the trust gate (`project_trust`) ignores what it sets.
 /// With `hideSecrets`: the environment passed into the sandbox; the rest
 /// (API keys, `SSH_AUTH_SOCK`, `DISPLAY`, ...) is cleared.
@@ -385,7 +393,7 @@ pub const HOME_SECRETS: &[&str] = &[
     ".config/google-chrome",
     ".config/BraveSoftware",
     ".local/share/keyrings",
-    ".claw",
+    ".ene",
     ".claude",
 ];
 
@@ -415,6 +423,37 @@ fn hide_path(args: &mut Vec<String>, path: &Path) {
     } else if !meta.file_type().is_symlink() {
         args.extend(["--ro-bind".to_string(), "/dev/null".to_string(), target]);
     }
+}
+
+/// Mounts something nobody may open over `path`, so that a command fails
+/// with "Permission denied" instead of finding it empty.
+#[cfg(target_os = "linux")]
+fn close_path(args: &mut Vec<String>, path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let target = path.to_string_lossy().into_owned();
+    if path.is_dir() {
+        args.extend(["--perms", "0000", "--tmpfs"].map(str::to_string));
+        args.push(target);
+        return Ok(());
+    }
+    let closed = crate::config::default_config_home().join("sandbox-closed");
+    if !closed.exists() {
+        if let Some(folder) = closed.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o000)
+            .open(&closed)?;
+    }
+    args.extend([
+        "--ro-bind".to_string(),
+        closed.to_string_lossy().into_owned(),
+        target,
+    ]);
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -478,9 +517,11 @@ fn protect_execution_paths(args: &mut Vec<String>, root: &Path) {
     for relative in [
         ".git/hooks",
         ".git/config",
-        ".claw.json",
-        ".claw/settings.json",
-        ".claw/settings.local.json",
+        ".ene.json",
+        ".ene/settings.json",
+        ".ene/settings.local.json",
+        // When ene works in the home folder.
+        ".config/ene/settings.json",
         ".envrc",
     ] {
         let path = root.join(relative);
@@ -497,7 +538,7 @@ fn protect_execution_paths(args: &mut Vec<String>, root: &Path) {
 
 /// `~/x` against `$HOME`; other paths as they are.
 #[cfg(target_os = "linux")]
-fn expand_home_path(path: &str) -> PathBuf {
+pub(crate) fn expand_home_path(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(path),
@@ -522,7 +563,7 @@ fn bubblewrap_command(
         let gid = rustix::process::getegid().as_raw();
         if uid == 0 {
             return Err(std::io::Error::other(
-                "run Claw as an unprivileged user to use the sandbox",
+                "run Ene as an unprivileged user to use the sandbox",
             ));
         }
         let cwd = cwd.canonicalize()?;
@@ -588,6 +629,10 @@ fn bubblewrap_command(
                 protect_execution_paths(&mut args, Path::new(mount));
             }
         }
+        // Last, so that they are closed in the workspace too.
+        for path in crate::sandbox_ask::resolve(&request.ask, &cwd) {
+            close_path(&mut args, &path)?;
+        }
         args.extend([
             "--chdir".to_string(),
             cwd.to_string_lossy().into_owned(),
@@ -642,7 +687,7 @@ mod tests {
     fn allow_read_mounts_hidden_paths_back_read_only() {
         use super::{bubblewrap_command, SandboxRequest};
         use std::fs;
-        let dir = std::env::temp_dir().join(format!("claw-allow-read-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-allow-read-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("dir");
         let file = dir.join("known_hosts");
         fs::write(&file, "host").expect("file");
@@ -662,6 +707,42 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ask_paths_cannot_be_opened_even_in_the_workspace() {
+        use super::{bubblewrap_command, SandboxRequest};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ene-ask-{}", std::process::id()));
+        fs::create_dir_all(dir.join("keys")).expect("dir");
+        fs::write(dir.join(".env"), "TOKEN").expect("file");
+        fs::write(dir.join("keys/a"), "KEY").expect("file");
+        let run = |ask: &[&str], command: &str| {
+            let request = SandboxRequest {
+                enabled: true,
+                ask: ask.iter().map(ToString::to_string).collect(),
+                ..SandboxRequest::default()
+            };
+            let launcher = bubblewrap_command(command, &dir, &request).ok()?;
+            let output = std::process::Command::new(launcher.program)
+                .args(launcher.args)
+                .output()
+                .ok()?;
+            Some((
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        };
+        // Skipped where bwrap cannot run (containers, no user namespaces).
+        if run(&[], "echo ok").is_some_and(|(out, _)| out == "ok\n") {
+            let (out, err) = run(&[".env", "keys"], "cat .env; ls keys; cat keys/a").expect("run");
+            assert_eq!(out, "");
+            assert_eq!(err.matches("Permission denied").count(), 3, "{err}");
+            let (out, _) = run(&["keys"], "cat .env").expect("run");
+            assert_eq!(out, "TOKEN");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn resolves_request_with_overrides() {
         let config = SandboxConfig {
@@ -673,6 +754,7 @@ mod tests {
             excluded_commands: Vec::new(),
             hide_secrets: None,
             allow_read: Vec::new(),
+            ask: Vec::new(),
         };
 
         let request = config.resolve_request(
@@ -755,7 +837,7 @@ mod tests {
     }
 
     /// Runs `script` in the sandbox for `config` with `PROBE` set in the
-    /// environment claw passes on; `None` when Bubblewrap is unavailable.
+    /// environment ene passes on; `None` when Bubblewrap is unavailable.
     fn run_in_sandbox(config: &SandboxConfig, script: &str) -> Option<String> {
         let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let request = config.resolve_request(Some(true), None, Some(true), None, None);
@@ -773,7 +855,7 @@ mod tests {
         let output = std::process::Command::new(launcher.program)
             .args(launcher.args)
             .envs(launcher.env)
-            .env("CLAW_SANDBOX_PROBE", "leak")
+            .env("ENE_SANDBOX_PROBE", "leak")
             .output()
             .unwrap();
         assert!(
@@ -797,7 +879,7 @@ mod tests {
         let mut lines = stdout.lines();
         assert_eq!(lines.next().map(str::trim), Some("0"), "~/.ssh is visible");
         let names: Vec<&str> = lines.collect();
-        assert!(!names.contains(&"CLAW_SANDBOX_PROBE"), "{names:?}");
+        assert!(!names.contains(&"ENE_SANDBOX_PROBE"), "{names:?}");
         assert!(
             names.contains(&"PATH") && names.contains(&"TMPDIR"),
             "{names:?}"
@@ -806,7 +888,7 @@ mod tests {
 
     #[test]
     fn by_default_commands_keep_the_environment() {
-        let script = "printenv CLAW_SANDBOX_PROBE";
+        let script = "printenv ENE_SANDBOX_PROBE";
         let Some(stdout) = run_in_sandbox(&SandboxConfig::default(), script) else {
             return;
         };

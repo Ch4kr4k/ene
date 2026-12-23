@@ -128,7 +128,9 @@ pub fn unless_stopped<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'stat
     }
 }
 
-fn read_on_thread<R: Read + Send + 'static>(stream: Option<R>) -> Option<JoinHandle<Vec<u8>>> {
+pub(crate) fn read_on_thread<R: Read + Send + 'static>(
+    stream: Option<R>,
+) -> Option<JoinHandle<Vec<u8>>> {
     stream.map(|mut stream| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();

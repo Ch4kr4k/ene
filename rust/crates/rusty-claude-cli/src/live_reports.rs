@@ -7,74 +7,11 @@ use crate::*;
 
 impl LiveCli {
     pub(crate) fn print_status(&self) {
-        let cumulative = self.runtime.usage().cumulative_usage();
-        let latest = self.runtime.usage().current_turn_usage();
-        println!(
-            "{}",
-            format_status_report(
-                &self.model,
-                StatusUsage {
-                    message_count: self.runtime.session().messages.len(),
-                    turns: self.runtime.usage().turns(),
-                    latest,
-                    cumulative,
-                    estimated_tokens: self.runtime.estimated_tokens(),
-                },
-                self.permission_mode.as_str(),
-                &status_context(Some(&self.session.path)).expect("status context should load"),
-                None, // #148: REPL /status doesn't carry flag provenance
-                None,
-            )
-        );
-        if let Ok(cwd) = env::current_dir() {
-            let broken = commands::broken_definition_files(&cwd);
-            if !broken.is_empty() {
-                println!("\nBroken definition files (not loaded)");
-                for (path, reason) in broken {
-                    println!("  {}  {reason}", path.display());
-                }
-            }
-            let off = turned_off_features(&cwd);
-            if !off.is_empty() {
-                println!("\nTurned off");
-                for (feature, by) in off {
-                    println!("  {feature:<28} {by}");
-                }
-            }
-        }
+        self.view().status();
     }
 
     pub(crate) fn print_prompt_history(&self, count: Option<&str>) {
-        let limit = match parse_history_count(count) {
-            Ok(limit) => limit,
-            Err(message) => {
-                eprintln!("{message}");
-                return;
-            }
-        };
-        let session_entries = &self.runtime.session().prompt_history;
-        let entries = if session_entries.is_empty() {
-            if self.prompt_history.is_empty() {
-                collect_session_prompt_history(self.runtime.session())
-            } else {
-                self.prompt_history
-                    .iter()
-                    .map(|entry| PromptHistoryEntry {
-                        timestamp_ms: entry.timestamp_ms,
-                        text: entry.text.clone(),
-                    })
-                    .collect()
-            }
-        } else {
-            session_entries
-                .iter()
-                .map(|entry| PromptHistoryEntry {
-                    timestamp_ms: entry.timestamp_ms,
-                    text: entry.text.clone(),
-                })
-                .collect()
-        };
-        println!("{}", render_prompt_history_report(&entries, limit));
+        self.view().history(count);
     }
 
     pub(crate) fn print_sandbox_status() {
@@ -90,8 +27,7 @@ impl LiveCli {
     }
 
     pub(crate) fn print_cost(&self) {
-        let cumulative = self.runtime.usage().cumulative_usage();
-        println!("{}", format_cost_report(Some(&self.model), cumulative));
+        self.view().cost();
     }
 
     pub(crate) fn print_config(section: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
@@ -130,7 +66,7 @@ impl LiveCli {
         args: Option<&str>,
         output_format: CliOutputFormat,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // `claw mcp serve` starts a stdio MCP server exposing claw's built-in
+        // `ene mcp serve` starts a stdio MCP server exposing ene's built-in
         // tools. All other `mcp` subcommands fall through to the existing
         // configured-server reporter (`list`, `status`, ...).
         if matches!(args.map(str::trim), Some("serve")) {
@@ -143,6 +79,11 @@ impl LiveCli {
                 Ok(text)
             })?;
             println!("{message}");
+            return Ok(());
+        }
+        let words: Vec<&str> = args.unwrap_or_default().split_whitespace().collect();
+        if let [action @ ("login" | "logout"), server] = words.as_slice() {
+            println!("{}", crate::mcp_state::mcp_login(action, server)?);
             return Ok(());
         }
         let cwd = env::current_dir()?;
@@ -211,17 +152,17 @@ impl LiveCli {
                             "action": "list",
                             "status": "error",
                             "error_kind": "cli_parse",
-                            "error": format!("unknown option for `claw plugins list`: {filter}"),
-                            "message": format!("unknown option for `claw plugins list`: {filter}"),
+                            "error": format!("unknown option for `ene plugins list`: {filter}"),
+                            "message": format!("unknown option for `ene plugins list`: {filter}"),
                             "unexpected": filter,
-                            "hint": "Usage: claw plugins list [<filter>]\nFilters are id substrings, not flags.",
+                            "hint": "Usage: ene plugins list [<filter>]\nFilters are id substrings, not flags.",
                             "exit_code": 1,
                         });
                         println!("{}", serde_json::to_string_pretty(&obj)?);
                         std::process::exit(1);
                     }
                     return Err(format!(
-                        "unknown option for `claw plugins list`: {filter}\nUsage: claw plugins list [<filter>]\nFilters are id substrings, not flags."
+                        "unknown option for `ene plugins list`: {filter}\nUsage: ene plugins list [<filter>]\nFilters are id substrings, not flags."
                     ).into());
                 }
             }
@@ -250,7 +191,7 @@ impl LiveCli {
                         });
                         if !found {
                             return Err(format!(
-                                "plugin_not_found: plugin '{}' not found\nRun `claw plugins list` to see available plugins.",
+                                "plugin_not_found: plugin '{}' not found\nRun `ene plugins list` to see available plugins.",
                                 name
                             ).into());
                         }
@@ -269,7 +210,7 @@ impl LiveCli {
                         "status": "ok",
                         "unexpected": null,
                         "usage": {
-                            "direct_cli": "claw plugins [list|show <id>|install <id>|enable <id>|disable <id>|uninstall <id>|update <id>|help]",
+                            "direct_cli": "ene plugins [list|show <id>|install <id>|enable <id>|disable <id>|uninstall <id>|update <id>|help]",
                             "slash_command": "/plugins [list|show <id>|install <id>|enable <id>|disable <id>|uninstall <id>|update <id>|help]",
                         },
                         "cwd": cwd_str,
@@ -331,7 +272,7 @@ impl LiveCli {
                                 // #734: parity with skills show which always emits a message field
                                 "message": format!("plugin '{}' not found", name),
                                 // #760: hint so callers know how to enumerate available plugins
-                                "hint": "Run `claw plugins list` to see available plugins.",
+                                "hint": "Run `ene plugins list` to see available plugins.",
                             });
                             println!("{}", serde_json::to_string_pretty(&obj)?);
                             // #789: exit 1 on not-found so automation can rely on exit code
@@ -490,9 +431,9 @@ pub(crate) fn diff_roots(cwd: &Path, added: &[PathBuf]) -> Vec<(String, PathBuf)
 pub(crate) fn turned_off_features(cwd: &Path) -> Vec<(&'static str, String)> {
     let mut off = Vec::new();
     for (var, feature) in [
-        ("CLAW_INLINE_IMAGES", "inline images"),
-        ("CLAW_MERMAID", "mermaid diagrams"),
-        ("CLAW_DEFER_TOOLS", "deferred tool descriptions"),
+        ("ENE_INLINE_IMAGES", "inline images"),
+        ("ENE_MERMAID", "mermaid diagrams"),
+        ("ENE_DEFER_TOOLS", "deferred tool descriptions"),
     ] {
         if env::var(var).is_ok_and(|value| value.trim() == "0") {
             off.push((feature, format!("{var}=0")));
@@ -525,15 +466,15 @@ pub(crate) fn turned_off_features(cwd: &Path) -> Vec<(&'static str, String)> {
     off
 }
 
-/// `claw mcp add-json [--scope local|project|user] <name> <json|->`: adds an
+/// `ene mcp add-json [--scope local|project|user] <name> <json|->`: adds an
 /// MCP server from its JSON config (`-` reads it from stdin) to the scope's
-/// settings file (default: `.claw/settings.local.json`).
+/// settings file (default: `.ene/settings.local.json`).
 pub(crate) fn mcp_add_json(
     args: &str,
     cwd: &Path,
     read_stdin: impl FnOnce() -> io::Result<String>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    const USAGE: &str = "usage: claw mcp add-json [--scope local|project|user] <name> <json|->";
+    const USAGE: &str = "usage: ene mcp add-json [--scope local|project|user] <name> <json|->";
     let mut scope = "local";
     let mut words = Vec::new();
     let mut parts = args.split_whitespace().peekable();
@@ -569,8 +510,8 @@ pub(crate) fn mcp_add_json(
         return Err("the server config needs a \"command\" (stdio) or a \"url\" (http/sse)".into());
     }
     let path = match scope {
-        "local" => cwd.join(".claw").join("settings.local.json"),
-        "project" => cwd.join(".claw").join("settings.json"),
+        "local" => cwd.join(".ene").join("settings.local.json"),
+        "project" => cwd.join(".ene").join("settings.json"),
         "user" => runtime::default_config_home().join("settings.json"),
         other => return Err(format!("unknown scope `{other}`; {USAGE}").into()),
     };

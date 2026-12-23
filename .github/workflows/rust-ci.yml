@@ -108,7 +108,7 @@ jobs:
         with:
           workspaces: rust -> target
       - name: Install system libraries and test tools
-        # The tests run shell commands in claw's sandbox (Bubblewrap, which
+        # The tests run shell commands in ene's sandbox (Bubblewrap, which
         # needs unprivileged user namespaces; Ubuntu 24.04 restricts them)
         # and CodeSearch uses ripgrep.
         run: |
@@ -133,11 +133,11 @@ jobs:
       - name: Run workspace clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Install system libraries for the desktop window
-        # The iced desktop app (claw-desktop, feature `gui`) is not built by
+        # The iced desktop app (ene-desktop, feature `gui`) is not built by
         # default; its file dialog (rfd) builds against GTK 3.
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-3-dev
       - name: Run clippy on the desktop window
-        run: cargo clippy -p claw-desktop --features gui --all-targets -- -D warnings
+        run: cargo clippy -p ene-desktop --features gui --all-targets -- -D warnings
 
   windows-smoke:
     name: windows PowerShell smoke
@@ -165,17 +165,17 @@ jobs:
           DASHSCOPE_API_KEY: ""
         run: |
           $ErrorActionPreference = "Stop"
-          $env:CLAW_CONFIG_HOME = Join-Path $env:RUNNER_TEMP "claw config home"
-          New-Item -ItemType Directory -Force -Path $env:CLAW_CONFIG_HOME | Out-Null
-          $workspace = Join-Path $env:RUNNER_TEMP "claw path smoke"
+          $env:ENE_CONFIG_HOME = Join-Path $env:RUNNER_TEMP "ene config home"
+          New-Item -ItemType Directory -Force -Path $env:ENE_CONFIG_HOME | Out-Null
+          $workspace = Join-Path $env:RUNNER_TEMP "ene path smoke"
           New-Item -ItemType Directory -Force -Path $workspace | Out-Null
-          $claw = Join-Path $env:GITHUB_WORKSPACE "rust\target\debug\claw.exe"
+          $ene = Join-Path $env:GITHUB_WORKSPACE "rust\target\debug\ene.exe"
           Push-Location $workspace
           try {
-            & $claw help
-            & $claw status
-            & $claw config env
-            & $claw doctor
+            & $ene help
+            & $ene status
+            & $ene config env
+            & $ene doctor
           } finally {
             Pop-Location
           }

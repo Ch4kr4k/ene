@@ -54,8 +54,8 @@ pub enum ContentBlock {
         output: String,
         is_error: bool,
     },
-    /// Image attached to a user message (vision input). `data` is base64; it
-    /// is kept in memory only, so a resumed session sees a text placeholder.
+    /// Image attached to a user message (vision input). `data` is base64; on
+    /// disk it is a file next to the session (see [`images_path`]).
     Image {
         media_type: String,
         data: String,
@@ -260,6 +260,7 @@ impl Session {
     pub fn save_to_path(&self, path: impl AsRef<Path>) -> Result<(), SessionError> {
         let path = path.as_ref();
         let snapshot = self.render_jsonl_snapshot()?;
+        store_images(path, &self.messages);
         // #112: wrap ENOENT during rotate as concurrent modification
         match rotate_session_file_if_needed(path) {
             Ok(()) => {}
@@ -292,15 +293,16 @@ impl Session {
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, SessionError> {
         let path = path.as_ref();
         let contents = fs::read_to_string(path)?;
+        let images = images_path(path);
         let session = match JsonValue::parse(&contents) {
             Ok(value)
                 if value
                     .as_object()
                     .is_some_and(|object| object.contains_key("messages")) =>
             {
-                Self::from_json(&value)?
+                Self::from_json_with_images(&value, Some(&images))?
             }
-            Err(_) | Ok(_) => Self::from_jsonl(&contents)?,
+            Err(_) | Ok(_) => Self::from_jsonl(&contents, Some(&images))?,
         };
         Ok(session.with_persistence_path(path.to_path_buf()))
     }
@@ -456,6 +458,13 @@ impl Session {
     }
 
     pub fn from_json(value: &JsonValue) -> Result<Self, SessionError> {
+        Self::from_json_with_images(value, None)
+    }
+
+    fn from_json_with_images(
+        value: &JsonValue,
+        images: Option<&Path>,
+    ) -> Result<Self, SessionError> {
         let object = value
             .as_object()
             .ok_or_else(|| SessionError::Format("session must be an object".to_string()))?;
@@ -470,7 +479,7 @@ impl Session {
             .and_then(JsonValue::as_array)
             .ok_or_else(|| SessionError::Format("missing messages".to_string()))?
             .iter()
-            .map(ConversationMessage::from_json)
+            .map(|message| ConversationMessage::from_json(message, images))
             .collect::<Result<Vec<_>, _>>()?;
         let now = current_time_millis();
         let session_id = object
@@ -532,7 +541,7 @@ impl Session {
         })
     }
 
-    fn from_jsonl(contents: &str) -> Result<Self, SessionError> {
+    fn from_jsonl(contents: &str, images: Option<&Path>) -> Result<Self, SessionError> {
         let mut version = SESSION_VERSION;
         let mut session_id = None;
         let mut created_at_ms = None;
@@ -601,7 +610,7 @@ impl Session {
                             line_number + 1
                         ))
                     })?;
-                    messages.push(ConversationMessage::from_json(message_value)?);
+                    messages.push(ConversationMessage::from_json(message_value, images)?);
                 }
                 "compaction" => {
                     compaction = Some(SessionCompaction::from_json(&JsonValue::Object(
@@ -690,6 +699,7 @@ impl Session {
         if needs_bootstrap {
             self.save_to_path(path)?;
         } else {
+            store_images(path, std::slice::from_ref(message));
             let mut file = OpenOptions::new().append(true).open(path)?;
             writeln!(file, "{}", message_record(message).render())?;
         }
@@ -715,7 +725,7 @@ impl Session {
         }
     }
 
-    /// Pushes the messages of a turn that never finished (claw was killed
+    /// Pushes the messages of a turn that never finished (ene was killed
     /// or crashed while it ran), read from the in-flight file next to
     /// `session_path`, then removes the file. Returns how many were
     /// recovered.
@@ -724,6 +734,7 @@ impl Session {
         let Ok(contents) = fs::read_to_string(&path) else {
             return Ok(0);
         };
+        let images = images_path(session_path);
         let mut recovered = Vec::new();
         for line in contents.lines().filter(|line| !line.trim().is_empty()) {
             // A line cut off mid-write ends the usable part.
@@ -733,7 +744,7 @@ impl Session {
             let Some(message) = value.as_object().and_then(|object| object.get("message")) else {
                 break;
             };
-            recovered.push(ConversationMessage::from_json(message)?);
+            recovered.push(ConversationMessage::from_json(message, Some(&images))?);
         }
         // A model reply whose tool calls never got results cannot be sent
         // again: the provider wants every call answered.
@@ -895,7 +906,7 @@ impl ConversationMessage {
         JsonValue::Object(object)
     }
 
-    fn from_json(value: &JsonValue) -> Result<Self, SessionError> {
+    fn from_json(value: &JsonValue, images: Option<&Path>) -> Result<Self, SessionError> {
         let object = value
             .as_object()
             .ok_or_else(|| SessionError::Format("message must be an object".to_string()))?;
@@ -919,7 +930,7 @@ impl ConversationMessage {
             .and_then(JsonValue::as_array)
             .ok_or_else(|| SessionError::Format("missing blocks".to_string()))?
             .iter()
-            .map(ContentBlock::from_json)
+            .map(|block| ContentBlock::from_json(block, images))
             .collect::<Result<Vec<_>, _>>()?;
         let usage = object.get("usage").map(usage_from_json).transpose()?;
         Ok(Self {
@@ -986,13 +997,15 @@ impl ContentBlock {
                 object.insert("is_error".to_string(), JsonValue::Bool(*is_error));
             }
             Self::Image {
-                media_type, source, ..
-            } => image_metadata_json(&mut object, media_type, source),
+                media_type,
+                data,
+                source,
+            } => image_json(&mut object, media_type, data, source),
         }
         JsonValue::Object(object)
     }
 
-    fn from_json(value: &JsonValue) -> Result<Self, SessionError> {
+    fn from_json(value: &JsonValue, images: Option<&Path>) -> Result<Self, SessionError> {
         let object = value
             .as_object()
             .ok_or_else(|| SessionError::Format("block must be an object".to_string()))?;
@@ -1025,16 +1038,20 @@ impl ContentBlock {
                     .and_then(JsonValue::as_bool)
                     .ok_or_else(|| SessionError::Format("missing is_error".to_string()))?,
             }),
-            // Image bytes are not persisted (see `ContentBlock::Image`).
-            "image" => Ok(Self::Text {
-                text: format!(
-                    "[image: {} (not retained)]",
-                    object
-                        .get("source")
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("attachment")
-                ),
-            }),
+            "image" => {
+                let source = object
+                    .get("source")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("attachment");
+                let file = object.get("file").and_then(JsonValue::as_str);
+                Ok(images
+                    .zip(file)
+                    .and_then(|(images, file)| load_image(images, file, source))
+                    // Older sessions, and files deleted since.
+                    .unwrap_or_else(|| Self::Text {
+                        text: format!("[image: {source} (not retained)]"),
+                    }))
+            }
             other => Err(SessionError::Format(format!(
                 "unsupported block type: {other}"
             ))),
@@ -1042,7 +1059,73 @@ impl ContentBlock {
     }
 }
 
-fn image_metadata_json(object: &mut BTreeMap<String, JsonValue>, media_type: &str, source: &str) {
+/// The name an image is stored under, from its (base64) contents.
+fn image_file_name(data: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(data.as_bytes())
+        .iter()
+        .fold(String::new(), |mut name, byte| {
+            let _ = write!(name, "{byte:02x}");
+            name
+        })
+}
+
+/// Writes the images in `messages` next to the session, each once. Best
+/// effort: without its file an image is a text note after a resume.
+fn store_images(session_path: &Path, messages: &[ConversationMessage]) {
+    let folder = images_path(session_path);
+    for block in messages.iter().flat_map(|message| &message.blocks) {
+        let ContentBlock::Image { data, .. } = block else {
+            continue;
+        };
+        let file = folder.join(image_file_name(data));
+        if file.exists() {
+            continue;
+        }
+        let Some(bytes) = crate::tool_images::base64_decode(data) else {
+            continue;
+        };
+        // Written under another name first: a half-written file must not
+        // pass for the image.
+        let partial = file.with_extension("partial");
+        let mut options = OpenOptions::new();
+        options.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            // Screenshots can show anything: for the user only.
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let _ = fs::create_dir_all(&folder)
+            .and_then(|()| options.open(&partial))
+            .and_then(|mut out| out.write_all(&bytes))
+            .and_then(|()| fs::rename(&partial, &file));
+    }
+}
+
+/// The image stored as `file`; `None` when it is gone or is no image.
+fn load_image(images: &Path, file: &str, source: &str) -> Option<ContentBlock> {
+    // Only names `image_file_name` makes, so that a session file from
+    // elsewhere cannot point at another file.
+    if file.len() != 64 || !file.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes = fs::read(images.join(file)).ok()?;
+    Some(ContentBlock::Image {
+        media_type: crate::tool_images::media_type(&bytes)?.to_string(),
+        data: crate::tool_images::base64(&bytes),
+        source: source.to_string(),
+    })
+}
+
+fn image_json(
+    object: &mut BTreeMap<String, JsonValue>,
+    media_type: &str,
+    data: &str,
+    source: &str,
+) {
+    object.insert("file".to_string(), JsonValue::String(image_file_name(data)));
     object.insert("type".to_string(), JsonValue::String("image".to_string()));
     object.insert(
         "media_type".to_string(),
@@ -1175,7 +1258,7 @@ impl SessionPromptEntry {
 /// The file next to a session that keeps every message the session ever
 /// had, oldest first: compaction rewrites the session file without the
 /// messages it summarized, which left nothing to look back at when a long
-/// task went wrong. Never read by claw; for people (and agents) reviewing
+/// task went wrong. Never read by ene; for people (and agents) reviewing
 /// a session. Its extension keeps it out of session listings.
 #[must_use]
 pub fn transcript_path(session_path: &Path) -> PathBuf {
@@ -1189,11 +1272,19 @@ pub fn inflight_path(session_path: &Path) -> PathBuf {
     sibling_path(session_path, "inflight")
 }
 
+/// The folder next to a session holding the images in its messages, by the
+/// hash of their contents.
+#[must_use]
+pub fn images_path(session_path: &Path) -> PathBuf {
+    sibling_path(session_path, "images")
+}
+
 /// [`Session::write_inflight`] for the session stored at `session_path`.
 pub fn write_inflight(
     session_path: &Path,
     messages: &[ConversationMessage],
 ) -> Result<(), SessionError> {
+    store_images(session_path, messages);
     let mut contents = String::new();
     for message in messages {
         contents.push_str(&message_record(message).render());
@@ -1255,6 +1346,29 @@ fn persisted_message_json(message: &ConversationMessage) -> JsonValue {
     JsonValue::Object(object)
 }
 
+/// Redacts secrets in a tool-use input before it is written to disk (the
+/// session `.jsonl` and the transcript), so a plaintext password on a command
+/// — `ENE_SSH_PASSWORD=…`, `sshpass -p …` — does not survive in the record.
+/// Only a `command` field is touched, and only when redaction changes it, so
+/// ordinary inputs are stored byte-for-byte; `@cred:`/`@file:` handles stay.
+/// The live, in-memory conversation sent to the model keeps the real value:
+/// this scrubs the on-disk copy alone. The robust defence is a credential
+/// handle, which keeps the secret off the command in the first place.
+fn redacted_tool_input(input: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(input) else {
+        return input.to_string();
+    };
+    let Some(command) = value.get("command").and_then(serde_json::Value::as_str) else {
+        return input.to_string();
+    };
+    let redacted = crate::redact::redact_secrets(command);
+    if redacted == command {
+        return input.to_string();
+    }
+    value["command"] = serde_json::Value::String(redacted);
+    serde_json::to_string(&value).unwrap_or_else(|_| input.to_string())
+}
+
 fn persisted_block_json(block: &ContentBlock) -> JsonValue {
     let mut object = BTreeMap::new();
     match block {
@@ -1296,7 +1410,7 @@ fn persisted_block_json(block: &ContentBlock) -> JsonValue {
             object.insert("name".to_string(), JsonValue::String(name.clone()));
             object.insert(
                 "input".to_string(),
-                JsonValue::String(sanitize_jsonl_field(input)),
+                JsonValue::String(sanitize_jsonl_field(&redacted_tool_input(input))),
             );
         }
         ContentBlock::ToolResult {
@@ -1324,8 +1438,10 @@ fn persisted_block_json(block: &ContentBlock) -> JsonValue {
             object.insert("is_error".to_string(), JsonValue::Bool(*is_error));
         }
         ContentBlock::Image {
-            media_type, source, ..
-        } => image_metadata_json(&mut object, media_type, source),
+            media_type,
+            data,
+            source,
+        } => image_json(&mut object, media_type, data, source),
     }
     JsonValue::Object(object)
 }
@@ -2009,7 +2125,7 @@ mod tests {
         );
 
         // when
-        let error = ContentBlock::from_json(&block)
+        let error = ContentBlock::from_json(&block, None)
             .expect_err("content blocks should reject unknown types");
 
         // then
@@ -2095,7 +2211,7 @@ mod title_tests {
 
     #[test]
     fn title_round_trips_through_jsonl_and_json() {
-        let dir = std::env::temp_dir().join(format!("claw-title-{}", current_time_millis()));
+        let dir = std::env::temp_dir().join(format!("ene-title-{}", current_time_millis()));
         fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("s.jsonl");
         let mut session = Session::new();
@@ -2118,7 +2234,7 @@ mod workspace_sessions_dir_tests {
 
     #[test]
     fn workspace_sessions_dir_returns_fingerprinted_path_for_valid_cwd() {
-        let tmp = std::env::temp_dir().join("claw-session-dir-test");
+        let tmp = std::env::temp_dir().join("ene-session-dir-test");
         fs::create_dir_all(&tmp).expect("create temp dir");
 
         let result = workspace_sessions_dir(&tmp);
@@ -2138,8 +2254,8 @@ mod workspace_sessions_dir_tests {
 
     #[test]
     fn workspace_sessions_dir_differs_for_different_cwds() {
-        let tmp_a = std::env::temp_dir().join("claw-session-dir-a");
-        let tmp_b = std::env::temp_dir().join("claw-session-dir-b");
+        let tmp_a = std::env::temp_dir().join("ene-session-dir-a");
+        let tmp_b = std::env::temp_dir().join("ene-session-dir-b");
         fs::create_dir_all(&tmp_a).expect("create dir a");
         fs::create_dir_all(&tmp_b).expect("create dir b");
 
@@ -2182,7 +2298,7 @@ mod inflight_tests {
     use super::{inflight_path, transcript_path, ContentBlock, ConversationMessage, Session};
 
     fn temp_session(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("claw-inflight-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-inflight-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("session-1-0.jsonl")
@@ -2194,6 +2310,49 @@ mod inflight_tests {
             name: "bash".to_string(),
             input: "{}".to_string(),
         }])
+    }
+
+    #[test]
+    fn images_come_back_after_a_resume_and_only_from_the_sessions_folder() {
+        use std::fs;
+
+        let path = temp_session("images");
+        let png = [0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+        let image = ContentBlock::Image {
+            media_type: "image/png".to_string(),
+            data: crate::tool_images::base64(&png),
+            source: "Image #1, clipboard".to_string(),
+        };
+        let mut session = Session::new().with_persistence_path(&path);
+        session
+            .push_user_blocks("look at [Image #1]", vec![image.clone()])
+            .expect("push");
+        session
+            .push_user_blocks("again", vec![image.clone()])
+            .expect("push");
+        let folder = super::images_path(&path);
+        assert_eq!(fs::read_dir(&folder).expect("folder").count(), 1);
+        let restored = Session::load_from_path(&path).expect("load");
+        assert_eq!(restored.messages[0].blocks[1], image);
+        assert_eq!(restored.messages[1].blocks[1], image);
+
+        // A name that is not one of ours is never opened.
+        let name = super::image_file_name(&crate::tool_images::base64(&png));
+        fs::write(folder.with_file_name("outside.png"), png).expect("write");
+        assert!(super::load_image(&folder, "../outside.png", "x").is_none());
+        assert!(super::load_image(&folder, &name, "x").is_some());
+
+        fs::remove_dir_all(&folder).expect("remove");
+        let without = Session::load_from_path(&path).expect("load");
+        assert_eq!(
+            without.messages[0].blocks[1],
+            ContentBlock::Text {
+                text: "[image: Image #1, clipboard (not retained)]".to_string()
+            }
+        );
+        let _ = fs::remove_file(folder.with_file_name("outside.png"));
+        let _ = fs::remove_file(super::transcript_path(&path));
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
@@ -2210,12 +2369,33 @@ mod inflight_tests {
         session.write_inflight(&steps).unwrap();
         assert!(inflight_path(&path).exists());
 
-        // claw stopped here; a new process loads the session.
+        // ene stopped here; a new process loads the session.
         let mut loaded = Session::load_from_path(&path).unwrap();
         assert_eq!(loaded.recover_inflight(&path).unwrap(), 3);
         assert_eq!(loaded.messages.len(), 4);
         assert!(!inflight_path(&path).exists());
         assert_eq!(loaded.recover_inflight(&path).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_persisted_command_has_its_plaintext_password_redacted() {
+        let path = temp_session("redact");
+        let mut session = Session::new().with_persistence_path(path.clone());
+        session.messages.push(ConversationMessage::assistant(vec![
+            ContentBlock::ToolUse {
+                id: "x".to_string(),
+                name: "bash".to_string(),
+                input: r#"{"command":"ENE_SSH_PASSWORD=hunter2 ssh lily@host exit"}"#.to_string(),
+            },
+        ]));
+        session.save_to_path(&path).unwrap();
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved.contains("hunter2"),
+            "plaintext password survived on disk: {saved}"
+        );
+        assert!(saved.contains("••••••"), "value was not masked: {saved}");
     }
 
     #[test]

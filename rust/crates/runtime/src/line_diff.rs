@@ -1,5 +1,5 @@
 //! Line diffs (Myers' algorithm) and unified-diff hunks, for the patches the
-//! write and edit tools report and the diffs claw shows.
+//! write and edit tools report and the diffs ene shows.
 
 use crate::file_ops::StructuredPatchHunk;
 

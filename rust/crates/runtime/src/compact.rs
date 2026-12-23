@@ -227,7 +227,7 @@ pub fn summary_transcript(previous: Option<&str>, messages: &[ConversationMessag
         };
         for block in &message.blocks {
             let line = match block {
-                // Marked as claw's, or the summary lists it as a request.
+                // Marked as ene's, or the summary lists it as a request.
                 ContentBlock::Text { text }
                     if message.role == MessageRole::User && user_words(text).is_none() =>
                 {
@@ -535,7 +535,7 @@ fn summarize_messages(messages: &[ConversationMessage]) -> String {
     lines.push("- Key timeline:".to_string());
     let mut timeline = Vec::with_capacity(messages.len());
     for message in messages {
-        // A note claw sent by itself says nothing about the work.
+        // A note ene sent by itself says nothing about the work.
         if message.role == MessageRole::User
             && message.blocks.iter().all(
                 |block| matches!(block, ContentBlock::Text { text } if user_words(text).is_none()),
@@ -843,7 +843,7 @@ fn infer_current_work(messages: &[ConversationMessage]) -> Option<String> {
 }
 
 /// [`first_text_block`] for a summary of the work: of a user message, only
-/// what the user wrote. claw's own notes ("this tool call was cut off") were
+/// what the user wrote. ene's own notes ("this tool call was cut off") were
 /// listed as the latest request and the current work, and the model went on
 /// from those.
 fn first_words(message: &ConversationMessage) -> Option<&str> {
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    fn claw_notes_are_not_summarized_as_requests_or_work() {
+    fn ene_notes_are_not_summarized_as_requests_or_work() {
         use crate::turn_guards::{COMPACTED_CONTINUE_PROMPT, CUT_OFF_TOOL_CALL_RESULT};
         let unmarked = "This tool call was cut off: the reply reached the output-token limit \
                         before the tool input was complete, so it was not run.";

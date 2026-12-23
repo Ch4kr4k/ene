@@ -6,7 +6,7 @@ use super::*;
 /// Hidden argument for [`print_model_list`].
 pub(crate) const LIST_MODELS_ARG: &str = "__list-models";
 
-/// Prints the `/model` rows for claw desktop as JSON lines
+/// Prints the `/model` rows for ene desktop as JSON lines
 /// (`{"model": …, "notes": …}`), starting from the configured default.
 pub(crate) fn print_model_list() {
     let current = config_model_for_current_dir()
@@ -30,7 +30,7 @@ pub(crate) fn print_model_list() {
 }
 
 /// Saves `choice` (a model or alias, or "off") as the fallback model and
-/// returns the report. Shared by the terminal and claw desktop.
+/// returns the report. Shared by the terminal and ene desktop.
 pub(crate) fn apply_fallback_setting(choice: &str) -> Result<String, Box<dyn std::error::Error>> {
     let current = fallback_models_for("").into_iter().next();
     let choice = choice.trim();
@@ -63,7 +63,7 @@ pub(crate) fn apply_fallback_setting(choice: &str) -> Result<String, Box<dyn std
                 ""
             };
             format!(
-                "Fallback\n  Previous         {}\n  Current          {model}{note}\n  Saved to         ~/.claw/settings.json",
+                "Fallback\n  Previous         {}\n  Current          {model}{note}\n  Saved to         ~/.ene/settings.json",
                 current.as_deref().unwrap_or("off")
             )
         }
@@ -118,7 +118,7 @@ pub(crate) fn pick_fallback_model(
 }
 
 /// `/model` without a name: a filterable list of the current model, the
-/// configured aliases and the models of every provider claw can reach
+/// configured aliases and the models of every provider ene can reach
 /// ([`setup_wizard::available_models`]). `None` when cancelled.
 pub(crate) fn pick_model(current: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
     // Shown in the input pane (not the conversation) while the lists load.
@@ -343,7 +343,7 @@ pub(crate) fn render_resume_usage() -> String {
     format!(
         "Resume
   Usage            /resume <session-path|session-id|{LATEST_SESSION_REFERENCE}>
-  Auto-save        .claw/sessions/<workspace-fingerprint>/<session-id>.{PRIMARY_SESSION_EXTENSION}
+  Auto-save        .ene/sessions/<workspace-fingerprint>/<session-id>.{PRIMARY_SESSION_EXTENSION}
   Tip              use /session list to inspect saved sessions"
     )
 }

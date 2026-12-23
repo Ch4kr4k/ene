@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::time::timeout;
 
 use crate::config::{McpTransport, RuntimeConfig, ScopedMcpServerConfig};
 use crate::mcp::mcp_tool_name;
@@ -1221,7 +1220,11 @@ impl McpServerManager {
     where
         F: Future<Output = io::Result<T>>,
     {
-        match timeout(Duration::from_millis(timeout_ms), future).await {
+        let limit = Duration::from_millis(timeout_ms);
+        match crate::mcp_elicitation::within(limit, future)
+            .await
+            .ok_or(())
+        {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) if error.kind() == AUTH_FAILURE_KIND => {
                 Err(McpServerManagerError::Authentication {
@@ -1347,6 +1350,29 @@ impl McpServerManager {
     }
 }
 
+/// A stderr for a server whose output still ends up on ours. Never our own
+/// stderr itself: Node servers make theirs non-blocking, a flag shared by
+/// everyone who holds the same pipe or terminal, and then ene's own output
+/// failed with "Resource temporarily unavailable (os error 11)".
+fn own_stderr() -> io::Result<Stdio> {
+    let (reader, writer) = io::pipe()?;
+    std::thread::Builder::new()
+        .name("ene-mcp-stderr".to_string())
+        .spawn(move || {
+            use std::io::{BufRead, Write};
+            let mut reader = std::io::BufReader::new(reader);
+            let mut line = Vec::new();
+            while reader
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                let _ = std::io::stderr().write_all(&line);
+                line.clear();
+            }
+        })?;
+    Ok(Stdio::from(writer))
+}
+
 #[derive(Debug)]
 pub struct McpStdioProcess {
     child: Child,
@@ -1363,7 +1389,7 @@ impl McpStdioProcess {
             .args(&transport.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(own_stderr()?);
         apply_env(&mut command, &transport.env);
 
         let mut child = command.spawn()?;
@@ -1501,6 +1527,11 @@ impl McpStdioProcess {
             let payload = self.read_frame().await?;
             let value: JsonValue = serde_json::from_slice(&payload)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if let Some(answer) = crate::mcp_elicitation::respond(&self.server_label, &value).await
+            {
+                self.write_jsonrpc_message(&answer).await?;
+                continue;
+            }
             if crate::mcp_events::observe(&self.server_label, &value) {
                 continue;
             }
@@ -1638,8 +1669,9 @@ fn encode_frame(payload: &[u8]) -> Vec<u8> {
 
 fn default_initialize_params() -> McpInitializeParams {
     McpInitializeParams {
-        protocol_version: "2025-03-26".to_string(),
-        capabilities: JsonValue::Object(serde_json::Map::new()),
+        // The first version with elicitation.
+        protocol_version: "2025-06-18".to_string(),
+        capabilities: crate::mcp_elicitation::capabilities(),
         client_info: McpInitializeClientInfo {
             name: "runtime".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),

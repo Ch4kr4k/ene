@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ene
+GenericName=AI coding assistant
+Comment=Chat with ene in your browser: your local and API models, with access to your files and shell
+Exec=@BIN@ --web
+Icon=ene
+Terminal=false
+Categories=Development;Utility;
+Keywords=ai;chat;ene;llm;assistant;web;

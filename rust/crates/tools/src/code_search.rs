@@ -2,7 +2,7 @@
 //! Hermes' codebase search. Three sources, ranked together:
 //! - a symbol index (functions, types, classes, modules, macros) built by
 //!   scanning definitions in common languages; cached per repository under
-//!   `~/.claw/index/` and refreshed only for files whose size or mtime
+//!   `~/.ene/index/` and refreshed only for files whose size or mtime
 //!   changed, so later searches are fast;
 //! - ranked text search: ripgrep for every query term, scored by how many
 //!   different terms meet in the same stretch of a file;
@@ -215,7 +215,7 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) {
         "venv",
         "__pycache__",
         ".cache",
-        ".claw",
+        ".ene",
         ".idea",
         ".vscode",
     ];
@@ -244,10 +244,10 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) {
 }
 
 fn index_path(root: &Path) -> PathBuf {
-    let home = std::env::var_os("CLAW_CONFIG_HOME")
+    let home = std::env::var_os("ENE_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claw")))
-        .unwrap_or_else(|| PathBuf::from(".claw"));
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ene")))
+        .unwrap_or_else(|| PathBuf::from(".ene"));
     // FNV-1a of the root path names the cache file.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in root.to_string_lossy().bytes() {

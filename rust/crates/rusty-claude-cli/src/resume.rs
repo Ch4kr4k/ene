@@ -91,7 +91,7 @@ pub(crate) fn resume_session(
                             "status": "error",
                             "error_kind": "unsupported_command",
                             "error": format!("/{cmd_root} is not yet implemented in this build"),
-                            "hint": "This command is not available in the current build. Update claw or use a different command.",
+                            "hint": "This command is not available in the current build. Update ene or use a different command.",
                             "exit_code": 2,
                             "command": raw_command,
                         })
@@ -134,7 +134,7 @@ pub(crate) fn resume_session(
                             "status": "error",
                             "error_kind": "cli_parse",
                             "error": error.to_string(),
-                            "hint": "Run `claw --help` for usage.",
+                            "hint": "Run `ene --help` for usage.",
                             "exit_code": 2,
                             "command": raw_command,
                         })

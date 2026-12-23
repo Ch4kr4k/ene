@@ -36,7 +36,7 @@ pub(crate) fn dump_manifests(
 }
 
 pub(crate) const DUMP_MANIFESTS_USAGE_HINT: &str =
-    "Usage: claw dump-manifests [--manifests-dir <path>] [--output-format json]";
+    "Usage: ene dump-manifests [--manifests-dir <path>] [--output-format json]";
 
 // Internal function for testing that accepts a workspace directory path.
 pub(crate) fn dump_manifests_at_path(

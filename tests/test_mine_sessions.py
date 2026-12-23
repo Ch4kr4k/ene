@@ -1,4 +1,4 @@
-"""scripts/mine-sessions.py on synthetic claw session files."""
+"""scripts/mine-sessions.py on synthetic ene session files."""
 
 from __future__ import annotations
 

@@ -15,7 +15,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn local_settings() -> Result<PathBuf> {
-    Ok(env::current_dir()?.join(".claw/settings.local.json"))
+    Ok(env::current_dir()?.join(".ene/settings.local.json"))
 }
 
 fn read_object(path: &Path) -> Result<Value> {
@@ -35,7 +35,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or("file has no parent directory")?;
     fs::create_dir_all(parent)?;
     let temp = parent.join(format!(
-        ".claw-edit-{}-{}",
+        ".ene-edit-{}-{}",
         std::process::id(),
         TEMP_ID.fetch_add(1, Ordering::Relaxed)
     ));
@@ -68,7 +68,7 @@ fn write_object(path: &Path, value: &Value) -> Result<()> {
 
 /// Writes the project's local settings for the user. The file stays trusted
 /// (its settings keep applying) only if it was before: an edit must not
-/// approve settings someone else put in the file (see `claw trust`).
+/// approve settings someone else put in the file (see `ene trust`).
 fn write_local_settings(path: &Path, value: &Value) -> Result<()> {
     let loader = runtime::ConfigLoader::default_for(env::current_dir()?);
     let applied = loader.applies_fully(path);
@@ -77,7 +77,7 @@ fn write_local_settings(path: &Path, value: &Value) -> Result<()> {
         loader.trust_user_edit(path)?;
     } else {
         eprintln!(
-            "note: {} also holds settings you have not approved, so this change is ignored too until you review the file with `claw trust`",
+            "note: {} also holds settings you have not approved, so this change is ignored too until you review the file with `ene trust`",
             path.display()
         );
     }
@@ -178,7 +178,7 @@ fn edit_file(path: &Path) -> Result<()> {
     let status = Command::new("sh")
         .arg("-c")
         .arg(format!("exec {editor} \"$@\""))
-        .arg("claw-editor")
+        .arg("ene-editor")
         .arg(path)
         .status()?;
     #[cfg(windows)]
@@ -223,6 +223,48 @@ fn permission_edit(root: &mut Value, args: &str) -> Result<()> {
         rules.retain(|r| r.as_str() != Some(rule));
     }
     Ok(())
+}
+
+/// The memory folders loaded in this project: its own and the shared one.
+fn memory_dirs_here() -> Result<Vec<std::path::PathBuf>> {
+    Ok(vec![
+        runtime::memory_dir(&env::current_dir()?),
+        runtime::shared_memory_dir(),
+    ])
+}
+
+fn held_memories(dirs: &[std::path::PathBuf]) -> Vec<runtime::QuarantinedMemory> {
+    dirs.iter()
+        .flat_map(|dir| runtime::quarantined_memories(dir))
+        .collect()
+}
+
+/// The folder where memory `name` waits for review: this project's or the
+/// shared one, else the only other project that has it.
+fn held_memory_dir(name: &str) -> Result<std::path::PathBuf> {
+    let name = name.trim().trim_end_matches(".md");
+    let has = |dir: &std::path::PathBuf| {
+        runtime::quarantined_memories(dir)
+            .iter()
+            .any(|memory| memory.title == name)
+    };
+    if let Some(dir) = memory_dirs_here()?.into_iter().find(has) {
+        return Ok(dir);
+    }
+    let mut elsewhere: Vec<_> = runtime::all_memory_dirs().into_iter().filter(has).collect();
+    match elsewhere.len() {
+        0 => Err(format!("no memory `{name}` is waiting for review").into()),
+        1 => Ok(elsewhere.remove(0)),
+        _ => Err(format!(
+            "several projects have a memory `{name}` waiting: run this in the one you mean ({})",
+            elsewhere
+                .iter()
+                .map(|dir| dir.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .into()),
+    }
 }
 
 impl LiveCli {
@@ -330,7 +372,7 @@ API accounts manage limits with their API provider; this command does not change
             self.reasoning_effort.as_deref().unwrap_or("model default"),
             self.model,
             if fast.is_some() && runtime::read_user_setting("fastModel").is_none() {
-                "\n  Set \"fastModel\" in ~/.claw/settings.json to also switch to a quicker model."
+                "\n  Set \"fastModel\" in ~/.ene/settings.json to also switch to a quicker model."
             } else {
                 ""
             }
@@ -341,7 +383,7 @@ API accounts manage limits with their API provider; this command does not change
     /// `/auto-mode-setup [careful|balanced|autonomous]`: how much runs
     /// without asking. Claude Code's auto mode uses a hosted classifier;
     /// here a preset sets the permission mode, bash approval and rules in
-    /// `.claw/settings.local.json`.
+    /// `.ene/settings.local.json`.
     fn auto_mode_setup(&mut self, args: &str) -> Result<()> {
         let path = local_settings()?;
         let preset = match args {
@@ -395,7 +437,7 @@ API accounts manage limits with their API provider; this command does not change
     }
 
     /// `/login`, `/setup`: the provider, sign-in and model, saved to
-    /// `~/.claw/settings.json` and used from the next message on.
+    /// `~/.ene/settings.json` and used from the next message on.
     pub(crate) fn log_in(&mut self) -> Result<()> {
         let Some(model) = crate::setup_wizard::run_setup_wizard()? else {
             return Ok(());
@@ -403,6 +445,14 @@ API accounts manage limits with their API provider; this command does not change
         crate::forget_available_models();
         self.set_model(Some(model))?;
         self.refresh_settings()
+    }
+
+    /// Connects the MCP servers again after a sign-in or sign-out.
+    pub(crate) fn refresh_after_sign_in(&mut self) -> Result<()> {
+        if runtime::mcp_oauth::take_changed() {
+            self.refresh_settings()?;
+        }
+        Ok(())
     }
 
     fn refresh_settings(&mut self) -> Result<()> {
@@ -459,12 +509,16 @@ API accounts manage limits with their API provider; this command does not change
         Ok(())
     }
 
+    pub(crate) fn show_permissions() -> Result<()> {
+        let config = runtime::ConfigLoader::default_for(env::current_dir()?).load()?;
+        print!("{}", render_permission_rules(config.permission_rules()));
+        Ok(())
+    }
+
     fn edit_permissions(&mut self, args: &str) -> Result<()> {
         let path = local_settings()?;
         if args == "list" || args.is_empty() {
-            let config = runtime::ConfigLoader::default_for(env::current_dir()?).load()?;
-            print!("{}", render_permission_rules(config.permission_rules()));
-            return Ok(());
+            return Self::show_permissions();
         }
         let mut root = read_object(&path)?;
         // Rules are additive across scopes. Only remove project-local rules;
@@ -479,26 +533,37 @@ API accounts manage limits with their API provider; this command does not change
         Ok(())
     }
 
-    fn edit_memory(&mut self, args: &str) -> Result<()> {
+    /// The `/memory` actions that leave the session's settings alone, so
+    /// they also run while a reply does; false for the others.
+    pub(crate) fn show_memory(args: &str) -> Result<bool> {
         match args {
             "" | "list" => {
                 Self::print_memory()?;
-                let held = runtime::quarantined_memories(&runtime::memory_dir(&env::current_dir()?));
-                if !held.is_empty() {
+                let here = held_memories(&memory_dirs_here()?);
+                if !here.is_empty() {
                     println!(
                         "{} memory note(s) held for review: /memory review",
-                        held.len()
+                        here.len()
                     );
                 }
-                println!("/memory edit [project|user|auto], /memory on, /memory off, /memory review");
-                return Ok(());
+                let elsewhere = held_memories(&runtime::all_memory_dirs())
+                    .len()
+                    .saturating_sub(here.len());
+                if elsewhere > 0 {
+                    println!("{elsewhere} more in other projects: /memory review all");
+                }
+                println!("/memory edit [project|user|auto|shared], /memory share <name>, /memory on, /memory off, /memory review [all]");
             }
-            "review" => {
-                let dir = runtime::memory_dir(&env::current_dir()?);
-                let held = runtime::quarantined_memories(&dir);
+            "review" | "review all" => {
+                let all = args == "review all";
+                let held = held_memories(&if all {
+                    runtime::all_memory_dirs()
+                } else {
+                    memory_dirs_here()?
+                });
                 if held.is_empty() {
                     println!("No memories are waiting for review.");
-                    return Ok(());
+                    return Ok(true);
                 }
                 println!(
                     "Held for review: written while untrusted content (web pages, search results, MCP answers) was in the conversation. They are not loaded until approved.\n"
@@ -506,15 +571,25 @@ API accounts manage limits with their API provider; this command does not change
                 for memory in &held {
                     let text = fs::read_to_string(&memory.path).unwrap_or_default();
                     println!("── {} (after {}) ──", memory.title, memory.source);
-                    println!("{}", runtime::memory_provenance::without_quarantine(&text).trim_end());
+                    if all {
+                        println!("{}", memory.path.display());
+                    }
+                    println!(
+                        "{}",
+                        runtime::memory_provenance::without_quarantine(&text).trim_end()
+                    );
                     println!();
                 }
                 println!("/memory approve <name> loads one from the next turn; /memory forget <name> deletes it.");
-                return Ok(());
+            }
+            other if other.starts_with("share ") => {
+                let name = other.trim_start_matches("share ");
+                let path = runtime::share_memory(&env::current_dir()?, name)?;
+                println!("Shared with every project: {}", path.display());
             }
             other if other.starts_with("approve ") || other.starts_with("forget ") => {
-                let dir = runtime::memory_dir(&env::current_dir()?);
                 let (action, name) = other.split_once(' ').unwrap_or((other, ""));
+                let dir = held_memory_dir(name)?;
                 let path = if action == "approve" {
                     runtime::memory_provenance::approve(&dir, name)
                 } else {
@@ -522,11 +597,24 @@ API accounts manage limits with their API provider; this command does not change
                 }?;
                 println!(
                     "{} {}",
-                    if action == "approve" { "Approved" } else { "Deleted" },
+                    if action == "approve" {
+                        "Approved"
+                    } else {
+                        "Deleted"
+                    },
                     path.display()
                 );
-                return Ok(());
             }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn edit_memory(&mut self, args: &str) -> Result<()> {
+        if Self::show_memory(args)? {
+            return Ok(());
+        }
+        match args {
             "on" | "off" => {
                 let path = local_settings()?;
                 let mut root = read_object(&path)?;
@@ -536,8 +624,9 @@ API accounts manage limits with their API provider; this command does not change
             "edit" | "edit project" => edit_file(&env::current_dir()?.join("CLAUDE.md"))?,
             "edit user" => edit_file(&runtime::default_config_home().join("CLAUDE.md"))?,
             "edit auto" => edit_file(&runtime::memory_dir(&env::current_dir()?).join("MEMORY.md"))?,
+            "edit shared" => edit_file(&runtime::shared_memory_dir().join("MEMORY.md"))?,
             _ => return Err(
-                "usage: /memory [list|on|off|edit [project|user|auto]|review|approve <name>|forget <name>]".into(),
+                "usage: /memory [list|on|off|edit [project|user|auto|shared]|share <name>|review [all]|approve <name>|forget <name>]".into(),
             ),
         }
         self.refresh_settings()?;
@@ -570,11 +659,20 @@ API accounts manage limits with their API provider; this command does not change
 
     fn edit_mcp(&mut self, args: &str) -> Result<()> {
         let parts: Vec<_> = args.split_whitespace().collect();
-        let (action, target) = match parts.as_slice() {
-            [action] => (*action, "all"),
-            [action, target] => (*action, *target),
-            _ => return Err("usage: /mcp enable|disable|reconnect [server|all]".into()),
-        };
+        let (action, target) =
+            match parts.as_slice() {
+                [action] => (*action, "all"),
+                [action, target] => (*action, *target),
+                _ => return Err(
+                    "usage: /mcp enable|disable|reconnect [server|all], /mcp login|logout <server>"
+                        .into(),
+                ),
+            };
+        if matches!(action, "login" | "logout") {
+            println!("{}", crate::mcp_state::mcp_login(action, target)?);
+            // Its tools are listed (or gone) from here on.
+            return self.refresh_after_sign_in();
+        }
         if !matches!(action, "enable" | "disable" | "reconnect") {
             return Err("invalid MCP action".into());
         }
@@ -632,7 +730,7 @@ API accounts manage limits with their API provider; this command does not change
     }
 
     fn local_artifacts(&mut self, args: &str) -> Result<()> {
-        let root = env::current_dir()?.join(".claw/artifacts");
+        let root = env::current_dir()?.join(".ene/artifacts");
         if args.is_empty() || args == "list" {
             if !root.exists() {
                 println!(
@@ -716,7 +814,7 @@ fn contained_artifact(root: &Path, relative: &str) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let path = root.join(relative).canonicalize()?;
     if !path.starts_with(&root) || !path.is_file() {
-        return Err("artifact must be a file inside .claw/artifacts".into());
+        return Err("artifact must be a file inside .ene/artifacts".into());
     }
     Ok(path)
 }
@@ -825,7 +923,7 @@ fn install_binding(path: &Path) -> Result<()> {
     }
     bindings.push(binding);
     if path.exists() {
-        let backup = path.with_extension("json.claw-backup");
+        let backup = path.with_extension("json.ene-backup");
         if !backup.exists() {
             atomic_write(&backup, text.as_bytes())?;
         }
@@ -938,17 +1036,17 @@ fn agent_workflow_prompt(name: &str, args: &str) -> String {
 
 // ───────────────────────────── /schedule ─────────────────────────────
 
-/// Marks claw's lines in the user's crontab.
-const SCHEDULE_TAG: &str = "# claw-schedule:";
+/// Marks ene's lines in the user's crontab.
+const SCHEDULE_TAG: &str = "# ene-schedule:";
 
 /// Environment variables copied into scheduled runs. No secrets: API keys
-/// stay in ~/.claw/settings.json or the user's own profile.
+/// stay in ~/.ene/settings.json or the user's own profile.
 const SCHEDULE_ENV: &[&str] = &[
-    "CLAW_LOCAL_BASE_URL",
+    "ENE_LOCAL_BASE_URL",
     "OPENAI_BASE_URL",
-    "CLAW_CONTEXT_WINDOW",
-    "CLAW_TOOL_RESULT_MAX_CHARS",
-    "CLAW_THEME",
+    "ENE_CONTEXT_WINDOW",
+    "ENE_TOOL_RESULT_MAX_CHARS",
+    "ENE_THEME",
 ];
 
 fn read_crontab() -> Result<String> {
@@ -985,7 +1083,7 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// claw's scheduled entries: (id, cron line).
+/// ene's scheduled entries: (id, cron line).
 fn scheduled_entries(table: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = table.lines().collect();
     lines
@@ -1004,8 +1102,8 @@ fn schedule_log_dir() -> PathBuf {
 }
 
 /// `/schedule [list|add <cron> <prompt>|remove <id>|run <id>]`: routines
-/// that run `claw -p <prompt>` from cron in this directory, logging to
-/// ~/.claw/schedules/<id>.log. Claude Code's routines run on claude.ai;
+/// that run `ene -p <prompt>` from cron in this directory, logging to
+/// ~/.ene/schedules/<id>.log. Claude Code's routines run on claude.ai;
 /// these run on this machine, while it is on.
 fn schedule(args: &str) -> Result<()> {
     let (action, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
@@ -1076,7 +1174,7 @@ fn schedule(args: &str) -> Result<()> {
             table.push_str(&format!("{SCHEDULE_TAG}{id}\n{line}\n"));
             write_crontab(&table)?;
             println!(
-                "Scheduled {id} ({expression}): runs `claw -p` in this directory with workspace-write permissions while this machine is on; output goes to {}. /schedule remove {id} deletes it.",
+                "Scheduled {id} ({expression}): runs `ene -p` in this directory with workspace-write permissions while this machine is on; output goes to {}. /schedule remove {id} deletes it.",
                 log.display()
             );
         }
@@ -1154,12 +1252,12 @@ fn split_cron(text: &str) -> Option<(String, String)> {
 
 fn reference_prompt(name: &str, args: &str) -> Result<String> {
     let guidance = match name {
-        "/artifact-capabilities" => "Explain and use Claw's local artifacts: save HTML, SVG, Markdown, or office files under .claw/artifacts; /artifacts lists them, opens them with a local application, or attaches UTF-8 text to the conversation. Inspect available tools before choosing a format. Browser HTML has normal browser security restrictions and cannot call MCP connectors directly. Do not claim hosting, sharing permissions, or a remote artifact API exists.",
-        "/artifact-diagramming" => "Create legible diagrams as self-contained SVG in .claw/artifacts. Use a viewBox, title and description, labeled connectors, generous spacing, readable text, semantic grouping, keyboard-accessible links, and colors with contrast on light and dark backgrounds. Prefer a simple diagram answering one concrete question. Check overlapping labels and clipped arrows; report the output file.",
+        "/artifact-capabilities" => "Explain and use Ene's local artifacts: save HTML, SVG, Markdown, or office files under .ene/artifacts; /artifacts lists them, opens them with a local application, or attaches UTF-8 text to the conversation. Inspect available tools before choosing a format. Browser HTML has normal browser security restrictions and cannot call MCP connectors directly. Do not claim hosting, sharing permissions, or a remote artifact API exists.",
+        "/artifact-diagramming" => "Create legible diagrams as self-contained SVG in .ene/artifacts. Use a viewBox, title and description, labeled connectors, generous spacing, readable text, semantic grouping, keyboard-accessible links, and colors with contrast on light and dark backgrounds. Prefer a simple diagram answering one concrete question. Check overlapping labels and clipped arrows; report the output file.",
         "/claude-api" => "Help with the Anthropic API task below. Inspect the project's language and installed SDK version. Fetch the official documentation at https://platform.claude.com/docs/en/api/overview and follow its relevant official links before selecting current models, SDK methods, authentication, streaming, tools, or managed-agent features. Never invent APIs. Preserve secrets in environment variables. Implement and test the requested integration, or explain the verified API with runnable examples if no implementation was requested.",
-        "/plugin-authoring" => "Build or improve a Claw plugin for the request below. First read the local plugin loader, manifest schema, and existing tests/examples (rust/crates/plugins when present). Plugins use .claude-plugin/plugin.json. Inspect actual supported command, skill, agent, hook and MCP discovery behavior before generating files; do not assume an upstream field is supported. Create the manifest and resources in a separate plugin directory, validate loading with Claw's plugin command, and report installation steps. Do not install or execute third-party code without the user's instruction.",
-        "/design" if !args.is_empty() => "Create a polished local design artifact for the brief below as a self-contained HTML file with inline CSS and SVG in .claw/artifacts. Use multiple clearly labeled artboards if helpful, responsive layout, accessible labels and contrast, and print CSS. Inspect existing project styles first. Render/inspect with available browser tools if possible, fix layout issues, and report the local file path. This is a local artifact, not a hosted Claude Design canvas.",
-        "/slides" if !args.is_empty() => "Create a presentation for the brief below in .claw/artifacts. Inspect the available document tools; use a PowerPoint writer if available, otherwise create a self-contained HTML slide deck with keyboard previous/next navigation and printable slides. Develop a coherent narrative with concise slide text and readable diagrams. Verify the generated file with available tools and report its path. Do not claim it is hosted in Claude Slides.",
+        "/plugin-authoring" => "Build or improve an Ene plugin for the request below. First read the local plugin loader, manifest schema, and existing tests/examples (rust/crates/plugins when present). Plugins use .claude-plugin/plugin.json. Inspect actual supported command, skill, agent, hook and MCP discovery behavior before generating files; do not assume an upstream field is supported. Create the manifest and resources in a separate plugin directory, validate loading with Ene's plugin command, and report installation steps. Do not install or execute third-party code without the user's instruction.",
+        "/design" if !args.is_empty() => "Create a polished local design artifact for the brief below as a self-contained HTML file with inline CSS and SVG in .ene/artifacts. Use multiple clearly labeled artboards if helpful, responsive layout, accessible labels and contrast, and print CSS. Inspect existing project styles first. Render/inspect with available browser tools if possible, fix layout issues, and report the local file path. This is a local artifact, not a hosted Claude Design canvas.",
+        "/slides" if !args.is_empty() => "Create a presentation for the brief below in .ene/artifacts. Inspect the available document tools; use a PowerPoint writer if available, otherwise create a self-contained HTML slide deck with keyboard previous/next navigation and printable slides. Develop a coherent narrative with concise slide text and readable diagrams. Verify the generated file with available tools and report its path. Do not claim it is hosted in Claude Slides.",
         "/design" | "/slides" => return Err(format!("usage: {name} <brief>").into()),
         _ => return Err("unknown reference command".into()),
     };
@@ -1195,7 +1293,7 @@ fn open_url(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// The user approving the project's config files (`claw trust`); these
+    /// The user approving the project's config files (`ene trust`); these
     /// tests are about what the files set, not about the trust gate.
     fn trust_all(loader: &runtime::ConfigLoader) {
         for file in loader.untrusted_files() {
@@ -1207,7 +1305,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let path = env::temp_dir().join(format!(
-                "claw-actions-{}-{}",
+                "ene-actions-{}-{}",
                 std::process::id(),
                 TEMP_ID.fetch_add(1, Ordering::Relaxed)
             ));
@@ -1238,7 +1336,7 @@ mod tests {
         assert_eq!(split_cron("0 9 * *"), None);
         assert_eq!(split_cron("0 9 * * *"), None, "no prompt");
         let table =
-            "MAILTO=me\n# claw-schedule:s1\n0 9 * * * cd '/x' && claw -p 'a'\n* * * * * other\n";
+            "MAILTO=me\n# ene-schedule:s1\n0 9 * * * cd '/x' && ene -p 'a'\n* * * * * other\n";
         let entries = scheduled_entries(table);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "s1");
@@ -1294,7 +1392,7 @@ mod tests {
     #[test]
     fn writes_preserve_invalid_files_and_round_trip_typed_settings() {
         let temp = Temp::new();
-        let path = temp.0.join(".claw/settings.local.json");
+        let path = temp.0.join(".ene/settings.local.json");
         let value = apply_assignments(
             &json!({}),
             "autoMemoryEnabled=false sandbox.enabled=true permissions.defaultMode=read-only",
@@ -1342,7 +1440,7 @@ mod tests {
     fn permission_rules_render_one_rule_per_line_and_mark_empty_lists() {
         let temp = Temp::new();
         write_object(
-            &temp.0.join(".claw/settings.local.json"),
+            &temp.0.join(".ene/settings.local.json"),
             &json!({"permissions":{"allow":["Bash(git status)","Read"],"deny":["Bash(rm *)"]}}),
         )
         .unwrap();
@@ -1368,7 +1466,7 @@ mod tests {
         )
         .unwrap();
         write_object(
-            &temp.0.join(".claw/settings.local.json"),
+            &temp.0.join(".ene/settings.local.json"),
             &json!({"mcpServerStates":{"example":true}}),
         )
         .unwrap();
@@ -1411,7 +1509,7 @@ mod tests {
         assert_eq!(bindings[0]["command"], "existing");
         assert_eq!(bindings[1]["args"]["text"], "\u{1b}\r");
         assert_eq!(
-            fs::read_to_string(path.with_extension("json.claw-backup")).unwrap(),
+            fs::read_to_string(path.with_extension("json.ene-backup")).unwrap(),
             before
         );
         fs::write(&path, "[// JSONC comment\n]").unwrap();
@@ -1435,7 +1533,7 @@ mod tests {
             assert!(reference_prompt(name, "").is_err());
             let prompt = reference_prompt(name, "Quarterly review").unwrap();
             assert!(prompt.contains("Quarterly review"));
-            assert!(prompt.contains(".claw/artifacts"));
+            assert!(prompt.contains(".ene/artifacts"));
         }
         assert!(reference_prompt("/missing", "x").is_err());
         assert_eq!(

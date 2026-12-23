@@ -1,5 +1,5 @@
 //! What the engine's provider asks the CLI when a request fails in a way a
-//! changed request gets around (see `claw_engine::ClawModelProvider`):
+//! changed request gets around (see `ene_engine::EneModelProvider`):
 //!
 //! - a 402 naming the reply size the account can afford: the request goes
 //!   again with that budget, and later turns keep it;
@@ -20,18 +20,26 @@ static IMAGE_DESCRIPTIONS: Mutex<std::collections::BTreeMap<u64, String>> =
     Mutex::new(std::collections::BTreeMap::new());
 
 /// The engine provider's hook for 402s; see [`note_affordable_reply_budget`].
-pub(crate) fn affordable_budget() -> claw_engine::AffordableBudget {
+pub(crate) fn affordable_budget() -> ene_engine::AffordableBudget {
     Arc::new(|model: &str, error: &str| {
         note_affordable_reply_budget(model, error).then(|| reply_budget(model))
     })
 }
 
 /// The engine provider's hooks for images; see the module docs.
-pub(crate) fn image_text() -> claw_engine::ImageText {
-    claw_engine::ImageText {
+pub(crate) fn image_text() -> ene_engine::ImageText {
+    ene_engine::ImageText {
         accepts: Arc::new(sends_images),
         refused: Arc::new(|model: &str, error: &str| {
-            let refused = is_image_refusal(error);
+            // This hook only runs for image-bearing requests (the engine
+            // guards it with has_images). A model that refuses the image
+            // outright, or one that simply went silent on it twice in a row
+            // (a text-only model with no clean "no image input" error — e.g. a
+            // local GLM served behind an OpenAI-compatible endpoint that just
+            // stalls), both mean "cannot see this image": mark it so later
+            // turns send images as text, and let the caller retry now with the
+            // image described/omitted instead of stalling again.
+            let refused = is_image_refusal(error) || is_vision_stall(error);
             if refused {
                 note_no_images(model);
             }
@@ -94,6 +102,19 @@ pub(crate) fn is_image_refusal(error: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+/// A stall that ene gave up on — the model sent nothing for the whole
+/// stall window twice in a row (see [`crate::watch`]). On an image request
+/// that is the best signal we get that a model which advertises no "no image
+/// input" error simply cannot read the image (a text-only local model behind
+/// an OpenAI-compatible endpoint): treat it like a refusal so the image is
+/// sent as text instead of stalling the turn again and again. Only the *fatal*
+/// (second) stall counts, so a genuinely slow vision model still gets its
+/// transient retry first.
+pub(crate) fn is_vision_stall(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("sent nothing for") && lower.contains("twice in a row")
+}
+
 /// Replaces the images in `messages` with text for `model`, which takes
 /// none: what `visionModel` says each shows, or a note that it was left
 /// out. Blocking (it may ask the vision model).
@@ -125,7 +146,7 @@ fn image_note(model: &str, description: Option<&str>) -> String {
         ),
         None => format!(
             "[An image was attached here, but {model} takes no images, so it was left out. \
-             Work from the text of the tool result; claw can describe images when \
+             Work from the text of the tool result; ene can describe images when \
              `visionModel` is set in settings to a model that reads them.]"
         ),
     }
@@ -229,6 +250,23 @@ mod tests {
             "image input is not supported - hint: you may need to provide the mmproj"
         ));
         assert!(!is_image_refusal("429 rate limited"));
+    }
+
+    #[test]
+    fn a_repeated_vision_stall_counts_as_a_refusal() {
+        // A text-only model that just goes silent on an image (no clean "no
+        // image input" error) must still be learned as no-image on the fatal
+        // second stall, so later turns send images as text instead of hanging.
+        assert!(is_vision_stall(
+            "ProviderError: the model sent nothing for 60s, twice in a row (set ENE_STALL_TIMEOUT_SECS to wait longer)"
+        ));
+        // The first, transient stall is not yet a refusal: a slow vision model
+        // deserves its automatic retry before we give up on the image.
+        assert!(!is_vision_stall(
+            "the model sent nothing for 60s; asking again"
+        ));
+        // An unrelated repeated failure is not a vision stall.
+        assert!(!is_vision_stall("429 rate limited twice in a row"));
     }
 
     #[test]

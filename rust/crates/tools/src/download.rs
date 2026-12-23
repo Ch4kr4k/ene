@@ -144,7 +144,7 @@ fn download(url: &str, dir: &Path, chosen: Option<String>) -> Result<Value, Stri
         .timeout(TIMEOUT)
         .connect_timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) claw")
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) ene")
         .build()
         .map_err(|error| error.to_string())?;
     let mut response = client.get(url).send().map_err(|error| error.to_string())?;
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn local_files_are_copied_without_overwriting() {
-        let dir = std::env::temp_dir().join(format!("claw-download-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-download-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("src.txt");

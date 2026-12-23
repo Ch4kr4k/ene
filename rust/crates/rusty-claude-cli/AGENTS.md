@@ -1,8 +1,8 @@
-# AGENTS.md — rusty-claude-cli (the `claw` binary)
+# AGENTS.md — rusty-claude-cli (the `ene` binary)
 
 ## OVERVIEW
 
-Crate `rusty-claude-cli` produces the `claw` binary (~25 subcommands). Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
+Crate `rusty-claude-cli` produces the `ene` binary (~25 subcommands). Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
 
 ## MODULE MAP
 
@@ -13,10 +13,13 @@ not by line number.
 | File | What is there |
 |---|---|
 | `main.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `permission_policy`, `convert_messages`, `print_help` |
-| `doctor.rs` | `claw doctor`: `check_*_health`, `DoctorReport`; setup, worker state, MCP serve |
+| `doctor.rs` | `ene doctor`: `check_*_health`, `DoctorReport`; setup, worker state, MCP serve |
 | `manifests.rs` | dump-manifests, bootstrap plan, `--print-system-prompt`, version |
-| `resume.rs`, `resume_commands.rs` | `claw --resume` and the slash commands run against a resumed session |
+| `resume.rs`, `resume_commands.rs` | `ene --resume` and the slash commands run against a resumed session |
 | `workspace_status.rs`, `preflight.rs`, `status.rs` | Memory files, binary provenance, boot preflight, git/tmux state; `/status` and `/sandbox` |
+| `session_hooks.rs` | SessionStart/SessionEnd/Stop/PreCompact hooks, what goes in front of a prompt, messages from other sessions |
+| `session_view.rs` | A copy of the session for commands that run during a turn |
+| `stream_json.rs` | `--output-format stream-json` |
 | `side_questions.rs` | `/btw` during a turn, instruction-file watching, time notices |
 | `model_reports.rs` | Model list/picker, fallback setting, model/permissions/cost/compact reports |
 | `turn_checks.rs` | Broad-cwd policy, stale base, LeanGate rounds, image checks |
@@ -36,7 +39,7 @@ not by line number.
 | `live_reports.rs` | `LiveCli`'s read-only reports: `/status`, `/history`, `/sandbox`, `/cost`, `/config`, `/memory`, `/agents`, `/mcp`, `/skills`, `/plugins`, `/diff`, `/version` |
 | `provider_client.rs` | `AnthropicRuntimeClient`: the session's client for compaction summaries; `turn_client` builds the provider client turns use (prompt cache, retry policy) |
 | `live_engine.rs` | Turns on the engine: `engine_config`, `engine_provider` (reply budget, thinking budget, fallbacks, error wording), the REPL turn view, quiet and side-prompt turns, `after_engine_turn` (usage, auto-compaction) |
-| `tool_executor.rs` | `CliToolExecutor`: allowed-list checks, `ToolSearch` loading, MCP/plugin tools, parallel read-only batches, tool output display, `CLAW_TOOL_RESULT_MAX_CHARS` cap |
+| `tool_executor.rs` | `CliToolExecutor`: allowed-list checks, `ToolSearch` loading, MCP/plugin tools, parallel read-only batches, tool output display, `ENE_TOOL_RESULT_MAX_CHARS` cap |
 | `menus.rs` | Menus for slash commands typed without their argument. A menu row is a command line (`/effort high`) that runs like a typed one; add new choices there, not in the handlers |
 | `usage_log.rs`, `cost.rs` | The log of every model call, and what usage costs (local, plan, list price or unknown). Use `cost::describe` / `cost::add_json` wherever a cost is shown. |
 | `usage_graph.rs` | The graphs under `/usage`: context per model call, tokens per day and per model from every saved session. |
@@ -59,11 +62,11 @@ any module; items, fields and methods used across modules are `pub(crate)`.
 - `classify_error_kind` maps message prefixes to snake_case kind tokens.
 - JSON errors go to stdout, text errors to stderr.
 - Sibling modules:
-  - `input.rs`: `LineEditor` in crossterm raw mode: markdown highlighting, multi-line input and paste placeholders, `/` command menu, Tab completion of `/commands` and `@paths`, history in `~/.claw/history.jsonl`, Ctrl+C clear / double-press exit. Unit-tested through `handle_key`.
+  - `input.rs`: `LineEditor` in crossterm raw mode: markdown highlighting, multi-line input and paste placeholders, `/` command menu, Tab completion of `/commands` and `@paths`, history in `~/.ene/history.jsonl`, Ctrl+C clear / double-press exit. Unit-tested through `handle_key`.
   - `render.rs`: streaming markdown (word-by-word text, highlighted code, buffered tables), tool lines and diffs, thinking animation (suppressed when the REPL activity row is shown), themes (dark, light, solarized-dark, solarized-light, tokyo-night, none), `MarginWriter` (margins + ANSI-aware word wrap; route new user-facing output through it or `print_with_margins`).
   - `repl_commands.rs`: REPL-only slash commands (undo/rewind checkpoints, plan, effort, usage, context, tasks, files, copy, paste, image, theme, retry, add-dir, rename, prompt-backed reviews).
   - `ask.rs`: interactive `AskUserQuestion` picker (recommended option first, numbers, checkboxes for `multi_select`, "Type something else…" row, Esc cancels; key handling in `Picker::handle_key` is unit-tested). `CliToolExecutor::execute` intercepts the tool when output is shown; the `tools` crate keeps a plain fallback that never blocks without a terminal.
-  - `init.rs`, `setup_wizard.rs` (`claw setup`).
+  - `init.rs`, `setup_wizard.rs` (`ene setup`).
 - Ctrl+C: during a turn it sets the same abort signal as Esc (stops the stream); outside a turn the REPL-wide handler ignores it; at the prompt it is a key event. Never reintroduce a path where SIGINT kills the REPL.
 - User-visible REPL behavior is documented in `../../../MANUAL.md`; update it with key, command or prompt changes.
 - `build.rs` injects `GIT_SHA`, `RUSTC_VERSION`, `GIT_DIRTY` via `cargo:rustc-env`.
@@ -72,11 +75,11 @@ any module; items, fields and methods used across modules are `pub(crate)`.
 
 - File opens with crate-wide `#![allow(...)]` suppressing 13 lints including `dead_code` and `unused_imports`. Legacy. Do NOT extend this list.
 - 9+ functions carry `#[allow(clippy::too_many_lines)]`. Tolerated, not license for more.
-- Package/bin name mismatch: crate is `rusty-claude-cli`, binary is `claw`. Watch for this in paths and test macros.
+- Package/bin name mismatch: crate is `rusty-claude-cli`, binary is `ene`. Watch for this in paths and test macros.
 
 ## TESTS
 
-All tests live in `tests/` (6 files), black-box style. They spawn `env!("CARGO_BIN_EXE_claw")` in unique temp dirs (AtomicU64 counter).
+All tests live in `tests/` (6 files), black-box style. They spawn `env!("CARGO_BIN_EXE_ene")` in unique temp dirs (AtomicU64 counter).
 
 | File | What it covers |
 |---|---|

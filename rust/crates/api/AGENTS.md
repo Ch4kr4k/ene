@@ -16,7 +16,7 @@ LLM provider client layer: dispatches Anthropic, xAI, OpenAI, DashScope, and Oll
 | `providers/responses.rs` | OpenAI's Responses API by translation to and from chat completions, for the OpenCode models the catalog lists with it. |
 | `types.rs` | Provider-agnostic wire types: `MessageRequest`, `InputMessage`, `ContentBlock`, `StreamEvent`, `Usage`, `ToolDefinition`, `ToolChoice`. |
 | `sse.rs` | `SseParser`, `parse_frame`. |
-| `http_client.rs` | reqwest builders, `ProxyConfig` from env proxy vars, `TimeoutConfig`. `CLAW_API_REQUEST_TIMEOUT` is applied as an idle `read_timeout` (default 300 s; `LOCAL_SERVER_REQUEST_TIMEOUT` = 1800 s via `build_http_client_for_local_server` for Ollama and local base URLs, because Ollama emits a tool call in one chunk only when it is complete), never a total `.timeout()`, which would cut off long streams (reqwest then reports "error decoding response body"). |
+| `http_client.rs` | reqwest builders, `ProxyConfig` from env proxy vars, `TimeoutConfig`. `ENE_API_REQUEST_TIMEOUT` is applied as an idle `read_timeout` (default 300 s; `LOCAL_SERVER_REQUEST_TIMEOUT` = 1800 s via `build_http_client_for_local_server` for Ollama and local base URLs, because Ollama emits a tool call in one chunk only when it is complete), never a total `.timeout()`, which would cut off long streams (reqwest then reports "error decoding response body"). |
 | `error.rs` | `ApiError`. `Http` errors print the full reqwest source chain so timeouts and dropped connections stay visible; the CLI matches on that text (e.g. "timed out") when deciding whether to auto-compact. |
 | `prompt_cache.rs` | `PromptCache` + `Stats` (Anthropic-only). |
 | `lib.rs` | Curated `pub use` lists define the public surface. Also re-exports sibling telemetry crate items. |

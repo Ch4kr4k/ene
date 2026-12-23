@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "claw"
+name = "ene"
 path = "src/main.rs"
 
 [dependencies]
@@ -18,8 +18,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 pulldown-cmark = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 resvg = "0.45"
-claw-engine = { path = "../claw-engine" }
-claw-web = { path = "../claw-web" }
+ene-engine = { path = "../ene-engine" }
+ene-web = { path = "../ene-web" }
 runtime = { path = "../runtime" }
 plugins = { path = "../plugins" }
 serde = { version = "1", features = ["derive"] }
@@ -47,3 +47,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", default-features = false, features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Reads the Wayland clipboard where `wl-paste` is not installed (containers).
+wl-clipboard-rs = "0.9.5"

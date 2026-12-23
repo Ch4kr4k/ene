@@ -131,7 +131,7 @@ fn temp_path(name: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("time")
         .as_nanos();
-    std::env::temp_dir().join(format!("clawd-tools-{unique}-{name}"))
+    std::env::temp_dir().join(format!("ene-tools-{unique}-{name}"))
 }
 
 fn run_git(cwd: &Path, args: &[&str]) {
@@ -372,23 +372,23 @@ fn worker_tools_gate_prompt_delivery_until_ready_and_support_auto_trust() {
 #[test]
 fn worker_create_merges_config_trusted_roots_without_per_call_override() {
     use std::fs;
-    // Write a .claw/settings.json in a temp dir with trustedRoots
+    // Write a .ene/settings.json in a temp dir with trustedRoots
     let worktree = temp_path("config-trust-worktree");
-    let claw_dir = worktree.join(".claw");
-    fs::create_dir_all(&claw_dir).expect("create .claw dir");
+    let ene_dir = worktree.join(".ene");
+    fs::create_dir_all(&ene_dir).expect("create .ene dir");
     // Use the actual OS temp dir so the worktree path matches the allowlist
     let tmp_root = std::env::temp_dir().to_str().expect("utf-8").to_string();
     let settings = format!("{{\"trustedRoots\": [\"{tmp_root}\"]}}");
-    fs::write(claw_dir.join("settings.json"), settings).expect("write settings");
-    // The user has trusted this project file (`claw trust`).
+    fs::write(ene_dir.join("settings.json"), settings).expect("write settings");
+    // The user has trusted this project file (`ene trust`).
     let _env = crate::test_env_guard();
     let config_home = temp_path("config-trust-home");
     let loader = runtime::ConfigLoader::new(&worktree, &config_home);
     for file in loader.untrusted_files() {
         loader.trust(&file).expect("trust project config");
     }
-    let previous_home = std::env::var_os("CLAW_CONFIG_HOME");
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    let previous_home = std::env::var_os("ENE_CONFIG_HOME");
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
 
     // WorkerCreate with no per-call trusted_roots — config should supply them
     let cwd = worktree.to_str().expect("valid utf-8").to_string();
@@ -400,8 +400,8 @@ fn worker_create_merges_config_trusted_roots_without_per_call_override() {
         }),
     );
     match previous_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     let created = created.expect("WorkerCreate should succeed");
     let output: serde_json::Value = serde_json::from_str(&created).expect("json");
@@ -420,10 +420,10 @@ fn worker_create_merges_config_trusted_roots_with_per_call_roots() {
     use std::fs;
 
     let worktree = temp_path("config-and-call-trust-worktree");
-    let claw_dir = worktree.join(".claw");
-    fs::create_dir_all(&claw_dir).expect("create .claw dir");
+    let ene_dir = worktree.join(".ene");
+    fs::create_dir_all(&ene_dir).expect("create .ene dir");
     fs::write(
-        claw_dir.join("settings.json"),
+        ene_dir.join("settings.json"),
         r#"{"trustedRoots": ["/definitely/not/this/worktree"]}"#,
     )
     .expect("write settings");
@@ -592,7 +592,7 @@ fn worker_send_prompt_on_non_ready_worker_returns_error() {
 
 #[test]
 fn recovery_loop_state_file_reflects_transitions() {
-    // End-to-end proof: .claw/worker-state.json reflects every transition
+    // End-to-end proof: .ene/worker-state.json reflects every transition
     // through the stall-detect -> resolve-trust -> ready loop.
     use std::fs;
 
@@ -600,7 +600,7 @@ fn recovery_loop_state_file_reflects_transitions() {
     let worktree = temp_path("recovery-loop-state");
     fs::create_dir_all(&worktree).expect("create worktree");
     let cwd = worktree.to_str().expect("utf-8").to_string();
-    let state_path = worktree.join(".claw").join("worker-state.json");
+    let state_path = worktree.join(".ene").join("worker-state.json");
 
     // 1. Create worker WITHOUT trusted_roots
     let created =
@@ -1251,7 +1251,7 @@ fn web_fetch_supports_plain_text_and_rejects_invalid_url() {
 fn web_search_extracts_and_filters_results() {
     // Serialize env-var mutation so this test cannot race with the sibling
     // web_search_handles_generic_links_and_invalid_base_url test that also
-    // sets CLAWD_WEB_SEARCH_BASE_URL. Without the lock, parallel test
+    // sets ENE_WEB_SEARCH_BASE_URL. Without the lock, parallel test
     // runners can interleave the set/remove calls and cause assertion
     // failures on the wrong port.
     let _guard = env_lock()
@@ -1273,7 +1273,7 @@ fn web_search_extracts_and_filters_results() {
     }));
 
     std::env::set_var(
-        "CLAWD_WEB_SEARCH_BASE_URL",
+        "ENE_WEB_SEARCH_BASE_URL",
         format!("http://{}/search", server.addr()),
     );
     let result = execute_tool(
@@ -1285,7 +1285,7 @@ fn web_search_extracts_and_filters_results() {
         }),
     )
     .expect("WebSearch should succeed");
-    std::env::remove_var("CLAWD_WEB_SEARCH_BASE_URL");
+    std::env::remove_var("ENE_WEB_SEARCH_BASE_URL");
 
     let output: serde_json::Value = serde_json::from_str(&result).expect("valid json");
     assert_eq!(output["query"], "rust web search");
@@ -1331,7 +1331,7 @@ fn web_search_handles_generic_links_and_invalid_base_url() {
     }));
 
     std::env::set_var(
-        "CLAWD_WEB_SEARCH_BASE_URL",
+        "ENE_WEB_SEARCH_BASE_URL",
         format!("http://{}/fallback", server.addr()),
     );
     let result = execute_tool(
@@ -1341,7 +1341,7 @@ fn web_search_handles_generic_links_and_invalid_base_url() {
         }),
     )
     .expect("WebSearch fallback parsing should succeed");
-    std::env::remove_var("CLAWD_WEB_SEARCH_BASE_URL");
+    std::env::remove_var("ENE_WEB_SEARCH_BASE_URL");
 
     let output: serde_json::Value = serde_json::from_str(&result).expect("valid json");
     let results = output["results"].as_array().expect("results array");
@@ -1354,10 +1354,10 @@ fn web_search_handles_generic_links_and_invalid_base_url() {
     assert_eq!(content[0]["url"], "https://example.com/one");
     assert_eq!(content[1]["url"], "https://docs.rs/tokio");
 
-    std::env::set_var("CLAWD_WEB_SEARCH_BASE_URL", "://bad-base-url");
+    std::env::set_var("ENE_WEB_SEARCH_BASE_URL", "://bad-base-url");
     let error = execute_tool("WebSearch", &json!({ "query": "generic links" }))
         .expect_err("invalid base URL should fail");
-    std::env::remove_var("CLAWD_WEB_SEARCH_BASE_URL");
+    std::env::remove_var("ENE_WEB_SEARCH_BASE_URL");
     assert!(error.contains("relative URL without a base") || error.contains("empty host"));
 }
 
@@ -1382,7 +1382,7 @@ fn web_search_decodes_absolute_duckduckgo_redirect_urls() {
 
     // when
     std::env::set_var(
-        "CLAWD_WEB_SEARCH_BASE_URL",
+        "ENE_WEB_SEARCH_BASE_URL",
         format!("http://{}/search", server.addr()),
     );
     let result = execute_tool(
@@ -1392,7 +1392,7 @@ fn web_search_decodes_absolute_duckduckgo_redirect_urls() {
         }),
     )
     .expect("WebSearch should succeed");
-    std::env::remove_var("CLAWD_WEB_SEARCH_BASE_URL");
+    std::env::remove_var("ENE_WEB_SEARCH_BASE_URL");
 
     // then
     let output: serde_json::Value = serde_json::from_str(&result).expect("valid json");
@@ -1428,7 +1428,7 @@ fn web_search_decodes_protocol_relative_duckduckgo_redirect_urls() {
 
     // when
     std::env::set_var(
-        "CLAWD_WEB_SEARCH_BASE_URL",
+        "ENE_WEB_SEARCH_BASE_URL",
         format!("http://{}/search", server.addr()),
     );
     let result = execute_tool(
@@ -1438,7 +1438,7 @@ fn web_search_decodes_protocol_relative_duckduckgo_redirect_urls() {
         }),
     )
     .expect("WebSearch should succeed");
-    std::env::remove_var("CLAWD_WEB_SEARCH_BASE_URL");
+    std::env::remove_var("ENE_WEB_SEARCH_BASE_URL");
 
     // then
     let output: serde_json::Value = serde_json::from_str(&result).expect("valid json");
@@ -1459,7 +1459,7 @@ fn todo_list_renders_progress_and_marks() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = temp_path("todos-render.json");
-    std::env::set_var("CLAWD_TODO_STORE", &path);
+    std::env::set_var("ENE_TODO_STORE", &path);
     let empty = super::render_todo_list();
     execute_tool(
         "TodoWrite",
@@ -1473,7 +1473,7 @@ fn todo_list_renders_progress_and_marks() {
     )
     .expect("TodoWrite should succeed");
     let rendered = super::render_todo_list();
-    std::env::remove_var("CLAWD_TODO_STORE");
+    std::env::remove_var("ENE_TODO_STORE");
     let _ = std::fs::remove_file(crate::todo_events::log_path(&path));
     let _ = std::fs::remove_file(path);
 
@@ -1490,7 +1490,7 @@ fn todo_write_persists_and_returns_previous_state() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = temp_path("todos.json");
-    std::env::set_var("CLAWD_TODO_STORE", &path);
+    std::env::set_var("ENE_TODO_STORE", &path);
 
     let first = execute_tool(
         "TodoWrite",
@@ -1516,7 +1516,7 @@ fn todo_write_persists_and_returns_previous_state() {
         }),
     )
     .expect("TodoWrite should succeed");
-    std::env::remove_var("CLAWD_TODO_STORE");
+    std::env::remove_var("ENE_TODO_STORE");
     let _ = std::fs::remove_file(crate::todo_events::log_path(&path));
     let _ = std::fs::remove_file(path);
 
@@ -1538,7 +1538,7 @@ fn todo_write_rejects_invalid_payloads_and_sets_verification_nudge() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = temp_path("todos-errors.json");
-    std::env::set_var("CLAWD_TODO_STORE", &path);
+    std::env::set_var("ENE_TODO_STORE", &path);
 
     let empty =
         execute_tool("TodoWrite", &json!({ "todos": [] })).expect_err("empty todos should fail");
@@ -1578,7 +1578,7 @@ fn todo_write_rejects_invalid_payloads_and_sets_verification_nudge() {
         }),
     )
     .expect("completed todos should succeed");
-    std::env::remove_var("CLAWD_TODO_STORE");
+    std::env::remove_var("ENE_TODO_STORE");
     let _ = fs::remove_file(crate::todo_events::log_path(&path));
     let _ = fs::remove_file(path);
 
@@ -1647,8 +1647,8 @@ fn skill_loads_local_skill_prompt() {
 fn skill_resolves_project_local_skills_and_legacy_commands() {
     let _guard = env_guard();
     let root = temp_path("project-skills");
-    let skill_dir = root.join(".claw").join("skills").join("plan");
-    let command_dir = root.join(".claw").join("commands");
+    let skill_dir = root.join(".ene").join("skills").join("plan");
+    let command_dir = root.join(".ene").join("commands");
     fs::create_dir_all(&skill_dir).expect("skill dir should exist");
     fs::create_dir_all(&command_dir).expect("command dir should exist");
     fs::write(
@@ -1671,7 +1671,7 @@ fn skill_resolves_project_local_skills_and_legacy_commands() {
     assert!(skill_output["path"]
         .as_str()
         .expect("path")
-        .ends_with(".claw/skills/plan/SKILL.md"));
+        .ends_with(".ene/skills/plan/SKILL.md"));
 
     let command_result = execute_tool("Skill", &json!({ "skill": "/handoff" }))
         .expect("legacy command should resolve");
@@ -1680,7 +1680,7 @@ fn skill_resolves_project_local_skills_and_legacy_commands() {
     assert!(command_output["path"]
         .as_str()
         .expect("path")
-        .ends_with(".claw/commands/handoff.md"));
+        .ends_with(".ene/commands/handoff.md"));
 
     std::env::set_current_dir(&original_dir).expect("restore cwd");
     fs::remove_dir_all(root).expect("temp project should clean up");
@@ -1703,11 +1703,11 @@ fn skill_loads_project_local_claude_skill_prompt() {
     .expect("skill file should exist");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_codex_home = std::env::var("CODEX_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::remove_var("CODEX_HOME");
     std::env::set_current_dir(&nested).expect("set cwd");
 
@@ -1727,8 +1727,8 @@ fn skill_loads_project_local_claude_skill_prompt() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_codex_home {
         Some(value) => std::env::set_var("CODEX_HOME", value),
@@ -1761,11 +1761,11 @@ fn skill_loads_project_local_omc_and_agents_skill_prompts() {
     .expect("agents skill file should exist");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_codex_home = std::env::var("CODEX_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::remove_var("CODEX_HOME");
     std::env::set_current_dir(&nested).expect("set cwd");
 
@@ -1797,8 +1797,8 @@ fn skill_loads_project_local_omc_and_agents_skill_prompts() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_codex_home {
         Some(value) => std::env::set_var("CODEX_HOME", value),
@@ -1825,11 +1825,11 @@ fn skill_loads_learned_skill_from_claude_config_dir() {
     .expect("learned skill file should exist");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_codex_home = std::env::var("CODEX_HOME").ok();
     let original_claude_config_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::remove_var("CODEX_HOME");
     std::env::set_var("CLAUDE_CONFIG_DIR", &claude_config_dir);
 
@@ -1848,8 +1848,8 @@ fn skill_loads_learned_skill_from_claude_config_dir() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_codex_home {
         Some(value) => std::env::set_var("CODEX_HOME", value),
@@ -1884,11 +1884,11 @@ fn skill_loads_direct_skill_and_legacy_command_from_claude_config_dir() {
     .expect("direct command file should exist");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_codex_home = std::env::var("CODEX_HOME").ok();
     let original_claude_config_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::remove_var("CODEX_HOME");
     std::env::set_var("CLAUDE_CONFIG_DIR", &claude_config_dir);
 
@@ -1920,8 +1920,8 @@ fn skill_loads_direct_skill_and_legacy_command_from_claude_config_dir() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_codex_home {
         Some(value) => std::env::set_var("CODEX_HOME", value),
@@ -1951,11 +1951,11 @@ fn skill_loads_project_local_legacy_command_markdown() {
     .expect("legacy command file should exist");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_codex_home = std::env::var("CODEX_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::remove_var("CODEX_HOME");
     std::env::set_current_dir(&nested).expect("set cwd");
 
@@ -1975,8 +1975,8 @@ fn skill_loads_project_local_legacy_command_markdown() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_codex_home {
         Some(value) => std::env::set_var("CODEX_HOME", value),
@@ -2023,7 +2023,7 @@ fn a_custom_agent_runs_with_its_own_instructions_and_tools() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = temp_path("custom-agent");
-    let agents = root.join(".claw").join("agents");
+    let agents = root.join(".ene").join("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(
             agents.join("rust-reviewer.md"),
@@ -2031,7 +2031,7 @@ fn a_custom_agent_runs_with_its_own_instructions_and_tools() {
         )
         .unwrap();
     let store = root.join("store");
-    std::env::set_var("CLAWD_AGENT_STORE", &store);
+    std::env::set_var("ENE_AGENT_STORE", &store);
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_current_dir(&root).expect("set cwd");
     let captured = Arc::new(Mutex::new(None::<AgentJob>));
@@ -2049,11 +2049,12 @@ fn a_custom_agent_runs_with_its_own_instructions_and_tools() {
         name: None,
         model: None,
         run_in_background: false,
+        isolation: None,
     };
     let result = execute_agent_with_spawn(input("rust-reviewer"), spawn);
     let unknown = execute_agent_with_spawn(input("no-such-agent"), |_| Ok(()));
     std::env::set_current_dir(&original_dir).expect("restore cwd");
-    std::env::remove_var("CLAWD_AGENT_STORE");
+    std::env::remove_var("ENE_AGENT_STORE");
     result.expect("custom agent spawns");
     let error = unknown.expect_err("unknown agents are refused");
     assert!(error.contains("rust-reviewer"), "{error}");
@@ -2078,7 +2079,7 @@ fn a_fork_starts_from_the_parents_conversation_and_system_prompt() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_path("agent-fork");
-    std::env::set_var("CLAWD_AGENT_STORE", &dir);
+    std::env::set_var("ENE_AGENT_STORE", &dir);
     let mut parent = Session::new();
     parent
         .push_message(runtime::ConversationMessage::user_text(
@@ -2096,6 +2097,7 @@ fn a_fork_starts_from_the_parents_conversation_and_system_prompt() {
             name: None,
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         move |job| {
             *captured_for_spawn
@@ -2105,7 +2107,7 @@ fn a_fork_starts_from_the_parents_conversation_and_system_prompt() {
         },
     )
     .expect("fork spawns");
-    std::env::remove_var("CLAWD_AGENT_STORE");
+    std::env::remove_var("ENE_AGENT_STORE");
     let job = captured
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2126,7 +2128,7 @@ fn agent_persists_handoff_metadata() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_path("agent-store");
-    std::env::set_var("CLAWD_AGENT_STORE", &dir);
+    std::env::set_var("ENE_AGENT_STORE", &dir);
     let captured = Arc::new(Mutex::new(None::<AgentJob>));
     let captured_for_spawn = Arc::clone(&captured);
 
@@ -2138,6 +2140,7 @@ fn agent_persists_handoff_metadata() {
             name: Some("ship-audit".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         move |job| {
             *captured_for_spawn
@@ -2147,7 +2150,7 @@ fn agent_persists_handoff_metadata() {
         },
     )
     .expect("Agent should succeed");
-    std::env::remove_var("CLAWD_AGENT_STORE");
+    std::env::remove_var("ENE_AGENT_STORE");
 
     assert_eq!(manifest.name, "ship-audit");
     assert_eq!(manifest.subagent_type.as_deref(), Some("Explore"));
@@ -2212,7 +2215,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = temp_path("agent-runner");
-    std::env::set_var("CLAWD_AGENT_STORE", &dir);
+    std::env::set_var("ENE_AGENT_STORE", &dir);
 
     let completed = execute_agent_with_spawn(
         AgentInput {
@@ -2222,6 +2225,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("complete-task".to_string()),
             model: Some("claude-sonnet-4-6".to_string()),
             run_in_background: false,
+            isolation: None,
         },
         |job| {
             persist_agent_terminal_state(
@@ -2280,6 +2284,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("fail-task".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         |job| {
             persist_agent_terminal_state(
@@ -2328,6 +2333,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("summary-floor".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         |job| {
             persist_agent_terminal_state(
@@ -2374,6 +2380,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 name: Some("recovery-lane".to_string()),
                 model: None,
                 run_in_background: false,
+                isolation: None,
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2423,6 +2430,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("review-lane".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         |job| {
             persist_agent_terminal_state(
@@ -2464,6 +2472,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 name: Some("backlog-scan".to_string()),
                 model: None,
                 run_in_background: false,
+                isolation: None,
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2511,6 +2520,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 name: Some("artifact-lane".to_string()),
                 model: None,
                 run_in_background: false,
+                isolation: None,
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2579,6 +2589,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("cron-closeout".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         |job| {
             persist_agent_terminal_state(
@@ -2621,6 +2632,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             name: Some("spawn-error".to_string()),
             model: None,
             run_in_background: false,
+            isolation: None,
         },
         |_| Err(String::from("thread creation failed")),
     )
@@ -2648,7 +2660,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
     );
     assert_eq!(spawn_error_manifest_json["derivedState"], "truly_idle");
 
-    std::env::remove_var("CLAWD_AGENT_STORE");
+    std::env::remove_var("ENE_AGENT_STORE");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3437,7 +3449,7 @@ fn given_zero_duration_when_sleep_then_succeeds() {
 #[test]
 fn brief_returns_sent_message_and_attachment_metadata() {
     let attachment = std::env::temp_dir().join(format!(
-        "clawd-brief-{}.png",
+        "ene-brief-{}.png",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -3468,7 +3480,7 @@ fn config_reads_and_writes_supported_values() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = std::env::temp_dir().join(format!(
-        "clawd-config-{}",
+        "ene-config-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -3476,19 +3488,19 @@ fn config_reads_and_writes_supported_values() {
     ));
     let home = root.join("home");
     let cwd = root.join("cwd");
-    std::fs::create_dir_all(home.join(".claw")).expect("home dir");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("cwd dir");
+    std::fs::create_dir_all(home.join(".ene")).expect("home dir");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("cwd dir");
     std::fs::write(
-        home.join(".claw").join("settings.json"),
+        home.join(".ene").join("settings.json"),
         r#"{"verbose":false}"#,
     )
     .expect("write global settings");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::set_current_dir(&cwd).expect("set cwd");
 
     let get = execute_tool("Config", &json!({"setting": "verbose"})).expect("get config");
@@ -3522,8 +3534,8 @@ fn config_reads_and_writes_supported_values() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3534,7 +3546,7 @@ fn enter_and_exit_plan_mode_round_trip_existing_local_override() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = std::env::temp_dir().join(format!(
-        "clawd-plan-mode-{}",
+        "ene-plan-mode-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -3542,19 +3554,19 @@ fn enter_and_exit_plan_mode_round_trip_existing_local_override() {
     ));
     let home = root.join("home");
     let cwd = root.join("cwd");
-    std::fs::create_dir_all(home.join(".claw")).expect("home dir");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("cwd dir");
+    std::fs::create_dir_all(home.join(".ene")).expect("home dir");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("cwd dir");
     std::fs::write(
-        cwd.join(".claw").join("settings.local.json"),
+        cwd.join(".ene").join("settings.local.json"),
         r#"{"permissions":{"defaultMode":"acceptEdits"}}"#,
     )
     .expect("write local settings");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::set_current_dir(&cwd).expect("set cwd");
 
     let enter = execute_tool("EnterPlanMode", &json!({})).expect("enter plan mode");
@@ -3564,12 +3576,11 @@ fn enter_and_exit_plan_mode_round_trip_existing_local_override() {
     assert_eq!(enter_output["previousLocalMode"], "acceptEdits");
     assert_eq!(enter_output["currentLocalMode"], "plan");
 
-    let local_settings = std::fs::read_to_string(cwd.join(".claw").join("settings.local.json"))
+    let local_settings = std::fs::read_to_string(cwd.join(".ene").join("settings.local.json"))
         .expect("local settings after enter");
     assert!(local_settings.contains(r#""defaultMode": "plan""#));
-    let state =
-        std::fs::read_to_string(cwd.join(".claw").join("tool-state").join("plan-mode.json"))
-            .expect("plan mode state");
+    let state = std::fs::read_to_string(cwd.join(".ene").join("tool-state").join("plan-mode.json"))
+        .expect("plan mode state");
     assert!(state.contains(r#""hadLocalOverride": true"#));
     assert!(state.contains(r#""previousLocalMode": "acceptEdits""#));
 
@@ -3580,11 +3591,11 @@ fn enter_and_exit_plan_mode_round_trip_existing_local_override() {
     assert_eq!(exit_output["previousLocalMode"], "acceptEdits");
     assert_eq!(exit_output["currentLocalMode"], "acceptEdits");
 
-    let local_settings = std::fs::read_to_string(cwd.join(".claw").join("settings.local.json"))
+    let local_settings = std::fs::read_to_string(cwd.join(".ene").join("settings.local.json"))
         .expect("local settings after exit");
     assert!(local_settings.contains(r#""defaultMode": "acceptEdits""#));
     assert!(!cwd
-        .join(".claw")
+        .join(".ene")
         .join("tool-state")
         .join("plan-mode.json")
         .exists());
@@ -3595,8 +3606,8 @@ fn enter_and_exit_plan_mode_round_trip_existing_local_override() {
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3607,7 +3618,7 @@ fn exit_plan_mode_clears_override_when_enter_created_it_from_empty_local_state()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = std::env::temp_dir().join(format!(
-        "clawd-plan-mode-empty-{}",
+        "ene-plan-mode-empty-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -3615,14 +3626,14 @@ fn exit_plan_mode_clears_override_when_enter_created_it_from_empty_local_state()
     ));
     let home = root.join("home");
     let cwd = root.join("cwd");
-    std::fs::create_dir_all(home.join(".claw")).expect("home dir");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("cwd dir");
+    std::fs::create_dir_all(home.join(".ene")).expect("home dir");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("cwd dir");
 
     let original_home = std::env::var("HOME").ok();
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_dir = std::env::current_dir().expect("cwd");
     std::env::set_var("HOME", &home);
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     std::env::set_current_dir(&cwd).expect("set cwd");
 
     let enter = execute_tool("EnterPlanMode", &json!({})).expect("enter plan mode");
@@ -3635,7 +3646,7 @@ fn exit_plan_mode_clears_override_when_enter_created_it_from_empty_local_state()
     assert_eq!(exit_output["changed"], true);
     assert_eq!(exit_output["currentLocalMode"], serde_json::Value::Null);
 
-    let local_settings = std::fs::read_to_string(cwd.join(".claw").join("settings.local.json"))
+    let local_settings = std::fs::read_to_string(cwd.join(".ene").join("settings.local.json"))
         .expect("local settings after exit");
     let local_settings_json: serde_json::Value =
         serde_json::from_str(&local_settings).expect("valid settings json");
@@ -3645,7 +3656,7 @@ fn exit_plan_mode_clears_override_when_enter_created_it_from_empty_local_state()
         "permissions override should be removed on exit"
     );
     assert!(!cwd
-        .join(".claw")
+        .join(".ene")
         .join("tool-state")
         .join("plan-mode.json")
         .exists());
@@ -3656,8 +3667,8 @@ fn exit_plan_mode_clears_override_when_enter_created_it_from_empty_local_state()
         None => std::env::remove_var("HOME"),
     }
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -3757,7 +3768,7 @@ fn powershell_runs_via_stub_shell() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = std::env::temp_dir().join(format!(
-        "clawd-pwsh-bin-{}",
+        "ene-pwsh-bin-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -3814,7 +3825,7 @@ fn powershell_errors_when_shell_is_missing() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let original_path = std::env::var("PATH").unwrap_or_default();
     let empty_dir = std::env::temp_dir().join(format!(
-        "clawd-empty-bin-{}",
+        "ene-empty-bin-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
@@ -4029,7 +4040,7 @@ fn run_task_packet_creates_packet_backed_task() {
         scope: TaskScope::Module,
         scope_path: Some("runtime/task system".to_string()),
         worktree: Some("/tmp/wt-packet".to_string()),
-        repo: "claw-code-parity".to_string(),
+        repo: "ene-parity".to_string(),
         branch_policy: "origin/main only".to_string(),
         acceptance_tests: vec![
             "cargo build --workspace".to_string(),
@@ -4056,7 +4067,7 @@ fn run_task_packet_creates_packet_backed_task() {
     assert_eq!(output["status"], "created");
     assert_eq!(output["prompt"], "Ship packetized runtime task");
     assert_eq!(output["description"], "runtime/task system");
-    assert_eq!(output["task_packet"]["repo"], "claw-code-parity");
+    assert_eq!(output["task_packet"]["repo"], "ene-parity");
     assert_eq!(output["task_packet"]["resources"][0]["kind"], "module");
     assert_eq!(
         output["task_packet"]["resources"][0]["value"],
@@ -4264,4 +4275,97 @@ fn file_tools_work_inside_added_workspace_roots() {
     std::env::set_current_dir(&original_dir).expect("restore cwd");
     fs::remove_dir_all(root).expect("cleanup");
     fs::remove_dir_all(extra).expect("cleanup");
+}
+
+#[test]
+fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
+    let _guard = env_guard();
+    let root = temp_path("agent-fields");
+    let agents = root.join(".ene/agents");
+    let skill = root.join(".ene/skills/house-style");
+    fs::create_dir_all(&agents).unwrap();
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: house-style\ndescription: Style\n---\nTabs, never spaces.\n",
+    )
+    .unwrap();
+    fs::write(
+        agents.join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes\ntools: Grep\nmemory: project\nisolation: worktree\nskills: house-style\nmaxTurns: 7\n---\nFix it.\n",
+    )
+    .unwrap();
+    run_git(&root, &["init", "--quiet"]);
+    run_git(&root, &["config", "user.email", "t@example.com"]);
+    run_git(&root, &["config", "user.name", "t"]);
+    fs::write(root.join("a.txt"), "old\n").unwrap();
+    run_git(&root, &["add", "a.txt"]);
+    run_git(&root, &["commit", "--quiet", "-m", "one"]);
+    let home = root.join("home");
+    let previous_home = std::env::var_os("ENE_CONFIG_HOME");
+    std::env::set_var("ENE_CONFIG_HOME", &home);
+    std::env::set_var("ENE_AGENT_STORE", root.join("store"));
+    let original_dir = std::env::current_dir().expect("cwd");
+    std::env::set_current_dir(&root).expect("set cwd");
+    let main_dir = std::env::current_dir().unwrap();
+    // The first run only looks; the second changes a file.
+    let runs = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&runs);
+    super::set_subagent_runner(Some(Arc::new(move |turn: super::SubagentTurn| {
+        // Threads the agent starts are in its directory too.
+        let dir = std::thread::spawn(|| std::env::current_dir().unwrap())
+            .join()
+            .unwrap();
+        let mut seen = seen.lock().unwrap();
+        if !seen.is_empty() {
+            fs::write("a.txt", "new\n").unwrap();
+        }
+        seen.push((
+            dir,
+            turn.max_iterations,
+            turn.system_prompt.join("\n"),
+            turn.allowed_tools,
+        ));
+        (Ok("done".to_string()), turn.session)
+    })));
+    let run = || {
+        crate::builtin_runners::execute_agent_foreground(AgentInput {
+            description: "Fix".to_string(),
+            prompt: "Fix a.txt".to_string(),
+            subagent_type: Some("fixer".to_string()),
+            name: None,
+            model: None,
+            run_in_background: false,
+            isolation: None,
+        })
+    };
+    let first = run();
+    let second = run();
+    let after = std::env::current_dir().unwrap();
+    super::set_subagent_runner(None);
+    std::env::set_current_dir(&original_dir).expect("restore cwd");
+    std::env::remove_var("ENE_AGENT_STORE");
+    match previous_home {
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
+    }
+
+    assert_eq!(first.expect("first")["result"], "done");
+    let second = second.expect("second")["result"].to_string();
+    assert!(second.contains("not in the main checkout"), "{second}");
+    assert_eq!(after, main_dir, "the main conversation stays where it was");
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "old\n");
+    let runs = runs.lock().unwrap();
+    let (dir, turns, prompt, tools) = &runs[0];
+    assert!(dir.starts_with(main_dir.join(".ene/worktrees")), "{dir:?}");
+    assert!(!dir.exists(), "nothing changed in it, so it is removed");
+    assert_eq!(
+        fs::read_to_string(runs[1].0.join("a.txt")).unwrap(),
+        "new\n"
+    );
+    assert_eq!(*turns, 7);
+    assert!(prompt.contains("Tabs, never spaces.") && prompt.contains("# Your memory"));
+    assert!(prompt.contains("/memory/agents/fixer/"), "{prompt}");
+    assert!(tools.contains("write_file") && !tools.contains("bash"));
+    let _ = fs::remove_dir_all(root);
 }

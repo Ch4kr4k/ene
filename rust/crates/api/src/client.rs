@@ -354,8 +354,8 @@ mod tests {
     fn local_models_and_openai_models_use_separate_endpoints() {
         let _lock = env_lock();
         let _ollama = EnvVarGuard::set("OLLAMA_HOST", None);
-        let _local_url = EnvVarGuard::set("CLAW_LOCAL_BASE_URL", Some("http://127.0.0.1:8080/v1"));
-        let _local_key = EnvVarGuard::set("CLAW_LOCAL_API_KEY", None);
+        let _local_url = EnvVarGuard::set("ENE_LOCAL_BASE_URL", Some("http://127.0.0.1:8080/v1"));
+        let _local_key = EnvVarGuard::set("ENE_LOCAL_API_KEY", None);
         let _base_url = EnvVarGuard::set("OPENAI_BASE_URL", None);
         let _openai_key = EnvVarGuard::set("OPENAI_API_KEY", Some("sk-test-openai"));
 
@@ -374,8 +374,8 @@ mod tests {
             crate::providers::openai_compat::DEFAULT_OPENAI_BASE_URL
         );
 
-        // A remote CLAW_LOCAL_BASE_URL needs its own key, never OPENAI_API_KEY.
-        let _remote = EnvVarGuard::set("CLAW_LOCAL_BASE_URL", Some("https://openrouter.ai/api/v1"));
+        // A remote ENE_LOCAL_BASE_URL needs its own key, never OPENAI_API_KEY.
+        let _remote = EnvVarGuard::set("ENE_LOCAL_BASE_URL", Some("https://openrouter.ai/api/v1"));
         assert!(ProviderClient::from_model("local/meta-llama/llama-3.3-70b").is_err());
     }
 }

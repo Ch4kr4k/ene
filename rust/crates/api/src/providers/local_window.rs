@@ -2,9 +2,9 @@
 //!
 //! llama.cpp's `llama-server` reports the window it was started with
 //! (`-c`) at `/props`; that is the authority, since a stale
-//! `CLAW_CONTEXT_WINDOW` (say 32768 while the server still runs `-c 16384`)
+//! `ENE_CONTEXT_WINDOW` (say 32768 while the server still runs `-c 16384`)
 //! makes every budget derived from it wrong. Servers without `/props`
-//! (Ollama, vLLM, remote APIs) fall back to `CLAW_CONTEXT_WINDOW`.
+//! (Ollama, vLLM, remote APIs) fall back to `ENE_CONTEXT_WINDOW`.
 //!
 //! The probe names the model (`/props?model=<id>`): a llama-server in router
 //! mode serves several models, each with its own `-c`, and needs the name to
@@ -27,7 +27,7 @@ const MAX_PROPS_BYTES: u64 = 4 * 1024 * 1024;
 static CACHE: Mutex<Option<(String, Instant, Option<u32>)>> = Mutex::new(None);
 
 /// The context window of `model` (a `local/` model) in tokens: what
-/// `/props` reports, else `CLAW_CONTEXT_WINDOW`. `None` when neither is known.
+/// `/props` reports, else `ENE_CONTEXT_WINDOW`. `None` when neither is known.
 #[must_use]
 pub fn local_context_window(model: &str) -> Option<u32> {
     if let Ok(cache) = CACHE.lock() {
@@ -69,21 +69,21 @@ pub fn local_max_output_tokens_for_window(window: u32) -> u32 {
     (window / 4).max(1024)
 }
 
-/// The id the server knows the model by: `local/` is claw's routing prefix
+/// The id the server knows the model by: `local/` is ene's routing prefix
 /// and is not sent on the wire.
 fn wire_model_id(model: &str) -> &str {
     model.strip_prefix("local/").unwrap_or(model)
 }
 
 fn env_context_window() -> Option<u32> {
-    std::env::var("CLAW_CONTEXT_WINDOW")
+    std::env::var("ENE_CONTEXT_WINDOW")
         .ok()
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|window| *window > 0)
 }
 
 fn local_base_url() -> Option<String> {
-    ["CLAW_LOCAL_BASE_URL", "OPENAI_BASE_URL"]
+    ["ENE_LOCAL_BASE_URL", "OPENAI_BASE_URL"]
         .iter()
         .find_map(|name| std::env::var(name).ok())
         .map(|value| value.trim().to_string())

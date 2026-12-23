@@ -134,8 +134,8 @@ fn provider_choices() -> Vec<ProviderChoice> {
         ProviderChoice {
             label: "Local or custom OpenAI-compatible server (llama.cpp, Ollama, vLLM, LM Studio)",
             kind: "local",
-            key_env: "CLAW_LOCAL_API_KEY",
-            url_env: "CLAW_LOCAL_BASE_URL",
+            key_env: "ENE_LOCAL_API_KEY",
+            url_env: "ENE_LOCAL_BASE_URL",
             default_url: DEFAULT_LOCAL_BASE_URL,
             model_prefix: "local/",
             suggested_models: &[],
@@ -193,7 +193,7 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
         .to_string();
 
     println!();
-    println!("  \x1b[1mClaw Code Setup Wizard\x1b[0m");
+    println!("  \x1b[1mEne Setup Wizard\x1b[0m");
     println!("  Configure your provider, API key, and model.");
     println!(
         "  ↑↓ and Enter choose, Enter on an empty answer keeps the current value, Esc cancels.\n"
@@ -236,7 +236,7 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
     crate::apply_saved_provider_credentials();
 
     println!();
-    println!("  \x1b[32mProvider saved to ~/.claw/settings.json\x1b[0m");
+    println!("  \x1b[32mProvider saved to ~/.ene/settings.json\x1b[0m");
     if matches!(sign_in, SignIn::OpencodeAccount) && env_is_set(choice.key_env) {
         println!(
             "  \x1b[33m{0} is set in your environment and is used instead of the account; unset {0} to use the account.\x1b[0m",
@@ -473,7 +473,7 @@ pub fn run_logout() -> Result<(), Box<dyn std::error::Error>> {
     }
     if settings && (saved.kind().is_some() || !account) {
         runtime::clear_user_provider_settings()?;
-        println!("Removed the saved provider, key and model from ~/.claw/settings.json.");
+        println!("Removed the saved provider, key and model from ~/.ene/settings.json.");
     }
     println!("Keys in environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, …) still apply; unset them to sign out completely. /login sets a provider again.");
     Ok(())
@@ -680,7 +680,7 @@ fn report_models(choice: &ProviderChoice, result: Result<Vec<String>, String>) -
             println!(" {} found", ids.len());
             if ids.is_empty() && choice.is_opencode() {
                 println!(
-                    "  Your workspace offers no {} models claw can use.",
+                    "  Your workspace offers no {} models ene can use.",
                     choice.label
                 );
             }
@@ -698,7 +698,7 @@ fn report_models(choice: &ProviderChoice, result: Result<Vec<String>, String>) -
 /// The label of `OpenCode`'s models that its Go subscription includes.
 pub(crate) const OPENCODE_GO: &str = "OpenCode · Go plan";
 
-/// The models of every provider claw can reach now, for the `/model`
+/// The models of every provider ene can reach now, for the `/model`
 /// picker: each provider whose key is set (all of `/login`'s list), `OpenCode`
 /// with a signed-in account, and the local server when it answers. Fetched in
 /// parallel; a provider whose list cannot be fetched is left out. Pairs of
@@ -888,7 +888,7 @@ const SAME_AS_MAIN: &str = "Same as the main model";
 
 fn load_current_settings_field(field: &str) -> Option<String> {
     let home = std::env::var("HOME").ok()?;
-    let settings_path = std::path::Path::new(&home).join(".claw/settings.json");
+    let settings_path = std::path::Path::new(&home).join(".ene/settings.json");
     let content = std::fs::read_to_string(&settings_path).ok()?;
     let json: serde_json::Value = serde_json::from_str(&content).ok()?;
     json.get(field)?.as_str().map(ToString::to_string)
@@ -901,13 +901,13 @@ pub(crate) fn save_settings_field(
     save_settings_value(field, serde_json::Value::String(value.to_string()))
 }
 
-/// Sets `field` in `~/.claw/settings.json` to any JSON `value`.
+/// Sets `field` in `~/.ene/settings.json` to any JSON `value`.
 pub(crate) fn save_settings_value(
     field: &str,
     value: serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let home = std::env::var("HOME")?;
-    let settings_dir = std::path::Path::new(&home).join(".claw");
+    let settings_dir = std::path::Path::new(&home).join(".ene");
     let settings_path = settings_dir.join("settings.json");
 
     let mut settings: serde_json::Value = if settings_path.exists() {
@@ -928,7 +928,7 @@ pub(crate) fn save_settings_value(
 
 fn remove_settings_field(field: &str) -> Result<(), Box<dyn std::error::Error>> {
     let home = std::env::var("HOME")?;
-    let settings_path = std::path::Path::new(&home).join(".claw/settings.json");
+    let settings_path = std::path::Path::new(&home).join(".ene/settings.json");
     let Ok(content) = std::fs::read_to_string(&settings_path) else {
         return Ok(());
     };

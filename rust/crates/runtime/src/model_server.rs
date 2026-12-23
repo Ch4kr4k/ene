@@ -1,4 +1,4 @@
-//! Starts a model server when claw needs it and stops it when the last claw
+//! Starts a model server when ene needs it and stops it when the last ene
 //! using it exits, per provider. Configured in `settings.json`:
 //!
 //! ```json
@@ -14,15 +14,15 @@
 //!
 //! The key is the model's provider prefix (`local` for `local/qwen…`,
 //! `ollama`, …; `default` matches any model). A wrapper can override it with
-//! `CLAW_SERVER_START`, `CLAW_SERVER_STOP`, `CLAW_SERVER_HEALTH` and
-//! `CLAW_SERVER_STOP_ON_EXIT` (for whatever provider is in use), or turn it
-//! off with `CLAW_MANAGE_SERVER=0`. Cloud providers need no entry.
+//! `ENE_SERVER_START`, `ENE_SERVER_STOP`, `ENE_SERVER_HEALTH` and
+//! `ENE_SERVER_STOP_ON_EXIT` (for whatever provider is in use), or turn it
+//! off with `ENE_MANAGE_SERVER=0`. Cloud providers need no entry.
 //!
-//! Every claw process using a server holds a lease, a file named after its
-//! pid under `~/.claw/run/model-server/<provider>/`. When a claw exits it
+//! Every ene process using a server holds a lease, a file named after its
+//! pid under `~/.ene/run/model-server/<provider>/`. When an ene exits it
 //! drops its lease and, if no live lease is left, stops the server. A small
-//! detached watcher (`claw __model-server-watch <provider>`) does the same
-//! for claws that die without cleaning up (a closed terminal, a killed
+//! detached watcher (`ene __model-server-watch <provider>`) does the same
+//! for agents that die without cleaning up (a closed terminal, a killed
 //! desktop agent).
 
 use std::collections::BTreeSet;
@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// First argument that makes `claw` run the watcher.
+/// First argument that makes `ene` run the watcher.
 pub const WATCH_ARG: &str = "__model-server-watch";
 /// How often the watcher looks for dead leases.
 const WATCH_INTERVAL: Duration = Duration::from_secs(15);
@@ -63,7 +63,7 @@ pub fn provider_key(model: &str) -> String {
 /// The server settings for `provider`, from the environment or settings.
 #[must_use]
 pub fn config_for(provider: &str) -> Option<ServerConfig> {
-    if std::env::var("CLAW_MANAGE_SERVER").is_ok_and(|value| value == "0" || value == "false") {
+    if std::env::var("ENE_MANAGE_SERVER").is_ok_and(|value| value == "0" || value == "false") {
         return None;
     }
     let settings = settings_entry(provider).unwrap_or(Value::Null);
@@ -78,12 +78,12 @@ pub fn config_for(provider: &str) -> Option<ServerConfig> {
             })
             .filter(|value| !value.trim().is_empty())
     };
-    let start = text("CLAW_SERVER_START", "start");
-    let stop = text("CLAW_SERVER_STOP", "stop");
+    let start = text("ENE_SERVER_START", "start");
+    let stop = text("ENE_SERVER_STOP", "stop");
     if start.is_none() && stop.is_none() {
         return None;
     }
-    let stop_on_exit = match std::env::var("CLAW_SERVER_STOP_ON_EXIT") {
+    let stop_on_exit = match std::env::var("ENE_SERVER_STOP_ON_EXIT") {
         Ok(value) => !matches!(value.as_str(), "0" | "false" | "no"),
         Err(_) => settings
             .get("stopOnExit")
@@ -93,7 +93,7 @@ pub fn config_for(provider: &str) -> Option<ServerConfig> {
     Some(ServerConfig {
         start,
         stop,
-        health: text("CLAW_SERVER_HEALTH", "health"),
+        health: text("ENE_SERVER_HEALTH", "health"),
         stop_on_exit,
     })
 }
@@ -109,11 +109,11 @@ fn settings_entry(provider: &str) -> Option<Value> {
 }
 
 /// The endpoint `provider`'s requests go to, when set by the environment:
-/// `local/` models use `CLAW_LOCAL_BASE_URL` (else `OPENAI_BASE_URL`),
+/// `local/` models use `ENE_LOCAL_BASE_URL` (else `OPENAI_BASE_URL`),
 /// Ollama `OLLAMA_HOST`.
 fn endpoint(provider: &str) -> Option<String> {
     let names: &[&str] = match provider {
-        "local" => &["CLAW_LOCAL_BASE_URL", "OPENAI_BASE_URL"],
+        "local" => &["ENE_LOCAL_BASE_URL", "OPENAI_BASE_URL"],
         "ollama" => &["OLLAMA_HOST"],
         _ => &[],
     };
@@ -215,7 +215,7 @@ pub fn release_all() {
     }
 }
 
-/// Stops `provider`'s server when no live claw holds a lease. Returns
+/// Stops `provider`'s server when no live ene holds a lease. Returns
 /// whether no lease is left.
 fn stop_if_unused(provider: &str) -> bool {
     if live_leases(provider) > 0 {
@@ -232,7 +232,7 @@ fn stop_if_unused(provider: &str) -> bool {
     true
 }
 
-/// Counts leases whose process is still a running claw, removing the rest.
+/// Counts leases whose process is still a running ene, removing the rest.
 fn live_leases(provider: &str) -> usize {
     let Ok(entries) = std::fs::read_dir(lease_dir(provider)) else {
         return 0;
@@ -241,7 +241,7 @@ fn live_leases(provider: &str) -> usize {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         match name.parse::<u32>() {
-            Ok(pid) if is_live_claw(pid) => live += 1,
+            Ok(pid) if is_live_ene(pid) => live += 1,
             _ => {
                 let _ = std::fs::remove_file(entry.path());
             }
@@ -250,9 +250,9 @@ fn live_leases(provider: &str) -> usize {
     live
 }
 
-/// Whether `pid` is a running claw (a reused pid of another program does
+/// Whether `pid` is a running ene (a reused pid of another program does
 /// not count).
-fn is_live_claw(pid: u32) -> bool {
+fn is_live_ene(pid: u32) -> bool {
     // This process's own lease is live, whatever its binary is called (a
     // test binary is `runtime-<hash>`).
     if pid == std::process::id() {
@@ -260,7 +260,7 @@ fn is_live_claw(pid: u32) -> bool {
     }
     if cfg!(target_os = "linux") {
         std::fs::read(format!("/proc/{pid}/cmdline"))
-            .is_ok_and(|cmdline| String::from_utf8_lossy(&cmdline).contains("claw"))
+            .is_ok_and(|cmdline| String::from_utf8_lossy(&cmdline).contains("ene"))
     } else {
         // Without /proc, keep the lease; stale ones only delay a stop.
         true
@@ -327,7 +327,7 @@ fn spawn_watcher(provider: &str) {
     if std::fs::read_to_string(&pid_file)
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok())
-        .is_some_and(is_live_claw)
+        .is_some_and(is_live_ene)
     {
         return;
     }
@@ -343,7 +343,7 @@ fn spawn_watcher(provider: &str) {
         .spawn();
 }
 
-/// `claw __model-server-watch <provider>`: waits until no live claw holds a
+/// `ene __model-server-watch <provider>`: waits until no live ene holds a
 /// lease, stops the server, and exits.
 pub fn run_watcher(provider: &str) -> i32 {
     let pid_file = watcher_pid_file(provider);
@@ -389,14 +389,14 @@ mod tests {
             stop_on_exit: true,
         };
         let _lock = crate::test_env_lock();
-        let previous = std::env::var_os("CLAW_LOCAL_BASE_URL");
-        std::env::set_var("CLAW_LOCAL_BASE_URL", "http://127.0.0.1:8080/v1");
+        let previous = std::env::var_os("ENE_LOCAL_BASE_URL");
+        std::env::set_var("ENE_LOCAL_BASE_URL", "http://127.0.0.1:8080/v1");
         assert!(targets_server("local", &config));
-        std::env::set_var("CLAW_LOCAL_BASE_URL", "https://integrate.api.nvidia.com/v1");
+        std::env::set_var("ENE_LOCAL_BASE_URL", "https://integrate.api.nvidia.com/v1");
         assert!(!targets_server("local", &config));
         match previous {
-            Some(value) => std::env::set_var("CLAW_LOCAL_BASE_URL", value),
-            None => std::env::remove_var("CLAW_LOCAL_BASE_URL"),
+            Some(value) => std::env::set_var("ENE_LOCAL_BASE_URL", value),
+            None => std::env::remove_var("ENE_LOCAL_BASE_URL"),
         }
     }
 
@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn starts_once_and_stops_after_the_last_lease() {
         let _lock = crate::test_env_lock();
-        let home = std::env::temp_dir().join(format!("claw-model-server-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ene-model-server-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let log = home.join("log");
@@ -426,9 +426,9 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let previous = std::env::var_os("CLAW_CONFIG_HOME");
-        std::env::set_var("CLAW_CONFIG_HOME", &home);
-        std::env::set_var("CLAW_SERVER_HEALTH", "");
+        let previous = std::env::var_os("ENE_CONFIG_HOME");
+        std::env::set_var("ENE_CONFIG_HOME", &home);
+        std::env::set_var("ENE_SERVER_HEALTH", "");
 
         assert!(config_for("local").is_some());
         assert!(config_for("openai").is_none());
@@ -439,10 +439,10 @@ mod tests {
         assert_eq!(live_leases("local"), 0);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nstop\n");
 
-        std::env::remove_var("CLAW_SERVER_HEALTH");
+        std::env::remove_var("ENE_SERVER_HEALTH");
         match previous {
-            Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-            None => std::env::remove_var("CLAW_CONFIG_HOME"),
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
         }
         let _ = std::fs::remove_dir_all(&home);
     }

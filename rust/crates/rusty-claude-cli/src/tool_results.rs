@@ -4,7 +4,7 @@
 use super::*;
 
 impl CliToolExecutor {
-    /// The tool a call means: models trained on other agents call claw's
+    /// The tool a call means: models trained on other agents call ene's
     /// tools by their names there (`Read`, `read`, `Bash`, `web_fetch`),
     /// which failed as unknown or "not enabled" tools. Like opencode's tool
     /// call repair, a known alias or a name that differs only in case or
@@ -82,6 +82,11 @@ impl CliToolExecutor {
                 if self.emit_output && !is_read {
                     print_foldable(|| format_tool_result(tool_name, &output, false));
                 }
+                if self.emit_output {
+                    if let Some(images) = tool_result_images(&output) {
+                        render::print_with_margins(&images);
+                    }
+                }
                 if matches!(
                     tool_name,
                     "write_file" | "Write" | "edit_file" | "Edit" | "NotebookEdit"
@@ -129,11 +134,11 @@ pub(crate) const MIN_READ_FILE_PAGE_CHARS: usize = 4_000;
 pub(crate) const MAX_READ_FILE_PAGE_CHARS: usize = 100_000;
 
 /// How many characters one `read_file` result may hold; `None` sends files
-/// whole. Only capped when `CLAW_TOOL_RESULT_MAX_CHARS` is set (the local
+/// whole. Only capped when `ENE_TOOL_RESULT_MAX_CHARS` is set (the local
 /// launcher sets it). Then a page is about a quarter of the model's window
 /// (a token is roughly 4 characters), so a large-context machine reads a
 /// whole source file at once instead of in 12k pieces; without a known
-/// window it falls back to `CLAW_TOOL_RESULT_MAX_CHARS`.
+/// window it falls back to `ENE_TOOL_RESULT_MAX_CHARS`.
 pub(crate) fn read_file_budget(model: Option<&str>) -> Option<usize> {
     read_file_budget_from(
         tool_result_max_chars(),
@@ -160,9 +165,9 @@ pub(crate) fn read_file_budget_from(
     }))
 }
 
-/// `CLAW_TOOL_RESULT_MAX_CHARS`, when set to a positive number.
+/// `ENE_TOOL_RESULT_MAX_CHARS`, when set to a positive number.
 pub(crate) fn tool_result_max_chars() -> Option<usize> {
-    env::var("CLAW_TOOL_RESULT_MAX_CHARS")
+    env::var("ENE_TOOL_RESULT_MAX_CHARS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|max| *max > 0)
@@ -565,7 +570,7 @@ pub(crate) fn tool_result_for_model(tool_name: &str, output: String) -> String {
 }
 
 /// How long one (non-`read_file`) tool result may be; `None` leaves it
-/// whole. Only capped when `CLAW_TOOL_RESULT_MAX_CHARS` is set (the local
+/// whole. Only capped when `ENE_TOOL_RESULT_MAX_CHARS` is set (the local
 /// launcher sets it): a local model keeps that cap, a hosted model gets a
 /// quarter of its window like `read_file` ([`read_file_budget`]), so a
 /// 1M-token model is not held to a small local model's 12k.
@@ -577,14 +582,14 @@ pub(crate) fn tool_output_budget(model: Option<&str>) -> Option<usize> {
 }
 
 /// Caps what one tool call sends back to the model at
-/// `CLAW_TOOL_RESULT_MAX_CHARS` (unset: no cap).
+/// `ENE_TOOL_RESULT_MAX_CHARS` (unset: no cap).
 pub(crate) fn cap_tool_result_for_model(output: String) -> String {
     cap_tool_result_to(output, tool_result_max_chars())
 }
 
 /// Cuts `output` to `max_chars` (at a line end when one is near) so it
 /// cannot overflow the context window. Nothing is lost: the whole output is
-/// saved under `~/.claw/tool-output/` and the note tells the model where,
+/// saved under `~/.ene/tool-output/` and the note tells the model where,
 /// so it can page through it with read_file or search it (as opencode does).
 pub(crate) fn cap_tool_result_to(output: String, max_chars: Option<usize>) -> String {
     let Some(max_chars) = max_chars else {
@@ -621,13 +626,13 @@ pub(crate) fn cap_tool_result_to(output: String, max_chars: Option<usize>) -> St
     format!("{}\n\n{note}", &output[..end])
 }
 
-/// Writes a cut tool result to `~/.claw/tool-output/` (see
+/// Writes a cut tool result to `~/.ene/tool-output/` (see
 /// [`runtime::tool_spill`]). `None` when it cannot be saved.
 pub(crate) fn save_full_tool_output(output: &str) -> Option<PathBuf> {
     runtime::tool_spill::save(output, "tool")
 }
 
-/// Records the current folder in `~/.claw/workspaces.txt` (once), so the
+/// Records the current folder in `~/.ene/workspaces.txt` (once), so the
 /// desktop app can list sessions started here from the terminal.
 pub(crate) fn remember_workspace() {
     let Ok(cwd) = env::current_dir() else { return };
@@ -646,25 +651,25 @@ pub(crate) fn remember_workspace() {
     }
 }
 
-/// `claw desktop`: starts the old iced desktop window when it was built and
-/// installed (`claw-desktop` next to the claw binary or on PATH; it needs
-/// `cargo build -p claw-desktop --features gui`), else the same app in the
-/// browser, `claw --web`.
+/// `ene desktop`: starts the old iced desktop window when it was built and
+/// installed (`ene-desktop` next to the ene binary or on PATH; it needs
+/// `cargo build -p ene-desktop --features gui`), else the same app in the
+/// browser, `ene --web`.
 pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
     let beside = env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("claw-desktop")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join("ene-desktop")))
         .filter(|path| path.is_file());
     let on_path = || {
         env::var_os("PATH").and_then(|paths| {
             env::split_paths(&paths)
-                .map(|dir| dir.join("claw-desktop"))
+                .map(|dir| dir.join("ene-desktop"))
                 .find(|path| path.is_file())
         })
     };
     let Some(program) = beside.or_else(on_path) else {
-        eprintln!("The desktop window is not installed; opening claw --web instead.");
-        claw_web::run(&claw_web::WebOptions::default())?;
+        eprintln!("The desktop window is not installed; opening ene --web instead.");
+        ene_web::run(&ene_web::WebOptions::default())?;
         return Ok(());
     };
     let mut command = std::process::Command::new(&program);
@@ -681,6 +686,6 @@ pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
     command
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", program.display()))?;
-    println!("Started claw desktop.");
+    println!("Started ene desktop.");
     Ok(())
 }

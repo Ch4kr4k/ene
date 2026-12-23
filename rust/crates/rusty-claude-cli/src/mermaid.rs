@@ -3,7 +3,7 @@
 //! box-drawing text elsewhere. The block's source is printed as usual
 //! first; the diagram follows it.
 //!
-//! `CLAW_MERMAID=0` turns this off, `=text` always draws text.
+//! `ENE_MERMAID=0` turns this off, `=text` always draws text.
 
 use std::env;
 
@@ -18,7 +18,7 @@ pub fn is_mermaid(language: &str) -> bool {
 /// The diagram for `code`, at most `max_cols` wide; `None` when diagrams are
 /// turned off.
 pub fn draw(code: &str, max_cols: usize) -> Option<Result<String, String>> {
-    let mode = env::var("CLAW_MERMAID").unwrap_or_default();
+    let mode = env::var("ENE_MERMAID").unwrap_or_default();
     if mode == "0" || code.trim().is_empty() {
         return None;
     }

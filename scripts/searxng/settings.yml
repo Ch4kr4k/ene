@@ -1,11 +1,11 @@
-# SearXNG settings for claw's WebSearch (installed to ~/.config/searxng/ by
+# SearXNG settings for ene's WebSearch (installed to ~/.config/searxng/ by
 # scripts/install-searxng.sh). Only differences from SearXNG's defaults are
 # listed; the default engines (Google, DuckDuckGo, Brave, Bing, Wikipedia, …)
 # stay on, so one engine blocking us does not empty the results.
 use_default_settings: true
 
 general:
-  instance_name: "claw search"
+  instance_name: "ene search"
 
 server:
   # Replaced with a random value at install time.
@@ -18,7 +18,7 @@ server:
 
 search:
   safe_search: 0
-  # claw reads `format=json`.
+  # ene reads `format=json`.
   formats:
     - html
     - json

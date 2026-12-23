@@ -8,7 +8,7 @@
 //! baseline.
 //!
 //! Snapshots are disabled for huge folders, the home directory, the filesystem
-//! root, when git is not installed, or when `CLAW_SNAPSHOTS=0`.
+//! root, when git is not installed, or when `ENE_SNAPSHOTS=0`.
 //!
 //! Ported from the `GitSnapshots`/`CheckpointManager` pair in `AzureAiHarness`.
 
@@ -26,7 +26,7 @@ const MAX_FILES: usize = 20_000;
 const MAX_CHECKPOINTS: usize = 50;
 
 /// Directories that are never snapshotted (build output, dependencies, and
-/// claw's own session store, which changes on every turn).
+/// ene's own session store, which changes on every turn).
 const IGNORED_PATTERNS: &[&str] = &[
     ".git/",
     "node_modules/",
@@ -37,7 +37,7 @@ const IGNORED_PATTERNS: &[&str] = &[
     ".venv/",
     "venv/",
     "__pycache__/",
-    ".claw/sessions/",
+    ".ene/sessions/",
     "*.tmp",
 ];
 
@@ -140,10 +140,10 @@ impl GitSnapshots {
 
     fn init(&self) -> Result<(), String> {
         if matches!(
-            std::env::var("CLAW_SNAPSHOTS").as_deref(),
+            std::env::var("ENE_SNAPSHOTS").as_deref(),
             Ok("0" | "false" | "off")
         ) {
-            return Err("disabled by CLAW_SNAPSHOTS".to_string());
+            return Err("disabled by ENE_SNAPSHOTS".to_string());
         }
         if self.work_tree.parent().is_none() {
             return Err("the working directory is the filesystem root".to_string());
@@ -176,8 +176,8 @@ impl GitSnapshots {
         }
         for (key, value) in [
             ("core.bare", "false"),
-            ("user.name", "claw"),
-            ("user.email", "claw@localhost"),
+            ("user.name", "ene"),
+            ("user.email", "ene@localhost"),
             ("gc.auto", "0"),
         ] {
             self.git(&["config", key, value], true, None);
@@ -187,7 +187,7 @@ impl GitSnapshots {
         fs::write(info.join("exclude"), IGNORED_PATTERNS.join("\n") + "\n")
             .map_err(|e| e.to_string())?;
         fs::write(
-            self.git_dir.join("claw-worktree.txt"),
+            self.git_dir.join("ene-worktree.txt"),
             self.work_tree.to_string_lossy().as_bytes(),
         )
         .map_err(|e| e.to_string())?;
@@ -652,8 +652,8 @@ mod tests {
         }
         let (work, _home, snapshots) = setup();
         let before = snapshots.snapshot("before").expect("before");
-        fs::create_dir_all(work.path().join(".claw/sessions")).unwrap();
-        fs::write(work.path().join(".claw/sessions/s.jsonl"), "{}").unwrap();
+        fs::create_dir_all(work.path().join(".ene/sessions")).unwrap();
+        fs::write(work.path().join(".ene/sessions/s.jsonl"), "{}").unwrap();
         let after = snapshots.snapshot("after").expect("after");
         assert!(snapshots.same_tree(&before, &after));
     }

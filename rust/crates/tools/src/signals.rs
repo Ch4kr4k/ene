@@ -792,8 +792,8 @@ fn trail(input: TrailInput) -> Result<String, String> {
     let by = input
         .by
         .clone()
-        .or_else(|| std::env::var("CLAW_AGENT_NAME").ok())
-        .unwrap_or_else(|| format!("claw-{}", std::process::id()));
+        .or_else(|| std::env::var("ENE_AGENT_NAME").ok())
+        .unwrap_or_else(|| format!("ene-{}", std::process::id()));
     let now = now_secs();
     match input.action.as_str() {
         "leave" => {
@@ -949,9 +949,9 @@ mod tests {
     #[test]
     fn senses_what_others_left() {
         let _lock = crate::test_env_guard();
-        let home = std::env::temp_dir().join(format!("claw-trail-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ene-trail-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        std::env::set_var("CLAW_CONFIG_HOME", &home);
+        std::env::set_var("ENE_CONFIG_HOME", &home);
         let repo = env!("CARGO_MANIFEST_DIR");
         let call = |input: serde_json::Value| -> serde_json::Value {
             serde_json::from_str(&super::execute("Trail", &input).unwrap().unwrap()).unwrap()
@@ -972,7 +972,7 @@ mod tests {
             serde_json::json!({"action": "clear", "path": format!("{repo}/src"), "by": "agent-a", "repo": repo}),
         );
         assert_eq!(cleared["cleared"], 1);
-        std::env::remove_var("CLAW_CONFIG_HOME");
+        std::env::remove_var("ENE_CONFIG_HOME");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

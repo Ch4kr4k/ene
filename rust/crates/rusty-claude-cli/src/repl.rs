@@ -17,6 +17,9 @@ pub(crate) fn run_repl(
     run_stale_base_preflight(base_commit.as_deref());
     let resolved_model = resolve_repl_model(model)?;
     repl_commands::apply_configured_theme();
+    // Before the MCP servers start: they are told ene can ask.
+    runtime::mcp_elicitation::set_handler(mcp_questions::answer);
+    runtime::sandbox_ask::set_asker(ask::ask_sandbox_path);
     let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;
     cli.set_reasoning_effort(reasoning_effort);
     cli.checkpoints_enabled = true;
@@ -34,7 +37,7 @@ pub(crate) fn run_repl(
             .map(|(cols, rows)| (rows, cols))
     });
     // Full-screen mode (like Claude Code's): the conversation scrolls inside
-    // claw and the input box stays at the bottom. CLAW_FULLSCREEN=0 keeps
+    // ene and the input box stays at the bottom. ENE_FULLSCREEN=0 keeps
     // the inline view. The guard gives the window back on the way out.
     claude_commands::apply_saved_settings();
     let fullscreen = claude_commands::Fullscreen::start();
@@ -42,18 +45,38 @@ pub(crate) fn run_repl(
         runtime::turn_keys::screen::set_focus(true);
     }
     runtime::turn_keys::screen::set_copy_handler(repl_commands::copy_selection);
+    runtime::turn_keys::screen::set_open_handler(open_target::open);
     tools::local_tools::set_mcp_waiter(mcp_wait_report);
     tools::local_tools::set_background_sessions_provider(background_session_rows);
     runtime::turn_keys::set_side_question_handler(answer_side_question_now);
     runtime::turn_keys::set_command_handler(run_command_during_turn);
+    enable_side_chat();
+    session_hooks::watch_messages();
+    runtime::turn_keys::set_image_paste_handler(prompt_images::paste_during_turn);
+    runtime::turn_keys::set_prompt_popup_handler(prompt_images::popup_during_turn);
     let mut editor =
         input::LineEditor::new("❯ ", cli.repl_completion_candidates().unwrap_or_default());
+    println!();
+    mascot::animate();
     println!("{}", cli.startup_banner());
-    println!("{}", format_connected_line(&cli.model));
+    panes::open_initial();
     if let Some(session) = resume {
         cli.resume_session(Some(session))?;
     } else if let Some(hint) = sessions::recent_session_hint(&cli.session.id) {
         println!("{hint}");
+    }
+    cli.session_started_if_new();
+    // What earlier sessions here scheduled goes on in this one.
+    let kept = env::current_dir().and_then(|cwd| {
+        let dir = runtime::default_config_home().join("scheduled");
+        runtime::scheduler::global_scheduler().keep_in(&dir, &cwd)
+    });
+    match kept {
+        Ok(0) => {}
+        Ok(count) => println!(
+            "  {TOOL_DIM_STYLE}⎿ {count} scheduled task(s) from an earlier session are active again (/tasks){STYLE_RESET}"
+        ),
+        Err(error) => eprintln!("scheduled tasks will not outlive this session: {error}"),
     }
     // Commands run without a terminal; ssh asks for key passphrases here.
     runtime::askpass::set_prompter(ask::ask_secret);
@@ -70,6 +93,8 @@ pub(crate) fn run_repl(
         editor.set_completions(cli.repl_completion_candidates().unwrap_or_default());
         claude_commands::announce_finished_background();
         learning::print_notices();
+        // The turn may have changed what an open pane shows.
+        panes::refresh_now();
         // A goal saved with this session (after a restart or `/resume`).
         cli.sync_goal_with_session();
         // `/btw` asked during the last turn: wait (briefly) for answers still
@@ -80,6 +105,11 @@ pub(crate) fn run_repl(
         }
         runtime::turn_keys::print_side_answers();
         cli.refresh_footer_status();
+        cli.announce_session();
+        if let Err(error) = cli.refresh_after_sign_in() {
+            eprintln!("the MCP servers could not be connected again: {error}");
+        }
+        cli.refresh_side_context();
         // Prompts queued with Enter while the last reply ran go first.
         let outcome = match runtime::turn_keys::take_queued() {
             Some(queued) => {
@@ -90,6 +120,7 @@ pub(crate) fn run_repl(
         };
         // Shift+Tab pressed at the prompt: the status line already shows the
         // new mode; switch to it before the input runs.
+        cli.step_reasoning_effort(runtime::turn_keys::take_effort_steps());
         if let Err(error) = cli.cycle_permission_mode_by(runtime::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
@@ -104,6 +135,16 @@ pub(crate) fn run_repl(
                     cli.persist_session()?;
                     break;
                 }
+                // Images pasted into the message (`[Image #1]`) go with it,
+                // but not with a `!command` or a `# note`.
+                let queued_attachments = cli.pending_attachments.len();
+                let images = if trimmed.starts_with('!') {
+                    Vec::new()
+                } else {
+                    prompt_images::blocks_in(&trimmed)
+                };
+                let has_images = !images.is_empty();
+                cli.pending_attachments.extend(images);
                 // `/server:prompt args`: a skill an MCP server offers.
                 if let Some(prompt) = cli.mcp_skill_prompt(&trimmed) {
                     editor.push_history(input);
@@ -127,10 +168,16 @@ pub(crate) fn run_repl(
                             Ok(false) => {}
                             Err(error) => eprintln!("error: {error}"),
                         }
+                        // A command that ran no turn does not leave its
+                        // images to the next message.
+                        if has_images {
+                            cli.pending_attachments.truncate(queued_attachments);
+                        }
                         continue;
                     }
                     Ok(None) => {}
                     Err(error) => {
+                        cli.pending_attachments.truncate(queued_attachments);
                         eprintln!("{error}");
                         continue;
                     }
@@ -139,6 +186,7 @@ pub(crate) fn run_repl(
                 // line, so pasted markdown with `#` headings is still a prompt.
                 if let Some(note) = trimmed.strip_prefix('#') {
                     if !trimmed.contains('\n') && !note.starts_with('#') {
+                        cli.pending_attachments.truncate(queued_attachments);
                         editor.push_history(input);
                         if let Err(error) = cli.add_memory_note(note.trim()) {
                             eprintln!("error: {error}");
@@ -213,12 +261,17 @@ pub(crate) fn run_repl(
         }
     }
 
+    cli.session_ended("exit");
+    runtime::live_sessions::leave();
+    tools::workflow::stop_all();
     runtime::global_background_jobs().kill_all();
     runtime::askpass::cleanup();
-    // Back on the normal screen first, or the line vanishes with claw's.
+    // Back on the normal screen first, or the line vanishes with ene's.
+    // The conversation is not printed there: `--resume` shows it again.
+    runtime::turn_keys::screen::leave_nothing_behind();
     drop(fullscreen);
     println!(
-        "{TOOL_DIM_STYLE}Resume this session with: claw --resume {}{STYLE_RESET}",
+        "{TOOL_DIM_STYLE}Resume this session with: ene --resume {}{STYLE_RESET}",
         cli.session.id
     );
     Ok(())
@@ -237,9 +290,9 @@ pub(crate) fn next_permission_mode(mode: &str) -> &'static str {
 /// The status line's mode indicator and its colour, like Claude Code's.
 pub(crate) fn permission_mode_indicator(mode: &str) -> (&'static str, &'static str) {
     match mode {
-        "read-only" => ("⏸ plan mode on", "\x1b[36m"),
-        "workspace-write" => ("⏵⏵ auto mode on", "\x1b[33m"),
-        _ => ("⏵⏵ bypass permissions on", "\x1b[31m"),
+        "read-only" => ("⏸ plan mode on", "\x1b[38;2;72;150;140m"),
+        "workspace-write" => ("⏵⏵ auto mode on", "\x1b[38;2;255;193;7m"),
+        _ => ("⏵⏵ bypass permissions on", "\x1b[38;2;255;107;128m"),
     }
 }
 
@@ -359,13 +412,13 @@ pub(crate) fn report_repl_turn_error(result: Result<(), Box<dyn std::error::Erro
 }
 
 /// Explains a timed-out model request: the server sent nothing for longer
-/// than `CLAW_API_REQUEST_TIMEOUT`, which slow local models hit while writing
+/// than `ENE_API_REQUEST_TIMEOUT`, which slow local models hit while writing
 /// a large tool call (Ollama sends a tool call only once it is complete).
 pub(crate) fn timeout_hint(error: &str) -> Option<&'static str> {
     error.contains("timed out").then_some(
         "The model sent nothing for longer than the API timeout. Local models do this \
          while generating a long tool call, such as writing a big file. Raise \
-         CLAW_API_REQUEST_TIMEOUT (seconds), or ask for the file in smaller parts.",
+         ENE_API_REQUEST_TIMEOUT (seconds), or ask for the file in smaller parts.",
     )
 }
 

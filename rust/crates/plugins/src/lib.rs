@@ -143,6 +143,58 @@ pub struct PluginManifest {
     /// Plugins this one uses when they are there; loaded without them.
     #[serde(rename = "optionalDependencies", default)]
     pub optional_dependencies: Vec<String>,
+    /// Panes it adds beside the conversation.
+    #[serde(default)]
+    pub panes: Vec<PluginPaneManifest>,
+}
+
+/// A pane: what `command` prints, shown beside the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPaneManifest {
+    /// What `/pane <name>` calls it.
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Run again this often while open; otherwise after each turn only.
+    #[serde(default)]
+    pub refresh_seconds: Option<u64>,
+    /// Open when ene starts.
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default)]
+    pub buttons: Vec<PluginButton>,
+}
+
+/// A button of a pane: sends `prompt` (a message or a slash command) as if
+/// typed, or runs `command`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginButton {
+    pub label: String,
+    /// A key that presses it from the input box (`f6`, `alt+t`).
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+impl PluginButton {
+    /// What pressing it does, in words.
+    #[must_use]
+    pub fn what(&self) -> String {
+        match (&self.prompt, &self.command) {
+            (Some(prompt), _) => format!("sends: {prompt}"),
+            (None, Some(command)) => format!("runs: {command} {}", self.args.join(" ")),
+            (None, None) => String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -256,6 +308,9 @@ struct RawPluginManifest {
     pub dependencies: Vec<String>,
     #[serde(rename = "optionalDependencies", default)]
     pub optional_dependencies: Vec<String>,
+    /// Panes it adds beside the conversation.
+    #[serde(default)]
+    pub panes: Vec<PluginPaneManifest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,14 +385,14 @@ impl PluginTool {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .env("CLAWD_PLUGIN_ID", &self.plugin_id)
-            .env("CLAWD_PLUGIN_NAME", &self.plugin_name)
-            .env("CLAWD_TOOL_NAME", &self.definition.name)
-            .env("CLAWD_TOOL_INPUT", &input_json);
+            .env("ENE_PLUGIN_ID", &self.plugin_id)
+            .env("ENE_PLUGIN_NAME", &self.plugin_name)
+            .env("ENE_TOOL_NAME", &self.definition.name)
+            .env("ENE_TOOL_INPUT", &input_json);
         if let Some(root) = &self.root {
             process
                 .current_dir(root)
-                .env("CLAWD_PLUGIN_ROOT", root.display().to_string());
+                .env("ENE_PLUGIN_ROOT", root.display().to_string());
         }
 
         let mut child = process.spawn()?;
@@ -887,6 +942,27 @@ impl PluginRegistry {
             })
     }
 
+    /// The enabled plugins' panes, each with its plugin's id and folder.
+    #[must_use]
+    pub fn panes(&self) -> Vec<(String, PathBuf, PluginPaneManifest)> {
+        self.plugins
+            .iter()
+            .filter(|plugin| plugin.is_enabled())
+            .filter_map(|plugin| {
+                let metadata = plugin.metadata();
+                let root = metadata.root.clone()?;
+                let manifest = load_plugin_from_directory(&root).ok()?;
+                Some(
+                    manifest
+                        .panes
+                        .into_iter()
+                        .map(move |pane| (metadata.id.clone(), root.clone(), pane)),
+                )
+            })
+            .flatten()
+            .collect()
+    }
+
     pub fn aggregated_tools(&self) -> Result<Vec<PluginTool>, PluginError> {
         let mut tools = Vec::new();
         let mut seen_names = BTreeMap::new();
@@ -963,7 +1039,7 @@ impl PluginManagerConfig {
 
 /// What installing a plugin puts on this machine, shown before it is
 /// installed: hooks, lifecycle commands and tools run as programs on the
-/// host, outside claw's sandbox.
+/// host, outside ene's sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallReview {
     pub plugin_id: String,
@@ -973,7 +1049,7 @@ pub struct InstallReview {
     /// Each program the plugin can run, with when it runs.
     pub runs: Vec<String>,
     /// A warning to show with the review (from `plugins.installPolicy`, or
-    /// claw's own when the plugin runs programs).
+    /// ene's own when the plugin runs programs).
     pub warning: Option<String>,
 }
 
@@ -1157,22 +1233,22 @@ impl PluginManager {
     /// Returns the default bundled plugins root directory.
     ///
     /// Resolution order (first existing path wins):
-    /// 1. `<exe_dir>/../share/claw/plugins/bundled` — standard install layout
+    /// 1. `<exe_dir>/../share/ene/plugins/bundled` — standard install layout
     /// 2. `<exe_dir>/bundled` — simple relocated layout
     /// 3. `CARGO_MANIFEST_DIR/bundled` — dev/source-tree fallback (only if it exists)
-    /// 4. `<exe_dir>/../share/claw/plugins/bundled` — canonical default even if missing
+    /// 4. `<exe_dir>/../share/ene/plugins/bundled` — canonical default even if missing
     ///
     /// This avoids baking in a compile-time source-tree path that may be
     /// inaccessible at runtime (e.g. a root-owned repo directory).
     #[must_use]
     pub fn bundled_root() -> PathBuf {
-        // Candidate 1: standard FHS install layout — <prefix>/bin/claw -> <prefix>/share/claw/plugins/bundled
+        // Candidate 1: standard FHS install layout — <prefix>/bin/ene -> <prefix>/share/ene/plugins/bundled
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(exe_dir) = exe_path.parent() {
                 let share_path = exe_dir
                     .join("..")
                     .join("share")
-                    .join("claw")
+                    .join("ene")
                     .join("plugins")
                     .join("bundled");
                 if share_path.exists() {
@@ -1200,7 +1276,7 @@ impl PluginManager {
                 return exe_dir
                     .join("..")
                     .join("share")
-                    .join("claw")
+                    .join("ene")
                     .join("plugins")
                     .join("bundled");
             }
@@ -1343,7 +1419,7 @@ impl PluginManager {
             && self.config.install_policy.is_none()
         {
             review.warning = Some(
-                "it runs the programs above on this machine, outside claw's sandbox; install it only if you trust its source"
+                "it runs the programs above on this machine, outside ene's sandbox; install it only if you trust its source"
                     .to_string(),
             );
         }
@@ -1826,7 +1902,7 @@ impl PluginManager {
 }
 
 /// Environment variable lock for test isolation.
-/// Guards against concurrent modification of `CLAW_CONFIG_HOME`.
+/// Guards against concurrent modification of `ENE_CONFIG_HOME`.
 #[cfg(test)]
 fn env_lock() -> &'static std::sync::Mutex<()> {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

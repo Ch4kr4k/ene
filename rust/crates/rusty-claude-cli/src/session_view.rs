@@ -1,0 +1,367 @@
+//! What the commands about the session show (`/usage`, `/context`,
+//! `/status`, …), from a copy of it: the REPL's own at the prompt, and while
+//! a reply runs, when the turn has the session, the one from its start with
+//! the model calls made since.
+
+use std::sync::Mutex;
+
+use runtime::{estimate_session_tokens, TokenUsage, UsageTracker};
+
+use crate::live_reports::turned_off_features;
+use crate::repl_commands::{
+    compaction_generation, context_breakdown, copy_to_clipboard, message_text,
+};
+#[allow(clippy::wildcard_imports)]
+use crate::*;
+
+pub(crate) struct SessionView {
+    model: String,
+    session: runtime::Session,
+    session_id: String,
+    session_path: PathBuf,
+    permission_mode: PermissionMode,
+    system_prompt: Vec<String>,
+    allowed_tools: Option<AllowedToolSet>,
+    prompt_history: Vec<PromptHistoryEntry>,
+    /// Usage of the calls since the copy was made.
+    since: Vec<TokenUsage>,
+}
+
+/// The session at the start of the running turn.
+static IN_TURN: Mutex<Option<SessionView>> = Mutex::new(None);
+
+fn in_turn() -> std::sync::MutexGuard<'static, Option<SessionView>> {
+    IN_TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A turn starts from this session.
+pub(crate) fn turn_starts(view: SessionView) {
+    *in_turn() = Some(view);
+}
+
+/// A model call of the running turn finished.
+pub(crate) fn add_call(usage: TokenUsage) {
+    if let Some(view) = in_turn().as_mut() {
+        view.since.push(usage);
+    }
+}
+
+/// Runs `show` on the running turn's session; false when there is none.
+pub(crate) fn during_turn(show: impl FnOnce(&SessionView)) -> bool {
+    in_turn().as_ref().map(show).is_some()
+}
+
+impl LiveCli {
+    pub(crate) fn view(&self) -> SessionView {
+        SessionView {
+            model: self.model.clone(),
+            session: self.runtime.session().clone(),
+            session_id: self.session.id.clone(),
+            session_path: self.session.path.clone(),
+            permission_mode: self.permission_mode,
+            system_prompt: self.effective_system_prompt(),
+            allowed_tools: self.allowed_tools.clone(),
+            prompt_history: self.prompt_history.clone(),
+            since: Vec::new(),
+        }
+    }
+}
+
+impl SessionView {
+    fn calls(&self) -> Vec<TokenUsage> {
+        self.session
+            .messages
+            .iter()
+            .filter_map(|message| message.usage)
+            .chain(self.since.iter().copied())
+            .collect()
+    }
+
+    fn tracker(&self) -> UsageTracker {
+        let mut tracker = UsageTracker::new();
+        for usage in self.calls() {
+            tracker.record(usage);
+        }
+        tracker
+    }
+
+    /// `/stats`.
+    pub(crate) fn stats(&self) {
+        println!(
+            "{}\n\n{}",
+            format_cost_report(Some(&self.model), self.tracker().cumulative_usage()),
+            step_stats::report()
+        );
+    }
+
+    /// `/session list`.
+    pub(crate) fn sessions(&self) -> Result<(), Box<dyn std::error::Error>> {
+        println!("{}", render_session_list(&self.session_id)?);
+        Ok(())
+    }
+
+    /// The session with the `/btw` chat's `exchanges` after it, saved as one
+    /// of its own; its id.
+    pub(crate) fn fork_with(
+        &self,
+        exchanges: &[runtime::turn_keys::side::Exchange],
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let mut forked = self.session.fork(Some("btw".to_string()));
+        for exchange in exchanges {
+            forked.push_user_text(exchange.question.clone())?;
+            forked.push_message(ConversationMessage::assistant(vec![ContentBlock::Text {
+                text: exchange.answer.clone().unwrap_or_default(),
+            }]))?;
+        }
+        let handle = create_managed_session_handle(&forked.session_id)?;
+        let forked = forked.with_persistence_path(handle.path.clone());
+        forked.save_to_path(&handle.path)?;
+        Ok(handle.id)
+    }
+
+    /// `/context`: what fills the context window.
+    pub(crate) fn context(&self) {
+        let session = &self.session;
+        let estimated = estimate_session_tokens(session);
+        let window = api::model_token_limit(&self.model).map(|limit| limit.context_window_tokens);
+        println!("Context");
+        println!("  Messages         {}", session.messages.len());
+        match window {
+            Some(window) => {
+                #[allow(clippy::cast_precision_loss)]
+                let percent = estimated as f64 / f64::from(window) * 100.0;
+                println!("  Estimated tokens ~{estimated} of {window} ({percent:.1}%)");
+            }
+            None => println!("  Estimated tokens ~{estimated} (context window unknown)"),
+        }
+        println!("  Compactions      {}", compaction_generation(session));
+        if let Some(threshold) = crate::window_auto_compaction_threshold(&self.model) {
+            println!("  Auto-compact at  ~{threshold} tokens");
+        }
+        let system_prompt = &self.system_prompt;
+        let tools = crate::current_tool_registry()
+            .map(|registry| {
+                crate::sent_tool_definitions(&registry, &self.model, self.allowed_tools.as_ref())
+            })
+            .unwrap_or_default();
+        let breakdown = context_breakdown(system_prompt, &tools, session);
+        println!("Where it goes (estimated, ~4 characters a token)");
+        for (label, tokens, detail) in &breakdown {
+            println!("  {label:<16} ~{tokens:<7} {detail}");
+        }
+        let added = tools::additional_workspace_roots();
+        if !added.is_empty() {
+            println!("  Extra dirs       {}", added.len());
+        }
+        println!("Use /compact to summarise older messages, /context clear to start fresh.");
+    }
+
+    /// `/usage`: token usage and cost for the session, and graphs of it and
+    /// of the last two weeks.
+    pub(crate) fn usage(&self) {
+        let tracker = self.tracker();
+        let total = tracker.cumulative_usage();
+        let last = tracker.current_turn_usage();
+        println!("Usage");
+        println!("  Model            {}", self.model);
+        println!("  API calls        {}", tracker.turns());
+        println!("  Input tokens     {}", total.input_tokens);
+        println!("  Output tokens    {}", total.output_tokens);
+        println!("  Cache create     {}", total.cache_creation_input_tokens);
+        println!("  Cache read       {}", total.cache_read_input_tokens);
+        if total.input_tokens + total.cache_read_input_tokens > 0 {
+            let hit = f64::from(total.cache_read_input_tokens)
+                / f64::from(total.input_tokens + total.cache_read_input_tokens)
+                * 100.0;
+            println!("  Cache hit rate   {hit:.1}%");
+        }
+        println!(
+            "  Last call        {} in / {} out",
+            last.input_tokens, last.output_tokens
+        );
+        println!(
+            "  Estimated cost   {}",
+            crate::cost::describe(Some(&self.model), total)
+        );
+        let graphs = crate::usage_graph::report(&self.calls());
+        if !graphs.is_empty() {
+            println!("\n{graphs}");
+        }
+    }
+
+    pub(crate) fn cost(&self) {
+        let cumulative = self.tracker().cumulative_usage();
+        println!("{}", format_cost_report(Some(&self.model), cumulative));
+    }
+
+    pub(crate) fn status(&self) {
+        let tracker = self.tracker();
+        let cumulative = tracker.cumulative_usage();
+        let latest = tracker.current_turn_usage();
+        println!(
+            "{}",
+            format_status_report(
+                &self.model,
+                StatusUsage {
+                    message_count: self.session.messages.len(),
+                    turns: tracker.turns(),
+                    latest,
+                    cumulative,
+                    estimated_tokens: estimate_session_tokens(&self.session),
+                },
+                self.permission_mode.as_str(),
+                &status_context(Some(&self.session_path)).expect("status context should load"),
+                None, // #148: REPL /status doesn't carry flag provenance
+                None,
+            )
+        );
+        if let Ok(cwd) = env::current_dir() {
+            let broken = commands::broken_definition_files(&cwd);
+            if !broken.is_empty() {
+                println!("\nBroken definition files (not loaded)");
+                for (path, reason) in broken {
+                    println!("  {}  {reason}", path.display());
+                }
+            }
+            let off = turned_off_features(&cwd);
+            if !off.is_empty() {
+                println!("\nTurned off");
+                for (feature, by) in off {
+                    println!("  {feature:<28} {by}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn history(&self, count: Option<&str>) {
+        let limit = match parse_history_count(count) {
+            Ok(limit) => limit,
+            Err(message) => {
+                eprintln!("{message}");
+                return;
+            }
+        };
+        let session_entries = &self.session.prompt_history;
+        let entries = if session_entries.is_empty() {
+            if self.prompt_history.is_empty() {
+                collect_session_prompt_history(&self.session)
+            } else {
+                self.prompt_history
+                    .iter()
+                    .map(|entry| PromptHistoryEntry {
+                        timestamp_ms: entry.timestamp_ms,
+                        text: entry.text.clone(),
+                    })
+                    .collect()
+            }
+        } else {
+            session_entries
+                .iter()
+                .map(|entry| PromptHistoryEntry {
+                    timestamp_ms: entry.timestamp_ms,
+                    text: entry.text.clone(),
+                })
+                .collect()
+        };
+        println!("{}", render_prompt_history_report(&entries, limit));
+    }
+
+    /// `/files`: files the model has read or changed in this conversation.
+    pub(crate) fn files(&self) {
+        let mut seen: Vec<(String, &'static str)> = Vec::new();
+        for message in &self.session.messages {
+            for block in &message.blocks {
+                let ContentBlock::ToolUse { name, input, .. } = block else {
+                    continue;
+                };
+                let action = match name.as_str() {
+                    "read_file" => "read",
+                    "write_file" | "write_docx" | "write_pptx" | "write_xlsx" => "written",
+                    "edit_file" => "edited",
+                    "NotebookEdit" => "edited",
+                    _ => continue,
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
+                    continue;
+                };
+                let Some(path) = ["path", "file_path", "notebook_path"]
+                    .iter()
+                    .find_map(|key| value.get(key).and_then(serde_json::Value::as_str))
+                else {
+                    continue;
+                };
+                match seen.iter_mut().find(|(p, _)| p == path) {
+                    // A write or edit outranks a read.
+                    Some(entry) if entry.1 == "read" => entry.1 = action,
+                    Some(_) => {}
+                    None => seen.push((path.to_string(), action)),
+                }
+            }
+        }
+        if seen.is_empty() {
+            println!("No files in the conversation yet.");
+            return;
+        }
+        println!("Files in context");
+        for (path, action) in seen {
+            println!("  {action:<8} {path}");
+        }
+    }
+
+    /// `/copy [last|all]`: copy the last reply or the whole transcript.
+    pub(crate) fn copy(&self, target: Option<&str>) {
+        let session = &self.session;
+        let text = match target.map(|t| t.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("" | "last") => session
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == MessageRole::Assistant && !message_text(m).is_empty())
+                .map(message_text)
+                .unwrap_or_default(),
+            Some("all") => session
+                .messages
+                .iter()
+                .filter(|m| matches!(m.role, MessageRole::User | MessageRole::Assistant))
+                .filter(|m| !message_text(m).trim().is_empty())
+                .map(|m| {
+                    let who = if m.role == MessageRole::User {
+                        "User"
+                    } else {
+                        "Assistant"
+                    };
+                    format!("## {who}\n\n{}", message_text(m))
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            Some(other) => {
+                eprintln!("usage: /copy [last|all]  (got `{other}`)");
+                return;
+            }
+        };
+        if text.trim().is_empty() {
+            println!("Nothing to copy yet.");
+            return;
+        }
+        match copy_to_clipboard(&text) {
+            Ok(method) => println!("Copied {} characters ({method}).", text.chars().count()),
+            Err(error) => eprintln!("copy failed: {error}"),
+        }
+    }
+
+    pub(crate) fn export(
+        &self,
+        requested_path: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let export_path = resolve_export_path(requested_path, &self.session)?;
+        fs::write(&export_path, render_export_text(&self.session))?;
+        println!(
+            "Export\n  Result           wrote transcript\n  File             {}\n  Messages         {}",
+            export_path.display(),
+            self.session.messages.len(),
+        );
+        Ok(())
+    }
+}

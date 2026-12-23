@@ -18,8 +18,8 @@ pub(super) fn programs_of(manifest: &PluginManifest) -> Vec<String> {
             "after each failed tool call (PostToolUseFailure hook)",
             &manifest.hooks.post_tool_use_failure,
         ),
-        ("when claw starts (Init)", &manifest.lifecycle.init),
-        ("when claw exits (Shutdown)", &manifest.lifecycle.shutdown),
+        ("when ene starts (Init)", &manifest.lifecycle.init),
+        ("when ene exits (Shutdown)", &manifest.lifecycle.shutdown),
     ] {
         for command in commands {
             runs.push(format!("{command}  — {when}"));
@@ -31,6 +31,21 @@ pub(super) fn programs_of(manifest: &PluginManifest) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(" ");
         runs.push(format!("{command}  — as the tool `{}`", tool.name));
+    }
+    for pane in &manifest.panes {
+        runs.push(format!(
+            "{} {}  — shows the pane `{}`",
+            pane.command,
+            pane.args.join(" "),
+            pane.name
+        ));
+        for button in &pane.buttons {
+            runs.push(format!(
+                "{}  — when you press `{}`",
+                button.what(),
+                button.label
+            ));
+        }
     }
     runs
 }
@@ -136,15 +151,15 @@ pub(super) fn detect_claude_code_manifest_contract_gaps(
     for (field, detail) in [
         (
             "skills",
-            "plugin manifest field `skills` uses the Claude Code plugin contract; `claw` does not load plugin-managed skills and instead discovers skills from local roots such as `.claw/skills`, `.omc/skills`, `.agents/skills`, `~/.omc/skills`, and `~/.claude/skills/omc-learned`.",
+            "plugin manifest field `skills` uses the Claude Code plugin contract; `ene` does not load plugin-managed skills and instead discovers skills from local roots such as `.ene/skills`, `.omc/skills`, `.agents/skills`, `~/.omc/skills`, and `~/.claude/skills/omc-learned`.",
         ),
         (
             "mcpServers",
-            "plugin manifest field `mcpServers` uses the Claude Code plugin contract; `claw` does not import MCP servers from plugin manifests.",
+            "plugin manifest field `mcpServers` uses the Claude Code plugin contract; `ene` does not import MCP servers from plugin manifests.",
         ),
         (
             "agents",
-            "plugin manifest field `agents` uses the Claude Code plugin contract; `claw` does not load plugin-managed agent markdown catalogs from plugin manifests.",
+            "plugin manifest field `agents` uses the Claude Code plugin contract; `ene` does not load plugin-managed agent markdown catalogs from plugin manifests.",
         ),
     ] {
         if root.contains_key(field) {
@@ -160,7 +175,7 @@ pub(super) fn detect_claude_code_manifest_contract_gaps(
         .is_some_and(|commands| commands.iter().any(Value::is_string))
     {
         errors.push(PluginManifestValidationError::UnsupportedManifestContract {
-            detail: "plugin manifest field `commands` uses Claude Code-style directory globs; `claw` slash dispatch is still built-in and does not load plugin slash command markdown files.".to_string(),
+            detail: "plugin manifest field `commands` uses Claude Code-style directory globs; `ene` slash dispatch is still built-in and does not load plugin slash command markdown files.".to_string(),
         });
     }
 
@@ -172,7 +187,7 @@ pub(super) fn detect_claude_code_manifest_contract_gaps(
             ) {
                 errors.push(PluginManifestValidationError::UnsupportedManifestContract {
                     detail: format!(
-                        "plugin hook `{hook_name}` uses the Claude Code lifecycle contract; `claw` plugins currently support only PreToolUse, PostToolUse, and PostToolUseFailure."
+                        "plugin hook `{hook_name}` uses the Claude Code lifecycle contract; `ene` plugins currently support only PreToolUse, PostToolUse, and PostToolUseFailure."
                     ),
                 });
             }
@@ -233,6 +248,7 @@ pub(super) fn build_plugin_manifest(
     );
     let tools = build_manifest_tools(root, raw.tools, &mut errors);
     let commands = build_manifest_commands(root, raw.commands, &mut errors);
+    validate_panes(root, &raw.panes, &mut errors);
 
     if !errors.is_empty() {
         return Err(PluginError::ManifestValidation(errors));
@@ -250,7 +266,44 @@ pub(super) fn build_plugin_manifest(
         commands,
         dependencies: raw.dependencies,
         optional_dependencies: raw.optional_dependencies,
+        panes: raw.panes,
     })
+}
+
+fn validate_panes(
+    root: &Path,
+    panes: &[PluginPaneManifest],
+    errors: &mut Vec<PluginManifestValidationError>,
+) {
+    let mut seen = BTreeSet::new();
+    for pane in panes {
+        let name = pane.name.trim();
+        // `/pane <name>` splits at spaces.
+        if name.is_empty() || name != pane.name || name.contains(char::is_whitespace) {
+            errors.push(PluginManifestValidationError::EmptyEntryField {
+                kind: "pane",
+                field: "name (one word)",
+                name: Some(pane.name.clone()),
+            });
+        } else if !seen.insert(name) {
+            errors.push(PluginManifestValidationError::DuplicateEntry {
+                kind: "pane",
+                name: name.to_string(),
+            });
+        }
+        validate_command_entry(root, &pane.command, "pane", errors);
+        for button in &pane.buttons {
+            match (&button.prompt, &button.command) {
+                (Some(prompt), None) if !prompt.trim().is_empty() => {}
+                (None, Some(command)) => validate_command_entry(root, command, "button", errors),
+                _ => errors.push(PluginManifestValidationError::EmptyEntryField {
+                    kind: "button",
+                    field: "prompt or command (one of them)",
+                    name: Some(button.label.clone()),
+                }),
+            }
+        }
+    }
 }
 
 pub(super) fn validate_required_manifest_field(

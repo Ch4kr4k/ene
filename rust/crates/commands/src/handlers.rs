@@ -13,7 +13,7 @@ pub fn handle_plugins_slash_command(
     approve: &mut dyn FnMut(&InstallReview) -> bool,
 ) -> Result<PluginsCommandResult, PluginError> {
     match action {
-        // The Built-in tab: plugins that ship with claw.
+        // The Built-in tab: plugins that ship with ene.
         Some("builtin" | "built-in") => {
             let report = manager.plugin_registry_report()?;
             let plugins = report
@@ -28,7 +28,7 @@ pub fn handle_plugins_slash_command(
                 .collect::<Vec<_>>();
             let mut message = render_plugins_report(&plugins).replacen(
                 "Plugins",
-                "Built-in plugins (ship with claw; /plugin enable|disable <name>)",
+                "Built-in plugins (ship with ene; /plugin enable|disable <name>)",
                 1,
             );
             if plugins.is_empty() {
@@ -208,7 +208,7 @@ pub fn handle_agents_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             if filter.starts_with('-') {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unknown option for `agents list`: {filter}\nUsage: claw agents list [<filter>]\nFilters are name substrings, not flags."),
+                    format!("unknown option for `agents list`: {filter}\nUsage: ene agents list [<filter>]\nFilters are name substrings, not flags."),
                 ));
             }
             let roots = discover_definition_roots(cwd, "agents");
@@ -240,7 +240,7 @@ pub fn handle_agents_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
                 let extra = name_raw.split_once(' ').map(|(_, e)| e).unwrap_or("");
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unexpected extra arguments after agent name\nUsage: claw agents show <name>\nUnexpected extra: '{extra}'"),
+                    format!("unexpected extra arguments after agent name\nUsage: ene agents show <name>\nUnexpected extra: '{extra}'"),
                 ));
             }
             let roots = discover_definition_roots(cwd, "agents");
@@ -259,7 +259,7 @@ pub fn handle_agents_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
         }
         Some("create") => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "missing_argument: agents create requires an agent name.\nUsage: claw agents create <name>",
+            "missing_argument: agents create requires an agent name.\nUsage: ene agents create <name>",
         )),
         Some(args) if args.starts_with("create ") => {
             let mut parts = args.split_whitespace();
@@ -267,13 +267,13 @@ pub fn handle_agents_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             let Some(name) = parts.next() else {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "missing_argument: agents create requires an agent name.\nUsage: claw agents create <name>",
+                    "missing_argument: agents create requires an agent name.\nUsage: ene agents create <name>",
                 ));
             };
             if let Some(extra) = parts.next() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unexpected extra arguments after agent name\nUsage: claw agents create <name>\nUnexpected extra: '{extra}'"),
+                    format!("unexpected extra arguments after agent name\nUsage: ene agents create <name>\nUnexpected extra: '{extra}'"),
                 ));
             }
             let agent = create_agent(name, cwd)?;
@@ -314,7 +314,7 @@ pub fn handle_agents_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "status": "error",
                     "error_kind": "unknown_option",
                     "unexpected": filter,
-                    "hint": "Usage: claw agents list [<filter>]\nFilters are name substrings, not flags.",
+                    "hint": "Usage: ene agents list [<filter>]\nFilters are name substrings, not flags.",
                 }));
             }
             let roots = discover_definition_roots(cwd, "agents");
@@ -364,7 +364,7 @@ pub fn handle_agents_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "status": "error",
                     "error_kind": "unexpected_extra_args",
                     "unexpected": extra_token,
-                    "hint": format!("Usage: claw agents show <name>\nUnexpected extra: '{extra_token}'"),
+                    "hint": format!("Usage: ene agents show <name>\nUnexpected extra: '{extra_token}'"),
                 }));
             }
             let roots = discover_definition_roots(cwd, "agents");
@@ -384,7 +384,7 @@ pub fn handle_agents_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     // #734: parity with skills show which always emits a message field
                     "message": format!("agent '{}' not found", name),
                     // #760: hint so callers know how to enumerate available agents
-                    "hint": "Run `claw agents list` to see available agents.",
+                    "hint": "Run `ene agents list` to see available agents.",
                 }));
             }
             let matched_collection = AgentCollection {
@@ -411,7 +411,7 @@ pub fn handle_agents_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "status": "error",
                     "error_kind": "unexpected_extra_args",
                     "unexpected": extra,
-                    "hint": format!("Usage: claw agents create <name>\nUnexpected extra: '{extra}'"),
+                    "hint": format!("Usage: ene agents create <name>\nUnexpected extra: '{extra}'"),
                 }));
             }
             match create_agent(name, cwd) {
@@ -491,7 +491,7 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             if filter.starts_with('-') {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unknown option for `skills list`: {filter}\nUsage: claw skills list [<filter>]\nFilters are name substrings, not flags."),
+                    format!("unknown option for `skills list`: {filter}\nUsage: ene skills list [<filter>]\nFilters are name substrings, not flags."),
                 ));
             }
             let roots = discover_skill_roots(cwd);
@@ -523,7 +523,7 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
                 let extra = name_raw.split_once(' ').map(|(_, e)| e).unwrap_or("");
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("unexpected extra arguments after skill name\nUsage: claw skills show <name>\nUnexpected extra: '{extra}'"),
+                    format!("unexpected extra arguments after skill name\nUsage: ene skills show <name>\nUnexpected extra: '{extra}'"),
                 ));
             }
             let roots = discover_skill_roots(cwd);
@@ -536,14 +536,14 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             if matched.is_empty() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    format!("skill '{name_raw}' not found\nRun `claw skills list` to see available skills."),
+                    format!("skill '{name_raw}' not found\nRun `ene skills list` to see available skills."),
                 ));
             }
             Ok(render_skills_report(&matched))
         }
         Some("install") => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "missing_argument: skills install requires an install source.\nUsage: claw skills install <path>",
+            "missing_argument: skills install requires an install source.\nUsage: ene skills install <path>",
         )),
         // #95: support --project flag for project-level install
         Some(args) if args.starts_with("install ") => {
@@ -556,11 +556,11 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             if target.is_empty() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "missing_argument: skills install requires an install source.\nUsage: claw skills install [--project] <path>",
+                    "missing_argument: skills install requires an install source.\nUsage: ene skills install [--project] <path>",
                 ));
             }
             let install = if project_flag {
-                let project_root = cwd.join(".claw").join("skills");
+                let project_root = cwd.join(".ene").join("skills");
                 install_skill_into(target, cwd, &project_root)?
             } else {
                 install_skill(target, cwd)?
@@ -569,7 +569,7 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
         }
         Some("uninstall" | "remove" | "delete") => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "missing_argument: skills uninstall requires a skill name.\nUsage: claw skills uninstall <name>",
+            "missing_argument: skills uninstall requires a skill name.\nUsage: ene skills uninstall <name>",
         )),
         Some(args)
             if args.starts_with("uninstall ")
@@ -581,7 +581,7 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
             if target.is_empty() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "missing_argument: skills uninstall requires a skill name.\nUsage: claw skills uninstall <name>",
+                    "missing_argument: skills uninstall requires a skill name.\nUsage: ene skills uninstall <name>",
                 ));
             }
             match uninstall_skill(target)? {
@@ -593,7 +593,7 @@ pub fn handle_skills_slash_command(args: Option<&str>, cwd: &Path) -> std::io::R
                 } => Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
                     format!(
-                        "skill '{requested}' not found\nAvailable skills: {}\nRun `claw skills list` to see available skills.",
+                        "skill '{requested}' not found\nAvailable skills: {}\nRun `ene skills list` to see available skills.",
                         format_optional_list(&available_names)
                     ),
                 )),
@@ -632,7 +632,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "status": "error",
                     "error_kind": "unknown_option",
                     "unexpected": filter,
-                    "hint": "Usage: claw skills list [<filter>]\nFilters are name substrings, not flags.",
+                    "hint": "Usage: ene skills list [<filter>]\nFilters are name substrings, not flags.",
                 }));
             }
             let roots = discover_skill_roots(cwd);
@@ -681,7 +681,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "status": "error",
                     "error_kind": "unexpected_extra_args",
                     "unexpected": extra_token,
-                    "hint": format!("Usage: claw skills show <name>\nUnexpected extra: '{extra_token}'"),
+                    "hint": format!("Usage: ene skills show <name>\nUnexpected extra: '{extra_token}'"),
                 }));
             }
             let roots = discover_skill_roots(cwd);
@@ -701,7 +701,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                     "message": format!("skill '{}' not found", name),
                     "requested": name,
                     // #761: hint so callers know how to enumerate available skills
-                    "hint": "Run `claw skills list` to see available skills.",
+                    "hint": "Run `ene skills list` to see available skills.",
                 }));
             }
             let matched_collection = SkillCollection {
@@ -716,7 +716,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
         Some("install") => Ok(render_skills_missing_argument_json(
             "install",
             "install_source",
-            "Usage: claw skills install <path>",
+            "Usage: ene skills install <path>",
         )),
         // #95: support --project flag for project-level install
         Some(args) if args.starts_with("install ") => {
@@ -730,11 +730,11 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                 return Ok(render_skills_missing_argument_json(
                     "install",
                     "install_source",
-                    "Usage: claw skills install [--project] <path>",
+                    "Usage: ene skills install [--project] <path>",
                 ));
             }
             let result = if project_flag {
-                let project_root = cwd.join(".claw").join("skills");
+                let project_root = cwd.join(".ene").join("skills");
                 install_skill_into(target, cwd, &project_root)
             } else {
                 install_skill(target, cwd)
@@ -747,7 +747,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
         Some("uninstall" | "remove" | "delete") => Ok(render_skills_missing_argument_json(
             "uninstall",
             "skill_name",
-            "Usage: claw skills uninstall <name>",
+            "Usage: ene skills uninstall <name>",
         )),
         Some(args)
             if args.starts_with("uninstall ")
@@ -760,7 +760,7 @@ pub fn handle_skills_slash_command_json(args: Option<&str>, cwd: &Path) -> std::
                 return Ok(render_skills_missing_argument_json(
                     "uninstall",
                     "skill_name",
-                    "Usage: claw skills uninstall <name>",
+                    "Usage: ene skills uninstall <name>",
                 ));
             }
             match uninstall_skill(target)? {
@@ -856,7 +856,7 @@ pub fn resolve_skill_invocation(
     Ok(dispatch)
 }
 
-/// A custom agent definition (`.claw/agents/`, `.claude/agents/`,
+/// A custom agent definition (`.ene/agents/`, `.claude/agents/`,
 /// `~/.claude/agents/`, … as `/agents` lists them) the Agent tool runs
 /// when its `subagent_type` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -871,6 +871,23 @@ pub struct CustomAgent {
     /// `developer_instructions` (Codex TOML).
     pub prompt: String,
     pub path: PathBuf,
+    /// `memory:` a folder of notes the agent keeps between runs.
+    pub memory: Option<AgentMemory>,
+    /// `isolation: worktree`: it works in a git worktree of its own.
+    pub worktree: bool,
+    /// `skills:` whose instructions it starts with.
+    pub skills: Vec<String>,
+    /// `maxTurns:` the model replies one run may take.
+    pub max_turns: Option<usize>,
+}
+
+/// Which runs share an agent's memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentMemory {
+    /// `memory: user`: those in every project.
+    User,
+    /// `memory: project` (or `local`): those in the same project.
+    Project,
 }
 
 /// The custom agents for `cwd`, each name once (the first root wins, as in
@@ -900,7 +917,20 @@ pub fn custom_agents(cwd: &Path) -> Vec<CustomAgent> {
                     frontmatter_list(&contents, "tools"),
                 )
             };
+            let field = |key: &str| {
+                frontmatter_list(&contents, key).and_then(|values| values.into_iter().next())
+            };
             Some(CustomAgent {
+                memory: match field("memory").as_deref() {
+                    Some("user") => Some(AgentMemory::User),
+                    Some("project" | "local") => Some(AgentMemory::Project),
+                    _ => None,
+                },
+                worktree: field("isolation").as_deref() == Some("worktree"),
+                skills: frontmatter_list(&contents, "skills").unwrap_or_default(),
+                max_turns: field("maxTurns")
+                    .and_then(|turns| turns.parse().ok())
+                    .filter(|turns| *turns > 0),
                 name: agent.name,
                 description: agent.description,
                 model: agent.model,

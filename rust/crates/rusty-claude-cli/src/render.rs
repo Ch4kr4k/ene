@@ -9,14 +9,16 @@ use crossterm::cursor::{MoveToColumn, RestorePosition, SavePosition};
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor, Stylize};
 use crossterm::terminal::{Clear, ClearType};
 use crossterm::{execute, queue};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream,
+};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
-use syntect::util::{as_24_bit_terminal_escaped, LinesWithEndings};
+use syntect::util::LinesWithEndings;
 
 /// Named colour themes, selectable with `/theme`, the `theme` setting, or
-/// `CLAW_THEME`. `NO_COLOR` selects `none` unless a theme is set explicitly.
+/// `ENE_THEME`. `NO_COLOR` selects `none` unless a theme is set explicitly.
 /// Ported from the theme set in `AzureAiHarness`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeName {
@@ -80,10 +82,10 @@ impl ThemeName {
         }
     }
 
-    /// Theme from `CLAW_THEME`, falling back to `none` under `NO_COLOR`.
+    /// Theme from `ENE_THEME`, falling back to `none` under `NO_COLOR`.
     #[must_use]
     pub fn from_env() -> Self {
-        if let Some(theme) = std::env::var("CLAW_THEME")
+        if let Some(theme) = std::env::var("ENE_THEME")
             .ok()
             .and_then(|name| Self::parse(&name).ok())
         {
@@ -141,7 +143,6 @@ pub struct ColorTheme {
     link: Color,
     quote: Color,
     table_border: Color,
-    code_block_border: Color,
     spinner_active: Color,
     spinner_done: Color,
     spinner_failed: Color,
@@ -161,51 +162,74 @@ impl ColorTheme {
     pub fn for_theme(theme: ThemeName) -> Self {
         match theme {
             ThemeName::Dark => Self {
-                heading: Color::Cyan,
-                emphasis: Color::Magenta,
-                strong: Color::Yellow,
-                inline_code: Color::Green,
+                // Claude Code's colours: structure is told by weight, and
+                // only code, links and the spinner are coloured.
+                heading: Color::Reset,
+                emphasis: Color::Reset,
+                strong: Color::Reset,
+                inline_code: Color::Rgb {
+                    r: 0xb1,
+                    g: 0xb9,
+                    b: 0xf9,
+                },
                 link: Color::Blue,
-                quote: Color::AnsiValue(245),
-                table_border: Color::DarkCyan,
-                code_block_border: Color::AnsiValue(245),
-                spinner_active: Color::Blue,
-                spinner_done: Color::Green,
-                spinner_failed: Color::Red,
-                code_background: Some(236),
+                quote: Color::Reset,
+                table_border: Color::Reset,
+                spinner_active: Color::Rgb {
+                    r: 0xd7,
+                    g: 0x77,
+                    b: 0x57,
+                },
+                spinner_done: Color::Rgb {
+                    r: 0x4e,
+                    g: 0xba,
+                    b: 0x65,
+                },
+                spinner_failed: Color::Rgb {
+                    r: 0xff,
+                    g: 0x6b,
+                    b: 0x80,
+                },
+                code_background: None,
                 monochrome: false,
             },
             ThemeName::Light => Self {
-                heading: Color::DarkBlue,
-                emphasis: Color::DarkMagenta,
-                strong: Color::DarkYellow,
-                inline_code: Color::DarkGreen,
+                heading: Color::Reset,
+                emphasis: Color::Reset,
+                strong: Color::Reset,
+                inline_code: Color::Rgb {
+                    r: 0x57,
+                    g: 0x69,
+                    b: 0xf7,
+                },
                 link: Color::DarkBlue,
-                quote: Color::AnsiValue(245),
-                table_border: Color::DarkCyan,
-                code_block_border: Color::Grey,
-                spinner_active: Color::DarkBlue,
+                quote: Color::Reset,
+                table_border: Color::Reset,
+                spinner_active: Color::Rgb {
+                    r: 0xd7,
+                    g: 0x77,
+                    b: 0x57,
+                },
                 spinner_done: Color::DarkGreen,
                 spinner_failed: Color::DarkRed,
-                code_background: Some(255),
+                code_background: None,
                 monochrome: false,
             },
             // Solarized maps the "bright" ANSI slots to its base greys, so
             // only the normal accent colours are safe to use.
             ThemeName::Solarized | ThemeName::SolarizedLight => Self {
-                heading: Color::DarkBlue,
-                emphasis: Color::DarkMagenta,
-                strong: Color::DarkYellow,
+                heading: Color::Reset,
+                emphasis: Color::Reset,
+                strong: Color::Reset,
                 inline_code: Color::DarkCyan,
                 link: Color::DarkBlue,
-                quote: if theme == ThemeName::Solarized {
-                    Color::Green
-                } else {
-                    Color::Cyan
+                quote: Color::Reset,
+                table_border: Color::Reset,
+                spinner_active: Color::Rgb {
+                    r: 0xd7,
+                    g: 0x77,
+                    b: 0x57,
                 },
-                table_border: Color::DarkCyan,
-                code_block_border: Color::DarkCyan,
-                spinner_active: Color::DarkBlue,
                 spinner_done: Color::DarkGreen,
                 spinner_failed: Color::DarkRed,
                 code_background: None,
@@ -248,11 +272,6 @@ impl ColorTheme {
                     g: 0x42,
                     b: 0x61,
                 },
-                code_block_border: Color::Rgb {
-                    r: 0x56,
-                    g: 0x5f,
-                    b: 0x89,
-                },
                 spinner_active: Color::Rgb {
                     r: 0x7a,
                     g: 0xa2,
@@ -279,7 +298,6 @@ impl ColorTheme {
                 link: Color::Reset,
                 quote: Color::Reset,
                 table_border: Color::Reset,
-                code_block_border: Color::Reset,
                 spinner_active: Color::Reset,
                 spinner_done: Color::Reset,
                 spinner_failed: Color::Reset,
@@ -372,6 +390,76 @@ pub fn activity_color(theme: ThemeName) -> String {
     }
 }
 
+/// Turns line wrapping off and on: full-screen mode keeps the lines between
+/// them whole and scrolls them sideways.
+const NOWRAP_START: &str = "\x1b[?7l";
+const NOWRAP_END: &str = "\x1b[?7h";
+/// Widest a column gets in a table that scrolls sideways.
+const MAX_SCROLLING_COLUMN: usize = 60;
+
+fn nowrap_start() -> &'static str {
+    if runtime::turn_keys::screen::active() {
+        NOWRAP_START
+    } else {
+        ""
+    }
+}
+
+fn nowrap_end() -> &'static str {
+    if runtime::turn_keys::screen::active() {
+        NOWRAP_END
+    } else {
+        ""
+    }
+}
+
+/// Whether links are written as hyperlinks (OSC 8): always in full-screen
+/// mode, which opens them itself, else on terminals known to show them.
+fn hyperlinks() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let supported = || {
+        *SUPPORTED.get_or_init(|| {
+            let is_set = |name| std::env::var_os(name).is_some();
+            let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+            let term = std::env::var("TERM").unwrap_or_default();
+            ["ghostty", "iTerm.app", "WezTerm", "vscode"].contains(&program.as_str())
+                || ["kitty", "ghostty", "alacritty", "foot"]
+                    .iter()
+                    .any(|name| term.contains(name))
+                || is_set("KITTY_WINDOW_ID")
+                || is_set("WT_SESSION")
+                || is_set("VTE_VERSION")
+        })
+    };
+    runtime::turn_keys::screen::active()
+        || (runtime::turn_keys::stdout_is_terminal() && supported())
+}
+
+/// `label` as a link to `address`.
+fn hyperlink(address: &str, label: &str, color: Color) -> String {
+    // A control character would end the sequence early.
+    let address: String = address.chars().filter(|ch| !ch.is_control()).collect();
+    format!("\x1b]8;;{address}\x1b\\{}\x1b]8;;\x1b\\", label.with(color))
+}
+
+/// The first web address in `text`, as a byte range, without the
+/// punctuation that ends the sentence it is in.
+fn find_address(text: &str) -> Option<(usize, usize)> {
+    let start = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| text.find(scheme))
+        .min()?;
+    let tail = &text[start..];
+    let end = tail
+        .find(|ch: char| ch.is_whitespace() || "\"'<>`|".contains(ch))
+        .unwrap_or(tail.len());
+    let mut address = tail[..end].trim_end_matches(['.', ',', ':', ';', '!', '?', '*']);
+    if address.ends_with(')') && !address.contains('(') {
+        address = address.trim_end_matches(')');
+    }
+    (address.len() > "https://".len()).then_some((start, start + address.len()))
+}
+
 /// Blank columns kept on each side of replies and tool output.
 pub const OUTPUT_MARGIN: usize = 2;
 
@@ -401,6 +489,10 @@ pub struct MarginWriter<W: Write> {
     pending_spaces: usize,
     escape: Option<String>,
     partial_utf8: Vec<u8>,
+    /// Lines are kept whole (between [`nowrap_start`] and [`nowrap_end`]).
+    nowrap: bool,
+    /// Drawn in the left margin of the first line, e.g. `● `.
+    bullet: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,7 +528,15 @@ impl<W: Write> MarginWriter<W> {
             pending_spaces: 0,
             escape: None,
             partial_utf8: Vec::new(),
+            nowrap: false,
+            bullet: None,
         }
+    }
+
+    /// Puts `bullet` (as wide as the left margin) before the first line.
+    pub fn with_bullet(mut self, bullet: String) -> Self {
+        self.bullet = Some(bullet);
+        self
     }
 
     pub fn into_inner(mut self) -> io::Result<W> {
@@ -453,7 +553,10 @@ impl<W: Write> MarginWriter<W> {
     fn start_line(&mut self) -> io::Result<()> {
         if self.at_line_start {
             self.at_line_start = false;
-            if self.sgr.is_empty() {
+            if let Some(bullet) = self.bullet.take() {
+                let margin = format!("\x1b[0m{bullet}{}", self.sgr);
+                self.emit(&margin)?;
+            } else if self.sgr.is_empty() {
                 self.emit(&" ".repeat(self.left))?;
             } else {
                 let margin = format!("\x1b[0m{}{}", " ".repeat(self.left), self.sgr);
@@ -497,6 +600,7 @@ impl<W: Write> MarginWriter<W> {
         self.start_line()?;
         let word_width = self.word.iter().map(|(_, w)| w).sum::<usize>();
         if word_width > 0
+            && !self.nowrap
             && self.col + self.pending_spaces + word_width > width
             && self.col > self.continuation_width
         {
@@ -509,6 +613,7 @@ impl<W: Write> MarginWriter<W> {
         }
         for (token, token_width) in std::mem::take(&mut self.word) {
             if token_width > 0
+                && !self.nowrap
                 && self.col + token_width > width
                 && self.col > self.continuation_width
             {
@@ -553,6 +658,15 @@ impl<W: Write> MarginWriter<W> {
             };
             if done {
                 let sequence = self.escape.take().unwrap_or_default();
+                if matches!(sequence.as_str(), NOWRAP_START | NOWRAP_END) {
+                    self.flush_word()?;
+                    self.nowrap = sequence == NOWRAP_START;
+                    return self.emit(&sequence);
+                }
+                if sequence == "\x1b[2K" && self.at_line_start && self.word.is_empty() {
+                    // Clears what was on the line, not the margin's bullet.
+                    return self.emit(&sequence);
+                }
                 self.word.push((sequence, 0));
             }
             return Ok(());
@@ -695,7 +809,7 @@ pub fn start_thinking(label: &str) {
     let color = ColorTheme::for_theme(current_theme()).spinner_active;
     let started = Instant::now();
     let Ok(handle) = thread::Builder::new()
-        .name("claw-thinking".to_string())
+        .name("ene-thinking".to_string())
         .spawn(move || {
             const WIDTH: usize = 6;
             let mut tick = 0_usize;
@@ -832,28 +946,32 @@ impl RenderState {
     fn style_text(&self, text: &str, theme: &ColorTheme) -> String {
         let mut style = text.stylize();
 
-        if matches!(self.heading_level, Some(1 | 2)) || self.strong > 0 {
+        if self.heading_level.is_some() || self.strong > 0 {
             style = style.bold();
         }
         if self.emphasis > 0 {
             style = style.italic();
         }
 
-        if let Some(level) = self.heading_level {
-            style = match level {
-                1 => style.with(theme.heading),
-                2 => style.white(),
-                3 => style.with(Color::Blue),
-                _ => style.with(Color::Grey),
-            };
-        } else if self.strong > 0 {
-            style = style.with(theme.strong);
-        } else if self.emphasis > 0 {
-            style = style.with(theme.emphasis);
+        if self.heading_level == Some(1) {
+            style = style.italic().underlined();
         }
-
         if self.quote > 0 {
-            style = style.with(theme.quote);
+            style = style.italic();
+        }
+        let color = if self.quote > 0 {
+            theme.quote
+        } else if self.heading_level.is_some() {
+            theme.heading
+        } else if self.strong > 0 {
+            theme.strong
+        } else if self.emphasis > 0 {
+            theme.emphasis
+        } else {
+            Color::Reset
+        };
+        if color != Color::Reset {
+            style = style.with(color);
         }
 
         format!("{style}")
@@ -897,11 +1015,15 @@ impl TerminalRenderer {
     #[must_use]
     pub fn with_theme(theme: ThemeName) -> Self {
         let syntax_set = SyntaxSet::load_defaults_newlines();
-        let mut themes = ThemeSet::load_defaults().themes;
-        let syntax_theme = themes
-            .remove(theme.syntax_theme_name())
-            .or_else(|| themes.remove("base16-ocean.dark"))
-            .unwrap_or_default();
+        let syntax_theme = if theme == ThemeName::Dark {
+            crate::syntax_themes::terminal_palette().clone()
+        } else {
+            let mut themes = ThemeSet::load_defaults().themes;
+            themes
+                .remove(theme.syntax_theme_name())
+                .or_else(|| themes.remove("base16-ocean.dark"))
+                .unwrap_or_default()
+        };
         Self {
             syntax_set,
             syntax_theme,
@@ -930,7 +1052,11 @@ impl TerminalRenderer {
         let mut code_buffer = String::new();
         let mut in_code_block = false;
 
-        for event in Parser::new_ext(&normalized, Options::all()) {
+        // Pieces of text are joined, so an address with `_` in it is whole.
+        for event in TextMergeStream::new(Parser::new_ext(
+            &normalized,
+            Options::all() - Options::ENABLE_SMART_PUNCTUATION,
+        )) {
             self.render_event(
                 event,
                 &mut state,
@@ -1009,7 +1135,7 @@ impl TerminalRenderer {
                     CodeBlockKind::Fenced(lang) => lang.to_string(),
                 };
                 code_buffer.clear();
-                self.start_code_block(code_language, output);
+                Self::start_code_block(output);
             }
             Event::End(TagEnd::CodeBlock) => {
                 self.finish_code_block(code_buffer, code_language, output);
@@ -1022,8 +1148,11 @@ impl TerminalRenderer {
             Event::Start(Tag::Strong) => state.strong += 1,
             Event::End(TagEnd::Strong) => state.strong = state.strong.saturating_sub(1),
             Event::Code(code) => {
-                let rendered =
-                    format!("{}", format!("`{code}`").with(self.color_theme.inline_code));
+                let rendered = if self.color_theme.monochrome {
+                    format!("`{code}`")
+                } else {
+                    format!("{}", code.as_ref().with(self.color_theme.inline_code))
+                };
                 state.append_raw(output, &rendered);
             }
             Event::Rule => output.push_str("---\n"),
@@ -1055,12 +1184,16 @@ impl TerminalRenderer {
                     } else {
                         link.text
                     };
-                    let rendered = format!(
-                        "{}",
-                        format!("[{label}]({})", link.destination)
-                            .underlined()
-                            .with(self.color_theme.link)
-                    );
+                    let rendered = if hyperlinks() {
+                        hyperlink(&link.destination, &label, self.color_theme.link)
+                    } else {
+                        format!(
+                            "{}",
+                            format!("[{label}]({})", link.destination)
+                                .underlined()
+                                .with(self.color_theme.link)
+                        )
+                    };
                     state.append_raw(output, &rendered);
                 }
             }
@@ -1130,7 +1263,7 @@ impl TerminalRenderer {
 
     fn start_quote(&self, state: &mut RenderState, output: &mut String) {
         state.quote += 1;
-        let _ = write!(output, "{}", "│ ".with(self.color_theme.quote));
+        let _ = write!(output, "{}", "▎ ".dim());
     }
 
     fn start_item(state: &mut RenderState, output: &mut String) {
@@ -1143,33 +1276,23 @@ impl TerminalRenderer {
                 *next_index += 1;
                 format!("{value}. ")
             }
-            _ => "• ".to_string(),
+            _ => "- ".to_string(),
         };
         output.push_str(&marker);
     }
 
-    fn start_code_block(&self, code_language: &str, output: &mut String) {
-        let label = if code_language.is_empty() {
-            "code".to_string()
-        } else {
-            code_language.to_string()
-        };
-        let _ = writeln!(
-            output,
-            "{}",
-            format!("╭─ {label}")
-                .bold()
-                .with(self.color_theme.code_block_border)
-        );
+    /// Code is not framed. In full-screen mode its lines are not wrapped
+    /// either: they scroll sideways.
+    fn start_code_block(output: &mut String) {
+        output.push_str(nowrap_start());
     }
 
     fn finish_code_block(&self, code_buffer: &str, code_language: &str, output: &mut String) {
-        output.push_str(&self.highlight_code(code_buffer, code_language));
-        let _ = write!(
-            output,
-            "{}",
-            "╰─".bold().with(self.color_theme.code_block_border)
+        output.push_str(
+            self.highlight_code(code_buffer, code_language)
+                .trim_end_matches('\n'),
         );
+        output.push_str(nowrap_end());
         output.push_str("\n\n");
         if crate::mermaid::is_mermaid(code_language) {
             output.push_str(&self.mermaid_diagram(code_buffer));
@@ -1201,13 +1324,33 @@ impl TerminalRenderer {
         if in_code_block {
             code_buffer.push_str(text);
         } else {
-            state.append_styled(output, text, &self.color_theme);
+            self.push_plain_text(text, state, output);
+        }
+    }
+
+    /// Text outside code; web addresses in it become links.
+    fn push_plain_text(&self, text: &str, state: &mut RenderState, output: &mut String) {
+        let mut rest = text;
+        while state.link_stack.is_empty() && hyperlinks() {
+            let Some((start, end)) = find_address(rest) else {
+                break;
+            };
+            if start > 0 {
+                state.append_styled(output, &rest[..start], &self.color_theme);
+            }
+            let address = &rest[start..end];
+            state.append_raw(output, &hyperlink(address, address, self.color_theme.link));
+            rest = &rest[end..];
+        }
+        if !rest.is_empty() {
+            state.append_styled(output, rest, &self.color_theme);
         }
     }
 
     /// Draws a table as a box, like Claude Code: `┌┬┐` on top, `├┼┤` between
-    /// rows, `└┴┘` at the bottom, cells aligned as the `:--:` row says. On a
-    /// terminal the columns shrink to fit between the output margins and long
+    /// rows, `└┴┘` at the bottom, cells aligned as the `:--:` row says. In
+    /// full-screen mode a table wider than the conversation scrolls sideways;
+    /// elsewhere the columns shrink to fit between the output margins. Long
     /// cells wrap inside their column, so the borders never break.
     fn render_table(&self, table: &TableState) -> String {
         let column_count = table
@@ -1235,10 +1378,21 @@ impl TerminalRenderer {
             })
             .collect::<Vec<_>>();
         let available = runtime::turn_keys::stdout_is_terminal()
-            .then(|| crossterm::terminal::size().ok())
+            .then(output_cols)
             .flatten()
-            .map(|(cols, _)| usize::from(cols).saturating_sub(2 * OUTPUT_MARGIN));
-        let widths = fit_column_widths(&natural, available);
+            .map(|cols| cols.saturating_sub(2 * OUTPUT_MARGIN));
+        let whole = |widths: &[usize]| widths.iter().sum::<usize>() + 3 * widths.len() + 1;
+        let scrolls = runtime::turn_keys::screen::active()
+            && available.is_some_and(|available| whole(&natural) > available);
+        let widths = if scrolls {
+            // Columns of very long text still wrap, so rows stay readable.
+            natural
+                .iter()
+                .map(|width| (*width).min(MAX_SCROLLING_COLUMN))
+                .collect()
+        } else {
+            fit_column_widths(&natural, available)
+        };
 
         let paint = |text: &str| format!("{}", text.with(self.color_theme.table_border));
         let rule = |left: &str, middle: &str, right: &str| {
@@ -1264,7 +1418,12 @@ impl TerminalRenderer {
             lines.extend(self.render_table_row(row, &widths, &table.alignments, false));
         }
         lines.push(rule("└", "┴", "┘"));
-        lines.join("\n")
+        let table = lines.join("\n");
+        if scrolls {
+            format!("{}{table}{}", nowrap_start(), nowrap_end())
+        } else {
+            table
+        }
     }
 
     /// One table row; a row whose cells wrap takes several lines.
@@ -1289,19 +1448,18 @@ impl TerminalRenderer {
                 for (index, width) in widths.iter().enumerate() {
                     let text = cells[index].get(line_index).map_or("", String::as_str);
                     let padding = width.saturating_sub(visible_width(text));
-                    let (before, after) =
-                        match alignments.get(index).copied().unwrap_or(Alignment::None) {
-                            Alignment::Right => (padding, 0),
-                            Alignment::Center => (padding / 2, padding - padding / 2),
-                            Alignment::Left | Alignment::None => (0, padding),
-                        };
+                    let (before, after) = match (is_header && !text.is_empty())
+                        .then_some(Alignment::Center)
+                        .or(alignments.get(index).copied())
+                        .unwrap_or(Alignment::None)
+                    {
+                        Alignment::Right => (padding, 0),
+                        Alignment::Center => (padding / 2, padding - padding / 2),
+                        Alignment::Left | Alignment::None => (0, padding),
+                    };
                     line.push(' ');
                     line.push_str(&" ".repeat(before));
-                    if is_header {
-                        let _ = write!(line, "{}", text.bold().with(self.color_theme.heading));
-                    } else {
-                        line.push_str(text);
-                    }
+                    line.push_str(text);
                     line.push_str(&" ".repeat(after + 1));
                     line.push_str(&border);
                 }
@@ -1326,7 +1484,7 @@ impl TerminalRenderer {
         for line in LinesWithEndings::from(code) {
             match syntax_highlighter.highlight_line(line, &self.syntax_set) {
                 Ok(ranges) => {
-                    let escaped = as_24_bit_terminal_escaped(&ranges[..], false);
+                    let escaped = crate::syntax_themes::terminal_text(&ranges);
                     colored_output.push_str(&apply_code_block_background(&escaped, background));
                 }
                 Err(_) => {
@@ -1336,24 +1494,6 @@ impl TerminalRenderer {
         }
 
         colored_output
-    }
-
-    fn code_block_header(&self, language: &str) -> String {
-        let label = if language.is_empty() {
-            "code"
-        } else {
-            language
-        };
-        format!(
-            "{}\n",
-            format!("╭─ {label}")
-                .bold()
-                .with(self.color_theme.code_block_border)
-        )
-    }
-
-    fn code_block_footer(&self) -> String {
-        format!("{}\n", "╰─".bold().with(self.color_theme.code_block_border))
     }
 
     /// Highlights `code` and returns only its last line, so a streamed code
@@ -1497,7 +1637,7 @@ impl MarkdownStreamState {
         }
         self.finish_table(renderer, &mut output);
         if let Some(fence) = self.fence.take() {
-            output.push_str(&renderer.code_block_footer());
+            output.push_str(nowrap_end());
             if crate::mermaid::is_mermaid(&fence.language) {
                 output.push('\n');
                 output.push_str(&renderer.mermaid_diagram(&fence.code));
@@ -1538,7 +1678,7 @@ impl MarkdownStreamState {
         }
         if let Some(fence) = &mut self.fence {
             if line_closes_fence(line, fence.marker) {
-                output.push_str(&renderer.code_block_footer());
+                output.push_str(nowrap_end());
                 if crate::mermaid::is_mermaid(&fence.language) {
                     output.push('\n');
                     output.push_str(&renderer.mermaid_diagram(&fence.code));
@@ -1569,7 +1709,7 @@ impl MarkdownStreamState {
                 .next()
                 .unwrap_or_default()
                 .to_string();
-            output.push_str(&renderer.code_block_header(&language));
+            output.push_str(nowrap_start());
             self.fence = Some(OpenFence {
                 marker,
                 language,
@@ -2014,6 +2154,17 @@ fn strip_ansi(input: &str) -> String {
                         break;
                     }
                 }
+            } else if chars.peek() == Some(&']') {
+                // A hyperlink: up to BEL or `ESC \`.
+                while let Some(next) = chars.next() {
+                    if next == '\x07' {
+                        break;
+                    }
+                    if next == '\u{1b}' {
+                        chars.next();
+                        break;
+                    }
+                }
             }
         } else {
             output.push(ch);
@@ -2118,7 +2269,7 @@ mod tests {
             .render_markdown("# Heading\n\nThis is **bold** and *italic*.\n\n- item\n\n`code`");
 
         assert!(markdown_output.contains("Heading"));
-        assert!(markdown_output.contains("• item"));
+        assert!(markdown_output.contains("- item"));
         assert!(markdown_output.contains("code"));
         assert!(markdown_output.contains('\u{1b}'));
     }
@@ -2127,10 +2278,10 @@ mod tests {
     fn renders_links_as_colored_markdown_labels() {
         let terminal_renderer = TerminalRenderer::new();
         let markdown_output =
-            terminal_renderer.render_markdown("See [Claw](https://example.com/docs) now.");
+            terminal_renderer.render_markdown("See [Ene](https://example.com/docs) now.");
         let plain_text = strip_ansi(&markdown_output);
 
-        assert!(plain_text.contains("[Claw](https://example.com/docs)"));
+        assert!(plain_text.contains("[Ene](https://example.com/docs)"));
         assert!(markdown_output.contains('\u{1b}'));
     }
 
@@ -2141,10 +2292,12 @@ mod tests {
             terminal_renderer.markdown_to_ansi("```rust\nfn hi() { println!(\"hi\"); }\n```");
         let plain_text = strip_ansi(&markdown_output);
 
-        assert!(plain_text.contains("╭─ rust"));
-        assert!(plain_text.contains("fn hi"));
+        assert_eq!(
+            plain_text.trim(),
+            "fn hi() { println!(\"hi\"); }",
+            "no frame"
+        );
         assert!(markdown_output.contains('\u{1b}'));
-        assert!(markdown_output.contains("[48;5;236m"));
     }
 
     #[test]
@@ -2156,8 +2309,8 @@ mod tests {
 
         assert!(plain_text.contains("1. first"));
         assert!(plain_text.contains("2. second"));
-        assert!(plain_text.contains("  • nested"));
-        assert!(plain_text.contains("  • child"));
+        assert!(plain_text.contains("  - nested"));
+        assert!(plain_text.contains("  - child"));
     }
 
     #[test]
@@ -2242,12 +2395,11 @@ mod tests {
         let renderer = TerminalRenderer::new();
         let mut state = started_stream();
 
-        assert!(plain(state.push(&renderer, "```mermaid\n")).contains("╭─ mermaid"));
+        assert_eq!(plain(state.push(&renderer, "```mermaid\n")), "");
         let _ = state.push(&renderer, "flowchart LR\n");
         let source = plain(state.push(&renderer, "  A[Alpha] --> B[Beta]\n"));
         assert!(source.contains("A[Alpha]"));
         let closed = plain(state.push(&renderer, "```\n"));
-        assert!(closed.contains("╰─"));
         assert!(
             closed.contains("Alpha") && closed.contains("Beta"),
             "{closed}"
@@ -2266,15 +2418,15 @@ mod tests {
     }
 
     #[test]
-    fn streaming_state_frames_code_blocks_line_by_line() {
+    fn streaming_state_prints_code_blocks_line_by_line() {
         let renderer = TerminalRenderer::new();
         let mut state = started_stream();
 
-        assert!(plain(state.push(&renderer, "```rust\n")).contains("╭─ rust"));
+        assert_eq!(plain(state.push(&renderer, "```rust\n")), "");
         let line = plain(state.push(&renderer, "fn main() {}\n"));
-        assert!(line.contains("fn main() {}"));
-        assert!(!line.contains("╭─"), "only the new line is emitted");
-        assert!(plain(state.push(&renderer, "```\n")).contains("╰─"));
+        assert_eq!(line, "fn main() {}\n", "only the new line is emitted");
+        assert_eq!(plain(state.push(&renderer, "```\n")), "");
+        assert_eq!(plain(state.push(&renderer, "after\n")), "after\n");
     }
 
     #[test]
@@ -2282,10 +2434,11 @@ mod tests {
         let renderer = TerminalRenderer::new();
         let mut state = started_stream();
 
-        assert!(plain(state.push(&renderer, "````markdown\n")).contains("╭─ markdown"));
+        assert_eq!(plain(state.push(&renderer, "````markdown\n")), "");
         assert!(plain(state.push(&renderer, "```rust\n")).contains("```rust"));
         assert!(plain(state.push(&renderer, "```\n")).contains("```"));
-        assert!(plain(state.push(&renderer, "````\n")).contains("╰─"));
+        assert_eq!(plain(state.push(&renderer, "````\n")), "");
+        assert_eq!(plain(state.push(&renderer, "- after\n")), "- after\n");
     }
 
     #[test]
@@ -2295,12 +2448,11 @@ mod tests {
 
         let _ = state.push(&renderer, "~~~text\n");
         let inner = plain(state.push(&renderer, "```\nstill inside tilde fence\n"));
-        assert!(inner.contains("still inside tilde fence"));
         assert!(
-            !inner.contains("╰─"),
-            "a backtick fence cannot close a tilde fence"
+            inner.contains("```\nstill inside tilde fence"),
+            "a backtick fence cannot close a tilde fence: {inner:?}"
         );
-        assert!(plain(state.push(&renderer, "~~~\n")).contains("╰─"));
+        assert_eq!(plain(state.push(&renderer, "~~~\n")), "");
     }
 
     #[test]
@@ -2329,7 +2481,7 @@ mod tests {
         );
         assert_eq!(plain(state.push(&renderer, "ds `syst")), " holds");
         let rest = plain(state.push(&renderer, "emctl` units.\n"));
-        assert_eq!(rest, " `systemctl` units.\n");
+        assert_eq!(rest, " systemctl units.\n");
     }
 
     #[test]
@@ -2338,7 +2490,7 @@ mod tests {
         let mut state = started_stream();
 
         let first = plain(state.push(&renderer, "- first part "));
-        assert_eq!(first, "• first part");
+        assert_eq!(first, "- first part");
         let rest = plain(state.push(&renderer, "- not a new item\n"));
         assert_eq!(rest, " - not a new item\n");
 
@@ -2365,7 +2517,7 @@ mod tests {
             &renderer,
             "\u{2705} Confirm path\n\u{1f50d} Why it failed\n\u{26a0}\u{fe0f} careful\n",
         ));
-        assert_eq!(output, "\u{2022} Confirm path\nWhy it failed\n! careful\n");
+        assert_eq!(output, "- Confirm path\nWhy it failed\n! careful\n");
 
         // The space after an emoji may arrive in the next chunk.
         let _ = state.push(&renderer, "Done \u{1f680}");
@@ -2389,7 +2541,6 @@ mod tests {
             terminal_renderer.markdown_to_ansi("````markdown\n```rust\nfn nested() {}\n```\n````");
         let plain_text = strip_ansi(&markdown_output);
 
-        assert!(plain_text.contains("╭─ markdown"));
         assert!(plain_text.contains("```rust"));
         assert!(plain_text.contains("fn nested()"));
     }
@@ -2411,12 +2562,12 @@ mod tests {
     }
 }
 
-/// `CLAW_SHOW_HIDDEN_CHARACTERS=1`: replies show characters that print as
+/// `ENE_SHOW_HIDDEN_CHARACTERS=1`: replies show characters that print as
 /// nothing (zero-width, direction overrides, Unicode tags) as `⟦U+XXXX⟧`,
 /// so text hidden in them, e.g. by a prompt injection, can be seen.
 pub(crate) fn show_hidden_characters() -> bool {
     [
-        "CLAW_SHOW_HIDDEN_CHARACTERS",
+        "ENE_SHOW_HIDDEN_CHARACTERS",
         "CLAUDE_CODE_SHOW_HIDDEN_CHARACTERS",
     ]
     .iter()

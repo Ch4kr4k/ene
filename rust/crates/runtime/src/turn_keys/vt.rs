@@ -9,7 +9,10 @@
 //! width like a real terminal so cursor-relative redraws land where the
 //! drawing code expects.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use unicode_width::UnicodeWidthChar;
 
@@ -30,19 +33,76 @@ pub(super) struct Style {
     fg: u32,
     bg: u32,
     flags: u8,
+    /// The hyperlink (OSC 8) the text belongs to, see [`link_url`]; 0 for
+    /// none.
+    link: u32,
+    /// The block of unwrapped lines (a code block, a table) the text is in;
+    /// 0 for text that wraps.
+    block: u32,
+}
+
+/// Addresses of the hyperlinks seen, so a cell holds only a number.
+#[derive(Default)]
+struct Links {
+    urls: Vec<String>,
+    ids: HashMap<String, u32>,
+}
+
+static LINKS: Mutex<Option<Links>> = Mutex::new(None);
+/// The last block number given out.
+static BLOCKS: AtomicU32 = AtomicU32::new(0);
+/// Longest link address kept.
+const MAX_URL: usize = 4096;
+
+fn links() -> MutexGuard<'static, Option<Links>> {
+    LINKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn link_id(url: &str) -> u32 {
+    if url.is_empty() || url.len() > MAX_URL {
+        return 0;
+    }
+    let mut guard = links();
+    let links = guard.get_or_insert_with(Links::default);
+    if let Some(&id) = links.ids.get(url) {
+        return id;
+    }
+    links.urls.push(url.to_string());
+    let id = u32::try_from(links.urls.len()).unwrap_or(0);
+    links.ids.insert(url.to_string(), id);
+    id
+}
+
+fn link_url(id: u32) -> Option<String> {
+    let index = usize::try_from(id.checked_sub(1)?).ok()?;
+    links().as_ref()?.urls.get(index).cloned()
 }
 
 impl Style {
+    /// What is left after `ESC [ 0 m`: links and blocks are not colours.
+    fn reset(self) -> Self {
+        Self {
+            link: self.link,
+            block: self.block,
+            ..Self::default()
+        }
+    }
+
+    /// Whether both look the same (links and blocks aside).
+    fn same_look(self, other: Self) -> bool {
+        (self.fg, self.bg, self.flags) == (other.fg, other.bg, other.flags)
+    }
+
     fn apply_sgr(&mut self, params: &[u16]) {
         if params.is_empty() {
-            *self = Self::default();
+            *self = self.reset();
             return;
         }
         let mut i = 0;
         while i < params.len() {
             let param = params[i];
             match param {
-                0 => *self = Self::default(),
+                0 => *self = self.reset(),
                 1 => self.flags |= BOLD,
                 2 => self.flags |= DIM,
                 3 => self.flags |= ITALIC,
@@ -148,6 +208,8 @@ const BLANK: Cell = Cell {
         fg: 0,
         bg: 0,
         flags: 0,
+        link: 0,
+        block: 0,
     },
 };
 
@@ -354,12 +416,19 @@ impl Buffer {
                 };
                 // Window titles, the clipboard (OSC 52) and kitty graphics
                 // (inline images, `ESC _ G`) go to the terminal; hyperlinks
-                // and other strings are dropped.
+                // are kept with the text; other strings are dropped.
                 let body = &s[2..body_end];
                 if kind == b'_' && body.starts_with(b"G") {
                     self.graphics.extend_from_slice(&s[..end]);
                     self.passthrough.extend_from_slice(&s[..end]);
-                } else if kind == b']' && !body.starts_with(b"8;") {
+                } else if let Some(link) = body.strip_prefix(b"8;").filter(|_| kind == b']') {
+                    // `8;params;address`; an empty address ends the link.
+                    let url = link
+                        .iter()
+                        .position(|&byte| byte == b';')
+                        .map_or(&[][..], |at| &link[at + 1..]);
+                    self.style.link = link_id(&String::from_utf8_lossy(url));
+                } else if kind == b']' {
                     self.passthrough.extend_from_slice(&s[..end]);
                 }
                 Some(end)
@@ -417,6 +486,15 @@ impl Buffer {
                 for &mode in &numbers {
                     match mode {
                         25 => self.cursor_visible = final_byte == b'h',
+                        // Lines written with wrapping off are one block that
+                        // scrolls sideways (the pane always wraps).
+                        7 if self.wrap.is_none() => {
+                            self.style.block = if final_byte == b'l' {
+                                BLOCKS.fetch_add(1, Ordering::Relaxed) + 1
+                            } else {
+                                0
+                            };
+                        }
                         7 | 47 | 1000 | 1002 | 1003 | 1006 | 1015 | 1047 | 1048 | 1049 | 2026 => {}
                         _ => forward.push(mode.to_string()),
                     }
@@ -536,7 +614,7 @@ impl Buffer {
             .iter()
             .rposition(|line| {
                 line.iter()
-                    .any(|cell| cell.ch != ' ' || cell.style != BLANK.style)
+                    .any(|cell| cell.ch != ' ' || !cell.style.same_look(BLANK.style))
             })
             .map_or(0, |last| last + 1);
         if self.cursor_visible {
@@ -546,8 +624,11 @@ impl Buffer {
         }
     }
 
-    /// Adds whole lines after the current output, on fresh lines.
+    /// Adds whole lines after the current output, on fresh lines. Ends a
+    /// link or unwrapped block that interrupted output left open.
     pub(super) fn append_lines(&mut self, lines: impl IntoIterator<Item = Line>) {
+        self.style.link = 0;
+        self.style.block = 0;
         self.ensure_row();
         if !self.lines[self.row].is_empty() {
             self.control(b'\n');
@@ -608,6 +689,9 @@ fn set_cell(line: &mut Line, index: usize, cell: Cell) {
 /// each row (an empty line is one empty row).
 pub(super) fn wrap_ranges(line: &[Cell], width: usize) -> Vec<(usize, usize)> {
     let width = width.max(1);
+    if block_of(line).is_some() {
+        return vec![(0, clip(line, width).len())];
+    }
     // A line drawn for a wider window (before the side panel opened) whose
     // overflow is only padding or a rule is cut, not wrapped: a coloured
     // diff row or a rule would otherwise spill onto an empty-looking row.
@@ -647,19 +731,97 @@ pub(super) fn render_cells(cells: &[Cell]) -> String {
         if cell.width == 0 {
             continue;
         }
-        if cell.style != current {
+        if !cell.style.same_look(current) {
             out.push_str(&cell.style.sgr());
-            current = cell.style;
         }
+        if cell.style.link != current.link {
+            let url = link_url(cell.style.link).unwrap_or_default();
+            let _ = write!(out, "\x1b]8;;{url}\x1b\\");
+        }
+        current = cell.style;
         out.push(cell.ch);
         if cell.mark != '\0' {
             out.push(cell.mark);
         }
     }
-    if current != Style::default() {
+    if current.link != 0 {
+        out.push_str("\x1b]8;;\x1b\\");
+    }
+    if !current.same_look(Style::default()) {
         out.push_str("\x1b[0m");
     }
     out
+}
+
+/// The unwrapped block `line` belongs to.
+pub(super) fn block_of(line: &[Cell]) -> Option<u32> {
+    line.iter()
+        .map(|cell| cell.style.block)
+        .find(|&block| block != 0)
+}
+
+/// The columns `cells` take.
+pub(super) fn width_of(cells: &[Cell]) -> usize {
+    cells.iter().map(|cell| usize::from(cell.width)).sum()
+}
+
+/// The cells of an unwrapped line shown when it is scrolled `offset` columns
+/// to the right in a window `width` columns wide.
+pub(super) fn scrolled_range(line: &[Cell], offset: usize, width: usize) -> (usize, usize) {
+    let mut start = clip(line, offset).len();
+    while line.get(start).is_some_and(|cell| cell.width == 0) {
+        start += 1;
+    }
+    (start, start + clip(&line[start..], width).len())
+}
+
+/// The character of inline images (kitty's unicode placeholders); its
+/// colour is the image's id.
+const IMAGE_CELL: char = '\u{10EEEE}';
+
+/// The inline image drawn at `cell`.
+pub(super) fn image_at(line: &[Cell], cell: usize) -> Option<u32> {
+    line.get(cell)
+        .filter(|cell| cell.ch == IMAGE_CELL && cell.style.fg >= RGB)
+        .map(|cell| cell.style.fg & 0x00ff_ffff)
+}
+
+/// The hyperlink at `cell`: its cells and its address.
+pub(super) fn link_at(line: &[Cell], cell: usize) -> Option<(usize, usize, String)> {
+    let id = line.get(cell)?.style.link;
+    let url = link_url(id)?;
+    let (start, end) = around(line, cell, |cell| cell.style.link == id);
+    Some((start, end, url))
+}
+
+/// The word at `cell`, up to spaces, quotes, brackets and box drawing: its
+/// cells and its text.
+pub(super) fn word_at(line: &[Cell], cell: usize) -> Option<(usize, usize, String)> {
+    let part = |cell: &Cell| {
+        !cell.ch.is_whitespace()
+            && !cell.ch.is_control()
+            && cell.ch != IMAGE_CELL
+            && !matches!(cell.ch, '\u{2500}'..='\u{259f}')
+            && !"\"'`<>()[]{}|,;⎿●❯".contains(cell.ch)
+    };
+    if !part(line.get(cell)?) {
+        return None;
+    }
+    let (start, end) = around(line, cell, part);
+    Some((start, end, plain(&line[start..end])))
+}
+
+/// The run of cells around `cell` that all satisfy `same`.
+fn around(line: &[Cell], cell: usize, same: impl Fn(&Cell) -> bool) -> (usize, usize) {
+    let start = line[..cell]
+        .iter()
+        .rposition(|cell| !same(cell))
+        .map_or(0, |at| at + 1);
+    let end = line[cell..]
+        .iter()
+        .position(|cell| !same(cell))
+        .map_or(line.len(), |at| cell + at);
+    (start, end)
 }
 
 /// The first `width` columns of `cells`.
@@ -681,6 +843,16 @@ pub(super) fn highlight(cells: &[Cell], from: usize, to: usize) -> Vec<Cell> {
     let end = to.min(cells.len());
     for cell in cells.iter_mut().take(end).skip(from) {
         cell.style.flags ^= REVERSE;
+    }
+    cells
+}
+
+/// `cells` with the ones in `from..to` underlined (what the pointer is on).
+pub(super) fn underline(cells: &[Cell], from: usize, to: usize) -> Vec<Cell> {
+    let mut cells = cells.to_vec();
+    let end = to.min(cells.len());
+    for cell in cells.iter_mut().take(end).skip(from) {
+        cell.style.flags |= UNDERLINE;
     }
     cells
 }
@@ -801,5 +973,49 @@ mod tests {
         assert_eq!(dropped, 13);
         assert_eq!(plain(&buffer.lines[0]), "13");
         assert_eq!(buffer.row, buffer.lines.len() - 1);
+    }
+
+    #[test]
+    fn hyperlinks_stay_with_their_text_through_colour_resets() {
+        let mut buffer = Buffer::new(None);
+        buffer.feed(
+            b"see \x1b]8;;https://example.com/a\x1b\\\x1b[34mthe\x1b[0m docs\x1b]8;;\x07 now",
+        );
+        let line = &buffer.lines[0];
+        let (start, end, url) = super::link_at(line, 9).expect("a link");
+        assert_eq!(super::plain(&line[start..end]), "the docs");
+        assert_eq!(url, "https://example.com/a");
+        assert!(super::link_at(line, 1).is_none());
+        assert!(super::link_at(line, 13).is_none());
+        let drawn = super::render_cells(line);
+        assert_eq!(
+            drawn.matches("\x1b]8;;https://example.com/a\x1b\\").count(),
+            1
+        );
+        assert!(drawn.contains("\x1b]8;;\x1b\\ now"), "{drawn:?}");
+    }
+
+    #[test]
+    fn lines_written_with_wrapping_off_are_one_row_and_scroll_sideways() {
+        let mut buffer = Buffer::new(None);
+        buffer.feed(b"\x1b[?7l0123456789\n\x1b[0mabc\n\x1b[?7h0123456789");
+        assert_eq!(super::row_count(&buffer.lines[0], 4), 1);
+        assert_eq!(super::row_count(&buffer.lines[2], 4), 3);
+        assert_eq!(
+            super::block_of(&buffer.lines[0]),
+            super::block_of(&buffer.lines[1])
+        );
+        assert_eq!(super::block_of(&buffer.lines[2]), None);
+        let (start, end) = super::scrolled_range(&buffer.lines[0], 3, 4);
+        assert_eq!(super::plain(&buffer.lines[0][start..end]), "3456");
+    }
+
+    #[test]
+    fn words_end_at_spaces_quotes_and_brackets() {
+        let mut buffer = Buffer::new(None);
+        buffer.feed("● Update(src/main.rs:12) \"x\"".as_bytes());
+        let (_, _, word) = super::word_at(&buffer.lines[0], 12).expect("a word");
+        assert_eq!(word, "src/main.rs:12");
+        assert!(super::word_at(&buffer.lines[0], 8).is_none(), "the bracket");
     }
 }

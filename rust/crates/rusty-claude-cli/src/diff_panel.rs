@@ -40,10 +40,10 @@ pub(crate) struct FileDiff {
     pub note: Option<&'static str>,
 }
 
-/// Whether the panel is wanted: not turned off with `CLAW_DIFF_PANEL=0`
+/// Whether the panel is wanted: not turned off with `ENE_DIFF_PANEL=0`
 /// or `"diffPanel": "off"` in the settings.
 pub(crate) fn enabled() -> bool {
-    match std::env::var("CLAW_DIFF_PANEL") {
+    match std::env::var("ENE_DIFF_PANEL") {
         Ok(value) => !matches!(value.trim(), "0" | "off" | "false" | "no"),
         Err(_) => runtime::read_user_setting("diffPanel").as_deref() != Some("off"),
     }
@@ -85,7 +85,7 @@ pub(crate) fn refresh() {
         return;
     }
     let spawned = std::thread::Builder::new()
-        .name("claw-diff-panel".to_string())
+        .name("ene-diff-panel".to_string())
         .spawn(|| {
             loop {
                 AGAIN.store(false, Ordering::SeqCst);
@@ -178,8 +178,8 @@ pub(crate) fn collect(cwd: &Path) -> Option<Vec<FileDiff>> {
     for path in untracked
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
-        // claw's own sessions and settings are not the user's changes.
-        .filter(|path| !path.starts_with(b".claw/") && !path.windows(7).any(|w| w == b"/.claw/"))
+        // ene's own sessions and settings are not the user's changes.
+        .filter(|path| !path.starts_with(b".ene/") && !path.windows(7).any(|w| w == b"/.ene/"))
         .take(MAX_NEW_FILES)
     {
         let relative = String::from_utf8_lossy(path).to_string();

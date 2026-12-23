@@ -2,8 +2,8 @@
 .git
 .github
 **/target
-**/.claw-rag
-**/.claw
+**/.ene-rag
+**/.ene
 **/.claude
 **/.cursor
 **/node_modules

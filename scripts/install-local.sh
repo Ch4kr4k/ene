@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# install-local.sh — Build claw in release mode and install it to ~/.local/bin.
+# install-local.sh — Build ene in release mode and install it to ~/.local/bin.
 #
 # Usage:
-#   scripts/install-local.sh            # build + install `claw`
-#   scripts/install-local.sh --all      # also install claw-analog
-#   scripts/install-local.sh --desktop  # also build and install the old claw-desktop window
-#                                       # (feature `gui`; `claw --web` needs nothing extra)
+#   scripts/install-local.sh            # build + install `ene`
+#   scripts/install-local.sh --all      # also install ene-analog
+#   scripts/install-local.sh --desktop  # also build and install the old ene-desktop window
+#                                       # (feature `gui`; `ene --web` needs nothing extra)
 #   scripts/install-local.sh --debug    # use a debug build instead of release
 #
 # Environment:
@@ -18,12 +18,12 @@ usage() {
 }
 
 PROFILE="release"
-BINS=(claw)
+BINS=(ene)
 
 for arg in "$@"; do
     case "$arg" in
-        --all) BINS+=(claw-analog) ;;
-        --desktop) BINS+=(claw-desktop) ;;
+        --all) BINS+=(ene-analog) ;;
+        --desktop) BINS+=(ene-desktop) ;;
         --debug) PROFILE="debug" ;;
         --help|-h) usage; exit 0 ;;
         *)
@@ -42,11 +42,11 @@ cargo_args=(build --manifest-path "$RUST_DIR/Cargo.toml" --locked)
 [[ "$PROFILE" == "release" ]] && cargo_args+=(--release)
 for bin in "${BINS[@]}"; do
     cargo_args+=(--bin "$bin")
-    # The iced window is behind claw-desktop's `gui` feature.
-    [[ "$bin" == "claw-desktop" ]] && cargo_args+=(--features claw-desktop/gui)
+    # The iced window is behind ene-desktop's `gui` feature.
+    [[ "$bin" == "ene-desktop" ]] && cargo_args+=(--features ene-desktop/gui)
 done
 
-# Inject GIT_SHA so `claw version` reports provenance.
+# Inject GIT_SHA so `ene version` reports provenance.
 GIT_SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)"
 export GIT_SHA
 
@@ -57,7 +57,7 @@ mkdir -p "$DEST"
 for bin in "${BINS[@]}"; do
     src="$RUST_DIR/target/$PROFILE/$bin"
     dest="$DEST"
-    # A launcher script (e.g. ~/.local/bin/claw exec'ing ~/.local/lib/claw/claw)
+    # A launcher script (e.g. ~/.local/bin/ene exec'ing ~/.local/lib/ene/ene)
     # must not be replaced by the binary: install next to what it runs instead.
     if [[ -z "${PREFIX_BIN:-}" && -f "$dest/$bin" ]] \
         && [[ "$(head -c 2 "$dest/$bin")" == "#!" ]]; then
@@ -65,19 +65,19 @@ for bin in "${BINS[@]}"; do
         mkdir -p "$dest"
         echo "note: $DEST/$bin is a launcher script; installing the binary to $dest" >&2
     fi
-    # `claw desktop` and the app menu entry run the claw-desktop beside the
-    # real claw binary, so it goes there when claw sits behind a launcher.
-    if [[ "$bin" == "claw-desktop" && -z "${PREFIX_BIN:-}" && -f "$DEST/claw" ]] \
-        && [[ "$(head -c 2 "$DEST/claw")" == "#!" ]]; then
-        dest="$HOME/.local/lib/claw"
+    # `ene desktop` and the app menu entry run the ene-desktop beside the
+    # real ene binary, so it goes there when ene sits behind a launcher.
+    if [[ "$bin" == "ene-desktop" && -z "${PREFIX_BIN:-}" && -f "$DEST/ene" ]] \
+        && [[ "$(head -c 2 "$DEST/ene")" == "#!" ]]; then
+        dest="$HOME/.local/lib/ene"
         mkdir -p "$dest"
     fi
     install -m 0755 "$src" "$dest/$bin"
     echo "✓ Installed $dest/$bin" >&2
 done
 
-# The binary behind the launcher (~/.local/lib/claw) is not meant to be on PATH.
+# The binary behind the launcher (~/.local/lib/ene) is not meant to be on PATH.
 case ":$PATH:" in
     *":$DEST:"*) ;;
-    *) [[ "$DEST" == "$HOME/.local/lib/claw" ]] || echo "note: $DEST is not on your PATH" >&2 ;;
+    *) [[ "$DEST" == "$HOME/.local/lib/ene" ]] || echo "note: $DEST is not on your PATH" >&2 ;;
 esac

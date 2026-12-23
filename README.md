@@ -1,10 +1,12 @@
-# claw
+# ene
 
 A terminal coding and sysadmin agent in Rust, tuned to run well on **local models on modest hardware**.
 
 This is a fork of [**ultraworkers/claw-code**](https://github.com/ultraworkers/claw-code), an open-source Rust reimplementation of a Claude Code–style agent harness. The fork was built **with Claude** (pair-programmed in Claude Code) and pushes the upstream harness toward an *almost complete* agent for a niche: one person, one Linux box, a local LLM, and real work. That work is code, system administration and security research.
 
 > [!NOTE]
+> ene was called **claw** until 2026-12-23. `CLAW_*` variables still work, and `.claw` folders become `.ene` on first use. The start screen is Ene (Takane Enomoto) from Kagerou Project, from a drawing signed "karasu".
+>
 > This is a personal fork, not the upstream project. For the original harness, its roadmap and community, go to [ultraworkers/claw-code](https://github.com/ultraworkers/claw-code).
 
 ---
@@ -34,7 +36,7 @@ Upstream claw-code is a general harness that mostly targets hosted APIs. This fo
 - Background shell jobs, plus shadow-git checkpoints of the working tree with `/undo`.
 - Reads Office, PDF and notebook files, writes `.docx`/`.pptx`, and edits `.xlsx`.
 - Image input (base64 / data URLs for OpenAI-compatible servers).
-- User-level instructions in `~/.claw/AGENTS.md`, loaded in every directory.
+- User-level instructions in `~/.ene/AGENTS.md`, loaded in every directory.
 
 **Local-model fixes**
 - Idle-read timeouts instead of a total deadline, so long generations on a slow GPU are not cut off. Local servers default to 30 minutes.
@@ -52,30 +54,30 @@ llama-server -m Qwen3.6-35B-A3B-Q4_K_M.gguf --alias local/qwen3.6-35b-a3b \
   -ngl 99 -ncmoe 99 -fa on -ctk q8_0 -ctv q8_0   # MoE experts in RAM, rest on the GPU
 ```
 
-**2. Build and install claw:**
+**2. Build and install ene:**
 
 ```bash
 git clone https://github.com/Ch4kr4k/claw-code
-cd claw-code
-scripts/install-local.sh            # release build, installs `claw` to ~/.local/bin
+cd ene
+scripts/install-local.sh            # release build, installs `ene` to ~/.local/bin
 ```
 
 **3. Point it at the server and run it:**
 
 ```bash
 export OPENAI_BASE_URL=http://127.0.0.1:8080/v1
-export CLAW_CONTEXT_WINDOW=65536    # match llama-server's -c; shown in the status line
-claw --model local/qwen3.6-35b-a3b
+export ENE_CONTEXT_WINDOW=65536    # match llama-server's -c; shown in the status line
+ene --model local/qwen3.6-35b-a3b
 ```
 
-Or set the model once in `~/.claw/settings.json`:
+Or set the model once in `~/.ene/settings.json`:
 
 ```json
 { "model": "local/qwen3.6-35b-a3b", "sandbox": { "enabled": true } }
 ```
 
 > [!TIP]
-> Avoid a `qwen/` prefix in the model alias. claw routes that prefix to DashScope instead of your local server.
+> Avoid a `qwen/` prefix in the model alias. ene routes that prefix to DashScope instead of your local server.
 
 Hosted providers still work: Anthropic, OpenAI, OpenRouter, xAI and DashScope. See [`PROVIDERS.md`](./PROVIDERS.md).
 

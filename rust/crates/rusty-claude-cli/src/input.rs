@@ -34,10 +34,11 @@ use crossterm::event::{
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::{execute, terminal};
-use runtime::turn_keys::{screen, Scroll};
+use runtime::turn_keys::{screen, side, Scroll};
 
 use crate::keybindings::{Binding, Chord};
-use unicode_width::UnicodeWidthChar;
+use crate::prompt_images;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::render::{current_theme, ThemeName};
 
@@ -52,13 +53,15 @@ pub enum ReadOutcome {
 }
 
 const CONTINUATION_PREFIX: &str = "  ";
-const MENU_ROWS: usize = 8;
+const MENU_ROWS: usize = 5;
 const MAX_HISTORY: usize = 500;
 const PASTE_PLACEHOLDER_LINES: usize = 3;
 const PASTE_PLACEHOLDER_CHARS: usize = 1000;
 /// Keys arriving within this window of each other are a paste, not typing.
 const PASTE_BURST_WINDOW: Duration = Duration::from_millis(2);
 /// How often the idle prompt checks for finished background jobs.
+/// How often a dictation is looked at (is Space still held?).
+const DICTATION_POLL: Duration = Duration::from_millis(60);
 const WAKE_POLL: Duration = Duration::from_millis(250);
 /// A second Ctrl+C/Ctrl+D within this window of the first exits.
 const EXIT_CONFIRM_WINDOW: Duration = Duration::from_secs(2);
@@ -75,8 +78,13 @@ pub struct LineEditor {
     draft: Option<String>,
     /// Drawing in full-screen mode's bottom pane (while reading a line).
     pane: bool,
-    /// Keys from `~/.claw/keybindings.json`, read at each prompt.
+    /// The image in the popup and the window width it was drawn for.
+    popup: Option<(usize, usize)>,
+    /// Keys from `~/.ene/keybindings.json`, read at each prompt.
     bindings: Vec<(Chord, Binding)>,
+    /// `/voice` is on, and the dictation under way.
+    voice: bool,
+    dictation: Option<crate::voice::Dictation>,
 }
 
 /// What a key did to the editor.
@@ -88,6 +96,12 @@ enum KeyAction {
 
 #[derive(Debug, Default)]
 struct EditState {
+    /// Earlier texts and cursor positions, newest last.
+    undo: Vec<(Vec<char>, usize)>,
+    /// The last change was undone just now: not a change to remember.
+    undone: bool,
+    /// The last change typed a letter of a word.
+    typing: bool,
     vim_normal: bool,
     buf: Vec<char>,
     pos: usize,
@@ -145,7 +159,10 @@ impl LineEditor {
             state: EditState::default(),
             draft: None,
             pane: false,
+            popup: None,
             bindings: Vec::new(),
+            voice: false,
+            dictation: None,
         };
         editor.set_completions(completions);
         editor
@@ -161,7 +178,10 @@ impl LineEditor {
             self.history.remove(0);
         }
         if let Some(path) = &self.history_path {
-            append_history(path, &entry);
+            let entry = prompt_images::without_tokens(&entry);
+            if !entry.is_empty() {
+                append_history(path, &entry);
+            }
         }
     }
 
@@ -178,6 +198,9 @@ impl LineEditor {
         }
         if !cfg!(test) {
             self.bindings = crate::keybindings::load().0;
+            // The first match wins: the user's own keys stay theirs.
+            self.bindings.extend(crate::panes::bindings());
+            self.voice = crate::voice::enabled();
         }
         // In full-screen mode the input box is drawn in the bottom pane.
         self.pane = screen::active();
@@ -185,6 +208,9 @@ impl LineEditor {
             screen::begin_pane();
         }
         let outcome = self.read_line_on_terminal();
+        if self.popup.take().is_some() {
+            screen::set_popup(None);
+        }
         self.pane = false;
         outcome
     }
@@ -202,9 +228,14 @@ impl LineEditor {
         }
 
         let _terminal = TerminalModeGuard::enter()?;
-        self.print_separator()?;
         self.refresh()?;
+        let mut chat_shown = side::version();
         loop {
+            // An answer to a `/btw` question came: its box is drawn here.
+            if chat_shown != side::version() {
+                chat_shown = side::version();
+                self.refresh()?;
+            }
             if let Some((armed_at, _)) = self.state.exit_armed {
                 // Drop the "press again to exit" hint once it expires.
                 let remaining = EXIT_CONFIRM_WINDOW.saturating_sub(armed_at.elapsed());
@@ -214,9 +245,22 @@ impl LineEditor {
                     continue;
                 }
             }
+            if self.dictation.is_some() && !event::poll(DICTATION_POLL)? {
+                self.step_dictation();
+                self.refresh()?;
+                continue;
+            }
             // Poll instead of blocking, so a finished background job can wake
             // the agent while nothing is being typed.
             if !event::poll(WAKE_POLL)? {
+                // A pane's button sent something: it runs next, and what is
+                // typed comes back after it.
+                if runtime::turn_keys::queued_count() > 0 && self.state.search.is_none() {
+                    let typed = self.state.expanded_text();
+                    self.draft = (!typed.trim().is_empty()).then_some(typed);
+                    self.erase()?;
+                    return Ok(ReadOutcome::Cancel);
+                }
                 if self.state.buf.is_empty()
                     && self.state.search.is_none()
                     && (runtime::global_background_jobs().has_notices()
@@ -228,7 +272,17 @@ impl LineEditor {
                 continue;
             }
             let event = event::read()?;
+            if let Some((row, col)) = pointer_moved(&event) {
+                // What the pointer is on may light up; the input box has
+                // nothing to redraw for it.
+                if self.pane {
+                    screen::mouse(screen::Mouse::Move { row, col });
+                }
+                continue;
+            }
+            let before = (self.state.buf.clone(), self.state.pos);
             let action = self.handle_event(event)?;
+            self.state.record_undo(before);
             if let KeyAction::Done(outcome) = action {
                 self.finish()?;
                 return Ok(outcome);
@@ -237,7 +291,103 @@ impl LineEditor {
         }
     }
 
+    /// Space at the start of a word while `/voice` is on.
+    fn starts_dictation(&self, key: &KeyEvent) -> bool {
+        let state = &self.state;
+        self.voice
+            && key.code == KeyCode::Char(' ')
+            && key.modifiers.is_empty()
+            && state.search.is_none()
+            && !state.vim_normal
+            && (state.pos == 0 || state.buf[state.pos - 1].is_whitespace())
+    }
+
+    /// A key while dictating.
+    fn handle_dictation_key(&mut self, key: KeyEvent) {
+        let Some(dictation) = self.dictation.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.dictation = None,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.dictation = None;
+            }
+            KeyCode::Char(' ') => dictation.space(),
+            KeyCode::Enter => dictation.finish(),
+            _ => {}
+        }
+    }
+
+    fn step_dictation(&mut self) {
+        let Some(dictation) = self.dictation.as_mut() else {
+            return;
+        };
+        match dictation.step() {
+            crate::voice::Step::Wait => return,
+            crate::voice::Step::Insert(text) => {
+                let before = (self.state.buf.clone(), self.state.pos);
+                self.state.insert(&format!("{text} "));
+                self.state.record_undo(before);
+                self.update_menu();
+            }
+            crate::voice::Step::Failed(error) => {
+                self.state.listing = Some(format!("Voice: {error}"));
+            }
+        }
+        self.dictation = None;
+    }
+
+    /// Keys for the `/btw` chat: all while it is typed in, else its
+    /// Ctrl+X keys; false for one that is the prompt's.
+    fn side_chat_takes(event: &Event) -> bool {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                if key.code == KeyCode::Esc {
+                    return side::escape();
+                }
+                side_chat_char(key).is_some_and(side::key)
+            }
+            Event::Paste(text) if side::focused() => {
+                for ch in text.chars() {
+                    side::key(if ch == '\n' || ch == '\r' { ' ' } else { ch });
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn handle_event(&mut self, event: Event) -> io::Result<KeyAction> {
+        if Self::side_chat_takes(&event) {
+            return Ok(KeyAction::Continue);
+        }
+        if let Event::Key(key) = &event {
+            if key.kind != KeyEventKind::Release {
+                if self.dictation.is_some() {
+                    self.handle_dictation_key(*key);
+                    return Ok(KeyAction::Continue);
+                }
+                if self.starts_dictation(key) {
+                    match crate::voice::start() {
+                        Ok(dictation) => self.dictation = Some(dictation),
+                        Err(error) => self.state.listing = Some(format!("Voice: {error}")),
+                    }
+                    return Ok(KeyAction::Continue);
+                }
+            }
+        }
+        // Esc closes an enlarged image or file first.
+        if self.pane
+            && matches!(&event, Event::Key(key) if key.code == KeyCode::Esc
+                && key.kind != KeyEventKind::Release)
+            && (screen::close_viewer()
+                || (self.state.buf.is_empty()
+                    && self.state.search.is_none()
+                    && !screen::tasks_view_open()
+                    && screen::close_file_panel()))
+        {
+            return Ok(KeyAction::Continue);
+        }
         // The background-task view takes Esc and ←/→ while it is open.
         if self.pane && screen::tasks_view_open() {
             if let Event::Key(key) = &event {
@@ -257,6 +407,10 @@ impl LineEditor {
             }
         }
         if self.pane {
+            if let Some((cols, row, col)) = sideways_wheel(&event) {
+                screen::wheel_sideways(cols, row, col);
+                return Ok(KeyAction::Continue);
+            }
             if let Some(scroll) = scroll_for(&event) {
                 // The wheel scrolls whatever is under the pointer.
                 match &event {
@@ -273,20 +427,40 @@ impl LineEditor {
             }
         }
         match event {
+            // Some terminals paste nothing when the clipboard is an image.
+            Event::Paste(text) if text.is_empty() => {
+                if let Some(attached) = prompt_images::attach_clipboard() {
+                    self.insert_image(attached);
+                }
+                Ok(KeyAction::Continue)
+            }
             Event::Paste(text) => {
-                self.insert_text(&text);
+                self.paste_text(&text);
                 Ok(KeyAction::Continue)
             }
             Event::Key(key) if key.kind == KeyEventKind::Release => Ok(KeyAction::Continue),
+            // Ctrl+V: attach the clipboard's image, or paste its text in a
+            // terminal that hands Ctrl+V to us.
+            Event::Key(key)
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('v'))
+                    && self.state.search.is_none() =>
+            {
+                self.paste_from_clipboard();
+                Ok(KeyAction::Continue)
+            }
             Event::Key(key) if key_text(&key).is_some() && event::poll(Duration::ZERO)? => {
                 // A burst of keys is a paste: take it all as text, so pasted
                 // Enters never submit and pasted Tabs never complete.
                 let mut text = key_text(&key).unwrap_or_default();
+                let mut keys = 1;
                 let mut leftover = None;
                 while event::poll(PASTE_BURST_WINDOW)? {
                     match event::read()? {
                         Event::Key(next) if next.kind == KeyEventKind::Release => {}
+                        moved if pointer_moved(&moved).is_some() => {}
                         Event::Key(next) if key_text(&next).is_some() => {
+                            keys += 1;
                             text.push_str(&key_text(&next).unwrap_or_default());
                         }
                         other => {
@@ -295,7 +469,16 @@ impl LineEditor {
                         }
                     }
                 }
-                self.insert_text(&text);
+                if keys == 1 {
+                    // One key and something else (the pointer moved as Enter
+                    // was pressed): a key like any other.
+                    let action = self.handle_key(key);
+                    return match (action, leftover) {
+                        (KeyAction::Continue, Some(event)) => self.handle_event(event),
+                        (action, _) => Ok(action),
+                    };
+                }
+                self.paste_text(&text);
                 match leftover {
                     Some(event) => self.handle_event(event),
                     None => Ok(KeyAction::Continue),
@@ -304,6 +487,43 @@ impl LineEditor {
             Event::Key(key) => Ok(self.handle_key(key)),
             _ => Ok(KeyAction::Continue),
         }
+    }
+
+    /// Ctrl+V: a clipboard image goes into the text as an `[Image #N]` token
+    /// (see [`prompt_images`]). With no image, the clipboard's text is pasted,
+    /// for terminals that deliver Ctrl+V to the application. With neither, the
+    /// reason is shown: a key that does nothing looks broken.
+    fn paste_from_clipboard(&mut self) {
+        match crate::repl_commands::clipboard_image() {
+            Ok(bytes) => self.insert_image(prompt_images::attach(bytes, "clipboard")),
+            Err(error) => {
+                if let Some(text) = crate::repl_commands::clipboard_text() {
+                    self.paste_text(&text);
+                } else {
+                    self.state.listing = Some(format!("Nothing pasted: {error}"));
+                }
+            }
+        }
+    }
+
+    /// Pasted text. The path of an image file (a dropped file) attaches the
+    /// image, except in a `!shell` or `/command` line, which want the path.
+    fn paste_text(&mut self, text: &str) {
+        if !matches!(self.state.buf.first(), Some('!' | '/')) {
+            if let Some(attached) = prompt_images::attach_pasted_path(text) {
+                self.insert_image(attached);
+                return;
+            }
+        }
+        self.insert_text(text);
+    }
+
+    fn insert_image(&mut self, attached: Result<String, String>) {
+        match attached {
+            Ok(token) => self.state.insert_image_token(&token),
+            Err(error) => self.state.listing = Some(format!("Image not attached: {error}")),
+        }
+        self.update_menu();
     }
 
     /// Most recent history entry before `before` containing `query`.
@@ -549,6 +769,13 @@ impl LineEditor {
             // the box changes; the draft and the cursor stay. The REPL switches
             // the mode when this prompt returns (turn_keys::take_mode_presses).
             KeyCode::BackTab => runtime::turn_keys::note_idle_mode_press(),
+            // Shift+Up/Down: more or less reasoning effort, shown in the
+            // status line and applied the same way.
+            KeyCode::Up if shift && !ctrl && !alt => runtime::turn_keys::note_effort_step(1),
+            KeyCode::Down if shift && !ctrl && !alt => runtime::turn_keys::note_effort_step(-1),
+            // Ctrl+_ (which terminals also send as Ctrl+7 or Ctrl+/) and
+            // Ctrl+Z take back the last change.
+            KeyCode::Char('_' | '-' | '/' | '7' | 'z') if ctrl => state.undo(),
             KeyCode::Esc => {
                 if state.menu.is_empty() {
                     state.set_buffer("");
@@ -705,37 +932,31 @@ impl LineEditor {
         }
         let visible =
             &state.menu[state.menu_top..(state.menu_top + MENU_ROWS).min(state.menu.len())];
-        let name_width = visible
-            .iter()
-            .map(|&index| self.commands[index].0.chars().count())
-            .max()
-            .unwrap_or(0)
-            .min(22)
-            + 1;
-        let mut lines = visible
+        let lines = visible
             .iter()
             .enumerate()
             .map(|(offset, &index)| {
                 let (name, description) = &self.commands[index];
                 let selected = state.menu_top + offset == state.menu_index;
-                let line = format!(
-                    "{} /{name:<name_width$} {description}",
-                    if selected { ">" } else { " " }
-                );
+                let line = runtime::turn_keys::menu_row(name, description, selected);
                 (truncate_to_width(&line, width - 1), selected)
             })
             .collect::<Vec<_>>();
-        if state.menu.len() > visible.len() {
-            lines.push((
-                format!(
-                    "  ({}/{}, ↑↓ for more)",
-                    state.menu_index + 1,
-                    state.menu.len()
-                ),
-                false,
-            ));
-        }
         lines
+    }
+
+    /// Shows the image whose token the cursor is on in a popup over the
+    /// conversation; full-screen mode only, the inline view has no room.
+    fn update_popup(&mut self, width: usize) {
+        let wanted = prompt_images::number_at(&self.state.buf, self.state.pos)
+            .filter(|_| self.pane)
+            .map(|number| (number, width));
+        if self.popup != wanted {
+            self.popup = wanted;
+            screen::set_popup(
+                wanted.and_then(|(number, width)| prompt_images::popup(number, width)),
+            );
+        }
     }
 
     fn refresh(&mut self) -> io::Result<()> {
@@ -777,17 +998,54 @@ impl LineEditor {
             }
         }
 
+        if self.state.finished {
+            out.push_str(&submitted_rows(
+                &self.prompt,
+                &self.state.text(),
+                width,
+                colored,
+            ));
+            out.push_str("\x1b[?25h");
+            self.emit(&out)?;
+            self.state.old_rows = 1;
+            self.state.old_cursor_row = 0;
+            return Ok(());
+        }
+
+        // The `/` menu while it is open, and the input box's top rule.
+        let mut head_rows = 0;
+        for row in side::box_rows(width) {
+            out.push_str(&row);
+            out.push_str("\r\n\x1b[K");
+            head_rows += 1;
+        }
+        for (line, selected) in self.menu_lines(width) {
+            let style = if selected {
+                runtime::turn_keys::ACCENT_SGR
+            } else {
+                runtime::turn_keys::DIM_SGR
+            };
+            out.push_str(&paint(colored, style, &line));
+            out.push_str("\r\n\x1b[K");
+            head_rows += 1;
+        }
+        out.push_str(&runtime::turn_keys::rule_line(width, colored));
+        out.push_str("\r\n\x1b[K");
+        head_rows += 1;
+
         // Prompt and highlighted buffer.
         out.push_str(&paint(colored, &prompt_style(), &self.prompt));
         out.push_str(&render_buffer(&self.state.buf, colored));
 
         // Text ending exactly at the right edge: force the wrap so the cursor
         // position is unambiguous.
-        let (mut end_row, end_col) = layout(&self.prompt, &self.state.buf, width);
+        let (text_rows, end_col) = layout(&self.prompt, &self.state.buf, width);
+        let mut end_row = head_rows + text_rows;
         if end_col == width {
             out.push_str("\r\n");
             end_row += 1;
         }
+        self.update_popup(width);
         if let Some((_, label)) = self.state.exit_armed {
             out.push_str("\r\n\x1b[K");
             let hint = format!("Press {label} again to exit");
@@ -795,6 +1053,15 @@ impl LineEditor {
                 colored,
                 "\x1b[38;5;245m",
                 &truncate_to_width(&hint, width - 1),
+            ));
+            end_row += 1;
+        }
+        if let Some(dictation) = &self.dictation {
+            out.push_str("\r\n\x1b[K");
+            out.push_str(&paint(
+                colored,
+                "\x1b[31m",
+                &truncate_to_width(&dictation.hint(), width - 1),
             ));
             end_row += 1;
         }
@@ -816,30 +1083,12 @@ impl LineEditor {
             ));
             end_row += 1;
         }
-        if !self.state.finished {
-            // The input box's bottom rule, then the `/` menu while it is
-            // open, otherwise the status line (mode, model, context), like
-            // Claude Code.
-            out.push_str("\r\n\x1b[K");
-            out.push_str(&runtime::turn_keys::rule_line(width, colored));
-            end_row += 1;
-            let menu = self.menu_lines(width);
-            if menu.is_empty() {
-                out.push_str("\r\n\x1b[K");
-                out.push_str(&runtime::turn_keys::footer_status_line(width, colored));
-                end_row += 1;
-            }
-            for (line, selected) in menu {
-                out.push_str("\r\n\x1b[K");
-                let style = if selected {
-                    "\x1b[36m"
-                } else {
-                    "\x1b[38;5;245m"
-                };
-                out.push_str(&paint(colored, style, &line));
-                end_row += 1;
-            }
-        }
+        // The box's bottom rule, then the status line.
+        out.push_str("\r\n\x1b[K");
+        out.push_str(&runtime::turn_keys::rule_line(width, colored));
+        out.push_str("\r\n\x1b[K");
+        out.push_str(&runtime::turn_keys::footer_status_line(width, colored));
+        end_row += 2;
 
         let (mut cursor_row, mut cursor_col) =
             layout(&self.prompt, &self.state.buf[..self.state.pos], width);
@@ -847,6 +1096,7 @@ impl LineEditor {
             cursor_row += 1;
             cursor_col = 0;
         }
+        cursor_row += head_rows;
         if end_row > cursor_row {
             out.push_str(&format!("\x1b[{}A", end_row - cursor_row));
         }
@@ -854,6 +1104,12 @@ impl LineEditor {
         if cursor_col > 0 {
             out.push_str(&format!("\x1b[{cursor_col}C"));
         }
+        // The `/btw` chat draws its own while it is typed in.
+        out.push_str(if side::focused() {
+            "\x1b[?25l"
+        } else {
+            "\x1b[?25h"
+        });
 
         self.emit(&out)?;
         self.state.old_rows = end_row + 1;
@@ -864,15 +1120,13 @@ impl LineEditor {
     /// Shows a prompt that was queued during the last turn as if it had just
     /// been typed and submitted.
     pub fn echo_queued(&self, text: &str) -> io::Result<()> {
-        self.print_separator()?;
         let colored = current_theme() != ThemeName::None;
-        let buf = text.chars().collect::<Vec<_>>();
+        let width = terminal::size().map_or(80, |(cols, _)| usize::from(cols).max(10));
         let mut stdout = io::stdout();
         write!(
             stdout,
-            "{}{}\r\n",
-            paint(colored, &prompt_style(), &self.prompt),
-            render_buffer(&buf, colored)
+            "{}\r\n",
+            submitted_rows(&self.prompt, text, width, colored)
         )?;
         stdout.flush()
     }
@@ -889,19 +1143,14 @@ impl LineEditor {
         }
     }
 
-    /// A dim rule above the prompt, separating the input from the output.
-    fn print_separator(&self) -> io::Result<()> {
-        let width = terminal::size().map_or(80, |(cols, _)| usize::from(cols));
-        let rule = "─".repeat(width.clamp(10, 200));
-        let colored = current_theme() != ThemeName::None;
-        self.emit(&format!("\r{}\r\n", paint(colored, &rule_style(), &rule)))
-    }
-
     /// Removes the whole input box, top rule included, and leaves the cursor
     /// where the rule was, so the next prompt is drawn in the same place.
     fn erase(&mut self) -> io::Result<()> {
-        let up = self.state.old_cursor_row + 1;
-        self.emit(&format!("\x1b[{up}A\r\x1b[J"))?;
+        let up = match self.state.old_cursor_row {
+            0 => String::new(),
+            rows => format!("\x1b[{rows}A"),
+        };
+        self.emit(&format!("{up}\r\x1b[J"))?;
         if self.pane {
             screen::clear_pane();
         }
@@ -942,6 +1191,33 @@ impl LineEditor {
 }
 
 impl EditState {
+    /// Remembers the text from before a change, for [`Self::undo`]. A word
+    /// typed letter by letter is one change.
+    fn record_undo(&mut self, (buf, pos): (Vec<char>, usize)) {
+        if std::mem::take(&mut self.undone) || buf == self.buf {
+            return;
+        }
+        let typed = self.buf.len() == buf.len() + 1 && self.pos == pos + 1;
+        let same_word = typed && !self.buf[pos].is_whitespace();
+        if !(same_word && self.typing) {
+            const MOST: usize = 200;
+            if self.undo.len() == MOST {
+                self.undo.remove(0);
+            }
+            self.undo.push((buf, pos));
+        }
+        self.typing = same_word;
+    }
+
+    fn undo(&mut self) {
+        if let Some((buf, pos)) = self.undo.pop() {
+            self.buf = buf;
+            self.pos = pos;
+        }
+        self.undone = true;
+        self.typing = false;
+    }
+
     fn text(&self) -> String {
         self.buf.iter().collect()
     }
@@ -971,6 +1247,14 @@ impl EditState {
         } else {
             self.insert(&text);
         }
+    }
+
+    /// Inserts an image's token; like a paste placeholder, Backspace and
+    /// Delete remove all of it.
+    fn insert_image_token(&mut self, token: &str) {
+        self.pastes.push((token.to_string(), token.to_string()));
+        self.insert(token);
+        self.insert(" ");
     }
 
     fn expanded_text(&self) -> String {
@@ -1105,6 +1389,7 @@ fn complete(state: &mut EditState, completions: &[String]) {
             .iter()
             .filter(|candidate| candidate.starts_with(&token))
             .cloned()
+            .chain(complete_path_argument(&token))
             .collect::<Vec<_>>()
     } else if let Some(partial) = token.strip_prefix('@') {
         complete_path(partial)
@@ -1143,6 +1428,34 @@ fn complete(state: &mut EditState, completions: &[String]) {
             shown
         });
     }
+}
+
+/// `/add-dir ~/sr` → `/add-dir ~/src/`: commands that take a path.
+fn complete_path_argument(command: &str) -> Vec<String> {
+    const FILES: [&str; 5] = [
+        "/image ",
+        "/export ",
+        "/artifacts open ",
+        "/artifacts attach ",
+        "/skills install ",
+    ];
+    const FOLDERS: [&str; 2] = ["/add-dir ", "/cd "];
+    let known = |commands: &[&'static str]| -> Option<&'static str> {
+        commands
+            .iter()
+            .copied()
+            .find(|known| command.starts_with(known))
+    };
+    let (name, folders) = match (known(&FOLDERS), known(&FILES)) {
+        (Some(name), _) => (name, true),
+        (None, Some(name)) => (name, false),
+        (None, None) => return Vec::new(),
+    };
+    complete_path(&command[name.len()..])
+        .into_iter()
+        .filter(|path| !folders || path.ends_with('/'))
+        .map(|path| format!("{name}{path}"))
+        .collect()
 }
 
 fn complete_path(partial: &str) -> Vec<String> {
@@ -1207,7 +1520,7 @@ impl Style {
     fn sgr(self) -> &'static str {
         match self {
             Self::Plain => "\x1b[0m",
-            Self::Command => "\x1b[0;1;36m",
+            Self::Command => runtime::turn_keys::COMMAND_SGR,
             Self::Mention => "\x1b[0;34m",
             Self::Code => "\x1b[0;32m",
             Self::Bold => "\x1b[0;1m",
@@ -1242,13 +1555,8 @@ fn highlight(buf: &[char]) -> Vec<Style> {
         }
         line_start = line_end + 1;
     }
-    if buf.first() == Some(&'/') {
-        let end = buf
-            .iter()
-            .position(|ch| ch.is_whitespace())
-            .unwrap_or(buf.len());
-        styles[..end].fill(Style::Command);
-    }
+    let command = runtime::turn_keys::command_len(buf);
+    styles[..command].fill(Style::Command);
     styles
 }
 
@@ -1271,7 +1579,10 @@ fn highlight_inline(line: &[char], styles: &mut [Style]) {
                     .map_or(line.len(), |offset| index + offset);
                 Some((end, Style::Mention))
             }
-            '[' if line[index..].starts_with(&"[Pasted text #".chars().collect::<Vec<_>>()) => {
+            '[' if ["[Pasted text #", prompt_images::TOKEN_START]
+                .iter()
+                .any(|token| line[index..].starts_with(&token.chars().collect::<Vec<_>>())) =>
+            {
                 find(index, &[']']).map(|end| (end + 1, Style::Placeholder))
             }
             _ => None,
@@ -1351,14 +1662,93 @@ fn truncate_to_width(text: &str, width: usize) -> String {
     out
 }
 
-/// The `❯` in the session's `/color`.
-fn prompt_style() -> String {
-    format!("\x1b[1;{}m", runtime::turn_keys::prompt_color_sgr())
+/// A sent prompt as the conversation keeps it: on a grey background as
+/// wide as the window, longer text indented under its start, then its
+/// images.
+pub(crate) fn submitted_rows(prompt: &str, text: &str, width: usize, colored: bool) -> String {
+    let (background, foreground) = match current_theme() {
+        ThemeName::Light | ThemeName::SolarizedLight => {
+            ("\x1b[48;2;240;240;240m", "\x1b[38;2;0;0;0m")
+        }
+        _ => ("\x1b[48;2;50;50;50m", "\x1b[38;2;255;255;255m"),
+    };
+    let indent = prompt.chars().count();
+    let mut rows = Vec::new();
+    for (index, line) in wrap_words(text, width.saturating_sub(indent + 1))
+        .iter()
+        .enumerate()
+    {
+        let mark = if index == 0 {
+            prompt.to_string()
+        } else {
+            " ".repeat(indent)
+        };
+        if colored {
+            let used = indent + line.width();
+            // A slash command keeps the colour it was typed in.
+            let chars: Vec<char> = line.chars().collect();
+            let command = if index == 0 {
+                runtime::turn_keys::command_len(&chars)
+            } else {
+                0
+            };
+            let line = if command > 0 {
+                format!(
+                    "\x1b[1;36m{}\x1b[22m{foreground}{}",
+                    chars[..command].iter().collect::<String>(),
+                    chars[command..].iter().collect::<String>()
+                )
+            } else {
+                line.clone()
+            };
+            rows.push(format!(
+                "{background}{}{mark}{foreground}{line}{}\x1b[0m",
+                runtime::turn_keys::DIM_SGR,
+                " ".repeat(width.saturating_sub(used))
+            ));
+        } else {
+            rows.push(format!("{mark}{line}"));
+        }
+    }
+    rows.extend(prompt_images::message_rows(text, width));
+    rows.join("\r\n")
 }
 
-/// The input box rules in the session's `/color`.
-fn rule_style() -> String {
-    format!("\x1b[{}m", runtime::turn_keys::prompt_color_sgr())
+/// The `❯` in the session's `/color`.
+fn prompt_style() -> String {
+    runtime::turn_keys::prompt_mark_sgr()
+}
+
+/// `text` in lines of at most `width` columns, broken at spaces where there
+/// are any.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    for line in text.replace('\t', "    ").split('\n') {
+        let mut row = String::new();
+        let mut used = 0;
+        for word in line.split_inclusive(' ') {
+            let word_width = word.trim_end().width();
+            if used > 0 && used + word_width > width {
+                rows.push(std::mem::take(&mut row).trim_end().to_string());
+                used = 0;
+            }
+            for ch in word.chars() {
+                let ch_width = ch.width().unwrap_or(0);
+                if used + ch_width > width {
+                    if ch == ' ' {
+                        continue;
+                    }
+                    rows.push(std::mem::take(&mut row));
+                    used = 0;
+                }
+                row.push(ch);
+                used += ch_width;
+            }
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 fn paint(colored: bool, style: &str, text: &str) -> String {
@@ -1366,6 +1756,37 @@ fn paint(colored: bool, style: &str, text: &str) -> String {
         format!("{style}{text}\x1b[0m")
     } else {
         text.to_string()
+    }
+}
+
+/// A key as the character the `/btw` chat reads (control keys as the bytes
+/// terminals send); `None` for one it has no use for.
+fn side_chat_char(key: &KeyEvent) -> Option<char> {
+    let control = |letter: char| char::from(letter as u8 & 0x1f);
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            // Ctrl+C and Ctrl+D keep their meaning, as Ctrl+O does.
+            KeyCode::Char('c' | 'd' | 'o') => None,
+            KeyCode::Char(letter) if letter.is_ascii_lowercase() => Some(control(letter)),
+            _ => None,
+        };
+    }
+    match key.code {
+        KeyCode::Char(ch) => Some(ch),
+        KeyCode::Enter => Some('\r'),
+        KeyCode::Tab => Some('\t'),
+        KeyCode::Backspace => Some('\u{7f}'),
+        KeyCode::Delete => Some(control('d')),
+        KeyCode::Left => Some(control('b')),
+        KeyCode::Right => Some(control('f')),
+        KeyCode::Home => Some(control('a')),
+        KeyCode::End => Some(control('e')),
+        KeyCode::Up => Some(control('p')),
+        KeyCode::Down => Some(control('n')),
+        _ => None,
     }
 }
 
@@ -1401,6 +1822,34 @@ fn selection_mouse(event: &Event) -> Option<screen::Mouse> {
         MouseEventKind::Up(MouseButton::Left) => Some(screen::Mouse::Release { row, col }),
         _ => None,
     }
+}
+
+/// Where the pointer is after it moved with no button held.
+fn pointer_moved(event: &Event) -> Option<(usize, usize)> {
+    match event {
+        Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
+            Some((usize::from(mouse.row), usize::from(mouse.column)))
+        }
+        _ => None,
+    }
+}
+
+/// A sideways wheel turn (or the wheel with Shift held): columns to the
+/// right, and the pointer's row and column.
+fn sideways_wheel(event: &Event) -> Option<(isize, usize, usize)> {
+    let Event::Mouse(mouse) = event else {
+        return None;
+    };
+    let step = runtime::turn_keys::SIDEWAYS_COLS;
+    let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
+    let cols = match mouse.kind {
+        MouseEventKind::ScrollLeft => -step,
+        MouseEventKind::ScrollRight => step,
+        MouseEventKind::ScrollUp if shift => -step,
+        MouseEventKind::ScrollDown if shift => step,
+        _ => return None,
+    };
+    Some((cols, usize::from(mouse.row), usize::from(mouse.column)))
 }
 
 /// Full-screen mode's scrolling: mouse wheel, PgUp/PgDn, Ctrl+Home/End.
@@ -1541,6 +1990,22 @@ mod tests {
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+    #[test]
+    fn the_side_chat_gets_editing_keys_but_not_ctrl_c() {
+        let key = |code, modifiers| super::side_chat_char(&KeyEvent::new(code, modifiers));
+        let none = KeyModifiers::NONE;
+        assert_eq!(key(KeyCode::Char('é'), none), Some('é'));
+        assert_eq!(key(KeyCode::Enter, none), Some('\r'));
+        assert_eq!(key(KeyCode::Left, none), Some('\u{2}'));
+        assert_eq!(
+            key(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            Some('\u{18}')
+        );
+        assert_eq!(key(KeyCode::Char('c'), KeyModifiers::CONTROL), None);
+        assert_eq!(key(KeyCode::Char('x'), KeyModifiers::ALT), None);
+        assert_eq!(key(KeyCode::F(5), none), None);
+    }
+
     fn editor() -> LineEditor {
         LineEditor::new(
             "> ",
@@ -1562,6 +2027,64 @@ mod tests {
         for ch in text.chars() {
             press(editor, KeyCode::Char(ch), KeyModifiers::NONE);
         }
+    }
+
+    /// Types `text`, remembering each change as the read loop does.
+    fn type_with_undo(editor: &mut LineEditor, text: &str) {
+        for ch in text.chars() {
+            press_with_undo(editor, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+    }
+
+    fn press_with_undo(editor: &mut LineEditor, code: KeyCode, modifiers: KeyModifiers) {
+        let before = (editor.state.buf.clone(), editor.state.pos);
+        press(editor, code, modifiers);
+        editor.state.record_undo(before);
+    }
+
+    #[test]
+    fn undo_takes_back_words_and_deletions_and_stops_at_the_start() {
+        let mut editor = editor();
+        let undo = |editor: &mut LineEditor| {
+            press_with_undo(editor, KeyCode::Char('_'), KeyModifiers::CONTROL);
+            editor.state.text()
+        };
+        type_with_undo(&mut editor, "fix the bug");
+        press_with_undo(&mut editor, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(editor.state.text(), "");
+        assert_eq!(undo(&mut editor), "fix the bug");
+        assert_eq!(undo(&mut editor), "fix the ");
+        assert_eq!(undo(&mut editor), "fix the");
+        type_with_undo(&mut editor, "m");
+        assert_eq!(undo(&mut editor), "fix the");
+        for _ in 0..10 {
+            undo(&mut editor);
+        }
+        assert_eq!(editor.state.text(), "");
+        assert_eq!(editor.state.pos, 0);
+    }
+
+    #[test]
+    fn tab_completes_a_folder_for_commands_that_take_one() {
+        let root = std::env::temp_dir().join(format!("ene-tab-path-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sources")).expect("folder");
+        std::fs::write(root.join("sources.txt"), "").expect("file");
+        let mut editor = editor();
+        type_text(&mut editor, &format!("/add-dir {}/so", root.display()));
+        press(&mut editor, KeyCode::Tab, KeyModifiers::NONE);
+        let text = editor.state.text();
+        std::fs::remove_dir_all(&root).expect("clean up");
+        assert_eq!(text, format!("/add-dir {}/sources/", root.display()));
+    }
+
+    #[test]
+    fn a_sent_prompt_wraps_at_words() {
+        assert_eq!(
+            super::wrap_words("one two three\nfour", 8),
+            ["one two", "three", "four"]
+        );
+        assert_eq!(super::wrap_words("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(super::wrap_words("", 4), [""]);
     }
 
     #[test]
@@ -1675,6 +2198,17 @@ mod tests {
             "backspace inside the placeholder removes all of it"
         );
         assert_eq!(state.pos, 5);
+    }
+
+    #[test]
+    fn an_image_token_is_deleted_whole_and_submitted_as_typed() {
+        let mut state = EditState::default();
+        state.insert_text("what is ");
+        state.insert_image_token("[Image #1]");
+        assert_eq!(state.expanded_text(), "what is [Image #1] ");
+        state.backspace();
+        state.backspace();
+        assert_eq!(state.text(), "what is ");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! `claw acp serve` against the mock Anthropic service, as an editor drives
+//! `ene acp serve` against the mock Anthropic service, as an editor drives
 //! it: the handshake, a streamed reply, and a bash call the editor approves
 //! through `session/request_permission`. Every stdout line must be a
 //! JSON-RPC message.
@@ -31,12 +31,12 @@ impl Editor {
             r#"{"permissions":{"bashApproval":"always"}}"#,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_claw"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ene"))
             .current_dir(&home)
             .env_clear()
             .env("ANTHROPIC_API_KEY", "test-acp-key")
             .env("ANTHROPIC_BASE_URL", base_url)
-            .env("CLAW_CONFIG_HOME", &config_home)
+            .env("ENE_CONFIG_HOME", &config_home)
             .env("HOME", &home)
             .env("NO_COLOR", "1")
             .env("PATH", "/usr/bin:/bin")
@@ -54,7 +54,7 @@ impl Editor {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("claw acp serve should launch");
+            .expect("ene acp serve should launch");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, messages) = mpsc::channel();
@@ -133,13 +133,13 @@ fn temp_dir(label: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("claw-acp-{label}-{nanos}"));
+    let dir = std::env::temp_dir().join(format!("ene-acp-{label}-{nanos}"));
     fs::create_dir_all(dir.join("workspace")).unwrap();
     dir
 }
 
 #[test]
-fn an_editor_runs_claw_over_acp() {
+fn an_editor_runs_ene_over_acp() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(MockAnthropicService::spawn()).unwrap();
     let root = temp_dir("session");
@@ -246,7 +246,7 @@ fn an_editor_runs_claw_over_acp() {
     assert_eq!(turn.last().unwrap()["result"]["stopReason"], "end_turn");
     drop(editor);
 
-    // A session claw does not have is refused.
+    // A session ene does not have is refused.
     let mut editor = Editor::start(&root, &server.base_url());
     editor.request("initialize", json!({"protocolVersion": 1}), "");
     let missing = editor.request(

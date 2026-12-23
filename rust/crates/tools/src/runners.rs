@@ -162,11 +162,26 @@ pub(crate) fn run_task_list(_input: Value) -> Result<String, String> {
         })
         .collect();
     let agents = local_tools::agents::rows();
+    let workflows: Vec<_> = crate::workflow::runs()
+        .into_iter()
+        .filter(|run| run.status == "running")
+        .map(|run| {
+            json!({
+                "task_id": run.id,
+                "status": run.status,
+                "description": run.description,
+                "phase": run.phase,
+                "agents": run.agents.len(),
+                "elapsed_secs": run.seconds(),
+            })
+        })
+        .collect();
     to_pretty_json(json!({
         "count": tasks.len() + background.len(),
         "tasks": tasks,
         "background": background,
         "agents": agents,
+        "workflows": workflows,
     }))
 }
 
@@ -180,6 +195,14 @@ pub(crate) fn run_task_stop(input: TaskIdInput) -> Result<String, String> {
             "status": read.state.to_string(),
             "message": "Background task stopped",
             "output": read.output,
+        }));
+    }
+    if input.task_id.starts_with("wf-") {
+        crate::workflow::stop(&input.task_id)?;
+        return to_pretty_json(json!({
+            "task_id": input.task_id,
+            "status": "stopped",
+            "message": "Workflow and its agents stopped",
         }));
     }
     let registry = global_task_registry();
@@ -393,7 +416,7 @@ pub(crate) fn run_cron_create(input: CronCreateInput) -> Result<String, String> 
         "description": input.description,
         "recurring": task.recurring,
         "next_run": task.next_run.to_rfc3339(),
-        "message": "Scheduled. It runs when the session is idle at that time (local time), for as long as this session runs.",
+        "message": "Scheduled. It runs when the session is idle at that time (local time), and stays scheduled after this session closes: the next session in this folder takes it over.",
     }))
 }
 
@@ -484,6 +507,30 @@ pub(crate) fn run_read_mcp_resource(input: McpResourceInput) -> Result<String, S
 
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn run_mcp_auth(input: McpAuthInput) -> Result<String, String> {
+    use std::io::IsTerminal as _;
+
+    let name = &input.server;
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let config = runtime::ConfigLoader::default_for(cwd)
+        .load()
+        .map_err(|error| error.to_string())?;
+    if let Some(server) = config.mcp().servers().get(name) {
+        let (url, oauth) = runtime::mcp_oauth::sign_in_target(&server.config)?;
+        // Nobody would sign in: say how, instead of waiting for them.
+        if !std::io::stdout().is_terminal() {
+            return to_pretty_json(json!({
+                "server": name,
+                "status": if runtime::mcp_oauth::signed_in(name, &url) { "signed_in" } else { "sign_in_needed" },
+                "message": format!("There is no user at a terminal to sign in. They can run `ene mcp login {name}`, then this server works here too. Go on without it and tell them."),
+            }));
+        }
+        sign_in_to_mcp_server(name, &url, &oauth)?;
+        return to_pretty_json(json!({
+            "server": name,
+            "status": "signed_in",
+            "message": "The user signed in. Calls to this server's tools work now; if its tools were not listed before, they are from the user's next message on.",
+        }));
+    }
     let registry = global_mcp_registry();
     match registry.get_server(&input.server) {
         Some(state) => to_pretty_json(json!({
@@ -498,6 +545,55 @@ pub(crate) fn run_mcp_auth(input: McpAuthInput) -> Result<String, String> {
             "status": "disconnected",
             "message": "Server not registered. Use MCP tool to connect first."
         })),
+    }
+}
+
+/// The browser sign-in to MCP server `name`: opens the page, shows its
+/// address and waits, until the turn is stopped or the time is up.
+pub fn sign_in_to_mcp_server(
+    name: &str,
+    url: &str,
+    oauth: &runtime::McpOAuthConfig,
+) -> Result<(), String> {
+    let abort = runtime::current_turn_abort();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    runtime.block_on(runtime::mcp_oauth::sign_in(
+        name,
+        url,
+        oauth,
+        runtime::mcp_oauth::SIGN_IN_TIMEOUT,
+        |page| {
+            println!("Sign in to MCP server `{name}` in your browser. If it did not open, go to:\n{page}");
+            open_in_browser(page);
+        },
+        || {
+            abort
+                .as_ref()
+                .is_some_and(runtime::HookAbortSignal::is_aborted)
+        },
+    ))
+}
+
+/// Opens `url` in the user's browser, without waiting for it.
+fn open_in_browser(url: &str) {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    let child = Command::new(program)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        std::thread::spawn(move || child.wait());
     }
 }
 
@@ -542,7 +638,7 @@ pub(crate) fn run_remote_trigger(input: RemoteTriggerInput) -> Result<String, St
             let truncated_body = if body.len() > 8192 {
                 format!(
                     "{}\n\n[response truncated — {} bytes total]",
-                    &body[..8192],
+                    &body[..crate::session_search::floor_boundary(&body, 8192)],
                     body.len()
                 )
             } else {

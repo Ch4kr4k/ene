@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Runs claw on the task suite in evals/tasks and scores it.
+"""Runs ene on the task suite in evals/tasks and scores it.
 
 Each task is a directory with:
 
   task.json   {"prompt": ..., "check": shell command, optional "timeout_secs",
                "permission_mode" (default workspace-write), "skills": [...]}
-  workspace/  the project claw starts in (copied to a scratch directory and
+  workspace/  the project ene starts in (copied to a scratch directory and
               committed to a fresh git repository first)
   check/      hidden files the check uses; copied to .eval_check/ only after
-              claw has finished, so the model never sees them
+              ene has finished, so the model never sees them
   solution/   a reference solution laid over the workspace (for --self-test)
   solution.sh optional: run in the scratch dir after solution/ (for a
               solution that moves or deletes files)
-  session.jsonl optional: an earlier conversation (claw's session format,
+  session.jsonl optional: an earlier conversation (ene's session format,
               `{{WORKSPACE}}` replaced by the scratch dir) that the run
               continues, as a resumed session does
 
 A task passes when its check exits 0 in the scratch directory.
 
-  scripts/run-evals.py                          # every task, claw from PATH
+  scripts/run-evals.py                          # every task, ene from PATH
   scripts/run-evals.py --model local/qwen4-35b-a3b-uncensored --repeat 3
   scripts/run-evals.py --only rename --keep     # keep the scratch dirs
   scripts/run-evals.py --baseline evals/results/<earlier>.json
@@ -81,7 +81,7 @@ def git(cwd, *args):
 
 def prepare(task, root):
     """A scratch copy of the task's workspace, committed to a new repo."""
-    work = Path(tempfile.mkdtemp(prefix=f"claw-eval-{task['name']}-", dir=root))
+    work = Path(tempfile.mkdtemp(prefix=f"ene-eval-{task['name']}-", dir=root))
     workspace = task["dir"] / "workspace"
     if workspace.is_dir():
         shutil.copytree(workspace, work, dirs_exist_ok=True)
@@ -113,7 +113,7 @@ def run_check(task, work, final_message=""):
 
 
 def last_json_object(text):
-    """The last top-level JSON object printed (claw may print notes first)."""
+    """The last top-level JSON object printed (ene may print notes first)."""
     decoder = json.JSONDecoder()
     found = None
     index = text.find("{")
@@ -129,16 +129,16 @@ def last_json_object(text):
     return found
 
 
-def claw_config_home():
-    configured = os.environ.get("CLAW_CONFIG_HOME")
+def ene_config_home():
+    configured = os.environ.get("ENE_CONFIG_HOME")
     if configured:
         return Path(configured)
-    return Path.home() / ".claw"
+    return Path.home() / ".ene"
 
 
 def sandbox_command(command, work, readable, writable):
     """`command` under bubblewrap: the whole filesystem read-only (your home
-    and projects included), claw's config home as a throwaway overlay (claw
+    and projects included), ene's config home as a throwaway overlay (ene
     can write sessions and state there; nothing survives the run), a private
     /tmp, and only `work` plus `writable` files really writable. The network
     is shared, so the model server stays reachable. `readable` are paths
@@ -149,7 +149,7 @@ def sandbox_command(command, work, readable, writable):
         "--dev", "/dev",
         "--proc", "/proc",
     ]
-    config_home = claw_config_home()
+    config_home = ene_config_home()
     if config_home.is_dir():
         prefix += ["--overlay-src", str(config_home), "--tmp-overlay", str(config_home)]
     prefix += ["--tmpfs", "/tmp"]
@@ -161,36 +161,36 @@ def sandbox_command(command, work, readable, writable):
     return prefix + command
 
 
-def run_claw(args, task, work):
-    command = [args.claw, "--permission-mode", task.get("permission_mode", "workspace-write")]
+def run_ene(args, task, work):
+    command = [args.ene, "--permission-mode", task.get("permission_mode", "workspace-write")]
     if args.model:
         command += ["--model", args.model]
     command += ["--output-format", "json", "prompt", task["prompt"]]
     timeout = int(task.get("timeout_secs", args.timeout))
     env = dict(os.environ)
-    env.pop("CLAW_BACKGROUND_SESSION", None)
+    env.pop("ENE_BACKGROUND_SESSION", None)
     history = task["dir"] / "session.jsonl"
     if history.is_file():
-        # claw's prompt mode continues the session this names (the
+        # ene's prompt mode continues the session this names (the
         # mechanism /background uses).
-        seeded = work / ".claw" / "eval-history.jsonl"
+        seeded = work / ".ene" / "eval-history.jsonl"
         seeded.parent.mkdir(parents=True, exist_ok=True)
         seeded.write_text(
             history.read_text(encoding="utf-8").replace("{{WORKSPACE}}", str(work)),
             encoding="utf-8",
         )
-        env["CLAW_BACKGROUND_SESSION"] = str(seeded)
+        env["ENE_BACKGROUND_SESSION"] = str(seeded)
     # Only the harness asked for: a run without --harness has none, even
     # when the shell running this script set one.
-    env.pop("CLAW_HARNESS_DIR", None)
+    env.pop("ENE_HARNESS_DIR", None)
     harness_log = work.parent / f"{work.name}.harness.jsonl"
     if args.harness:
-        env["CLAW_HARNESS_DIR"] = args.harness
-        env["CLAW_HARNESS_LOG"] = str(harness_log)
+        env["ENE_HARNESS_DIR"] = args.harness
+        env["ENE_HARNESS_LOG"] = str(harness_log)
     if args.sandbox:
-        # claw writes the log itself, from inside the sandbox.
+        # ene writes the log itself, from inside the sandbox.
         harness_log.touch()
-        readable = [Path(args.claw)] + ([Path(args.harness)] if args.harness else [])
+        readable = [Path(args.ene)] + ([Path(args.harness)] if args.harness else [])
         command = sandbox_command(
             command,
             work,
@@ -230,14 +230,14 @@ def run_claw(args, task, work):
         harness_log.unlink()
     return {
         "harness_calls": hook_calls,
-        "claw_exit": returncode,
+        "ene_exit": returncode,
         "seconds": seconds,
         "iterations": report.get("iterations"),
         "tool_calls": len(report.get("tool_uses") or []),
         "input_tokens": usage.get("input_tokens"),
         "output_tokens": usage.get("output_tokens"),
         "model": report.get("model"),
-        "claw_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
+        "ene_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
         # What the model did, for reading failures (and the harness
         # optimizer): each call shortened, and the start of its answer.
         "trace": [
@@ -286,17 +286,17 @@ def run_opencode(args, task, work):
     seconds = round(time.monotonic() - started, 1)
     return {
         "harness_calls": {},
-        "claw_exit": returncode,
+        "ene_exit": returncode,
         "seconds": seconds,
         "model": args.model,
-        "claw_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
+        "ene_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
         **read_opencode_events(stdout),
     }
 
 
 def read_opencode_events(stdout):
     """What `opencode run --format json` (an event per line) did, in the terms
-    of claw's report. Its answer is the text after the last tool call."""
+    of ene's report. Its answer is the text after the last tool call."""
     steps = tokens_in = tokens_out = 0
     trace, answer = [], []
     for line in stdout.splitlines():
@@ -329,7 +329,7 @@ def run_task(args, task, attempt, root):
     work = prepare(task, root)
     try:
         result = {"task": task["name"], "attempt": attempt}
-        run_agent = run_opencode if getattr(args, "agent", "claw") == "opencode" else run_claw
+        run_agent = run_opencode if getattr(args, "agent", "ene") == "opencode" else run_ene
         result.update(run_agent(args, task, work))
         passed, check_output = run_check(task, work, result.get("final_message") or "")
         result["passed"] = passed
@@ -463,7 +463,7 @@ def print_report(rows, baseline=None):
 def print_trend(out_dir, only=None, model=None):
     """Each task across the results files in `out_dir`, oldest first: pass
     rate, median time and tool calls per run, to see whether a change of
-    claw or harness made a task faster or slower over time."""
+    ene or harness made a task faster or slower over time."""
     files = sorted(Path(out_dir).glob("*.json"))
     runs = []
     for path in files:
@@ -496,36 +496,36 @@ def print_trend(out_dir, only=None, model=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--claw", default=os.environ.get("CLAW_BIN", "claw"), help="claw binary (default: claw on PATH, or $CLAW_BIN)")
-    parser.add_argument("--agent", choices=["claw", "opencode"], default="claw", help="the agent to run (opencode needs --model and bubblewrap)")
+    parser.add_argument("--ene", default=os.environ.get("ENE_BIN", "ene"), help="ene binary (default: ene on PATH, or $ENE_BIN)")
+    parser.add_argument("--agent", choices=["ene", "opencode"], default="ene", help="the agent to run (opencode needs --model and bubblewrap)")
     parser.add_argument("--opencode", default="opencode", help="opencode binary, for --agent opencode")
-    parser.add_argument("--model", help="model to run (default: claw's own default)")
+    parser.add_argument("--model", help="model to run (default: ene's own default)")
     parser.add_argument("--tasks", default=str(TASKS), help="task directory")
     parser.add_argument("--only", action="append", help="run tasks whose name contains this (repeatable)")
     parser.add_argument("--repeat", type=int, default=1, help="runs per task (models are not deterministic)")
-    parser.add_argument("--timeout", type=int, default=900, help="seconds per claw run unless a task sets timeout_secs")
+    parser.add_argument("--timeout", type=int, default=900, help="seconds per ene run unless a task sets timeout_secs")
     parser.add_argument("--keep", action="store_true", help="keep the scratch directories")
     parser.add_argument("--baseline", help="an earlier results file to compare pass rates with")
     parser.add_argument(
         "--sandbox", choices=["auto", "on", "off"], default="auto",
-        help="run claw under bubblewrap (read-only system and home, throwaway ~/.claw); "
+        help="run ene under bubblewrap (read-only system and home, throwaway ~/.ene); "
              "auto = on with --harness, since a candidate harness is untrusted code",
     )
-    parser.add_argument("--harness", help="a harness directory to run with (CLAW_HARNESS_DIR; see docs/harness-hooks.md)")
+    parser.add_argument("--harness", help="a harness directory to run with (ENE_HARNESS_DIR; see docs/harness-hooks.md)")
     parser.add_argument("--out", default=str(RESULTS), help="where results files go")
     parser.add_argument("--fail-on-regression", action="store_true", help="exit 1 when a task passes less often than in --baseline")
     parser.add_argument("--trend", action="store_true", help="show each task across the results files in --out (filter with --only, --model); no runs")
-    parser.add_argument("--self-test", action="store_true", help="check the checks against workspace/ and solution/; no claw run")
+    parser.add_argument("--self-test", action="store_true", help="check the checks against workspace/ and solution/; no ene run")
     args = parser.parse_args(argv)
     if args.trend:
         return print_trend(args.out, args.only, args.model)
 
-    # claw runs in each task's scratch directory: a relative path to it
-    # (rust/target/debug/claw) must not be read from there.
-    if os.sep in args.claw:
-        args.claw = str(Path(args.claw).resolve())
-    elif shutil.which(args.claw):
-        args.claw = shutil.which(args.claw)
+    # ene runs in each task's scratch directory: a relative path to it
+    # (rust/target/debug/ene) must not be read from there.
+    if os.sep in args.ene:
+        args.ene = str(Path(args.ene).resolve())
+    elif shutil.which(args.ene):
+        args.ene = shutil.which(args.ene)
     if args.sandbox == "auto":
         args.sandbox = "on" if args.harness else "off"
     args.sandbox = args.sandbox == "on"
@@ -543,15 +543,15 @@ def main(argv=None):
             print("--agent opencode needs --model, opencode and bubblewrap (bwrap), and takes no --harness", file=sys.stderr)
             return 2
         args.opencode = shutil.which(args.opencode)
-        # These continue a conversation in claw's session format.
+        # These continue a conversation in ene's session format.
         skipped = [task["name"] for task in tasks if (task["dir"] / "session.jsonl").is_file()]
         tasks = [task for task in tasks if task["name"] not in skipped]
         if skipped:
-            print(f"skipped (claw sessions): {', '.join(skipped)}")
+            print(f"skipped (ene sessions): {', '.join(skipped)}")
     if not tasks:
         print("no tasks found", file=sys.stderr)
         return 2
-    scratch = Path(tempfile.mkdtemp(prefix="claw-evals-"))
+    scratch = Path(tempfile.mkdtemp(prefix="ene-evals-"))
     try:
         if args.self_test:
             print(f"self-test of {len(tasks)} task(s):")
@@ -559,8 +559,8 @@ def main(argv=None):
             for problem in problems:
                 print(f"PROBLEM {problem}", file=sys.stderr)
             return 1 if problems else 0
-        if args.agent == "claw" and shutil.which(args.claw) is None and not Path(args.claw).is_file():
-            print(f"claw binary not found: {args.claw}", file=sys.stderr)
+        if args.agent == "ene" and shutil.which(args.ene) is None and not Path(args.ene).is_file():
+            print(f"ene binary not found: {args.ene}", file=sys.stderr)
             return 2
     finally:
         if not args.keep:
@@ -575,9 +575,9 @@ def main(argv=None):
 
 def run_suite(args, tasks):
     """Every task `args.repeat` times; the results, in order. `args` needs
-    claw, model, repeat, timeout, keep, harness and sandbox (resolved as
+    ene, model, repeat, timeout, keep, harness and sandbox (resolved as
     `main` resolves them)."""
-    scratch = Path(tempfile.mkdtemp(prefix="claw-evals-"))
+    scratch = Path(tempfile.mkdtemp(prefix="ene-evals-"))
     results = []
     try:
         for task in tasks:
@@ -597,8 +597,8 @@ def write_results(args, results, rows, path=None):
     """Writes a results file (to `path`, or a new one in `args.out`)."""
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     model = results[0].get("model") or args.model or "default"
-    agent = getattr(args, "agent", "claw")
-    label = ("" if agent == "claw" else f"{agent}-") + model + (f"-{Path(args.harness).name}" if args.harness else "")
+    agent = getattr(args, "agent", "ene")
+    label = ("" if agent == "ene" else f"{agent}-") + model + (f"-{Path(args.harness).name}" if args.harness else "")
     if path is None:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
@@ -613,7 +613,7 @@ def write_results(args, results, rows, path=None):
         "created": stamp,
         "agent": agent,
         "model": model,
-        "claw": args.claw,
+        "ene": args.ene,
         "repeat": args.repeat,
         "harness": args.harness,
         "sandbox": args.sandbox,

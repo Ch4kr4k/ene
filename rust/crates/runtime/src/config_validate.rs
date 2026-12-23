@@ -266,6 +266,10 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
         expected: FieldType::Bool,
     },
     FieldSpec {
+        name: "memoryRecall",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
         name: "memoryReflectOnExit",
         expected: FieldType::Bool,
     },
@@ -295,6 +299,10 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         name: "diffPanel",
+        expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "voice",
         expected: FieldType::String,
     },
     FieldSpec {
@@ -370,6 +378,26 @@ const HOOKS_FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         name: "PreSkillShellCommand",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "SessionStart",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "SessionEnd",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "Stop",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "SubagentStop",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "PreCompact",
         expected: FieldType::HookArray,
     },
 ];
@@ -677,7 +705,7 @@ pub fn validate_config_file(
     }
 
     for obsolete in OBSOLETE_FIELDS {
-        // `null` is how claw writes a cleared setting: nothing to remove.
+        // `null` is how ene writes a cleared setting: nothing to remove.
         if object
             .get(*obsolete)
             .is_some_and(|value| !matches!(value, JsonValue::Null))
@@ -863,7 +891,7 @@ mod tests {
             .to_string()
             .contains("\"overflowToolResultChars\" no longer does anything (line 1); remove it"));
 
-        // `null` is how claw writes a cleared setting: no warning.
+        // `null` is how ene writes a cleared setting: no warning.
         let cleared = r#"{"overflowToolResultChars": null}"#;
         let parsed = JsonValue::parse(cleared).expect("valid json");
         let result = validate_config_file(parsed.as_object().unwrap(), cleared, &test_path());
@@ -1121,7 +1149,7 @@ mod tests {
     #[test]
     fn check_unsupported_format_rejects_toml() {
         // given
-        let path = PathBuf::from("/home/.claw/settings.toml");
+        let path = PathBuf::from("/home/.ene/settings.toml");
 
         // when
         let result = check_unsupported_format(&path);
@@ -1136,7 +1164,7 @@ mod tests {
     #[test]
     fn check_unsupported_format_allows_json() {
         // given
-        let path = PathBuf::from("/home/.claw/settings.json");
+        let path = PathBuf::from("/home/.ene/settings.json");
 
         // when / then
         assert!(check_unsupported_format(&path).is_ok());

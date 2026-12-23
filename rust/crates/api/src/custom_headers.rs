@@ -4,7 +4,7 @@
 //! kept for `customHeadersHelperTtlSecs` (default 300) before the command
 //! runs again. A failing helper adds no headers and says why once.
 //!
-//! The setting is read through claw's settings, so a project's helper only
+//! The setting is read through ene's settings, so a project's helper only
 //! runs once the project is trusted.
 
 use std::process::{Command, Stdio};

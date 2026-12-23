@@ -1,11 +1,11 @@
 //! Background sessions: `/background` hands the current conversation to a
-//! separate claw process that keeps working on it, and this terminal starts
+//! separate ene process that keeps working on it, and this terminal starts
 //! a fresh one. `/list-agents` shows them (with background shells), `/stop`
 //! ends one, and `/resume <session>` opens one when it is done.
 //!
-//! The process is `claw -p <prompt>` with `CLAW_BACKGROUND_SESSION` naming
-//! the session file to continue and `CLAW_BACKGROUND_ID` its entry under
-//! `~/.claw/background/`. It runs in its own process group, so Ctrl+C here
+//! The process is `ene -p <prompt>` with `ENE_BACKGROUND_SESSION` naming
+//! the session file to continue and `ENE_BACKGROUND_ID` its entry under
+//! `~/.ene/background/`. It runs in its own process group, so Ctrl+C here
 //! does not reach it, with output in a log file next to the entry. Without
 //! a terminal it cannot ask for permission, so tool calls that would ask are
 //! denied.
@@ -18,9 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 /// Names the session file a background process continues.
-pub(crate) const SESSION_ENV: &str = "CLAW_BACKGROUND_SESSION";
+pub(crate) const SESSION_ENV: &str = "ENE_BACKGROUND_SESSION";
 /// Names the background entry a process reports to.
-pub(crate) const ID_ENV: &str = "CLAW_BACKGROUND_ID";
+pub(crate) const ID_ENV: &str = "ENE_BACKGROUND_ID";
 
 /// The prompt used when `/background` gets none.
 pub(crate) const CONTINUE_PROMPT: &str = "You are now running as a background session: the user moved this conversation to the background and is not watching. Continue the task you were working on and finish it. Nobody can answer questions or approve actions, so work with what you are allowed to do, and end with a short summary of what you did and anything left open.";
@@ -150,7 +150,7 @@ pub(crate) struct Launch<'a> {
     pub(crate) allowed_tools: Option<String>,
 }
 
-/// Starts a background claw process continuing the session.
+/// Starts a background ene process continuing the session.
 pub(crate) fn launch(launch: &Launch<'_>) -> Result<Entry, Box<dyn std::error::Error>> {
     let id = format!("bg-{}", now() % 1_000_000);
     fs::create_dir_all(dir())?;
@@ -171,7 +171,7 @@ pub(crate) fn launch(launch: &Launch<'_>) -> Result<Entry, Box<dyn std::error::E
         .args(["-p", launch.prompt])
         .env(SESSION_ENV, launch.session_path)
         .env(ID_ENV, &id)
-        .env("CLAW_FULLSCREEN", "0")
+        .env("ENE_FULLSCREEN", "0")
         .stdin(Stdio::null())
         .stdout(log_file.try_clone()?)
         .stderr(log_file);

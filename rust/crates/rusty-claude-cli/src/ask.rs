@@ -510,9 +510,9 @@ fn run_picker(mut picker: Picker) -> io::Result<Answer> {
     let (answer, drawn) = result?;
     // Replace the picker with a one-line summary of the answer.
     let summary = match &answer {
-        Answer::Chosen(labels) => format!("└ {}", labels.join(", ")),
-        Answer::Typed(text) => format!("└ {text}"),
-        Answer::Cancelled => "└ no answer".to_string(),
+        Answer::Chosen(labels) => format!("⎿ {}", labels.join(", ")),
+        Answer::Typed(text) => format!("⎿ {text}"),
+        Answer::Cancelled => "⎿ no answer".to_string(),
     };
     // The `[ask] question` tool line above already shows the question.
     let summary = format!("{}\x1b[36m{summary}\x1b[0m\n", " ".repeat(OUTPUT_MARGIN));
@@ -614,6 +614,59 @@ pub fn pick(
             Answer::Cancelled => Pick::Cancelled,
         })
     })
+}
+
+/// Several of `labels`, ticked with Space: their indexes, `None` when
+/// cancelled.
+pub fn pick_several(question: &str, labels: &[String]) -> io::Result<Option<Vec<usize>>> {
+    if labels.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let mut picker = Picker::new(AskInput {
+        question: question.to_string(),
+        header: None,
+        options: labels.iter().cloned().map(AskOptionInput::Label).collect(),
+        multi_select: true,
+    });
+    picker.allow_other = false;
+    terminal_keys_paused(|| {
+        Ok(match run_picker(picker)? {
+            Answer::Chosen(chosen) => Some(
+                chosen
+                    .iter()
+                    .filter_map(|label| labels.iter().position(|known| known == label))
+                    .collect(),
+            ),
+            Answer::Typed(_) | Answer::Cancelled => None,
+        })
+    })
+}
+
+/// Asks whether a sandboxed command may open a path that
+/// `sandbox.filesystem.ask` keeps closed.
+pub fn ask_sandbox_path(path: &std::path::Path, command: &str) -> runtime::sandbox_ask::PathAnswer {
+    use runtime::sandbox_ask::PathAnswer;
+    if !runtime::turn_keys::watching()
+        || !io::stdin().is_terminal()
+        || !runtime::turn_keys::stdout_is_terminal()
+    {
+        return PathAnswer::No;
+    }
+    let mut command: String = command
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if command.chars().count() > 200 {
+        command = command.chars().take(200).chain(['…']).collect();
+    }
+    let question = format!("Let this command open {}?  {command}", path.display());
+    let options =
+        ["Yes, this time", "Yes, for this session", "No"].map(|label| (label.to_string(), None));
+    match pick(&question, &options, 0, false) {
+        Ok(Pick::Index(0)) => PathAnswer::Once,
+        Ok(Pick::Index(1)) => PathAnswer::Session,
+        _ => PathAnswer::No,
+    }
 }
 
 /// [`pick`] for long lists: typing filters the options (see
@@ -846,7 +899,7 @@ fn read_input(prompt: &str, visible: bool) -> io::Result<Option<String>> {
     };
     let first = prompt.lines().next().unwrap_or("").trim();
     let icon = if visible { "›" } else { "🔑" };
-    let summary = format!("{margin}\x1b[36m{icon} {first} └ {summary}\x1b[0m\n");
+    let summary = format!("{margin}\x1b[36m{icon} {first} ⎿ {summary}\x1b[0m\n");
     let mut frame = String::new();
     if screen::active() {
         screen::clear_pane();

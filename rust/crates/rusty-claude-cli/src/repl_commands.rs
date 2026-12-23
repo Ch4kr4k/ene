@@ -27,9 +27,9 @@ mode with /plan off when they want the plan executed.";
 
 type CommandResult = Result<bool, Box<dyn std::error::Error>>;
 
-/// Applies the persisted theme (`CLAW_THEME` wins over the `theme` setting).
+/// Applies the persisted theme (`ENE_THEME` wins over the `theme` setting).
 pub(crate) fn apply_configured_theme() {
-    if env::var_os("CLAW_THEME").is_some() {
+    if env::var_os("ENE_THEME").is_some() {
         set_current_theme(ThemeName::from_env());
         return;
     }
@@ -143,6 +143,7 @@ impl LiveCli {
         // message, so the cached system prompt stays as it was.
         notices.extend(crate::instruction_changes());
         notices.extend(crate::time_notice());
+        notices.extend(crate::session_hooks::take_context());
         if notices.is_empty() {
             input.to_string()
         } else {
@@ -318,88 +319,16 @@ impl LiveCli {
 
     // ───────────────────────────── reports ─────────────────────────────
 
-    /// `/usage`: token usage and cost for the session, and graphs of it and
-    /// of the last two weeks.
+    /// `/usage`; see [`crate::session_view`].
     pub(crate) fn run_usage(&self) {
-        let tracker = UsageTracker::from_session(self.runtime.session());
-        let total = tracker.cumulative_usage();
-        let last = tracker.current_turn_usage();
-        println!("Usage");
-        println!("  Model            {}", self.model);
-        println!("  API calls        {}", tracker.turns());
-        println!("  Input tokens     {}", total.input_tokens);
-        println!("  Output tokens    {}", total.output_tokens);
-        println!("  Cache create     {}", total.cache_creation_input_tokens);
-        println!("  Cache read       {}", total.cache_read_input_tokens);
-        if total.input_tokens + total.cache_read_input_tokens > 0 {
-            let hit = f64::from(total.cache_read_input_tokens)
-                / f64::from(total.input_tokens + total.cache_read_input_tokens)
-                * 100.0;
-            println!("  Cache hit rate   {hit:.1}%");
-        }
-        println!(
-            "  Last call        {} in / {} out",
-            last.input_tokens, last.output_tokens
-        );
-        println!(
-            "  Estimated cost   {}",
-            crate::cost::describe(Some(&self.model), total)
-        );
-        let messages = &self.runtime.session().messages;
-        let calls = messages
-            .iter()
-            .filter_map(|message| message.usage)
-            .collect::<Vec<_>>();
-        let graphs = crate::usage_graph::report(&calls);
-        if !graphs.is_empty() {
-            println!("\n{graphs}");
-        }
+        self.view().usage();
     }
 
     /// `/context [show|clear]`.
     pub(crate) fn run_context(&mut self, action: Option<&str>) -> CommandResult {
         match action.map(|a| a.trim().to_ascii_lowercase()).as_deref() {
             None | Some("" | "show") => {
-                let session = self.runtime.session();
-                let estimated = estimate_session_tokens(session);
-                let window =
-                    api::model_token_limit(&self.model).map(|limit| limit.context_window_tokens);
-                println!("Context");
-                println!("  Messages         {}", session.messages.len());
-                match window {
-                    Some(window) => {
-                        #[allow(clippy::cast_precision_loss)]
-                        let percent = estimated as f64 / f64::from(window) * 100.0;
-                        println!("  Estimated tokens ~{estimated} of {window} ({percent:.1}%)");
-                    }
-                    None => println!("  Estimated tokens ~{estimated} (context window unknown)"),
-                }
-                println!("  Compactions      {}", compaction_generation(session));
-                if let Some(threshold) = crate::window_auto_compaction_threshold(&self.model) {
-                    println!("  Auto-compact at  ~{threshold} tokens");
-                }
-                let system_prompt = self.effective_system_prompt();
-                let tools = crate::current_tool_registry()
-                    .map(|registry| {
-                        crate::sent_tool_definitions(
-                            &registry,
-                            &self.model,
-                            self.allowed_tools.as_ref(),
-                        )
-                    })
-                    .unwrap_or_default();
-                let breakdown = context_breakdown(&system_prompt, &tools, session);
-                println!("Where it goes (estimated, ~4 characters a token)");
-                for (label, tokens, detail) in &breakdown {
-                    println!("  {label:<16} ~{tokens:<7} {detail}");
-                }
-                let added = tools::additional_workspace_roots();
-                if !added.is_empty() {
-                    println!("  Extra dirs       {}", added.len());
-                }
-                println!(
-                    "Use /compact to summarise older messages, /context clear to start fresh."
-                );
+                self.view().context();
                 Ok(false)
             }
             Some("clear") => self.clear_session(true),
@@ -423,11 +352,19 @@ impl LiveCli {
                 hooks.pre_skill_shell_command_entries(),
             ),
         ];
+        let groups: Vec<_> = groups
+            .into_iter()
+            .chain(
+                runtime::SESSION_HOOK_EVENTS
+                    .into_iter()
+                    .map(|event| (event, hooks.session_event_entries(event))),
+            )
+            .collect();
         if config.all_hooks_disabled() {
             println!("All hooks are off (disableAllHooks).");
         } else if groups.iter().all(|(_, entries)| entries.is_empty()) {
             println!(
-                "No hooks configured. Add a \"hooks\" section to .claw/settings.json or ~/.claw/settings.json."
+                "No hooks configured. Add a \"hooks\" section to .ene/settings.json or ~/.ene/settings.json."
             );
         } else {
             println!("Hooks");
@@ -519,46 +456,9 @@ impl LiveCli {
         }
     }
 
-    /// `/files`: files the model has read or changed in this conversation.
+    /// `/files`.
     pub(crate) fn run_files(&self) {
-        let mut seen: Vec<(String, &'static str)> = Vec::new();
-        for message in &self.runtime.session().messages {
-            for block in &message.blocks {
-                let ContentBlock::ToolUse { name, input, .. } = block else {
-                    continue;
-                };
-                let action = match name.as_str() {
-                    "read_file" => "read",
-                    "write_file" | "write_docx" | "write_pptx" | "write_xlsx" => "written",
-                    "edit_file" => "edited",
-                    "NotebookEdit" => "edited",
-                    _ => continue,
-                };
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
-                    continue;
-                };
-                let Some(path) = ["path", "file_path", "notebook_path"]
-                    .iter()
-                    .find_map(|key| value.get(key).and_then(serde_json::Value::as_str))
-                else {
-                    continue;
-                };
-                match seen.iter_mut().find(|(p, _)| p == path) {
-                    // A write or edit outranks a read.
-                    Some(entry) if entry.1 == "read" => entry.1 = action,
-                    Some(_) => {}
-                    None => seen.push((path.to_string(), action)),
-                }
-            }
-        }
-        if seen.is_empty() {
-            println!("No files in the conversation yet.");
-            return;
-        }
-        println!("Files in context");
-        for (path, action) in seen {
-            println!("  {action:<8} {path}");
-        }
+        self.view().files();
     }
 
     // ───────────────────────────── session ─────────────────────────────
@@ -600,45 +500,9 @@ impl LiveCli {
         }
     }
 
-    /// `/copy [last|all]`: copy the last reply or the whole transcript.
+    /// `/copy [last|all]`.
     pub(crate) fn run_copy(&self, target: Option<&str>) {
-        let session = self.runtime.session();
-        let text = match target.map(|t| t.trim().to_ascii_lowercase()).as_deref() {
-            None | Some("" | "last") => session
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == MessageRole::Assistant && !message_text(m).is_empty())
-                .map(message_text)
-                .unwrap_or_default(),
-            Some("all") => session
-                .messages
-                .iter()
-                .filter(|m| matches!(m.role, MessageRole::User | MessageRole::Assistant))
-                .filter(|m| !message_text(m).trim().is_empty())
-                .map(|m| {
-                    let who = if m.role == MessageRole::User {
-                        "User"
-                    } else {
-                        "Assistant"
-                    };
-                    format!("## {who}\n\n{}", message_text(m))
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            Some(other) => {
-                eprintln!("usage: /copy [last|all]  (got `{other}`)");
-                return;
-            }
-        };
-        if text.trim().is_empty() {
-            println!("Nothing to copy yet.");
-            return;
-        }
-        match copy_to_clipboard(&text) {
-            Ok(method) => println!("Copied {} characters ({method}).", text.chars().count()),
-            Err(error) => eprintln!("copy failed: {error}"),
-        }
+        self.view().copy(target);
     }
 
     /// `/theme [name]`: list or switch colour themes (persisted to settings).
@@ -649,7 +513,7 @@ impl LiveCli {
                     set_current_theme(theme);
                     match runtime::save_user_setting("theme", Some(theme.as_str())) {
                         Ok(()) => {
-                            println!("Theme: {} (saved to ~/.claw/settings.json)", theme.as_str())
+                            println!("Theme: {} (saved to ~/.ene/settings.json)", theme.as_str())
                         }
                         Err(error) => println!("Theme: {} (not saved: {error})", theme.as_str()),
                     }
@@ -740,7 +604,7 @@ fn sniff_image_media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn image_block(bytes: &[u8], source: &str) -> Result<ContentBlock, String> {
+pub(crate) fn image_block(bytes: &[u8], source: &str) -> Result<ContentBlock, String> {
     let media_type = sniff_image_media_type(bytes)
         .ok_or_else(|| format!("{source} is not a PNG, JPEG, GIF or WebP image"))?;
     if bytes.len() > MAX_IMAGE_BYTES {
@@ -773,8 +637,51 @@ pub(crate) fn attached_images(text: &str) -> Vec<ContentBlock> {
         .collect()
 }
 
+/// What to ask the clipboard for.
+#[derive(Clone, Copy)]
+enum ClipboardKind {
+    Png,
+    Text,
+}
+
+/// Reads the Wayland clipboard without `wl-paste`, which containers such as
+/// distrobox lack although they share the host's Wayland socket. `None` when
+/// the clipboard cannot be reached this way, `Some(None)` when it can but
+/// holds nothing of this kind.
+#[cfg(target_os = "linux")]
+fn wayland_clipboard(kind: ClipboardKind) -> Option<Option<Vec<u8>>> {
+    use std::io::Read;
+    use wl_clipboard_rs::paste::{get_contents, ClipboardType, Error, MimeType, Seat};
+
+    env::var_os("WAYLAND_DISPLAY")?;
+    let mime = match kind {
+        ClipboardKind::Png => MimeType::Specific("image/png"),
+        ClipboardKind::Text => MimeType::Text,
+    };
+    match get_contents(ClipboardType::Regular, Seat::Unspecified, mime) {
+        Ok((mut pipe, _)) => {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).ok()?;
+            Some(Some(bytes))
+        }
+        Err(Error::NoSeats | Error::ClipboardEmpty | Error::NoMimeType) => Some(None),
+        Err(_) => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wayland_clipboard(_kind: ClipboardKind) -> Option<Option<Vec<u8>>> {
+    None
+}
+
+/// The Wayland clipboard's text, read without `wl-paste`.
+fn wayland_text() -> Option<String> {
+    let text = String::from_utf8(wayland_clipboard(ClipboardKind::Text)??).ok()?;
+    (!text.is_empty()).then_some(text)
+}
+
 /// PNG bytes of the clipboard image (Wayland or X11).
-fn clipboard_image() -> Result<Vec<u8>, String> {
+pub(crate) fn clipboard_image() -> Result<Vec<u8>, String> {
     let mut readers: Vec<(&str, &[&str])> = Vec::new();
     if env::var_os("WAYLAND_DISPLAY").is_some() {
         readers.push(("wl-paste", &["--type", "image/png"]));
@@ -784,6 +691,14 @@ fn clipboard_image() -> Result<Vec<u8>, String> {
         &["-selection", "clipboard", "-t", "image/png", "-o"],
     ));
     let mut found_reader = false;
+    if !command_exists("wl-paste") {
+        if let Some(read) = wayland_clipboard(ClipboardKind::Png) {
+            found_reader = true;
+            if let Some(bytes) = read.filter(|bytes| sniff_image_media_type(bytes).is_some()) {
+                return Ok(bytes);
+            }
+        }
+    }
     for (program, args) in readers {
         if !command_exists(program) {
             continue;
@@ -802,8 +717,43 @@ fn clipboard_image() -> Result<Vec<u8>, String> {
     Err(if found_reader {
         "the clipboard does not contain an image".to_string()
     } else {
-        "no clipboard image reader found (install wl-clipboard or xclip)".to_string()
+        "the clipboard cannot be read here (install wl-clipboard or xclip)".to_string()
     })
+}
+
+/// The clipboard's text (Wayland or X11), for a Ctrl+V paste of non-image
+/// content in a terminal that delivers Ctrl+V to the application rather than
+/// pasting itself. `None` when the clipboard is empty or no reader is present.
+pub(crate) fn clipboard_text() -> Option<String> {
+    if !command_exists("wl-paste") {
+        if let Some(text) = wayland_text() {
+            return Some(text);
+        }
+    }
+    let mut readers: Vec<(&str, &[&str])> = Vec::new();
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        readers.push(("wl-paste", &["--no-newline"]));
+    }
+    readers.push(("xclip", &["-selection", "clipboard", "-o"]));
+    for (program, args) in readers {
+        if !command_exists(program) {
+            continue;
+        }
+        if let Ok(output) = Command::new(program)
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Prompt sent for a prompt-backed slash command, or `None` if the command
@@ -839,6 +789,16 @@ pub(crate) fn task_rows() -> Vec<TaskRow> {
             state: status,
             detail: description.chars().take(60).collect(),
         });
+    }
+    for run in tools::workflow::runs() {
+        if run.status == "running" {
+            rows.push(TaskRow {
+                kind: "workflow",
+                detail: format!("{}s  {}", run.seconds(), run.description),
+                id: run.id,
+                state: run.status,
+            });
+        }
     }
     let scheduler = runtime::scheduler::global_scheduler();
     for task in scheduler.list() {
@@ -879,6 +839,9 @@ pub(crate) fn stop_task(id: &str) -> Result<String, String> {
             "Deleted scheduled task {} ({}).",
             task.id, task.expression
         ));
+    }
+    if id.starts_with("wf-") {
+        return tools::workflow::stop(id).map(|()| format!("Stopping workflow {id}."));
     }
     if tools::list_agents().iter().any(|(agent, _, _)| agent == id) {
         return tools::stop_agent(id).map(|()| format!("Stopping sub-agent {id}."));
@@ -982,7 +945,7 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
                 .clamp(1, 50);
             match action {
                 "run" | "report" => (
-                    "Run the code-review eval in `.claw/evals/review/` (cases.jsonl, one case per \
+                    "Run the code-review eval in `.ene/evals/review/` (cases.jsonl, one case per \
                      line). For each case: create a throwaway worktree at the case's `base` commit \
                      (`git worktree add --detach <tmp> <base>`), apply the case's `buggy_change` (the \
                      commit that introduced the bug, `git cherry-pick --no-commit`), and review that \
@@ -996,7 +959,7 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
                 .to_string(),
                 _ => format!(
                     "Build an eval set for /code-review from this repository's history, in \
-                     `.claw/evals/review/cases.jsonl` (create the folder; keep cases already there). \
+                     `.ene/evals/review/cases.jsonl` (create the folder; keep cases already there). \
                      Find up to {count} past bug fixes: commits whose message or linked PR says they \
                      fix a bug (`git log --grep='fix' -i --no-merges`), whose fix is small and \
                      self-contained. For each, find the commit that introduced the bug (`git log -L` \
@@ -1119,9 +1082,9 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
             scope.unwrap_or_default()
         ),
         "update-config" => format!(
-            "Make this settings change for claw: {}\n\nclaw reads settings from \
-             `~/.claw/settings.json` (user), `.claw.json` and `.claw/settings.json` (project, \
-             shared) and `.claw/settings.local.json` (project, this machine). Pick the right file \
+            "Make this settings change for ene: {}\n\nene reads settings from \
+             `~/.ene/settings.json` (user), `.ene.json` and `.ene/settings.json` (project, \
+             shared) and `.ene/settings.local.json` (project, this machine). Pick the right file \
              for the request (personal preferences in the user file, team rules in the project \
              file, machine-specific ones in the local file), read it, and edit it keeping every \
              other key. Permission rules go under `permissions` (`allow`, `ask`, `deny`), hooks \
@@ -1129,9 +1092,9 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
             scope.unwrap_or_default()
         ),
         "fewer-permission-prompts" => "Reduce permission prompts. Read the recent session \
-             transcripts in `.claw/sessions/` (JSONL) and find the read-only bash commands and \
+             transcripts in `.ene/sessions/` (JSONL) and find the read-only bash commands and \
              tools that were run often (e.g. `git status`, `cargo test`, `ls`, `rg`). Propose a \
-             prioritized list of `permissions.allow` rules for `.claw/settings.json`, only for \
+             prioritized list of `permissions.allow` rules for `.ene/settings.json`, only for \
              commands that cannot change or delete anything, and explain each. Ask before \
              writing them."
             .to_string(),
@@ -1143,13 +1106,13 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
             scope.unwrap_or_default()
         ),
         "statusline" => format!(
-            "Set up a custom status line for claw{}. claw runs the command in the `statusLine.command` \
-             setting (user settings: `~/.claw/settings.json`) before each prompt, with JSON about the \
+            "Set up a custom status line for ene{}. ene runs the command in the `statusLine.command` \
+             setting (user settings: `~/.ene/settings.json`) before each prompt, with JSON about the \
              session on stdin (`model`, `cwd`, `permission_mode`, `context_used`, `context_window`), and \
              shows the first line it prints under the input box (ANSI colors allowed). Write the \
-             script to `~/.claw/statusline.sh` (POSIX sh, fast: it runs on every prompt, use `jq` only \
+             script to `~/.ene/statusline.sh` (POSIX sh, fast: it runs on every prompt, use `jq` only \
              if installed), make it executable, test it with sample JSON, then set \
-             `\"statusLine\": {{\"command\": \"~/.claw/statusline.sh\"}}` keeping the other keys. \
+             `\"statusLine\": {{\"command\": \"~/.ene/statusline.sh\"}}` keeping the other keys. \
              Without a description, base it on the user's shell prompt (PS1 in ~/.bashrc or the \
              equivalent).",
             scope.map_or_else(String::new, |s| format!(" that shows: {s}"))
@@ -1165,9 +1128,9 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
             scope.unwrap_or_default()
         ),
         "debug" => format!(
-            "Troubleshoot claw itself{}. Look at its configuration (`~/.claw/settings.json`, \
-             `.claw.json`, `.claw/settings.json`, `.claw/settings.local.json`), run `claw doctor`, \
-             check this session's transcript under `.claw/sessions/` for errors, and the provider \
+            "Troubleshoot ene itself{}. Look at its configuration (`~/.ene/settings.json`, \
+             `.ene.json`, `.ene/settings.json`, `.ene/settings.local.json`), run `ene doctor`, \
+             check this session's transcript under `.ene/sessions/` for errors, and the provider \
              setup (environment variables, local server reachable). Explain the cause and the fix; \
              ask before changing settings.",
             scope.map_or_else(String::new, |s| format!(": {s}"))
@@ -1183,35 +1146,35 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
             scope.map_or_else(String::new, |s| format!(": {s}"))
         ),
         "import" => format!(
-            "Bring configuration from other coding agents into claw ({}). Look for: OpenAI Codex \
+            "Bring configuration from other coding agents into ene ({}). Look for: OpenAI Codex \
              (`~/.codex/AGENTS.md`, `~/.codex/config.toml` MCP servers, `~/.codex/prompts/`), Gemini \
              CLI (`GEMINI.md`, `~/.gemini/GEMINI.md`, `~/.gemini/settings.json` mcpServers, \
              `.gemini/commands/`), Cursor (`.cursorrules`, `.cursor/rules/`, `.cursor/mcp.json`, \
-             `~/.cursor/mcp.json`). Map instructions to CLAUDE.md / `.claw/rules/`, MCP servers to \
-             `mcpServers` in `.claw.json` (project) or `~/.claw/settings.json` (user), and commands \
-             to skills in `.claw/skills/<name>/SKILL.md`. List what you found and the plan first; \
+             `~/.cursor/mcp.json`). Map instructions to CLAUDE.md / `.ene/rules/`, MCP servers to \
+             `mcpServers` in `.ene.json` (project) or `~/.ene/settings.json` (user), and commands \
+             to skills in `.ene/skills/<name>/SKILL.md`. List what you found and the plan first; \
              with --dry-run stop there, otherwise ask me to confirm before writing anything.",
             scope.unwrap_or("codex, gemini and cursor")
         ),
-        "insights" => "Write a report on how I use claw. Read my recent sessions (`.claw/sessions/` \
+        "insights" => "Write a report on how I use ene. Read my recent sessions (`.ene/sessions/` \
              here and in other projects you can find under my home directory, plus \
-             `~/.claw/history.jsonl`): which projects, what kinds of tasks, which tools and slash \
+             `~/.ene/history.jsonl`): which projects, what kinds of tasks, which tools and slash \
              commands, where things went wrong (errors, interrupted or retried requests, context \
-             overflows), and claw features I am not using that would help. Write it as a \
-             self-contained HTML page to `~/.claw/insights/report.html` and tell me the path. Do not \
+             overflows), and ene features I am not using that would help. Write it as a \
+             self-contained HTML page to `~/.ene/insights/report.html` and tell me the path. Do not \
              include secrets or file contents in the report."
             .to_string(),
         "team-onboarding" => "Write an onboarding guide for a teammate joining this project, \
-             from how claw has been used here: read `.claw/sessions/` (recent tasks, commands run, \
+             from how ene has been used here: read `.ene/sessions/` (recent tasks, commands run, \
              tools and MCP servers used), the instruction files (CLAUDE.md, AGENTS.md, \
-             `.claw/rules/`) and settings. Cover setup, how to build and test, the common tasks and \
+             `.ene/rules/`) and settings. Cover setup, how to build and test, the common tasks and \
              how they were done, useful slash commands and skills, and pitfalls. Write it as \
-             markdown a teammate can paste as their first message to claw, to `ONBOARDING-claw.md`."
+             markdown a teammate can paste as their first message to ene, to `ONBOARDING-ene.md`."
             .to_string(),
         "run-skill-generator" => "Write a project skill that teaches /run and /verify how to \
              build, launch and drive this app from a clean checkout. Find the real commands \
              (README, manifests, scripts, CI config), try them, and note what each needs \
-             (services, env vars, ports, test data). Write `.claw/skills/run-app/SKILL.md` with \
+             (services, env vars, ports, test data). Write `.ene/skills/run-app/SKILL.md` with \
              `name` and `description` frontmatter and the exact steps: build, start (in the \
              background for servers), check it is up, drive it (example commands or requests), and \
              stop it."
@@ -1225,11 +1188,11 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
     Some(prompt)
 }
 
-fn compaction_generation(session: &runtime::Session) -> u32 {
+pub(crate) fn compaction_generation(session: &runtime::Session) -> u32 {
     session.compaction.as_ref().map_or(0, |c| c.count)
 }
 
-fn message_text(message: &runtime::ConversationMessage) -> String {
+pub(crate) fn message_text(message: &runtime::ConversationMessage) -> String {
     message
         .blocks
         .iter()
@@ -1274,7 +1237,7 @@ pub(crate) fn copy_selection(text: &str) -> bool {
     copy_to_clipboard(text).is_ok()
 }
 
-fn copy_to_clipboard(text: &str) -> Result<String, String> {
+pub(crate) fn copy_to_clipboard(text: &str) -> Result<String, String> {
     for (program, args) in clipboard_writers() {
         if !command_exists(program) {
             continue;
@@ -1304,6 +1267,11 @@ fn copy_to_clipboard(text: &str) -> Result<String, String> {
 }
 
 fn paste_from_clipboard() -> Result<String, String> {
+    if !command_exists("wl-paste") {
+        if let Some(text) = wayland_text() {
+            return Ok(text);
+        }
+    }
     let mut readers: Vec<(&str, &[&str])> = Vec::new();
     if env::var_os("WAYLAND_DISPLAY").is_some() {
         readers.push(("wl-paste", &["--no-newline"]));
@@ -1462,7 +1430,7 @@ mod tests {
 
     #[test]
     fn attached_images_keeps_only_readable_images() {
-        let dir = env::temp_dir().join(format!("claw-attach-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("ene-attach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("a.png");
         std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();

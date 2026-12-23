@@ -39,9 +39,9 @@ pub(crate) fn enforce_broad_cwd_policy(
     if is_interactive {
         // Interactive mode: print warning and ask for confirmation
         eprintln!(
-            "Warning: claw is running from a very broad directory ({}).\n\
+            "Warning: ene is running from a very broad directory ({}).\n\
              The agent can read and search everything under this path.\n\
-             Consider running from inside your project: cd /path/to/project && claw",
+             Consider running from inside your project: cd /path/to/project && ene",
             cwd.display()
         );
         eprint!("Continue anyway? [y/N]: ");
@@ -58,10 +58,10 @@ pub(crate) fn enforce_broad_cwd_policy(
     } else {
         // Non-interactive mode: exit with error (JSON or text)
         let message = format!(
-            "claw is running from a very broad directory ({}). \
+            "ene is running from a very broad directory ({}). \
              The agent can read and search everything under this path. \
              Use --allow-broad-cwd to proceed anyway, \
-             or run from inside your project: cd /path/to/project && claw",
+             or run from inside your project: cd /path/to/project && ene",
             cwd.display()
         );
         match output_format {
@@ -236,7 +236,7 @@ pub(crate) fn image_problem(target: &str) -> Option<String> {
             return None;
         }
         let client = reqwest::blocking::Client::builder()
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) claw-desktop")
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) ene-desktop")
             .timeout(Duration::from_secs(15))
             .build()
             .ok()?;

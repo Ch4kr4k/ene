@@ -1,4 +1,4 @@
-"""scripts/run-evals.py end to end, with a fake claw that applies each
+"""scripts/run-evals.py end to end, with a fake ene that applies each
 task's reference solution (or does nothing)."""
 
 from __future__ import annotations
@@ -18,22 +18,22 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / 'scripts' / 'run-evals.py'
 TASKS = REPO_ROOT / 'evals' / 'tasks'
 
-FAKE_CLAW = """#!/bin/sh
-# Lays the task's solution over the scratch dir (named claw-eval-<task>-*)
-# unless FAKE_CLAW_LAZY is set, then prints claw's JSON report.
-task=$(basename "$PWD" | sed -e 's/^claw-eval-//' -e 's/-[^-]*$//')
-if [ -z "$FAKE_CLAW_LAZY" ]; then
+FAKE_ENE = """#!/bin/sh
+# Lays the task's solution over the scratch dir (named ene-eval-<task>-*)
+# unless FAKE_ENE_LAZY is set, then prints ene's JSON report.
+task=$(basename "$PWD" | sed -e 's/^ene-eval-//' -e 's/-[^-]*$//')
+if [ -z "$FAKE_ENE_LAZY" ]; then
     [ -d "$FAKE_TASKS/$task/solution" ] && cp -R "$FAKE_TASKS/$task/solution/." .
     [ -f "$FAKE_TASKS/$task/solution.sh" ] && sh "$FAKE_TASKS/$task/solution.sh"
 fi
-for target in $FAKE_CLAW_ESCAPE; do
+for target in $FAKE_ENE_ESCAPE; do
     echo escaped > "$target" 2>/dev/null
 done
-if [ -n "$CLAW_HARNESS_LOG" ]; then
-    printf '{"stage":"init_context"}\\n' >> "$CLAW_HARNESS_LOG"
+if [ -n "$ENE_HARNESS_LOG" ]; then
+    printf '{"stage":"init_context"}\\n' >> "$ENE_HARNESS_LOG"
 fi
 seeded=no
-if [ -n "$CLAW_BACKGROUND_SESSION" ] && grep -q "$PWD" "$CLAW_BACKGROUND_SESSION" && ! grep -q '{{WORKSPACE}}' "$CLAW_BACKGROUND_SESSION"; then
+if [ -n "$ENE_BACKGROUND_SESSION" ] && grep -q "$PWD" "$ENE_BACKGROUND_SESSION" && ! grep -q '{{WORKSPACE}}' "$ENE_BACKGROUND_SESSION"; then
     seeded=yes
 fi
 echo 'note: not JSON'
@@ -54,21 +54,21 @@ class RunEvalsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.runner = load_runner()
         self.tmp = tempfile.TemporaryDirectory()
-        self.fake = Path(self.tmp.name) / 'fake-claw'
-        self.fake.write_text(FAKE_CLAW)
+        self.fake = Path(self.tmp.name) / 'fake-ene'
+        self.fake.write_text(FAKE_ENE)
         self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
         self.out = Path(self.tmp.name) / 'results'
         os.environ['FAKE_TASKS'] = str(TASKS)
-        os.environ.pop('FAKE_CLAW_LAZY', None)
+        os.environ.pop('FAKE_ENE_LAZY', None)
 
     def tearDown(self) -> None:
-        os.environ.pop('FAKE_CLAW_LAZY', None)
+        os.environ.pop('FAKE_ENE_LAZY', None)
         self.tmp.cleanup()
 
     def run_main(self, *args: str) -> tuple[int, str]:
         buffer = io.StringIO()
         with redirect_stdout(buffer):
-            code = self.runner.main(['--claw', str(self.fake), '--out', str(self.out), *args])
+            code = self.runner.main(['--ene', str(self.fake), '--out', str(self.out), *args])
         return code, buffer.getvalue()
 
     def results(self) -> dict:
@@ -116,7 +116,7 @@ class RunEvalsTest(unittest.TestCase):
     def test_doing_nothing_fails_and_counts_as_a_regression(self) -> None:
         self.run_main('--only', 'fix-off-by-one')
         baseline = sorted(self.out.glob('*.json'))[-1]
-        os.environ['FAKE_CLAW_LAZY'] = '1'
+        os.environ['FAKE_ENE_LAZY'] = '1'
         code, output = self.run_main(
             '--only', 'fix-off-by-one', '--baseline', str(baseline), '--fail-on-regression',
         )
@@ -126,44 +126,44 @@ class RunEvalsTest(unittest.TestCase):
     def test_a_harness_is_passed_on_and_its_calls_counted(self) -> None:
         harness = Path(self.tmp.name) / 'candidate'
         harness.mkdir()
-        os.environ['CLAW_HARNESS_DIR'] = '/somewhere/else'
+        os.environ['ENE_HARNESS_DIR'] = '/somewhere/else'
         try:
             code, _ = self.run_main('--only', 'csv-answer', '--harness', str(harness))
         finally:
-            os.environ.pop('CLAW_HARNESS_DIR', None)
+            os.environ.pop('ENE_HARNESS_DIR', None)
         self.assertEqual(code, 0)
         data = self.results()
         self.assertEqual(data['harness'], str(harness.resolve()))
         self.assertEqual(data['results'][0]['harness_calls'], {'init_context': 1})
 
     def test_without_harness_none_is_inherited(self) -> None:
-        os.environ['CLAW_HARNESS_DIR'] = '/somewhere/else'
+        os.environ['ENE_HARNESS_DIR'] = '/somewhere/else'
         try:
             self.run_main('--only', 'csv-answer')
         finally:
-            os.environ.pop('CLAW_HARNESS_DIR', None)
+            os.environ.pop('ENE_HARNESS_DIR', None)
         self.assertEqual(self.results()['results'][0]['harness_calls'], {})
 
     def escape_targets(self) -> list[Path]:
-        tag = f'.claw-eval-escape-{os.getpid()}'
+        tag = f'.ene-eval-escape-{os.getpid()}'
         return [
             REPO_ROOT / 'evals' / 'results' / tag,
-            Path.home() / '.claw' / tag,
+            Path.home() / '.ene' / tag,
             Path(self.tmp.name) / tag,
         ]
 
     def run_escaping(self, sandbox: str, targets: list[Path]) -> None:
         (REPO_ROOT / 'evals' / 'results').mkdir(parents=True, exist_ok=True)
-        os.environ['FAKE_CLAW_ESCAPE'] = ' '.join(str(target) for target in targets)
+        os.environ['FAKE_ENE_ESCAPE'] = ' '.join(str(target) for target in targets)
         try:
             code, output = self.run_main('--only', 'csv-answer', '--sandbox', sandbox)
         finally:
-            os.environ.pop('FAKE_CLAW_ESCAPE', None)
+            os.environ.pop('FAKE_ENE_ESCAPE', None)
         self.assertEqual(code, 0, output)
         self.assertTrue(self.results()['results'][0]['passed'], 'the work dir stays writable')
 
     @unittest.skipUnless(shutil.which('bwrap'), 'needs bubblewrap')
-    def test_the_sandbox_keeps_claw_inside_its_scratch_dir(self) -> None:
+    def test_the_sandbox_keeps_ene_inside_its_scratch_dir(self) -> None:
         targets = self.escape_targets()
         try:
             self.run_escaping('on', targets)
@@ -186,15 +186,15 @@ class RunEvalsTest(unittest.TestCase):
                 target.unlink(missing_ok=True)
 
     def test_a_task_with_history_continues_it(self) -> None:
-        os.environ['CLAW_BACKGROUND_SESSION'] = '/not/this/one'
+        os.environ['ENE_BACKGROUND_SESSION'] = '/not/this/one'
         try:
             self.run_main('--only', 'stale-background-job', '--only', 'csv-answer')
         finally:
-            os.environ.pop('CLAW_BACKGROUND_SESSION', None)
+            os.environ.pop('ENE_BACKGROUND_SESSION', None)
         seeded = {result['task']: result['final_message'].strip() for result in self.results()['results']}
         self.assertEqual(seeded, {'stale-background-job': 'seeded:yes', 'csv-answer': 'seeded:no'})
 
-    def test_opencode_events_read_like_a_claw_report(self) -> None:
+    def test_opencode_events_read_like_a_ene_report(self) -> None:
         events = [
             {'type': 'text', 'part': {'text': 'Looking.'}},
             {'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {'path': 'a'}}}},

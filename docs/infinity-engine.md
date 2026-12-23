@@ -1,15 +1,15 @@
-# Infinity engine: multi-threaded asynchronous agents for claw
+# Infinity engine: multi-threaded asynchronous agents for ene
 
-Status: done. Every turn runs on the engine; the classic loop (`ConversationRuntime::run_turn`) and `CLAW_ENGINE` were removed on 2026-11-06 after its turn guards were ported (phase 4, step 3). Started 2026-11-05.
+Status: done. Every turn runs on the engine; the classic loop (`ConversationRuntime::run_turn`) and `ENE_ENGINE` were removed on 2026-11-06 after its turn guards were ported (phase 4, step 3). Started 2026-11-05.
 
-This document records the decision to move claw's agent loop onto the
+This document records the decision to move ene's agent loop onto the
 [Infinity runtime](https://github.com/hydro-project/infinity)
 (`infinity-agent-core`, Apache-2.0, on crates.io) and the phased plan to get
 there. For the current (default) loop see [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 
 ## Why
 
-claw's loop (`runtime::ConversationRuntime::run_turn`) is synchronous:
+ene's loop (`runtime::ConversationRuntime::run_turn`) is synchronous:
 
 - `ApiClient::stream` blocks the calling thread until the whole reply has
   streamed, wrapping async `api` code in `block_on`.
@@ -40,7 +40,7 @@ anything external**.
 
 ## Decision
 
-claw **depends on the Infinity crates** rather than re-implementing them:
+ene **depends on the Infinity crates** rather than re-implementing them:
 
 | Crate | Use |
 |---|---|
@@ -48,21 +48,21 @@ claw **depends on the Infinity crates** rather than re-implementing them:
 | `infinity-provider-protocol` | `ModelProvider`, `CompletionRequest`, `StreamChunk`, message types |
 | `rap-protocol` | ids (`ThreadId`, `ToolCallId`) used in the `Tool` trait |
 
-All the glue goes in a new crate, `rust/crates/claw-engine`. `runtime` stays
+All the glue goes in a new crate, `rust/crates/ene-engine`. `runtime` stays
 free of the dependency until the old loop is retired (phase 4).
 Consequence: `rap-protocol` brings in `reqwest 0.13` (native-tls) next to
-claw's `reqwest 0.12` (rustls). That costs some build time but nothing at
+ene's `reqwest 0.12` (rustls). That costs some build time but nothing at
 run time, since the engine makes no RAP HTTP calls.
 
 ## Mapping
 
 ```text
-           claw today                         claw on infinity
+           ene today                         ene on infinity
   ─────────────────────────────    ─────────────────────────────────────────
   ConversationRuntime::run_turn    LaunchingSystem + one root ThreadHandle
-  ApiClient (blocking)             ClawModelProvider: impl ModelProvider
+  ApiClient (blocking)             EneModelProvider: impl ModelProvider
                                      (api::ProviderClient, async, streamed)
-  ToolExecutor::execute            ClawTool: impl Tool<ChannelSender>
+  ToolExecutor::execute            EneTool: impl Tool<ChannelSender>
                                      fast tools  → execute_synchronous
                                                     (inline, loop back)
                                      slow tools  → execute: spawn_blocking,
@@ -83,7 +83,7 @@ tools: they finish in milliseconds and yielding for them would only add a
 round trip. A *slow* tool is dispatched and the thread yields. Examples are
 `bash`, `WebFetch`, `WebSearch`, `Agent` and `REPL`. While it runs, the
 thread's driver is free: user text, child reports and other threads keep
-moving. The inline list is `claw_engine::tools::SYNC_TOOLS`; everything
+moving. The inline list is `ene_engine::tools::SYNC_TOOLS`; everything
 else is dispatched.
 
 **Permissions and hooks.** `ToolHost::run` follows the classic loop's
@@ -104,10 +104,10 @@ denied with a message saying so.
 **Several tool calls in one reply.** Infinity runs only the first tool call
 of a completion and ignores the rest. Models often ask for several at once,
 and a model whose second call is silently dropped tends to ask for it again
-and again: claw's mock harness looped forever on exactly this. So the
-engine's provider wrapper (`ClawPrompt`) holds back the reply's calls and
+and again: ene's mock harness looped forever on exactly this. So the
+engine's provider wrapper (`EnePrompt`) holds back the reply's calls and
 sends them as one call to the internal `parallel_tools` tool
-(`claw_engine::batch`). That tool is dispatched like any slow tool. Each run
+(`ene_engine::batch`). That tool is dispatched like any slow tool. Each run
 of consecutive read-only calls runs on parallel OS threads; every other call
 runs alone, in order, as before. The result carries every call's output.
 When history goes back to the provider, the batch is unpacked again, so the
@@ -117,27 +117,27 @@ each. A single call goes through untouched.
 ## Phases
 
 1. **Engine crate and headless mode** (done)
-   - `claw-engine`: `ClawModelProvider` (Anthropic and OpenAI-compatible
+   - `ene-engine`: `EneModelProvider` (Anthropic and OpenAI-compatible
      through `api::ProviderClient`, with `ApiError` mapped to `ErrorClass`),
-     `ClawTool` adapters over `tools::GlobalToolRegistry` with policy
+     `EneTool` adapters over `tools::GlobalToolRegistry` with policy
      checks, and the `Engine` facade (`launch`, `run_prompt`, wait until
      every thread is idle).
-   - `claw -p "…"` / `claw prompt …` runs on the engine when
-     `CLAW_ENGINE=infinity`. The root's reply streams to stdout. One line
+   - `ene -p "…"` / `ene prompt …` runs on the engine when
+     `ENE_ENGINE=infinity`. The root's reply streams to stdout. One line
      per finished tool call, child-thread output (`[#1] …`) and a summary
      go to stderr. `--output-format json` prints a summary object.
    - `parallel_tools` batching, so a reply's several tool calls all run.
    - Tests use a scripted `ModelProvider`: text, inline tools, dispatched
      tools, batches, children reporting back, and permission denial. Six
-     mock-anthropic scenarios also pass end to end through `claw -p`:
+     mock-anthropic scenarios also pass end to end through `ene -p`:
      streaming text, read, grep, write allowed or denied, bash, and a
      two-call reply.
 2. **Interactive REPL on the engine** (done)
    - `LiveCli::run_turn_inner` hands the turn to `live_engine.rs` when
-     `CLAW_ENGINE=infinity`, so checkpoints, job notices and LeanGate
+     `ENE_ENGINE=infinity`, so checkpoints, job notices and LeanGate
      still wrap it.
-   - claw's `Session` stays the record. `Engine::run_turn` seeds the root
-     thread's store with the session's messages (`claw_engine::history`),
+   - ene's `Session` stays the record. `Engine::run_turn` seeds the root
+     thread's store with the session's messages (`ene_engine::history`),
      runs the turn, and returns the messages it added. Those are pushed
      onto the session, and `/undo`, `--resume`, compaction and learning
      need no change. A batch comes back as the model's own `tool_use`
@@ -165,9 +165,9 @@ each. A single call goes through untouched.
      `/effort` passed to the provider, and keeping child threads alive
      across turns.
 3. **Parity with the classic loop** (done)
-   - **Persistence.** Phase 2 already keeps claw's `Session` as the record,
+   - **Persistence.** Phase 2 already keeps ene's `Session` as the record,
      so no Infinity store backed by the session directory is needed.
-     `claw -p` in text mode now goes through `LiveCli` too, so `-p` runs
+     `ene -p` in text mode now goes through `LiveCli` too, so `-p` runs
      are saved like classic ones. JSON output keeps the engine's summary
      path (`engine_prompt.rs`).
    - **MCP.** The engine REPL uses the session's own registry
@@ -177,10 +177,10 @@ each. A single call goes through untouched.
      `CliToolExecutor` for this. `ToolHost::with_runtime_tools` /
      `EngineConfig::runtime_tools` turns them on. MCP calls are slow
      tools, so they're dispatched.
-   - **Images.** Results naming a picture (`claw-image: /path`) go through
+   - **Images.** Results naming a picture (`ene-image: /path`) go through
      `runtime::tool_images::attach_tool_images`, with the same size budget
      and "left out" note. They're sent as Infinity image parts, per inner
-     call for a batch. `ClawModelProvider::with_image_input(sends_images)`
+     call for a batch. `EneModelProvider::with_image_input(sends_images)`
      tells Infinity whether the model reads them; it sends placeholders
      otherwise. `@image` / `/image` attachments reach the model just
      before the prompt (`TurnControl::attachments`).
@@ -189,7 +189,7 @@ each. A single call goes through untouched.
      `with_max_output_tokens`, `EngineConfig::for_provider`).
    - **Status line.** `turn_keys::set_live_threads` shows `N threads`
      while child threads run.
-   - **Sub-agents.** The `Agent` tool stays: it runs claw's typed
+   - **Sub-agents.** The `Agent` tool stays: it runs ene's typed
      sub-agents (Explore, Plan, custom agents, each with its own prompt and
      tool limits). On the engine it's a slow tool, so the parent yields
      while it works. `spawn_thread` is the other kind, a fork that
@@ -197,7 +197,7 @@ each. A single call goes through untouched.
      the typed agents, so both are offered.
    - Tests: a tool image reaches a vision model, and an attachment goes
      before the prompt without being saved as part of the turn. Also
-     checked by hand: an MCP tool called through `claw -p` (stdio fixture
+     checked by hand: an MCP tool called through `ene -p` (stdio fixture
      server plus a scripted SSE model), and the run saved as a session.
    - **Measured on a real local model** (cybertiel-35b-a3b on llama-gpu,
      logging proxy plus llama-server's `prompt eval time`). Two fixes came
@@ -205,7 +205,7 @@ each. A single call goes through untouched.
      - *Tool list.* The engine offered all 40 tools; the classic loop sends
        21 (`sent_tool_definitions`: a local model's core set, rarely used
        tools behind `ToolSearch`). `EngineConfig::tool_list` /
-       `ClawPrompt::tool_list` now offers the same list, plus the thread
+       `EnePrompt::tool_list` now offers the same list, plus the thread
        tools (`THREAD_TOOLS`), on every request. Every tool stays
        registered, so a tool `ToolSearch` loads still runs, and `ToolSearch`
        goes through the CLI's search so it records what it loaded. The
@@ -214,13 +214,13 @@ each. A single call goes through untouched.
      - *Stable root thread.* The thread-id line sits near the top of the
        preamble, and a new root id every turn made every REPL turn miss
        the server's prompt cache (about 15k tokens, around 2.5 min on this
-       machine). `TurnControl::thread_id` (the claw session id in the
+       machine). `TurnControl::thread_id` (the ene session id in the
        REPL) seeds the store with `ensure_root_thread` and attaches through
        `thread_handle`. Turn 2's first request now processes 38 tokens, and
        the turn took 24 s.
 
 4. **Flip the default, then retire the old loop**
-   - Step 1 (done): `claw_engine::requested()` is true unless `CLAW_ENGINE`
+   - Step 1 (done): `ene_engine::requested()` is true unless `ENE_ENGINE`
      is `legacy` or `classic`.
    - Step 2, part 1 (done):
      - *The CLI's tool handling on the engine.* `CliToolExecutor::execute`'s
@@ -230,7 +230,7 @@ each. A single call goes through untouched.
        sized to the model's window, repeated-call notes, ToolSearch loading
        and MCP calls, as in the classic loop. Name repair must happen
        before Infinity rejects an unknown tool, so it also runs in the
-       stream (`EngineConfig::resolve_tool_name` → `ClawPrompt`). A model
+       stream (`EngineConfig::resolve_tool_name` → `EnePrompt`). A model
        calling `Read` now runs `read_file`. The classic loop checks
        permissions under the unrepaired name, so it asks before `Read`;
        the engine doesn't.
@@ -255,16 +255,16 @@ each. A single call goes through untouched.
      - *`Agent` sub-agents on the engine.* `tools` owns sub-agents
        (manifests, background jobs, `SendMessage` resumes) and now runs
        each turn through a `tools::SubagentRunner` when one is installed;
-       the CLI installs `claw_engine::subagent::runner()` at startup unless
-       `CLAW_ENGINE=legacy`. A sub-agent turn gets its own engine on the
+       the CLI installs `ene_engine::subagent::runner()` at startup unless
+       `ENE_ENGINE=legacy`. A sub-agent turn gets its own engine on the
        agent id as root thread (resumes keep the prompt cache), only the
        agent's tools (`tools::run_subagent_tool`, the sub-agent permission
        policy, no prompter), and the classic cap of 32 model replies
        (`EngineConfig::max_completions`, counted per model call in
-       `ClawPrompt`, since inline tools loop inside one step). A configured
+       `EnePrompt`, since inline tools loop inside one step). A configured
        `providerFallbacks` chain keeps the classic loop, which retries down
        the chain.
-     - `ClawPrompt` yields before each model call, so a thread looping on
+     - `EnePrompt` yields before each model call, so a thread looping on
        inline tools against an instant model can't starve the turn's
        control task (stop, queued prompts).
    - Step 2, part 3 (done): *the desktop app's turn on the engine.*
@@ -279,13 +279,13 @@ each. A single call goes through untouched.
      report, a declined call now gets its result row too (the classic loop
      never sent one). The app's Stop sets the turn's abort signal, and
      messages sent meanwhile reach the root through `queued_prompts`.
-     Test: `tests/desktop_agent_engine.rs` drives `claw desktop-agent`
+     Test: `tests/desktop_agent_engine.rs` drives `ene desktop-agent`
      against the mock service on both loops (text, a two-call batch, bash
      approved and denied, the saved session).
    - Step 3 (done): *the classic loop's guards on the engine, then the
      loop deleted.* The classic `drive_turn` checked much of what a model
      does; the engine had none of it, so it was ported before the loop went:
-     - `claw_engine::guards::TurnGuards`, one per turn, shared by the tool
+     - `ene_engine::guards::TurnGuards`, one per turn, shared by the tool
        host, the provider wrapper and the control loop, with state per
        thread. Before a call (`ToolHost::run`, after hooks and the
        permission check): the repeat guard (`runtime::turn_guards::
@@ -295,11 +295,11 @@ each. A single call goes through untouched.
        background jobs (root only). `ToolHost` also enters `TurnAbortScope`
        (Stop ends shell commands) and `HostExecutionScope` (an approved
        call may leave the sandbox) around each call.
-     - `claw_engine::reply::reply_stream`, which `ClawPrompt` wraps around
+     - `ene_engine::reply::reply_stream`, which `EnePrompt` wraps around
        every reply: an empty reply is requested once more; a cut-off
        reply's unfinished last call is dropped; tool calls written as text
        are run; a looped reply is marked. Infinity's final chunk has no
-       stop reason, so `ClawModelProvider` notes a cut-off (and malformed
+       stop reason, so `EneModelProvider` notes a cut-off (and malformed
        calls) in a task-local `ReplyFlags`. Text the model should not see
        again (a loop, tool-call markup) goes into `Rewrites`, applied to
        later requests and to the turn's messages.
@@ -313,7 +313,7 @@ each. A single call goes through untouched.
        Anthropic prompt cache, short retries with a fallback), a local
        server's thinking budget (`with_extra_body`, thinking off after a
        cut-off), the fallback chain (`with_fallbacks`, over the CLI's
-       `active_fallback`/`switch_to_fallback`), claw's wording of provider
+       `active_fallback`/`switch_to_fallback`), ene's wording of provider
        errors (`with_error_text`), and a request observer that keeps the
        last request for `/btw`. Sub-agents get the same provider through
        `subagent::runner(ProviderFactory)`, so a `providerFallbacks` chain
@@ -331,11 +331,11 @@ each. A single call goes through untouched.
        `images_as_text`, the overflow-retry rounds in `live_turn.rs`), the
        `tools` crate's own sub-agent loop (`ProviderRuntimeClient`,
        `SubagentToolExecutor`), `HookAbortMonitor`, the post-compaction
-       session-health probe (ROADMAP #38) and `CLAW_ENGINE`.
+       session-health probe (ROADMAP #38) and `ENE_ENGINE`.
        `runtime::ConversationRuntime` keeps the session, its client (for
        compaction summaries), its tool executor and registry, the
        permission policy, usage and compaction.
-     - Tests: guard unit tests (`runtime::turn_guards`, `claw_engine::
+     - Tests: guard unit tests (`runtime::turn_guards`, `ene_engine::
        guards`), engine runs for a cut-off reply, a thinking-only reply, a
        cut-off call, an empty reply, text tool calls, a blocked-call loop
        and the verify reminder; the mock parity harness and the desktop
@@ -355,11 +355,11 @@ each. A single call goes through untouched.
   children, so none is cut off, but none outlives the turn either; work that
   should go on in the background is a background `Agent`, which reports
   back with a notice when it is done.
-- claw pauses a turn whose context reaches the auto-compaction threshold,
-  compacts the session and runs the turn on (`claw_engine::pause`,
+- ene pauses a turn whose context reaches the auto-compaction threshold,
+  compacts the session and runs the turn on (`ene_engine::pause`,
   `TurnOutcome::context_full`). Infinity's own compaction, at 3/4 of the
-  window it is told, only changes the store's in-memory copy, which claw
-  does not keep; so while claw pauses, `ClawPrompt` tells Infinity a window
+  window it is told, only changes the store's in-memory copy, which ene
+  does not keep; so while ene pauses, `EnePrompt` tells Infinity a window
   of 0, which turns it off (on a 200k model it fired first, at 150k, a
   summary request thrown away). When pausing is off (it stopped helping),
   Infinity's compaction stays on as the turn's last resort.
@@ -369,8 +369,8 @@ each. A single call goes through untouched.
 
 Closed since the merge:
 
-- Stalls: `claw_engine::watch` gives each request until its first chunk
-  60 s (900 s for `local/`, `CLAW_STALL_TIMEOUT_SECS` overrides); the
+- Stalls: `ene_engine::watch` gives each request until its first chunk
+  60 s (900 s for `local/`, `ENE_STALL_TIMEOUT_SECS` overrides); the
   first stall is a transient error Infinity retries, a second in a row is
   fatal.
 - Overflow: `watch` notes threads whose request was refused as too large;
@@ -378,7 +378,7 @@ Closed since the merge:
   is set and the CLI runs `ConversationRuntime::compact_after_overflow`
   and the turn once more (the prompt again if Infinity dropped it, else a
   note to continue).
-- `ClawModelProvider::with_affordable_budget` resends a 402 with the
+- `EneModelProvider::with_affordable_budget` resends a 402 with the
   affordable reply size; `with_image_text` takes every image from Infinity
   and turns them into `visionModel` descriptions for text-only models (and
   after an image refusal). Both are wired by the CLI

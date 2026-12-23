@@ -230,7 +230,7 @@ impl LiveCli {
                 [
                     (
                         "fullscreen",
-                        "claw draws the window, the input stays at the bottom",
+                        "ene draws the window, the input stays at the bottom",
                     ),
                     ("default", "inline, output stays in the terminal's history"),
                 ],
@@ -471,7 +471,7 @@ fn memory_menu() -> Menu {
         .run("Edit project memory", "CLAUDE.md", "/memory edit project")
         .run(
             "Edit your own memory",
-            "~/.claw/CLAUDE.md",
+            "~/.ene/CLAUDE.md",
             "/memory edit user",
         )
         .run("Edit automatic memory", "MEMORY.md", "/memory edit auto")
@@ -505,7 +505,7 @@ fn config_menu() -> Menu {
         .run("Sandbox", "", "/sandbox")
         .run(
             "Edit this project's settings file",
-            ".claw/settings.local.json",
+            ".ene/settings.local.json",
             "/config edit",
         )
         .row(

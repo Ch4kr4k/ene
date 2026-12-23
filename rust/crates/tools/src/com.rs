@@ -4,11 +4,11 @@
 //! `WbemScripting.SWbemLocator`, `Schedule.Service`, Photoshop, AutoCAD, …).
 //!
 //! A COM object lives in one process, so the tool keeps one PowerShell
-//! session for the whole claw session and names objects in it (`excel`,
+//! session for the whole ene session and names objects in it (`excel`,
 //! `doc`, …); each call runs a little generated PowerShell there and gets
 //! back a JSON line. Windows PowerShell 5.1 (`powershell.exe`) is preferred:
 //! it runs single-threaded apartments and has `GetActiveObject`. Under WSL
-//! the Windows `powershell.exe` is used. `CLAW_COM_POWERSHELL` names another
+//! the Windows `powershell.exe` is used. `ENE_COM_POWERSHELL` names another
 //! program (tests use `pwsh`, which runs the session without COM).
 
 use std::io::{BufRead, BufReader, Write};
@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Starts the line that carries a result; other output is the script's own.
-const MARKER: &str = "@@CLAW-COM@@";
+const MARKER: &str = "@@ENE-COM@@";
 /// Default time one call may take (opening a large workbook is slow).
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Lines a call may print besides its result.
@@ -36,14 +36,14 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 try { Add-Type -AssemblyName Microsoft.VisualBasic } catch {}
 # Missing where there is no COM (PowerShell on Linux, for tests).
-$global:ClawComType = 'System.__ComObject' -as [type]
-function global:Test-ClawCom($value) { return ($null -ne $global:ClawComType) -and ($value -is $global:ClawComType) }
+$global:EneComType = 'System.__ComObject' -as [type]
+function global:Test-EneCom($value) { return ($null -ne $global:EneComType) -and ($value -is $global:EneComType) }
 
-function global:Get-ClawTypeName($value) {
+function global:Get-EneTypeName($value) {
   try { return [Microsoft.VisualBasic.Information]::TypeName($value) } catch { return $value.GetType().FullName }
 }
 
-function global:ConvertTo-ClawValue($value, [int]$depth = 0) {
+function global:ConvertTo-EneValue($value, [int]$depth = 0) {
   if ($null -eq $value) { return $null }
   if ($value -is [string] -or $value -is [bool]) { return $value }
   if ($value -is [char] -or $value -is [guid] -or $value -is [enum]) { return $value.ToString() }
@@ -55,10 +55,10 @@ function global:ConvertTo-ClawValue($value, [int]$depth = 0) {
     if ($value -is [decimal] -or $value -is [double] -or $value -is [single] -or $value -is [int] -or $value -is [long] -or $value -is [short] -or $value -is [byte] -or $value -is [uint32] -or $value -is [uint64] -or $value -is [uint16] -or $value -is [sbyte]) { return $value }
     return $value.ToString()
   }
-  if (Test-ClawCom $value) {
-    $summary = [ordered]@{ comObject = (Get-ClawTypeName $value) }
+  if (Test-EneCom $value) {
+    $summary = [ordered]@{ comObject = (Get-EneTypeName $value) }
     foreach ($property in 'Name', 'FullName', 'Count') {
-      try { $item = $value.$property; if ($null -ne $item -and -not (Test-ClawCom $item)) { $summary[$property] = "$item" } } catch {}
+      try { $item = $value.$property; if ($null -ne $item -and -not (Test-EneCom $item)) { $summary[$property] = "$item" } } catch {}
     }
     return $summary
   }
@@ -66,28 +66,28 @@ function global:ConvertTo-ClawValue($value, [int]$depth = 0) {
     $rows = New-Object System.Collections.ArrayList
     for ($r = $value.GetLowerBound(0); $r -le $value.GetUpperBound(0) -and $rows.Count -lt 500; $r++) {
       $row = New-Object System.Collections.ArrayList
-      for ($c = $value.GetLowerBound(1); $c -le $value.GetUpperBound(1); $c++) { [void]$row.Add((ConvertTo-ClawValue $value[$r, $c] ($depth + 1))) }
+      for ($c = $value.GetLowerBound(1); $c -le $value.GetUpperBound(1); $c++) { [void]$row.Add((ConvertTo-EneValue $value[$r, $c] ($depth + 1))) }
       [void]$rows.Add($row.ToArray())
     }
     return ,$rows.ToArray()
   }
   if ($value -is [System.Collections.IDictionary]) {
     $map = [ordered]@{}
-    foreach ($key in @($value.Keys) | Select-Object -First 200) { $map["$key"] = if ($depth -lt 3) { ConvertTo-ClawValue $value[$key] ($depth + 1) } else { "$($value[$key])" } }
+    foreach ($key in @($value.Keys) | Select-Object -First 200) { $map["$key"] = if ($depth -lt 3) { ConvertTo-EneValue $value[$key] ($depth + 1) } else { "$($value[$key])" } }
     return $map
   }
   if ($value -is [System.Collections.IEnumerable]) {
     $items = New-Object System.Collections.ArrayList
     foreach ($item in $value) {
       if ($items.Count -ge 200) { break }
-      [void]$items.Add($(if ($depth -lt 3) { ConvertTo-ClawValue $item ($depth + 1) } else { "$item" }))
+      [void]$items.Add($(if ($depth -lt 3) { ConvertTo-EneValue $item ($depth + 1) } else { "$item" }))
     }
     return ,$items.ToArray()
   }
   if ($depth -lt 2) {
     $map = [ordered]@{}
     foreach ($property in $value.PSObject.Properties | Select-Object -First 40) {
-      try { $map[$property.Name] = ConvertTo-ClawValue $property.Value ($depth + 1) } catch {}
+      try { $map[$property.Name] = ConvertTo-EneValue $property.Value ($depth + 1) } catch {}
     }
     if ($map.Count -gt 0) { return $map }
   }
@@ -95,7 +95,7 @@ function global:ConvertTo-ClawValue($value, [int]$depth = 0) {
 }
 
 # A 2-D array (what Excel's Range.Value2 takes) from rows.
-function global:New-Claw2D($rows) {
+function global:New-Ene2D($rows) {
   $rows = @($rows)
   $width = ($rows | ForEach-Object { @($_).Count } | Measure-Object -Maximum).Maximum
   $grid = New-Object 'object[,]' $rows.Count, $width
@@ -108,11 +108,11 @@ function global:New-Claw2D($rows) {
 
 # The running instance of a ProgID (Windows PowerShell has it built in;
 # PowerShell 7 goes through oleaut32).
-function global:Get-ClawActiveObject([string]$progId) {
+function global:Get-EneActiveObject([string]$progId) {
   $method = [System.Runtime.InteropServices.Marshal].GetMethod('GetActiveObject', [type[]]@([string]))
   if ($method) { return $method.Invoke($null, @($progId)) }
-  if (-not ('ClawOle' -as [type])) {
-    Add-Type -Namespace '' -Name 'ClawOle' -MemberDefinition @'
+  if (-not ('EneOle' -as [type])) {
+    Add-Type -Namespace '' -Name 'EneOle' -MemberDefinition @'
 [DllImport("ole32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
 public static extern void CLSIDFromProgID(string progId, out Guid clsid);
 [DllImport("oleaut32.dll", PreserveSig = false)]
@@ -120,9 +120,9 @@ public static extern void GetActiveObject(ref Guid clsid, IntPtr reserved, [Mars
 '@
   }
   $clsid = [guid]::Empty
-  [ClawOle]::CLSIDFromProgID($progId, [ref]$clsid)
+  [EneOle]::CLSIDFromProgID($progId, [ref]$clsid)
   $object = $null
-  [ClawOle]::GetActiveObject([ref]$clsid, [IntPtr]::Zero, [ref]$object)
+  [EneOle]::GetActiveObject([ref]$clsid, [IntPtr]::Zero, [ref]$object)
   return $object
 }
 
@@ -134,7 +134,7 @@ while ($true) {
     $request = $line | ConvertFrom-Json
     $code = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($request.code))
     $output = @(. ([scriptblock]::Create($code)))
-    $value = if ($output.Count -eq 0) { $null } elseif ($output.Count -eq 1) { ConvertTo-ClawValue $output[0] } else { ,@($output | Select-Object -First 200 | ForEach-Object { ConvertTo-ClawValue $_ }) }
+    $value = if ($output.Count -eq 0) { $null } elseif ($output.Count -eq 1) { ConvertTo-EneValue $output[0] } else { ,@($output | Select-Object -First 200 | ForEach-Object { ConvertTo-EneValue $_ }) }
     $response = [ordered]@{ ok = $true; value = $value }
   } catch {
     $message = $_.Exception.Message
@@ -231,7 +231,7 @@ fn script_for(input: &ComInput) -> Result<String, String> {
         }
         "attach" => {
             let target = object()?;
-            format!("{target} = Get-ClawActiveObject {}; {target}", prog_id()?)
+            format!("{target} = Get-EneActiveObject {}; {target}", prog_id()?)
         }
         "get" => format!("{}{}", object()?, path()?),
         "set" => {
@@ -270,8 +270,8 @@ fn script_for(input: &ComInput) -> Result<String, String> {
                  Remove-Variable -Scope Global -Name '{name}'; [GC]::Collect(); [GC]::WaitForPendingFinalizers(); 'released'"
             )
         }
-        "objects" => "Get-Variable -Scope Global | Where-Object { Test-ClawCom $_.Value } | \
-             ForEach-Object { [ordered]@{ object = $_.Name; type = (Get-ClawTypeName $_.Value) } }"
+        "objects" => "Get-Variable -Scope Global | Where-Object { Test-EneCom $_.Value } | \
+             ForEach-Object { [ordered]@{ object = $_.Name; type = (Get-EneTypeName $_.Value) } }"
             .to_string(),
         "progids" => {
             let filter = input.filter.as_deref().unwrap_or_default();
@@ -373,7 +373,7 @@ fn literal(value: &Value) -> String {
 fn literal_for_set(value: &Value) -> String {
     match value {
         Value::Array(rows) if !rows.is_empty() && rows.iter().all(Value::is_array) => {
-            format!("(New-Claw2D {})", literal(value))
+            format!("(New-Ene2D {})", literal(value))
         }
         _ => literal(value),
     }
@@ -400,7 +400,7 @@ fn powershell() -> Result<(String, Vec<&'static str>), String> {
         "-ExecutionPolicy",
         "Bypass",
     ];
-    if let Ok(program) = std::env::var("CLAW_COM_POWERSHELL") {
+    if let Ok(program) = std::env::var("ENE_COM_POWERSHELL") {
         let mut args = common;
         if cfg!(windows) {
             args.push("-STA");
@@ -604,7 +604,7 @@ mod tests {
             "path": "ActiveSheet.Range(\"A1:B2\").Value2", "value": [[1, "a"], [2, "b's"]]
         })))
         .unwrap();
-        assert!(set.starts_with("$global:excel.ActiveSheet.Range(\"A1:B2\").Value2 = (New-Claw2D @(@(1, 'a'), @(2, 'b''s')))"));
+        assert!(set.starts_with("$global:excel.ActiveSheet.Range(\"A1:B2\").Value2 = (New-Ene2D @(@(1, 'a'), @(2, 'b''s')))"));
         let call = script_for(&input(json!({
             "action": "call", "object": "word", "path": "Documents.Open",
             "args": ["C:\\a.docx", false]
@@ -629,13 +629,13 @@ mod tests {
     #[test]
     #[ignore = "needs pwsh"]
     fn session_keeps_state_and_reports_errors() {
-        std::env::set_var("CLAW_COM_POWERSHELL", "pwsh");
+        std::env::set_var("ENE_COM_POWERSHELL", "pwsh");
         let run = |value| super::run(input(value));
         let first = run(json!({"action": "run", "script": "$global:counter = 41; Write-Host 'hi'; $global:counter + 1"})).unwrap();
         assert_eq!(first["value"], json!(42));
         assert_eq!(first["printed"], json!(["hi"]));
         let rows =
-            run(json!({"action": "run", "script": "$g = New-Claw2D @(@(1,'x'),@(2,'y')); ,$g"}))
+            run(json!({"action": "run", "script": "$g = New-Ene2D @(@(1,'x'),@(2,'y')); ,$g"}))
                 .unwrap();
         assert_eq!(rows["value"], json!([[1, "x"], [2, "y"]]));
         let again = run(json!({"action": "run", "script": "$global:counter"})).unwrap();

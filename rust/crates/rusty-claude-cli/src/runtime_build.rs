@@ -48,9 +48,9 @@ pub(crate) fn custom_agents_section(cwd: &Path) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// What claw can do beyond reading and editing code, in the system prompt
+/// What ene can do beyond reading and editing code, in the system prompt
 /// of the terminal and the desktop app alike (the app adds a few lines about
-/// itself). Built into claw rather than left to AGENTS.md, so it always
+/// itself). Built into ene rather than left to AGENTS.md, so it always
 /// matches the tools this build has. Models that were not told claimed they
 /// could not show pictures, opened a browser or `chafa` to show them, or
 /// guessed image addresses. `shows_images`: the reply's Markdown images are
@@ -137,11 +137,11 @@ pub(crate) fn plugins_command_payload_from_result(
     };
     let message = match config_load_error.as_deref() {
         Some(error) => format!(
-            "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial plugins view\n  Details          {error}\n  Hint             `claw doctor` classifies config parse errors; fix the listed field and rerun\n\n{}",
+            "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial plugins view\n  Details          {error}\n  Hint             `ene doctor` classifies config parse errors; fix the listed field and rerun\n\n{}",
             result.message
         ),
         None if mcp_validation.has_invalid_servers() => format!(
-            "MCP validation\n  Status           warn\n  Summary          {} MCP server entries are invalid; reporting plugins with valid MCP siblings only\n  Hint             Inspect `claw mcp list --output-format json` invalid_servers and fix each rejected mcpServers entry.\n\n{}",
+            "MCP validation\n  Status           warn\n  Summary          {} MCP server entries are invalid; reporting plugins with valid MCP siblings only\n  Hint             Inspect `ene mcp list --output-format json` invalid_servers and fix each rejected mcpServers entry.\n\n{}",
             mcp_validation.invalid_count(),
             result.message
         ),
@@ -180,6 +180,7 @@ pub(crate) fn build_runtime_plugin_state_with_loader(
         .clone()
         .with_hooks(runtime_config.hooks().merged(&plugin_hook_config));
     let (mcp_state, runtime_tools) = build_runtime_mcp_state(runtime_config)?;
+    crate::panes::load(&plugin_registry);
     let tool_registry = GlobalToolRegistry::with_plugin_tools(plugin_registry.aggregated_tools()?)?
         .with_runtime_tools(runtime_tools)?;
     Ok(RuntimePluginState {

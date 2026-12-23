@@ -22,7 +22,7 @@ FORBIDDEN = {
     r'discord\.gg/6ztZB9jvWq': 'replace the stale UltraWorkers Discord invite with the current invite',
     r'api\.star-history\.com/svg\?repos=Yeachan-Heo/claw-code': 'update star-history embeds to ultraworkers/claw-code',
     r'star-history\.com/#Yeachan-Heo/claw-code': 'update star-history links to ultraworkers/claw-code',
-    r'assets/clawd-hero\.jpeg': 'rename stale hero asset references to assets/claw-hero.jpeg',
+    r'assets/clawd-hero\.jpeg': 'rename stale hero asset references to assets/ene-hero.jpeg',
     r'assets/instructkr\.png': 'remove stale instructkr image references',
 }
 

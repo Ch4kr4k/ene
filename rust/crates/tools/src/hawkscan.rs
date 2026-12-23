@@ -5,7 +5,7 @@
 //! auth recipes, triage) is served by the `guide` action from the Claude
 //! Code plugin or a `hawkscan` skill, when one is installed.
 //!
-//! Commands go through the Bash executor, so they run in claw's sandbox,
+//! Commands go through the Bash executor, so they run in ene's sandbox,
 //! stop on Esc and have a timeout like any shell command; when the sandbox
 //! blocks the scanner the result says how to rerun it on the host.
 
@@ -178,12 +178,12 @@ fn status(dir: &Path) -> Value {
 
 // ───────────────────────────── guide ─────────────────────────────
 
-/// The newest `hawkscan` skill directory: claw's or Claude Code's skills,
+/// The newest `hawkscan` skill directory: ene's or Claude Code's skills,
 /// or a Claude Code plugin (installed or synced).
 fn playbook_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let direct = [
-        home.join(".claw/skills/hawkscan"),
+        home.join(".ene/skills/hawkscan"),
         home.join(".claude/skills/hawkscan"),
     ];
     if let Some(dir) = direct
@@ -225,13 +225,13 @@ fn find_skill_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-const FALLBACK_GUIDE: &str = "No HawkScan playbook is installed (the Claude Code HawkScan plugin, or a `hawkscan` skill in ~/.claw/skills). The loop without it:\n\
+const FALLBACK_GUIDE: &str = "No HawkScan playbook is installed (the Claude Code HawkScan plugin, or a `hawkscan` skill in ~/.ene/skills). The loop without it:\n\
 1. Start the app and note its URL.\n\
 2. Write stackhawk.yml: `app.applicationId` (`hawk create app --name <name> --env Development` prints one), `app.env`, `app.host`; add `app.openApiConf` for an API, `app.authentication` for logins (`hawk config show app.authentication --text`).\n\
 3. HawkScan action \"validate\" (kind config, then auth if there is a login).\n\
 4. Action \"scan\"; fix every finding, worst first.\n\
 5. Action \"rescan\" with the scan id to verify the fixes.\n\
-The full playbook: https://github.com/stackhawk/agent-skills (copy skills/hawkscan to ~/.claw/skills/hawkscan).";
+The full playbook: https://github.com/stackhawk/agent-skills (copy skills/hawkscan to ~/.ene/skills/hawkscan).";
 
 fn guide(topic: Option<&str>) -> Result<String, String> {
     let Some(dir) = playbook_dir() else {
@@ -267,7 +267,7 @@ fn guide(topic: Option<&str>) -> Result<String, String> {
     // The playbook is written for Claude Code: its `references/x.md` links
     // are this tool's topics here.
     Ok(format!(
-        "[{}]\n[In claw, run the hawk commands below with the HawkScan tool where it has an action (status, validate, scan, rescan) and with Bash otherwise; read a references/<name>.md file with HawkScan action \"guide\", topic \"<name>\". Topics: {}]\n\n{text}",
+        "[{}]\n[In ene, run the hawk commands below with the HawkScan tool where it has an action (status, validate, scan, rescan) and with Bash otherwise; read a references/<name>.md file with HawkScan action \"guide\", topic \"<name>\". Topics: {}]\n\n{text}",
         file.display(),
         topics.join(", ")
     ))
@@ -501,7 +501,7 @@ fn sandbox_note(out: &RunOutput) -> Option<String> {
             || text.contains("permission denied")
             || text.contains("docker.sock"));
     blocked.then(|| {
-        "claw's sandbox may have blocked the scanner (it writes ~/.hawk and needs the container socket and the network). Rerun the command above with Bash and dangerouslyDisableSandbox=true; the user is asked to approve it.".to_string()
+        "ene's sandbox may have blocked the scanner (it writes ~/.hawk and needs the container socket and the network). Rerun the command above with Bash and dangerouslyDisableSandbox=true; the user is asked to approve it.".to_string()
     })
 }
 

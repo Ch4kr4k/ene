@@ -1,4 +1,4 @@
-"""scripts/optimize-harness.py end to end with a fake claw: the engineer
+"""scripts/optimize-harness.py end to end with a fake ene: the engineer
 turn writes a candidate harness, task runs succeed only when the harness
 has a `recover` hook."""
 
@@ -18,7 +18,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / 'scripts' / 'optimize-harness.py'
 
-FAKE_CLAW = r"""#!/bin/sh
+FAKE_ENE = r"""#!/bin/sh
 case "$*" in
 *HARNESS-ENGINEER*)
     mkdir -p candidate
@@ -39,8 +39,8 @@ case "$*" in
     echo '{"message":"changed the harness","model":"fake/model","iterations":1,"tool_uses":[],"usage":{}}'
     exit 0 ;;
 esac
-task=$(basename "$PWD" | sed -e 's/^claw-eval-//' -e 's/-[^-]*$//')
-if [ -n "$CLAW_HARNESS_DIR" ] && [ -x "$CLAW_HARNESS_DIR/recover" ]; then
+task=$(basename "$PWD" | sed -e 's/^ene-eval-//' -e 's/-[^-]*$//')
+if [ -n "$ENE_HARNESS_DIR" ] && [ -x "$ENE_HARNESS_DIR/recover" ]; then
     [ -d "$FAKE_TASKS/$task/solution" ] && cp -R "$FAKE_TASKS/$task/solution/." .
     [ -f "$FAKE_TASKS/$task/solution.sh" ] && sh "$FAKE_TASKS/$task/solution.sh"
 fi
@@ -59,8 +59,8 @@ class OptimizeHarnessTest(unittest.TestCase):
     def setUp(self) -> None:
         self.optimizer = load()
         self.tmp = tempfile.TemporaryDirectory()
-        self.fake = Path(self.tmp.name) / 'fake-claw'
-        self.fake.write_text(FAKE_CLAW)
+        self.fake = Path(self.tmp.name) / 'fake-ene'
+        self.fake.write_text(FAKE_ENE)
         self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
         os.environ['FAKE_TASKS'] = str(REPO_ROOT / 'evals' / 'tasks')
 
@@ -74,7 +74,7 @@ class OptimizeHarnessTest(unittest.TestCase):
         sandbox = 'on' if shutil.which('bwrap') else 'off'
         with redirect_stdout(io.StringIO()):
             code = self.optimizer.main([
-                '--claw', str(self.fake), '--rounds', '1', '--repeat', '1',
+                '--ene', str(self.fake), '--rounds', '1', '--repeat', '1',
                 '--only', 'fix-off-by-one', '--only', 'csv-answer',
                 '--out', str(out), '--sandbox', sandbox, *extra,
             ])
@@ -118,7 +118,7 @@ class OptimizeHarnessTest(unittest.TestCase):
         try:
             with redirect_stdout(io.StringIO()):
                 code = self.optimizer.main([
-                    '--claw', str(self.fake), '--rounds', '1', '--repeat', '1',
+                    '--ene', str(self.fake), '--rounds', '1', '--repeat', '1',
                     '--only', 'fix-off-by-one', '--only', 'csv-answer',
                     '--out', 'relative-out', '--baseline', str(first['out'] / 'baseline.json'),
                     '--sandbox', 'on' if shutil.which('bwrap') else 'off',

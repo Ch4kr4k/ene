@@ -1,12 +1,12 @@
 //! Context and output limits of hosted models, from the models.dev catalog
 //! (the one opencode uses): `{"nvidia": {"models": {"deepseek-ai/…":
 //! {"limit": {"context": 1000000, "output": 384000}}}}, …}`, keyed by the same
-//! provider ids as claw's model prefixes (`nvidia/`, `openrouter/`, `groq/`).
+//! provider ids as ene's model prefixes (`nvidia/`, `openrouter/`, `groq/`).
 //!
-//! The catalog is about 6 MB, so it is kept in `~/.claw/cache/models-dev.json`
+//! The catalog is about 6 MB, so it is kept in `~/.ene/cache/models-dev.json`
 //! and fetched again once a day; a failed fetch falls back to the stale copy.
-//! `CLAW_MODELS_URL` points at another copy (default `https://models.dev`),
-//! `CLAW_MODELS_CATALOG=0` turns the lookup off.
+//! `ENE_MODELS_URL` points at another copy (default `https://models.dev`),
+//! `ENE_MODELS_CATALOG=0` turns the lookup off.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -153,7 +153,7 @@ pub fn catalog_providers() -> Vec<CatalogProvider> {
 }
 
 fn table() -> Option<Arc<Catalog>> {
-    if std::env::var("CLAW_MODELS_CATALOG")
+    if std::env::var("ENE_MODELS_CATALOG")
         .is_ok_and(|value| matches!(value.trim(), "0" | "false" | "off" | "no"))
     {
         return None;
@@ -209,7 +209,7 @@ fn load() -> Option<Catalog> {
 /// Downloads `<url>/api.json` on its own thread and runtime, so callers can
 /// be synchronous code inside or outside a Tokio runtime.
 fn fetch() -> Option<String> {
-    let base = std::env::var("CLAW_MODELS_URL")
+    let base = std::env::var("ENE_MODELS_URL")
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_string())
         .filter(|value| !value.is_empty())

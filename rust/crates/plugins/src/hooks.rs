@@ -189,10 +189,10 @@ impl HookRunner {
         child.stderr(std::process::Stdio::piped());
         child.env("HOOK_EVENT", event.as_str());
         child.env("HOOK_TOOL_NAME", tool_name);
-        child.env("HOOK_TOOL_INPUT", tool_input);
+        child.env("HOOK_TOOL_INPUT", env_value(tool_input));
         child.env("HOOK_TOOL_IS_ERROR", if is_error { "1" } else { "0" });
         if let Some(tool_output) = tool_output {
-            child.env("HOOK_TOOL_OUTPUT", tool_output);
+            child.env("HOOK_TOOL_OUTPUT", env_value(tool_output));
         }
 
         match child.output_with_stdin(payload.as_bytes()) {
@@ -278,6 +278,18 @@ fn format_hook_warning(command: &str, code: i32, stdout: Option<&str>, stderr: &
     message
 }
 
+/// `text` as an environment variable's value. Linux starts no program with a
+/// variable over 128 KiB, or with a NUL in one: the end of a long text is left
+/// out. The hook gets all of it on stdin.
+fn env_value(text: &str) -> String {
+    const LIMIT: usize = 100_000;
+    let mut end = text.len().min(LIMIT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].replace('\0', "")
+}
+
 fn shell_command(command: &str) -> CommandWithStdin {
     #[cfg(windows)]
     let command_builder = {
@@ -354,11 +366,20 @@ impl CommandWithStdin {
             // macOS pipes happen to buffer the small payload before the
             // child exits; Linux pipes do not, so the race shows up
             // deterministically on ubuntu runners.
-            match child_stdin.write_all(stdin) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
-                Err(error) => return Err(error),
+            //
+            // On a thread, so a hook that prints a lot before it reads its
+            // input cannot block on a full pipe while this one does too.
+            let input = stdin.to_vec();
+            let writer = std::thread::spawn(move || match child_stdin.write_all(&input) {
+                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error),
+                _ => Ok(()),
+            });
+            let output = child.wait_with_output()?;
+            // A child of the hook may hold its input open: don't wait then.
+            if writer.is_finished() {
+                writer.join().unwrap_or(Ok(()))?;
             }
+            return Ok(output);
         }
         child.wait_with_output()
     }

@@ -3,7 +3,7 @@
 # Usage: scripts/roadmap-next-id.sh [path/to/ROADMAP.md]
 #
 # Designed to be used before appending a new entry so that concurrent
-# dogfood claws do not accidentally reuse the same id:
+# dogfood agents do not accidentally reuse the same id:
 #
 #   NEXT=$(scripts/roadmap-next-id.sh)
 #   cat >> ROADMAP.md << EOF

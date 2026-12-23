@@ -530,7 +530,7 @@ fn scroll(input: &X11Input) -> Result<Value, String> {
 
 fn launch(input: &X11Input) -> Result<Value, String> {
     let command = input.command.as_deref().ok_or("launch needs command")?;
-    // Detached in a session of its own, so it outlives claw and gets no
+    // Detached in a session of its own, so it outlives ene and gets no
     // terminal.
     let child = Command::new("setsid")
         .args(["-f", "sh", "-c", command])
@@ -595,7 +595,7 @@ struct Capture {
 }
 
 /// Captures the screen, a window, or a region into a PNG and names it with
-/// a `claw-image:` line so the image reaches the model.
+/// an `ene-image:` line so the image reaches the model.
 fn screenshot(input: &X11Input) -> Result<Value, String> {
     let shot = capture(input, Some(MAX_SHOT_WIDTH))?;
     let (x, y, scale) = (shot.x, shot.y, shot.scale);
@@ -644,7 +644,7 @@ fn capture(input: &X11Input, max_width: Option<u32>) -> Result<Capture, String> 
     y = y.clamp(0, (sh - 2).max(0));
     w = w.min(sw - x).max(2) & !1;
     h = h.min(sh - y).max(2) & !1;
-    let dir = std::env::temp_dir().join("claw-x11");
+    let dir = std::env::temp_dir().join("ene-x11");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1077,11 +1077,9 @@ mod tests {
 
     #[test]
     fn screenshots_are_named_for_the_model() {
-        let text = render(json!({ "path": "/tmp/claw-x11/shot-1.png" })).unwrap();
-        assert!(text.ends_with("\nclaw-image: /tmp/claw-x11/shot-1.png"));
-        assert!(!render(json!({ "typed": 3 }))
-            .unwrap()
-            .contains("claw-image"));
+        let text = render(json!({ "path": "/tmp/ene-x11/shot-1.png" })).unwrap();
+        assert!(text.ends_with("\nene-image: /tmp/ene-x11/shot-1.png"));
+        assert!(!render(json!({ "typed": 3 })).unwrap().contains("ene-image"));
     }
 }
 

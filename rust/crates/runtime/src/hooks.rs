@@ -15,6 +15,12 @@ use crate::config::{HookOnFailure, RuntimeFeatureConfig, RuntimeHookCommand, Run
 use crate::permissions::PermissionOverride;
 
 const HOOK_PREVIEW_CHAR_LIMIT: usize = 160;
+/// How long `SessionEnd` hooks may keep ene from closing.
+const SESSION_END_LIMIT: Duration = Duration::from_secs(30);
+/// Times in a row a `Stop` or `SubagentStop` hook may send the agent back to
+/// work before it is allowed to finish, so a check that can never pass does
+/// not run forever.
+pub const MAX_STOP_HOOK_ROUNDS: usize = 8;
 
 pub type HookPermissionDecision = PermissionOverride;
 
@@ -26,6 +32,16 @@ pub enum HookEvent {
     UserPromptSubmit,
     Interrupt,
     PreSkillShellCommand,
+    /// A session began: started, resumed, cleared.
+    SessionStart,
+    /// A session is over.
+    SessionEnd,
+    /// The agent is about to finish its turn.
+    Stop,
+    /// A sub-agent is about to finish.
+    SubagentStop,
+    /// The conversation is about to be compacted.
+    PreCompact,
 }
 
 impl HookEvent {
@@ -38,6 +54,11 @@ impl HookEvent {
             Self::UserPromptSubmit => "UserPromptSubmit",
             Self::Interrupt => "Interrupt",
             Self::PreSkillShellCommand => "PreSkillShellCommand",
+            Self::SessionStart => "SessionStart",
+            Self::SessionEnd => "SessionEnd",
+            Self::Stop => "Stop",
+            Self::SubagentStop => "SubagentStop",
+            Self::PreCompact => "PreCompact",
         }
     }
 }
@@ -162,6 +183,8 @@ pub struct HookRunner {
     config: RuntimeHookConfig,
     /// The session's model, sent to hooks as `model`.
     model: Option<String>,
+    /// The session's id and file, sent as `session_id`, `transcript_path`.
+    session: Option<(String, String)>,
 }
 
 /// What one hook run is about: the event, the name matchers are tested
@@ -181,6 +204,7 @@ impl HookRunner {
         Self {
             config,
             model: None,
+            session: None,
         }
     }
 
@@ -188,6 +212,14 @@ impl HookRunner {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into()).filter(|model: &String| !model.is_empty());
+        self
+    }
+
+    /// Sends the session's `id` and file to every hook (`session_id` and
+    /// `transcript_path`).
+    #[must_use]
+    pub fn with_session(mut self, id: impl Into<String>, transcript: &std::path::Path) -> Self {
+        self.session = Some((id.into(), transcript.display().to_string()));
         self
     }
 
@@ -210,6 +242,11 @@ impl HookRunner {
             HookEvent::UserPromptSubmit => self.config.user_prompt_submit_entries(),
             HookEvent::Interrupt => self.config.interrupt_entries(),
             HookEvent::PreSkillShellCommand => self.config.pre_skill_shell_command_entries(),
+            HookEvent::SessionStart
+            | HookEvent::SessionEnd
+            | HookEvent::Stop
+            | HookEvent::SubagentStop
+            | HookEvent::PreCompact => self.config.session_event_entries(event.as_str()),
         }
     }
 
@@ -287,9 +324,139 @@ impl HookRunner {
         )
     }
 
+    /// Runs the `SessionStart` hooks. `source` is `startup`, `resume` or
+    /// `clear` and what matchers are tested against. The messages of the
+    /// result are context for the session's first prompt.
+    #[must_use]
+    pub fn run_session_start(&self, source: &str) -> HookRunResult {
+        self.run_session_event(
+            HookEvent::SessionStart,
+            source,
+            json!({ "source": source }),
+            None,
+        )
+    }
+
+    /// Runs the `SessionEnd` hooks. `reason` is `exit`, `clear`, `resume`
+    /// (another session was opened) or `other`; matchers are tested against
+    /// it. A hook still running after [`SESSION_END_LIMIT`] is stopped, so
+    /// it cannot keep ene from closing.
+    #[must_use]
+    pub fn run_session_end(&self, reason: &str) -> HookRunResult {
+        if !self.has(HookEvent::SessionEnd) {
+            return HookRunResult::allow(Vec::new());
+        }
+        let limit = HookAbortSignal::new();
+        let expired = limit.clone();
+        thread::spawn(move || {
+            thread::sleep(SESSION_END_LIMIT);
+            expired.abort();
+        });
+        self.run_session_event(
+            HookEvent::SessionEnd,
+            reason,
+            json!({ "reason": reason }),
+            Some(&limit),
+        )
+    }
+
+    /// Runs the `Stop` hooks when the agent is done with a turn. A denied
+    /// result means it must go on, for the reason in the messages.
+    /// `active` says the turn already goes on because of a `Stop` hook.
+    #[must_use]
+    pub fn run_stop(
+        &self,
+        last_message: &str,
+        active: bool,
+        abort: Option<&HookAbortSignal>,
+    ) -> HookRunResult {
+        self.run_session_event(
+            HookEvent::Stop,
+            "stop",
+            json!({
+                "stop_hook_active": active,
+                "last_assistant_message": last_message,
+            }),
+            abort,
+        )
+    }
+
+    /// [`Self::run_stop`] for a sub-agent of kind `agent_type`, which
+    /// matchers are tested against.
+    #[must_use]
+    pub fn run_subagent_stop(
+        &self,
+        agent_id: &str,
+        agent_type: &str,
+        last_message: &str,
+        active: bool,
+        abort: Option<&HookAbortSignal>,
+    ) -> HookRunResult {
+        self.run_session_event(
+            HookEvent::SubagentStop,
+            agent_type,
+            json!({
+                "agent_id": agent_id,
+                "agent_type": agent_type,
+                "stop_hook_active": active,
+                "last_assistant_message": last_message,
+            }),
+            abort,
+        )
+    }
+
+    /// Runs the `PreCompact` hooks. `trigger` is `manual` (`/compact`) or
+    /// `auto` (the context is full); matchers are tested against it.
+    #[must_use]
+    pub fn run_pre_compact(&self, trigger: &str) -> HookRunResult {
+        self.run_session_event(
+            HookEvent::PreCompact,
+            trigger,
+            json!({ "trigger": trigger }),
+            None,
+        )
+    }
+
+    /// Runs the hooks of a session event; `fields` are its own.
+    fn run_session_event(
+        &self,
+        event: HookEvent,
+        subject: &str,
+        mut fields: Value,
+        abort: Option<&HookAbortSignal>,
+    ) -> HookRunResult {
+        if !self.has(event) {
+            return HookRunResult::allow(Vec::new());
+        }
+        fields["hook_event_name"] = json!(event.as_str());
+        self.add_model(&mut fields);
+        self.run_call(
+            HookCall {
+                event,
+                subject,
+                match_subject: event != HookEvent::Stop,
+                env: vec![("HOOK_SUBJECT", subject.to_string())],
+                payload: fields,
+            },
+            abort,
+            None,
+        )
+    }
+
+    /// Adds what every event carries: the model, the session, the folder.
     fn add_model(&self, payload: &mut Value) {
-        if let (Some(model), Some(object)) = (&self.model, payload.as_object_mut()) {
-            object.insert("model".to_string(), Value::String(model.clone()));
+        let Some(object) = payload.as_object_mut() else {
+            return;
+        };
+        if let Some(model) = &self.model {
+            object.insert("model".to_string(), json!(model));
+        }
+        if let Some((id, transcript)) = &self.session {
+            object.insert("session_id".to_string(), json!(id));
+            object.insert("transcript_path".to_string(), json!(transcript));
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            object.insert("cwd".to_string(), json!(cwd));
         }
     }
 
@@ -588,14 +755,21 @@ impl HookRunner {
         child.stderr(Stdio::piped());
         child.env("HOOK_EVENT", event.as_str());
         for (key, value) in &call.env {
-            child.env(key, value);
+            child.env(key, env_value(value));
         }
 
         match child.output_with_stdin(payload.as_bytes(), abort_signal) {
             Ok(CommandExecution::Finished(output)) => {
                 let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                let parsed = parse_hook_output(event, tool_name, command, &stdout, &stderr);
+                let mut parsed = parse_hook_output(event, tool_name, command, &stdout, &stderr);
+                // A hook that blocks often says why on stderr only.
+                if output.status.code() == Some(2)
+                    && parsed.messages.is_empty()
+                    && !stderr.is_empty()
+                {
+                    parsed.messages.push(stderr.clone());
+                }
                 let primary_message = parsed.primary_message().map(ToOwned::to_owned);
                 match output.status.code() {
                     Some(0) => {
@@ -893,6 +1067,18 @@ fn format_hook_failure(command: &str, code: i32, stdout: Option<&str>, stderr: &
     message
 }
 
+/// `text` as an environment variable's value. Linux starts no program with a
+/// variable over 128 KiB, or with a NUL in one: the end of a long text is left
+/// out. The hook gets all of it on stdin.
+fn env_value(text: &str) -> String {
+    const LIMIT: usize = 100_000;
+    let mut end = text.len().min(LIMIT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].replace('\0', "")
+}
+
 fn shell_command(command: &str) -> CommandWithStdin {
     #[cfg(windows)]
     let command_builder = {
@@ -950,19 +1136,38 @@ impl CommandWithStdin {
         abort_signal: Option<&HookAbortSignal>,
     ) -> std::io::Result<CommandExecution> {
         let mut child = self.command.spawn()?;
+        // Written and read on threads: a hook that prints more than a pipe
+        // holds, or does not read its input, would otherwise never end.
         if let Some(mut child_stdin) = child.stdin.take() {
-            child_stdin.write_all(stdin)?;
+            let input = stdin.to_vec();
+            thread::spawn(move || {
+                // Fails when the hook ends without reading it all.
+                let _ = child_stdin.write_all(&input);
+            });
         }
+        let stdout = crate::child_wait::read_on_thread(child.stdout.take());
+        let stderr = crate::child_wait::read_on_thread(child.stderr.take());
 
         loop {
             if abort_signal.is_some_and(HookAbortSignal::is_aborted) {
                 let _ = child.kill();
-                let _ = child.wait_with_output();
+                let _ = child.wait();
                 return Ok(CommandExecution::Cancelled);
             }
 
             match child.try_wait()? {
-                Some(_) => return child.wait_with_output().map(CommandExecution::Finished),
+                Some(status) => {
+                    let read = |reader: Option<thread::JoinHandle<Vec<u8>>>| {
+                        reader
+                            .and_then(|reader| reader.join().ok())
+                            .unwrap_or_default()
+                    };
+                    return Ok(CommandExecution::Finished(std::process::Output {
+                        status,
+                        stdout: read(stdout),
+                        stderr: read(stderr),
+                    }));
+                }
                 None => thread::sleep(Duration::from_millis(20)),
             }
         }
@@ -994,6 +1199,19 @@ mod tests {
         fn on_event(&mut self, event: &HookProgressEvent) {
             self.events.push(event.clone());
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hook_may_print_a_lot_and_ignore_its_input() {
+        let runner = HookRunner::new(RuntimeHookConfig::new(
+            vec![shell_snippet("head -c 300000 /dev/zero | tr '\\0' x")],
+            Vec::new(),
+            Vec::new(),
+        ));
+        let input = format!(r#"{{"text":"{}"}}"#, "y".repeat(300_000));
+        let result = runner.run_pre_tool_use("Read", &input);
+        assert!(result.messages().concat().len() >= 300_000);
     }
 
     #[test]
@@ -1406,5 +1624,46 @@ mod tests {
     #[cfg(not(windows))]
     fn shell_snippet(script: &str) -> String {
         script.to_string()
+    }
+
+    fn session_runner(event: &'static str, command: &str, matcher: Option<&str>) -> HookRunner {
+        let mut config = RuntimeHookConfig::default();
+        config.push_session_event(
+            event,
+            RuntimeHookCommand::with_matcher(command.to_string(), matcher.map(str::to_string)),
+        );
+        HookRunner::new(config)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_hook_sends_the_agent_back_with_its_reason_from_stderr() {
+        let runner = session_runner("Stop", "echo 'tests fail' >&2; exit 2", None);
+        let result = runner.run_stop("done", false, None);
+        assert!(result.is_denied());
+        assert_eq!(result.messages(), ["tests fail"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_events_match_their_subject_and_carry_the_session() {
+        let runner = session_runner("SessionStart", "cat", Some("resume"))
+            .with_session("abc", std::path::Path::new("/s/abc.jsonl"));
+        assert!(runner.run_session_start("startup").messages().is_empty());
+        let result = runner.run_session_start("resume");
+        let sent: serde_json::Value = serde_json::from_str(&result.messages()[0]).expect("json");
+        assert_eq!(sent["hook_event_name"], "SessionStart");
+        assert_eq!(sent["source"], "resume");
+        assert_eq!(sent["session_id"], "abc");
+        assert_eq!(sent["transcript_path"], "/s/abc.jsonl");
+        assert!(sent["cwd"].is_string());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pre_compact_hook_may_block_one_trigger_only() {
+        let runner = session_runner("PreCompact", "exit 2", Some("manual"));
+        assert!(runner.run_pre_compact("manual").is_denied());
+        assert!(!runner.run_pre_compact("auto").is_denied());
     }
 }

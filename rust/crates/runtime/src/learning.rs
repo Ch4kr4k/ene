@@ -1,7 +1,7 @@
-//! The learning loop: after a turn that worked something out, claw reviews
+//! The learning loop: after a turn that worked something out, ene reviews
 //! it in the background and saves what will help next time, as **skills**
 //! (procedures: how to do a kind of task here, with its pitfalls and how to
-//! check it) and **memories** (facts: who the user is, how they want claw to
+//! check it) and **memories** (facts: who the user is, how they want ene to
 //! work, project decisions). Based on hermes-agent's background review,
 //! skill manager and curator, with these changes:
 //!
@@ -9,11 +9,11 @@
 //!   failure that was then overcome, a correction from the user, a learned
 //!   skill that was used and went wrong ([`should_review`]). A plain answer
 //!   costs nothing.
-//! - **The review proposes, claw applies**: the model answers with a JSON
-//!   list of changes and claw writes them itself ([`apply_review`]), so the
+//! - **The review proposes, ene applies**: the model answers with a JSON
+//!   list of changes and ene writes them itself ([`apply_review`]), so the
 //!   review needs no tools and works with small local models. Every change
 //!   is checked: names, sizes, prompt-injection and persistence patterns
-//!   ([`crate::threats`], strict scope), and only skills claw learned can be
+//!   ([`crate::threats`], strict scope), and only skills ene learned can be
 //!   changed (never ones the user wrote).
 //! - **Everything is undoable**: each change is journaled with what it
 //!   replaced, and `/learn undo` reverts the last review.
@@ -25,12 +25,12 @@
 //!   (moved aside, recoverable); look-alike skills are offered to the
 //!   review to merge. Time away does not age them, only sessions do.
 //!
-//! Learned skills live in `~/.claw/skills/<name>/SKILL.md` (where claw's
+//! Learned skills live in `~/.ene/skills/<name>/SKILL.md` (where ene's
 //! Skill tool already looks), marked `source: learned`; the ledger and the
-//! journal in `~/.claw/learning/`. Memories go to the project's memory
-//! folder ([`crate::memory`]).
+//! journal in `~/.ene/learning/`. Memories go to the project's memory
+//! folder, or to the one all projects share ([`crate::memory`]).
 //!
-//! On by default; setting `"learningLoop": false` or `CLAW_LEARNING=0`
+//! On by default; setting `"learningLoop": false` or `ENE_LEARNING=0`
 //! turns it off.
 
 use std::collections::BTreeMap;
@@ -59,13 +59,13 @@ const MAX_LISTED_SKILLS: usize = 60;
 /// Whether the learning loop is on.
 #[must_use]
 pub fn learning_enabled() -> bool {
-    if let Ok(value) = std::env::var("CLAW_LEARNING") {
+    if let Ok(value) = std::env::var("ENE_LEARNING") {
         return !matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
         );
     }
-    // `"learning": "off"` is the setting of claw's earlier learning loop.
+    // `"learning": "off"` is the setting of ene's earlier learning loop.
     if crate::config::read_user_setting("learning")
         .is_some_and(|value| matches!(value.trim(), "off" | "false" | "0" | "no"))
     {
@@ -312,11 +312,11 @@ fn list_skills_in(dir: &Path) -> Vec<SkillInfo> {
     skills
 }
 
-/// Whether a skill file was written by claw (`source: learned`, or the
-/// `learned-by: claw` mark of claw's earlier learning loop).
+/// Whether a skill file was written by ene (`source: learned`, or the
+/// `learned-by: ene` mark of ene's earlier learning loop).
 fn is_learned(text: &str) -> bool {
     field(text, "source").as_deref() == Some("learned")
-        || field(text, "learned-by").as_deref() == Some("claw")
+        || field(text, "learned-by").as_deref() == Some("ene")
 }
 
 /// A `key: value` line of a file's frontmatter.
@@ -345,15 +345,15 @@ fn body_of(text: &str) -> &str {
     text
 }
 
-/// Every skill the model can load, from the folders claw's Skill tool
-/// reads: the project's (`.claw/skills`, `.claude/skills`), claw's (where
+/// Every skill the model can load, from the folders ene's Skill tool
+/// reads: the project's (`.ene/skills`, `.claude/skills`), ene's (where
 /// learned ones go) and Claude Code's. A name is listed once, from the
 /// first folder that has it.
 #[must_use]
 pub fn available_skills(cwd: &Path) -> Vec<SkillInfo> {
     let mut dirs = Vec::new();
     for ancestor in cwd.ancestors() {
-        dirs.push(ancestor.join(".claw").join("skills"));
+        dirs.push(ancestor.join(".ene").join("skills"));
         dirs.push(ancestor.join(".claude").join("skills"));
     }
     dirs.push(learned_skills_dir());
@@ -385,7 +385,7 @@ pub fn skills_section(cwd: &Path) -> Option<String> {
         "# Skills".to_string(),
         "Skills are saved procedures for recurring tasks. When a task matches one, load it with the \
          Skill tool (skill: <name>) before starting, and follow it. Skills marked (learned) were \
-         written by claw from earlier sessions; if one turns out wrong or incomplete, say so in \
+         written by ene from earlier sessions; if one turns out wrong or incomplete, say so in \
          your reply, and it is corrected after the turn."
             .to_string(),
     ];
@@ -439,13 +439,14 @@ pub fn take_skills_used() -> Vec<String> {
 }
 
 /// What a finished turn did, to decide whether it is worth reviewing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TurnSignals {
     pub tool_calls: usize,
     pub failures: usize,
     /// A tool failed and later succeeded: something was worked out.
     pub recovered: bool,
-    /// The user corrected claw or stated how to work.
+    /// The user corrected ene or stated how to work.
     pub correction: bool,
     /// Learned skills loaded during the turn.
     pub skills_used: Vec<String>,
@@ -500,10 +501,12 @@ impl TurnSignals {
                             signals.recovered = true;
                         }
                     }
+                    // ene's own notices may come before what the user typed.
                     ContentBlock::Text { text }
                         if message.role == MessageRole::User
-                            && !text.starts_with("<system-reminder>")
-                            && is_correction(text) =>
+                            && is_correction(
+                                crate::memory_recall::without_reminders(text).trim(),
+                            ) =>
                     {
                         signals.correction = true;
                     }
@@ -562,12 +565,55 @@ pub fn should_review(signals: &TurnSignals) -> bool {
 #[must_use]
 pub fn review_prompt(cwd: &Path, signals: &TurnSignals) -> String {
     let store = Store::default_store();
-    review_prompt_with(&store, &crate::memory::memory_dir(cwd), cwd, signals)
+    review_prompt_with(&store, &MemoryDirs::of(cwd), cwd, signals)
+}
+
+/// The two folders a review files memories in.
+#[derive(Debug, Clone)]
+struct MemoryDirs {
+    project: PathBuf,
+    shared: PathBuf,
+}
+
+impl MemoryDirs {
+    fn of(cwd: &Path) -> Self {
+        Self {
+            project: crate::memory::memory_dir(cwd),
+            shared: crate::memory::shared_memory_dir(),
+        }
+    }
+
+    /// The folder `change` belongs in: where a memory by that name already
+    /// is, else what its scope says, else shared for facts about the user.
+    fn for_change(&self, change: &MemoryChange) -> &Path {
+        let file = format!("{}.md", change.name.trim().to_ascii_lowercase());
+        if self.project.join(&file).is_file() {
+            return &self.project;
+        }
+        if self.shared.join(&file).is_file() {
+            return &self.shared;
+        }
+        let is = |value: &Option<String>, wanted: &str| {
+            value
+                .as_deref()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted))
+        };
+        let shared = if change.scope.is_some() {
+            is(&change.scope, "shared")
+        } else {
+            is(&change.kind, "user")
+        };
+        if shared {
+            &self.shared
+        } else {
+            &self.project
+        }
+    }
 }
 
 fn review_prompt_with(
     store: &Store,
-    memory_dir: &Path,
+    memories: &MemoryDirs,
     cwd: &Path,
     signals: &TurnSignals,
 ) -> String {
@@ -611,20 +657,27 @@ fn review_prompt_with(
             ));
         }
     }
-    let index =
-        fs::read_to_string(memory_dir.join(crate::memory::MEMORY_INDEX)).unwrap_or_default();
-    text.push_str("\n\n## Memories already saved (MEMORY.md)\n");
-    if index.trim().is_empty() {
-        text.push_str("(none yet)");
-    } else {
-        text.push_str(&cut(index.trim(), 4_000));
+    for (title, dir) in [
+        ("Memories already saved for this project", &memories.project),
+        (
+            "Shared memories already saved (all projects)",
+            &memories.shared,
+        ),
+    ] {
+        let index = fs::read_to_string(dir.join(crate::memory::MEMORY_INDEX)).unwrap_or_default();
+        text.push_str(&format!("\n\n## {title}\n"));
+        if index.trim().is_empty() {
+            text.push_str("(none yet)");
+        } else {
+            text.push_str(&cut(index.trim(), 4_000));
+        }
     }
     text.push_str("\n\nReply with the JSON object only.\n</system-reminder>");
     text
 }
 
 const REVIEW_INSTRUCTIONS: &str = "<system-reminder>
-Learning review. This message is from claw, not the user, and your reply is not shown to them. The \
+Learning review. This message is from ene, not the user, and your reply is not shown to them. The \
 turn above is finished (or paused, when This turn says so); do not continue it, answer it or call tools. Decide whether anything from \
 it should be saved for future sessions, and reply with only a JSON object:
 
@@ -670,8 +723,10 @@ markdown\", \"description\": \"optional new one\"} (only for a skill whose text 
 the end, e.g. a new pitfall\"}
 - Archive a learned skill that is wrong or merged away: {\"action\": \"archive\", \"name\": \"...\"}
 - Memory (created, or replaced when the name exists): {\"name\": \"kebab-case-name\", \"type\": \
-\"user|feedback|project|reference\", \"description\": \"one line\", \"body\": \"the fact; for \
-feedback and project add a **Why:** line and a **How to apply:** line\"}
+\"user|feedback|project|reference\", \"scope\": \"shared|project\", \"description\": \"one line\", \"body\": \"the fact; for \
+feedback and project add a **Why:** line and a **How to apply:** line\"}. Scope shared is loaded in every project: use it for who the user is, how \
+they like to work anywhere, and this machine's setup (containers, VPN, tools, accounts). Scope \
+project is for what matters only in this project.
 - Delete a memory this turn proved wrong: {\"action\": \"delete\", \"name\": \"...\"}";
 
 /// Changes proposed by a review.
@@ -701,6 +756,9 @@ pub struct MemoryChange {
     pub name: String,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
+    /// `shared` (every project) or `project`.
+    #[serde(default)]
+    pub scope: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -714,6 +772,9 @@ fn default_create() -> String {
 /// The review in a model's reply: the outermost JSON object in it (a code
 /// fence or a sentence around it is ignored).
 pub fn parse_review(reply: &str) -> Result<Review, String> {
+    if reply.trim().is_empty() {
+        return Err("the review reply is empty".to_string());
+    }
     let start = reply
         .find('{')
         .ok_or("the review reply has no JSON object")?;
@@ -737,7 +798,7 @@ pub struct Applied {
 /// batch (one `/learn undo`).
 pub fn apply_review(cwd: &Path, review: &Review) -> Vec<Applied> {
     let store = Store::default_store();
-    apply_review_with(&store, &crate::memory::memory_dir(cwd), cwd, review)
+    apply_review_with(&store, &MemoryDirs::of(cwd), cwd, review)
 }
 
 /// [`apply_review`] for a review of a conversation with untrusted content
@@ -748,7 +809,7 @@ pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> V
     if untrusted.is_empty() {
         return applied;
     }
-    let dir = crate::memory::memory_dir(cwd);
+    let dirs = MemoryDirs::of(cwd);
     // Applied in order: the skill changes, then the memory changes.
     let first = review.skills.len();
     for (offset, change) in review.memories.iter().enumerate() {
@@ -765,7 +826,7 @@ pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> V
         if !result.ok || deleting {
             continue;
         }
-        let file = dir.join(format!("{name}.md"));
+        let file = dirs.for_change(change).join(format!("{name}.md"));
         if crate::memory_provenance::quarantine_file(&file, untrusted).is_ok() {
             result.summary.push_str(&format!(
                 " (held for review: written after {}; /memory review)",
@@ -778,7 +839,7 @@ pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> V
 
 fn apply_review_with(
     store: &Store,
-    memory_dir: &Path,
+    memories: &MemoryDirs,
     cwd: &Path,
     review: &Review,
 ) -> Vec<Applied> {
@@ -800,7 +861,7 @@ fn apply_review_with(
         });
     }
     for change in &review.memories {
-        let result = apply_memory_change(store, memory_dir, change, &batch);
+        let result = apply_memory_change(store, memories, change, &batch);
         applied.push(match result {
             Ok(summary) => Applied { summary, ok: true },
             Err(reason) => Applied {
@@ -935,11 +996,17 @@ fn skill_file(name: &str, description: &str, created: &str, body: &str) -> Strin
 
 fn apply_memory_change(
     store: &Store,
-    memory_dir: &Path,
+    memories: &MemoryDirs,
     change: &MemoryChange,
     batch: &str,
 ) -> Result<String, String> {
     let name = valid_name(&change.name)?;
+    let memory_dir = memories.for_change(change);
+    let shared = if memory_dir == memories.shared {
+        "shared "
+    } else {
+        ""
+    };
     let file = memory_dir.join(format!("{name}.md"));
     let index_path = memory_dir.join(crate::memory::MEMORY_INDEX);
     let existing = fs::read_to_string(&file).ok();
@@ -968,7 +1035,7 @@ fn apply_memory_change(
                 index_path: Some(index_path),
             },
         )?;
-        return Ok(format!("deleted memory `{name}`"));
+        return Ok(format!("deleted {shared}memory `{name}`"));
     }
     let kind = change
         .kind
@@ -1031,7 +1098,7 @@ fn apply_memory_change(
             index_path: Some(index_path),
         },
     )?;
-    Ok(format!("{verb} memory `{name}`"))
+    Ok(format!("{verb} {shared}memory `{name}`"))
 }
 
 fn title_of(name: &str) -> String {
@@ -1256,7 +1323,7 @@ pub fn take_notices() -> Vec<String> {
 /// Reviews kept in the log `/learn` shows.
 const KEEP_REVIEW_LOG: usize = 50;
 
-/// Records how a review ended (`~/.claw/learning/reviews.log`), so even a
+/// Records how a review ended (`~/.ene/learning/reviews.log`), so even a
 /// review that saved nothing, or failed, can be seen with `/learn`.
 pub fn record_review(outcome: &str) {
     let path = learning_dir().join("reviews.log");
@@ -1326,6 +1393,12 @@ pub fn status_report() -> String {
     for review in reviews {
         lines.push(format!("  {review}"));
     }
+    let waiting = crate::learning_queue::waiting();
+    if waiting > 0 {
+        lines.push(format!(
+            "  {waiting} failed or cut off; tried again after a coming turn"
+        ));
+    }
     let recent = recent_changes(10);
     lines.push("\nRecent changes".to_string());
     if recent.is_empty() {
@@ -1378,18 +1451,21 @@ fn cut(text: &str, max: usize) -> String {
 mod tests {
     use super::{
         apply_review_with, list_skills_in, parse_review, review_prompt_with, should_review,
-        undo_last_in, Store, TurnSignals,
+        undo_last_in, MemoryDirs, Store, TurnSignals,
     };
     use crate::session::{ContentBlock, ConversationMessage, MessageRole};
     use std::fs;
 
-    fn store() -> (tempfile::TempDir, Store, std::path::PathBuf) {
+    fn store() -> (tempfile::TempDir, Store, MemoryDirs) {
         let root = tempfile::tempdir().expect("tempdir");
         let store = Store {
             skills: root.path().join("skills"),
             state: root.path().join("state"),
         };
-        let memory = root.path().join("memory");
+        let memory = MemoryDirs {
+            project: root.path().join("project"),
+            shared: root.path().join("shared"),
+        };
         (root, store, memory)
     }
 
@@ -1410,7 +1486,7 @@ mod tests {
         assert!(applied.iter().all(|change| change.ok), "{applied:?}");
         let skill = fs::read_to_string(store.skills.join("workspace-tests/SKILL.md")).unwrap();
         assert!(skill.contains("source: learned") && skill.contains("## Pitfalls"));
-        let index = fs::read_to_string(memory.join("MEMORY.md")).unwrap();
+        let index = fs::read_to_string(memory.project.join("MEMORY.md")).unwrap();
         assert!(index.contains("(prefers-small-commits.md) — User wants small commits"));
 
         // A later review appends a pitfall; undo removes only that.
@@ -1422,7 +1498,7 @@ mod tests {
         // Undoing the first review removes the skill and the index line.
         undo_last_in(&store).expect("undo review");
         assert!(!store.skills.join("workspace-tests").exists());
-        assert!(!fs::read_to_string(memory.join("MEMORY.md"))
+        assert!(!fs::read_to_string(memory.project.join("MEMORY.md"))
             .unwrap()
             .contains("prefers-small-commits"));
         assert!(undo_last_in(&store).is_err());
@@ -1529,5 +1605,38 @@ mod tests {
             "used skill's text is shown"
         );
         assert!(prompt.contains("(role.md) — Rust developer"));
+    }
+
+    #[test]
+    fn memories_about_the_user_or_machine_are_shared_and_updated_where_they_are() {
+        let (root, store, memory) = store();
+        let review = parse_review(&serde_json::json!({
+            "memories": [
+                {"name": "role", "type": "user", "description": "Rust developer", "body": "Writes Rust."},
+                {"name": "kali-setup", "type": "reference", "scope": "shared", "description": "Kali container", "body": "In distrobox."},
+                {"name": "release-plan", "type": "project", "description": "Release in May", "body": "In May."}
+            ]
+        }).to_string()).unwrap();
+        let applied = apply_review_with(&store, &memory, root.path(), &review);
+        assert_eq!(applied[0].summary, "new shared memory `role`");
+        assert!(memory.shared.join("kali-setup.md").is_file());
+        assert!(memory.project.join("release-plan.md").is_file());
+        // An update without a scope goes to the memory there is.
+        let update = parse_review(r#"{"memories": [{"name": "kali-setup", "type": "reference", "description": "Kali container", "body": "Named kali."}]}"#).unwrap();
+        let applied = apply_review_with(&store, &memory, root.path(), &update);
+        assert_eq!(applied[0].summary, "updated shared memory `kali-setup`");
+        assert!(!memory.project.join("kali-setup.md").exists());
+    }
+
+    #[test]
+    fn a_correction_after_enes_notices_is_seen() {
+        let turn = [ConversationMessage::user_text(
+            "<system-reminder>\nIt is 10:00.\n</system-reminder>\n\nNo, use tabs",
+        )];
+        assert!(TurnSignals::from_messages(&turn, Vec::new()).correction);
+        let notice = [ConversationMessage::user_text(
+            "<system-reminder>\nnever do this\n</system-reminder>\n\ngo on",
+        )];
+        assert!(!TurnSignals::from_messages(&notice, Vec::new()).correction);
     }
 }

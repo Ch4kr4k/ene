@@ -1,4 +1,4 @@
-//! claw doctor
+//! ene doctor
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -366,7 +366,7 @@ pub(crate) fn run_doctor(
     Ok(())
 }
 
-/// Uses the provider saved by `claw setup` (`provider` in settings) when the
+/// Uses the provider saved by `ene setup` (`provider` in settings) when the
 /// matching environment variables are not set: environment first, then the
 /// stored settings. Runs before argument parsing, since model validation and
 /// provider routing read these variables.
@@ -400,13 +400,13 @@ pub(crate) fn saved_provider_env(
         // `local/` models read only these, so the URL is always set.
         let mut vars = Vec::new();
         if !api_key.trim().is_empty() {
-            vars.push(("CLAW_LOCAL_API_KEY", api_key.trim().to_string()));
+            vars.push(("ENE_LOCAL_API_KEY", api_key.trim().to_string()));
         }
         let url = base_url
             .map(str::trim)
             .filter(|url| !url.is_empty())
             .unwrap_or(DEFAULT_LOCAL_BASE_URL);
-        vars.push(("CLAW_LOCAL_BASE_URL", url.to_string()));
+        vars.push(("ENE_LOCAL_BASE_URL", url.to_string()));
         return vars;
     }
     let (key_var, url_var, default_url) = match kind {
@@ -450,17 +450,17 @@ pub(crate) fn saved_provider_env(
 /// Run the interactive setup wizard to configure provider, API key, and model.
 pub(crate) fn run_setup() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(model) = setup_wizard::run_setup_wizard()? {
-        println!("  Start claw to use {model}.\n");
+        println!("  Start ene to use {model}.\n");
     }
     Ok(())
 }
 
-/// Starts a minimal Model Context Protocol server that exposes claw's
+/// Starts a minimal Model Context Protocol server that exposes ene's
 /// built-in tools over stdio.
 ///
 /// Tool descriptors come from [`tools::mvp_tool_specs`] and calls are
 /// dispatched through [`tools::execute_tool`], so this server exposes exactly
-/// Read `.claw/worker-state.json` from the current working directory and print it.
+/// Read `.ene/worker-state.json` from the current working directory and print it.
 /// This is the file-based worker observability surface: `push_event()` in `worker_boot.rs`
 /// atomically writes state transitions here so external observers (clawhip, orchestrators)
 /// can poll current `WorkerStatus` without needing an HTTP route on the opencode binary.
@@ -468,22 +468,22 @@ pub(crate) fn run_worker_state(
     output_format: CliOutputFormat,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cwd = env::current_dir()?;
-    let state_path = cwd.join(".claw").join("worker-state.json");
+    let state_path = cwd.join(".ene").join("worker-state.json");
     if !state_path.exists() {
         // #139: this error used to say "run a worker first" without telling
         // callers how to run one. "worker" is an internal concept (there is
-        // no `claw worker` subcommand), so claws/CI had no discoverable path
+        // no `ene worker` subcommand), so agents/CI had no discoverable path
         // from the error to a fix. Emit an actionable, structured error that
         // names the two concrete commands that produce worker state.
         //
         // Format in both text and JSON modes is stable so scripts can match:
         //   error: no worker state file found at <path>
         //     Hint: worker state is written by the interactive REPL or a non-interactive prompt.
-        //     Run:   claw               # start the REPL (writes state on first turn)
-        //     Or:    claw prompt <text> # run one non-interactive turn
-        //     Then rerun: claw state [--output-format json]
+        //     Run:   ene               # start the REPL (writes state on first turn)
+        //     Or:    ene prompt <text> # run one non-interactive turn
+        //     Then rerun: ene state [--output-format json]
         return Err(format!(
-            "no worker state file found at {path}\n  Hint: worker state is written by the interactive REPL or a non-interactive prompt.\n  Run:   claw               # start the REPL (writes state on first turn)\n  Or:    claw prompt <text> # run one non-interactive turn\n  Then rerun: claw state [--output-format json]",
+            "no worker state file found at {path}\n  Hint: worker state is written by the interactive REPL or a non-interactive prompt.\n  Run:   ene               # start the REPL (writes state on first turn)\n  Or:    ene prompt <text> # run one non-interactive turn\n  Then rerun: ene state [--output-format json]",
             path = state_path.display()
         )
         .into());
@@ -514,7 +514,7 @@ pub(crate) fn run_mcp_serve() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
 
     let spec = McpServerSpec {
-        server_name: "claw".to_string(),
+        server_name: "ene".to_string(),
         server_version: VERSION.to_string(),
         tools,
         tool_handler: Box::new(execute_tool),
@@ -590,7 +590,7 @@ pub(crate) fn check_auth_health() -> DiagnosticCheck {
                     token_set.scopes.join(",")
                 }
             ),
-            "Suggested action  set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN; `claw login` is removed"
+            "Suggested action  set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN; `ene login` is removed"
                 .to_string(),
         ])
         .with_hint("Set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN env var. The saved OAuth token is no longer accepted.")
@@ -666,7 +666,7 @@ pub(crate) fn check_base_url_health() -> DiagnosticCheck {
         ("OPENAI_BASE_URL", "https://api.openai.com"),
         ("XAI_BASE_URL", "https://api.x.ai"),
         ("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com"),
-        ("CLAW_LOCAL_BASE_URL", DEFAULT_LOCAL_BASE_URL),
+        ("ENE_LOCAL_BASE_URL", DEFAULT_LOCAL_BASE_URL),
     ]
     .into_iter()
     .chain(
@@ -803,7 +803,7 @@ pub(crate) fn check_config_health(
                 .map(|path| format!("Discovered file   {path}"))
                 .collect()
         })
-        .with_hint("Fix the JSON syntax error in the listed config file, then rerun `claw doctor`.")
+        .with_hint("Fix the JSON syntax error in the listed config file, then rerun `ene doctor`.")
         .with_data(Map::from_iter([
             ("discovered_files".to_string(), json!(discovered_paths)),
             (
@@ -849,7 +849,7 @@ pub(crate) fn check_mcp_validation_health(summary: &McpValidationSummary) -> Dia
         },
     )
     .with_hint(if summary.has_invalid_servers() {
-        "Inspect `claw mcp list --output-format json` invalid_servers and fix each rejected mcpServers entry."
+        "Inspect `ene mcp list --output-format json` invalid_servers and fix each rejected mcpServers entry."
     } else {
         ""
     })
@@ -898,7 +898,7 @@ pub(crate) fn check_hook_validation_health(summary: &HookValidationSummary) -> D
         },
     )
     .with_hint(if summary.has_invalid_hooks() {
-        "Inspect `claw status --output-format json` hook_validation.invalid_hooks and fix each rejected hooks entry."
+        "Inspect `ene status --output-format json` hook_validation.invalid_hooks and fix each rejected hooks entry."
     } else {
         ""
     })
@@ -990,7 +990,7 @@ pub(crate) fn check_install_source_health() -> DiagnosticCheck {
         "Recommended path  build from this repo or use the upstream binary documented in README.md"
             .to_string(),
         format!(
-            "Deprecated crate  `{DEPRECATED_INSTALL_COMMAND}` installs a deprecated stub and does not provide the `claw` binary"
+            "Deprecated crate  `{DEPRECATED_INSTALL_COMMAND}` installs a deprecated stub and does not provide the `ene` binary"
         )
             .to_string(),
     ])
@@ -1160,9 +1160,9 @@ pub(crate) fn check_memory_health(context: &StatusContext) -> DiagnosticCheck {
         },
     )
     .with_hint(if has_outside_project {
-        "Inspect workspace.memory_files in `claw status --output-format json`; move unintended ancestor instructions inside the git project or run from the intended workspace root."
+        "Inspect workspace.memory_files in `ene status --output-format json`; move unintended ancestor instructions inside the git project or run from the intended workspace root."
     } else if has_unloaded {
-        "Move instructions into CLAUDE.md, CLAW.md, or AGENTS.md within the current workspace ancestry, or inspect workspace.memory_files in `claw status --output-format json`."
+        "Move instructions into CLAUDE.md, ENE.md, or AGENTS.md within the current workspace ancestry, or inspect workspace.memory_files in `ene status --output-format json`."
     } else {
         ""
     })
@@ -1358,12 +1358,12 @@ pub(crate) fn check_system_health(
         format!("Build target     {}", BUILD_TARGET.unwrap_or("<unknown>")),
         format!("Git SHA          {}", GIT_SHA.unwrap_or("<unknown>")),
         format!(
-            "Output format env  CLAW_OUTPUT_FORMAT={}",
-            env::var("CLAW_OUTPUT_FORMAT").unwrap_or_else(|_| "<unset>".to_string())
+            "Output format env  ENE_OUTPUT_FORMAT={}",
+            env::var("ENE_OUTPUT_FORMAT").unwrap_or_else(|_| "<unset>".to_string())
         ),
         format!(
-            "Logging env      CLAW_LOG={} RUST_LOG={}",
-            env::var("CLAW_LOG").unwrap_or_else(|_| "<unset>".to_string()),
+            "Logging env      ENE_LOG={} RUST_LOG={}",
+            env::var("ENE_LOG").unwrap_or_else(|_| "<unset>".to_string()),
             env::var("RUST_LOG").unwrap_or_else(|_| "<unset>".to_string())
         ),
     ];
@@ -1397,10 +1397,10 @@ pub(crate) fn check_system_health(
         ),
         ("default_model".to_string(), json!(default_model)),
         (
-            "claw_output_format".to_string(),
-            json!(env::var("CLAW_OUTPUT_FORMAT").ok()),
+            "ene_output_format".to_string(),
+            json!(env::var("ENE_OUTPUT_FORMAT").ok()),
         ),
-        ("claw_log".to_string(), json!(env::var("CLAW_LOG").ok())),
+        ("ene_log".to_string(), json!(env::var("ENE_LOG").ok())),
         ("rust_log".to_string(), json!(env::var("RUST_LOG").ok())),
     ]))
 }

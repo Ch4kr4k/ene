@@ -155,11 +155,11 @@ fn start(command: &str, cwd: Option<&str>, cols: u16, rows: u16) -> Result<u32, 
     // `script` gives the command a terminal; stty sets its size, since our
     // pipe has none to copy. The command comes in through the environment
     // so it needs no quoting.
-    let inner = format!("stty cols {cols} rows {rows} 2>/dev/null; eval \"$CLAW_PTY_COMMAND\"");
+    let inner = format!("stty cols {cols} rows {rows} 2>/dev/null; eval \"$ENE_PTY_COMMAND\"");
     let mut process = Command::new("script");
     process
         .args(["-qfec", &inner, "/dev/null"])
-        .env("CLAW_PTY_COMMAND", command)
+        .env("ENE_PTY_COMMAND", command)
         .env("TERM", "xterm-256color")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -407,9 +407,9 @@ mod tests {
             started["output"].as_str().unwrap().contains("name?"),
             "{started}"
         );
-        let reply = call(json!({"action": "send", "id": id, "input": "claw", "wait_ms": 1500}));
+        let reply = call(json!({"action": "send", "id": id, "input": "ene", "wait_ms": 1500}));
         assert!(
-            reply["output"].as_str().unwrap().contains("hi claw"),
+            reply["output"].as_str().unwrap().contains("hi ene"),
             "{reply}"
         );
         let killed = call(json!({"action": "kill", "id": id}));

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The user approving the workspace's config files (`claw trust`); these
+/// The user approving the workspace's config files (`ene trust`); these
 /// tests are about what the files set, not about the trust gate.
 fn trust_project_config(loader: &ConfigLoader) {
     for file in loader.untrusted_files() {
@@ -568,7 +568,7 @@ fn rejects_invalid_agents_arguments() {
 #[test]
 fn skills_show_and_list_filter_do_not_invoke_model() {
     // `show`, `info`, `list <filter>` must route to Local, not Invoke.
-    // Regression for: `claw skills show plan` unexpectedly spawned a model session.
+    // Regression for: `ene skills show plan` unexpectedly spawned a model session.
     for token in &["show", "info", "describe"] {
         assert_eq!(
             classify_skills_slash_command(Some(token)),
@@ -667,7 +667,7 @@ fn rejects_invalid_mcp_arguments() {
             "Unknown /mcp action 'inspect'. Use list, show <server>, enable, disable, reconnect, or help."
         ));
     assert!(action_error.contains(
-        "  Usage            /mcp [list|show <server>|enable|disable|reconnect [<server>|all]|help]"
+        "  Usage            /mcp [list|show <server>|enable|disable|reconnect [<server>|all]|login|logout <server>|help]"
     ));
 }
 
@@ -718,7 +718,7 @@ fn renders_help_from_shared_specs() {
     assert!(help.contains("/cost"));
     assert!(help.contains("/resume <session-path>"));
     assert!(help.contains("/config [key=value ...|edit|env|hooks|model|plugins]"));
-    assert!(help.contains("/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|help]"));
+    assert!(help.contains("/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|login|logout <server>|help]"));
     assert!(help.contains("/memory"));
     assert!(help.contains("/init"));
     assert!(help.contains("/diff"));
@@ -745,7 +745,7 @@ fn renders_help_from_shared_specs() {
     assert!(help.contains("/reflect [focus]"));
     assert!(help.contains("/fallback [model|off]"));
     assert!(help.contains("/learn [now|undo|pin <skill>|unpin <skill>|on|off]"));
-    assert_eq!(slash_command_specs().len(), 128);
+    assert_eq!(slash_command_specs().len(), 131);
     assert!(resume_supported_slash_commands().len() >= 32);
 }
 
@@ -806,7 +806,7 @@ fn renders_per_command_help_detail() {
 
     // then
     assert!(help.contains("/plugin"));
-    assert!(help.contains("Summary          Manage Claw Code plugins"));
+    assert!(help.contains("Summary          Manage Ene plugins"));
     assert!(help.contains("Aliases          /plugins, /marketplace"));
     assert!(help.contains("Category         Tools"));
 }
@@ -1085,11 +1085,11 @@ fn renders_agents_reports_as_json() {
     fs::create_dir_all(&codex_home).expect("codex home");
     fs::create_dir_all(&claude_config).expect("claude config");
     let original_home = std::env::var_os("HOME");
-    let original_claw_config_home = std::env::var_os("CLAW_CONFIG_HOME");
+    let original_ene_config_home = std::env::var_os("ENE_CONFIG_HOME");
     let original_codex_home = std::env::var_os("CODEX_HOME");
     let original_claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR");
     std::env::set_var("HOME", &isolated_home);
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::set_var("CODEX_HOME", &codex_home);
     std::env::set_var("CLAUDE_CONFIG_DIR", &claude_config);
 
@@ -1140,7 +1140,7 @@ fn renders_agents_reports_as_json() {
     assert_eq!(report["agents"][1]["name"], "verifier");
     assert_eq!(report["agents"][2]["name"], "planner");
     assert_eq!(report["agents"][2]["active"], false);
-    assert_eq!(report["agents"][2]["shadowed_by"]["id"], "project_claw");
+    assert_eq!(report["agents"][2]["shadowed_by"]["id"], "project_ene");
 
     let help = handle_agents_slash_command_json(Some("help"), &workspace).expect("agents help");
     assert_eq!(help["kind"], "agents");
@@ -1148,7 +1148,7 @@ fn renders_agents_reports_as_json() {
     assert_eq!(help["status"], "ok");
     assert_eq!(
         help["usage"]["direct_cli"],
-        "claw agents [list|show <name>|create <name>|help]"
+        "ene agents [list|show <name>|create <name>|help]"
     );
 
     // `show <name>` is now valid. Known agent returns ok with matching entry.
@@ -1171,7 +1171,7 @@ fn renders_agents_reports_as_json() {
     let _ = fs::remove_dir_all(workspace);
     let _ = fs::remove_dir_all(user_home);
     restore_env_var("HOME", original_home);
-    restore_env_var("CLAW_CONFIG_HOME", original_claw_config_home);
+    restore_env_var("ENE_CONFIG_HOME", original_ene_config_home);
     restore_env_var("CODEX_HOME", original_codex_home);
     restore_env_var("CLAUDE_CONFIG_DIR", original_claude_config_dir);
     let _ = fs::remove_dir_all(isolated_home);
@@ -1229,8 +1229,8 @@ fn lists_skills_from_project_and_user_roots() {
 #[test]
 fn resolves_project_skills_and_legacy_commands_from_shared_registry() {
     let workspace = temp_dir("resolve-project-skills");
-    let project_skills = workspace.join(".claw").join("skills");
-    let legacy_commands = workspace.join(".claw").join("commands");
+    let project_skills = workspace.join(".ene").join("skills");
+    let legacy_commands = workspace.join(".ene").join("commands");
 
     write_skill(&project_skills, "plan", "Project planning guidance");
     write_legacy_command(&legacy_commands, "handoff", "Legacy handoff guidance");
@@ -1288,21 +1288,21 @@ fn renders_skills_reports_as_json() {
     assert_eq!(report["summary"]["active"], 3);
     assert_eq!(report["summary"]["shadowed"], 1);
     assert_eq!(report["skills"][0]["name"], "plan");
-    assert_eq!(report["skills"][0]["source"]["id"], "project_claw");
+    assert_eq!(report["skills"][0]["source"]["id"], "project_ene");
     assert_eq!(report["skills"][0]["source"]["label"], "Project roots");
     assert_eq!(
         report["skills"][0]["source"]["detail_label"],
         serde_json::Value::Null
     );
     assert_eq!(report["skills"][1]["name"], "deploy");
-    assert_eq!(report["skills"][1]["source"]["id"], "project_claw");
+    assert_eq!(report["skills"][1]["source"]["id"], "project_ene");
     assert_eq!(report["skills"][1]["source"]["label"], "Project roots");
     assert_eq!(
         report["skills"][1]["source"]["detail_label"],
         "legacy /commands"
     );
     assert_eq!(report["skills"][1]["origin"]["id"], "legacy_commands_dir");
-    assert_eq!(report["skills"][3]["shadowed_by"]["id"], "project_claw");
+    assert_eq!(report["skills"][3]["shadowed_by"]["id"], "project_ene");
 
     let help = handle_skills_slash_command_json(Some("help"), &workspace).expect("skills help");
     assert_eq!(help["kind"], "skills");
@@ -1311,7 +1311,7 @@ fn renders_skills_reports_as_json() {
     assert_eq!(help["usage"]["aliases"][0], "/skill");
     assert_eq!(
         help["usage"]["direct_cli"],
-        "claw skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]"
+        "ene skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]"
     );
 
     let _ = fs::remove_dir_all(workspace);
@@ -1325,13 +1325,12 @@ fn agents_and_skills_usage_support_help_and_unexpected_args() {
     let agents_help = super::handle_agents_slash_command(Some("help"), &cwd).expect("agents help");
     assert!(agents_help.contains("Usage            /agents [list|show <name>|create <name>|help]"));
     assert!(
-        agents_help.contains("Direct CLI       claw agents [list|show <name>|create <name>|help]")
+        agents_help.contains("Direct CLI       ene agents [list|show <name>|create <name>|help]")
     );
-    assert!(agents_help.contains(
-        "Format           TOML files (.toml); create scaffolds .claw/agents/<name>.toml"
-    ));
     assert!(agents_help
-        .contains("Sources          .claw/agents, ~/.claw/agents, $CLAW_CONFIG_HOME/agents"));
+        .contains("Format           TOML files (.toml); create scaffolds .ene/agents/<name>.toml"));
+    assert!(agents_help
+        .contains("Sources          .ene/agents, ~/.ene/agents, $ENE_CONFIG_HOME/agents"));
 
     // `show <name>` is now valid. For an agent that doesn't exist it returns Err(NotFound).
     let agents_show_missing =
@@ -1361,7 +1360,9 @@ fn agents_and_skills_usage_support_help_and_unexpected_args() {
     assert!(skills_help.contains("Lifecycle        install <path>, uninstall <name>"));
     assert!(skills_help.contains("Invoke           /skills help overview -> $help overview"));
     // #95: install root now mentions --project flag
-    assert!(skills_help.contains("Install root     $CLAW_CONFIG_HOME/skills or ~/.claw/skills (use --project for .claw/skills)"));
+    assert!(skills_help.contains(
+        "Install root     $ENE_CONFIG_HOME/skills or ~/.ene/skills (use --project for .ene/skills)"
+    ));
     assert!(skills_help.contains(".omc/skills"));
     assert!(skills_help.contains(".agents/skills"));
     assert!(skills_help.contains("~/.claude/skills/omc-learned"));
@@ -1474,7 +1475,7 @@ fn mcp_usage_supports_help_and_unexpected_args() {
 
     let help = super::handle_mcp_slash_command(Some("help"), &cwd).expect("mcp help");
     assert!(help.contains("Usage            /mcp [list|show <server>|help]"));
-    assert!(help.contains("Direct CLI       claw mcp [list|show <server>|help]"));
+    assert!(help.contains("Direct CLI       ene mcp [list|show <server>|help]"));
 
     let unexpected =
         super::handle_mcp_slash_command(Some("show alpha beta"), &cwd).expect("mcp usage");
@@ -1496,10 +1497,10 @@ fn mcp_usage_supports_help_and_unexpected_args() {
 fn renders_mcp_reports_from_loaded_config() {
     let workspace = temp_dir("mcp-config-workspace");
     let config_home = temp_dir("mcp-config-home");
-    fs::create_dir_all(workspace.join(".claw")).expect("workspace config dir");
+    fs::create_dir_all(workspace.join(".ene")).expect("workspace config dir");
     fs::create_dir_all(&config_home).expect("config home");
     fs::write(
-        workspace.join(".claw").join("settings.json"),
+        workspace.join(".ene").join("settings.json"),
         r#"{
               "mcpServers": {
                 "alpha": {
@@ -1524,7 +1525,7 @@ fn renders_mcp_reports_from_loaded_config() {
     )
     .expect("write settings");
     fs::write(
-        workspace.join(".claw").join("settings.local.json"),
+        workspace.join(".ene").join("settings.local.json"),
         r#"{
               "mcpServers": {
                 "remote": {
@@ -1576,10 +1577,10 @@ fn renders_mcp_reports_from_loaded_config() {
 fn renders_mcp_reports_as_json() {
     let workspace = temp_dir("mcp-json-workspace");
     let config_home = temp_dir("mcp-json-home");
-    fs::create_dir_all(workspace.join(".claw")).expect("workspace config dir");
+    fs::create_dir_all(workspace.join(".ene")).expect("workspace config dir");
     fs::create_dir_all(&config_home).expect("config home");
     fs::write(
-        workspace.join(".claw").join("settings.json"),
+        workspace.join(".ene").join("settings.json"),
         r#"{
               "mcpServers": {
                 "alpha": {
@@ -1604,7 +1605,7 @@ fn renders_mcp_reports_as_json() {
     )
     .expect("write settings");
     fs::write(
-        workspace.join(".claw").join("settings.local.json"),
+        workspace.join(".ene").join("settings.local.json"),
         r#"{
               "mcpServers": {
                 "remote": {
@@ -1651,7 +1652,7 @@ fn renders_mcp_reports_as_json() {
     let help =
         render_mcp_report_json_for(&loader, &workspace, Some("help")).expect("mcp help json");
     assert_eq!(help["action"], "help");
-    assert_eq!(help["usage"]["sources"][0], ".claw.json");
+    assert_eq!(help["usage"]["sources"][0], ".ene.json");
 
     let _ = fs::remove_dir_all(workspace);
     let _ = fs::remove_dir_all(config_home);
@@ -1664,11 +1665,11 @@ fn mcp_loads_valid_servers_and_reports_invalid_siblings_440() {
     let _guard = env_guard();
     let workspace = temp_dir("mcp-degrades-144");
     let config_home = temp_dir("mcp-degrades-144-cfg");
-    fs::create_dir_all(workspace.join(".claw")).expect("create workspace .claw dir");
+    fs::create_dir_all(workspace.join(".ene")).expect("create workspace .ene dir");
     fs::create_dir_all(&config_home).expect("create config home");
     // One valid server + one malformed entry missing `command`.
     fs::write(
-        workspace.join(".claw.json"),
+        workspace.join(".ene.json"),
         r#"{
   "mcpServers": {
     "everything": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-everything"]},
@@ -1677,7 +1678,7 @@ fn mcp_loads_valid_servers_and_reports_invalid_siblings_440() {
 }
 "#,
     )
-    .expect("write malformed .claw.json");
+    .expect("write malformed .ene.json");
 
     let loader = ConfigLoader::new(&workspace, &config_home);
     trust_project_config(&loader);

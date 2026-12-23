@@ -32,7 +32,7 @@ where
     let manifest_file = output_dir.join(format!("{agent_id}.json"));
     let normalized_subagent_type = normalize_subagent_type(input.subagent_type.as_deref());
     // A name that is not a built-in kind is a custom agent definition
-    // (`.claw/agents/`, `~/.claude/agents/`, …).
+    // (`.ene/agents/`, `~/.claude/agents/`, …).
     let custom = if BUILTIN_SUBAGENT_TYPES.contains(&normalized_subagent_type.as_str()) {
         None
     } else {
@@ -54,7 +54,7 @@ where
             })?,
         )
     };
-    // A custom agent's own model is used only when claw can route it
+    // A custom agent's own model is used only when ene can route it
     // (provider/model); Claude Code's `sonnet`/`opus`/`inherit` mean this
     // session's model here.
     let custom_model = custom
@@ -68,6 +68,13 @@ where
         .map(slugify_agent_name)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| slugify_agent_name(&input.description));
+    let worktree = match input.isolation.as_deref() {
+        Some("worktree") => true,
+        Some(other) => return Err(format!("unknown isolation `{other}`: use worktree")),
+        None => custom.as_ref().is_some_and(|agent| agent.worktree),
+    }
+    .then(|| local_tools::worktree::for_agent(&agent_id))
+    .transpose()?;
     let created_at = iso8601_now();
     let fork_seed = (normalized_subagent_type == "fork")
         .then(|| {
@@ -82,7 +89,7 @@ where
         // was written (and a local server can reuse its cached prefix).
         (Some((session, system_prompt)), _) => (system_prompt, Some(session)),
         (None, Some(agent)) => (
-            build_agent_system_prompt_with_role(&agent.name, &model, &agent.prompt)?,
+            build_agent_system_prompt_with_role(&agent.name, &model, &custom_agent_role(agent)?)?,
             None,
         ),
         (None, None) => (
@@ -90,12 +97,33 @@ where
             None,
         ),
     };
-    let allowed_tools = custom
+    let mut system_prompt = system_prompt;
+    let mut prompt = input.prompt;
+    if let Some(worktree) = &worktree {
+        let note = worktree.note();
+        if seed.is_some() {
+            // A fork keeps its parent's system prompt as it is.
+            prompt = format!("{note}\n\n{prompt}");
+        } else {
+            system_prompt.push(note);
+        }
+    }
+    let mut allowed_tools = custom
         .as_ref()
         .and_then(|agent| agent.tools.as_deref())
         .map(custom_agent_tools)
         .filter(|tools| !tools.is_empty())
         .unwrap_or_else(|| allowed_tools_for_subagent(&normalized_subagent_type));
+    if custom.as_ref().is_some_and(|agent| agent.memory.is_some()) {
+        // It cannot keep its memory without these.
+        for tool in ["read_file", "write_file", "edit_file"] {
+            allowed_tools.insert(canonical_allowed_tool_name(tool));
+        }
+    }
+    let max_iterations = custom
+        .as_ref()
+        .and_then(|agent| agent.max_turns)
+        .unwrap_or(DEFAULT_AGENT_MAX_ITERATIONS);
 
     let output_contents = format!(
         "# Agent Task
@@ -110,7 +138,7 @@ where
 
 {}
 ",
-        agent_id, agent_name, input.description, normalized_subagent_type, created_at, input.prompt
+        agent_id, agent_name, input.description, normalized_subagent_type, created_at, prompt
     );
     std::fs::write(&output_file, output_contents).map_err(|error| error.to_string())?;
 
@@ -135,9 +163,9 @@ where
 
     let manifest_for_spawn = manifest.clone();
     let prompt = if seed.is_some() {
-        format!("{FORK_NOTE}\n\n{}", input.prompt)
+        format!("{FORK_NOTE}\n\n{prompt}")
     } else {
-        input.prompt
+        prompt
     };
     let job = AgentJob {
         manifest: manifest_for_spawn,
@@ -145,6 +173,8 @@ where
         system_prompt,
         allowed_tools,
         seed,
+        max_iterations,
+        worktree,
     };
     if let Err(error) = spawn_fn(job) {
         let error = format!("failed to spawn sub-agent: {error}");
@@ -156,7 +186,7 @@ where
 }
 
 pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
-    let thread_name = format!("clawd-agent-{}", job.manifest.agent_id);
+    let thread_name = format!("ene-agent-{}", job.manifest.agent_id);
     std::thread::Builder::new()
         .name(thread_name)
         .spawn(move || {
@@ -260,9 +290,62 @@ pub fn run_subagent_tool(
     execute_tool_with_enforcer(Some(&enforcer), name, input)
 }
 
+/// The instructions of a custom agent, with the skills it starts with and
+/// its memory.
+fn custom_agent_role(agent: &commands::CustomAgent) -> Result<String, String> {
+    let mut role = agent.prompt.clone();
+    for skill in &agent.skills {
+        let loaded = execute_skill(SkillInput {
+            skill: skill.clone(),
+            args: None,
+            run_in_background: false,
+        })
+        .map_err(|error| format!("agent `{}`, skill `{skill}`: {error}", agent.name))?;
+        role.push_str(&format!("\n\n# Skill: {skill}\n\n{}", loaded.prompt));
+    }
+    if let Some(memory) = agent.memory {
+        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let shared = match memory {
+            commands::AgentMemory::User => runtime::shared_memory_dir(),
+            commands::AgentMemory::Project => runtime::memory_dir(&cwd),
+        };
+        let dir = shared.join("agents").join(slugify_agent_name(&agent.name));
+        role.push_str("\n\n");
+        role.push_str(&runtime::render_agent_memory(&dir));
+    }
+    Ok(role)
+}
+
 /// One turn of a sub-agent's conversation, on `session` (empty for a new
 /// agent, the earlier one when [`local_tools`]' `SendMessage` resumes it).
 pub(crate) fn run_agent_conversation(
+    job: &AgentJob,
+    session: Session,
+    prompt: String,
+) -> (Result<String, String>, Session) {
+    let Some(worktree) = &job.worktree else {
+        return run_agent_rounds(job, session, prompt);
+    };
+    // On a thread of its own, whose current directory is the worktree.
+    let kept = session.clone();
+    let (result, session) = std::thread::scope(|scope| {
+        scope
+            .spawn(|| match worktree.enter() {
+                Ok(()) => run_agent_rounds(job, session, prompt),
+                Err(error) => (Err(error), session),
+            })
+            .join()
+            .unwrap_or_else(|_| (Err("the sub-agent panicked".to_string()), kept))
+    });
+    match (result, worktree.release()) {
+        (Ok(text), Some(note)) => (Ok(format!("{text}\n\n{note}")), session),
+        (Err(error), Some(note)) => (Err(format!("{error}\n{note}")), session),
+        (result, None) => (result, session),
+    }
+}
+
+/// [`run_agent_conversation`] in the calling thread's directory.
+fn run_agent_rounds(
     job: &AgentJob,
     session: Session,
     prompt: String,
@@ -278,6 +361,62 @@ pub(crate) fn run_agent_conversation(
             session,
         );
     };
+    let hooks = subagent_stop_hooks();
+    let mut session = session;
+    let mut prompt = prompt;
+    let abort = local_tools::agents::stop_signal(&job.manifest.agent_id);
+    for round in 0.. {
+        let (result, talk) = run_once(&runner, job, session, prompt, abort.clone());
+        // Sent back by a SubagentStop hook until it is satisfied.
+        let objection = match (&hooks, &result) {
+            (Some(hooks), Ok(answer)) if round < runtime::MAX_STOP_HOOK_ROUNDS => {
+                stop_objection(hooks, job, answer, round > 0, &abort)
+            }
+            _ => None,
+        };
+        let Some(objection) = objection else {
+            return (result, talk);
+        };
+        session = talk;
+        prompt = objection;
+    }
+    unreachable!("the last round has no objection")
+}
+
+/// The configured hooks, when there are any for `SubagentStop`.
+fn subagent_stop_hooks() -> Option<runtime::HookRunner> {
+    let cwd = std::env::current_dir().ok()?;
+    let config = runtime::ConfigLoader::default_for(cwd).load().ok()?;
+    let hooks = runtime::HookRunner::from_feature_config(config.feature_config());
+    hooks.has(runtime::HookEvent::SubagentStop).then_some(hooks)
+}
+
+/// What a `SubagentStop` hook wants of an agent that answered `answer`.
+fn stop_objection(
+    hooks: &runtime::HookRunner,
+    job: &AgentJob,
+    answer: &str,
+    active: bool,
+    abort: &runtime::HookAbortSignal,
+) -> Option<String> {
+    let kind = job.manifest.subagent_type.as_deref().unwrap_or_default();
+    let result = hooks.run_subagent_stop(&job.manifest.agent_id, kind, answer, active, Some(abort));
+    result.is_denied().then(|| {
+        format!(
+            "<system-reminder>\nA SubagentStop hook of the user's does not let you finish yet:\n{}\n\nDo what it asks, then give your whole report again. If you cannot, say why.\n</system-reminder>",
+            result.messages().join("\n")
+        )
+    })
+}
+
+/// One run of a sub-agent through the installed runner.
+fn run_once(
+    runner: &SubagentRunner,
+    job: &AgentJob,
+    session: Session,
+    prompt: String,
+    abort: runtime::HookAbortSignal,
+) -> (Result<String, String>, Session) {
     runner(SubagentTurn {
         agent_id: job.manifest.agent_id.clone(),
         model: job
@@ -287,10 +426,10 @@ pub(crate) fn run_agent_conversation(
             .unwrap_or_else(|| DEFAULT_AGENT_MODEL.to_string()),
         system_prompt: job.system_prompt.clone(),
         allowed_tools: job.allowed_tools.clone(),
-        max_iterations: DEFAULT_AGENT_MAX_ITERATIONS,
+        max_iterations: job.max_iterations,
         session,
         prompt,
-        abort: Some(local_tools::agents::stop_signal(&job.manifest.agent_id)),
+        abort: Some(abort),
     })
 }
 
@@ -411,7 +550,7 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "SendUserMessage",
             "PowerShell",
         ],
-        "claw-guide" => vec![
+        "ene-guide" => vec![
             "read_file",
             "glob_search",
             "grep_search",
@@ -462,7 +601,7 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
     tools.into_iter().map(canonical_allowed_tool_name).collect()
 }
 
-/// The sub-agent kinds claw defines itself; any other `subagent_type` is a
+/// The sub-agent kinds ene defines itself; any other `subagent_type` is a
 /// custom agent definition.
 pub(crate) const BUILTIN_SUBAGENT_TYPES: [&str; 7] = [
     "general-purpose",
@@ -470,12 +609,12 @@ pub(crate) const BUILTIN_SUBAGENT_TYPES: [&str; 7] = [
     "Plan",
     "Verification",
     "fork",
-    "claw-guide",
+    "ene-guide",
     "statusline-setup",
 ];
 
-/// The claw tools for a custom agent's `tools:` list, which may use Claude
-/// Code's names (`Read`, `Grep`, `Bash`, …) or claw's; unknown names are
+/// The ene tools for a custom agent's `tools:` list, which may use Claude
+/// Code's names (`Read`, `Grep`, `Bash`, …) or ene's; unknown names are
 /// left out.
 pub(crate) fn custom_agent_tools(tools: &[String]) -> BTreeSet<String> {
     let known = mvp_tool_specs()
@@ -1414,14 +1553,14 @@ pub(crate) fn canonical_tool_token(value: &str) -> String {
 }
 
 pub(crate) fn agent_store_dir() -> Result<std::path::PathBuf, String> {
-    if let Ok(path) = std::env::var("CLAWD_AGENT_STORE") {
+    if let Ok(path) = std::env::var("ENE_AGENT_STORE") {
         return Ok(std::path::PathBuf::from(path));
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     if let Some(workspace_root) = cwd.ancestors().nth(2) {
-        return Ok(workspace_root.join(".clawd-agents"));
+        return Ok(workspace_root.join(".ene-agents"));
     }
-    Ok(cwd.join(".clawd-agents"))
+    Ok(cwd.join(".ene-agents"))
 }
 
 pub(crate) fn make_agent_id() -> String {
@@ -1463,7 +1602,7 @@ pub(crate) fn normalize_subagent_type(subagent_type: Option<&str>) -> String {
             String::from("Verification")
         }
         "fork" | "forked" | "forkagent" => String::from("fork"),
-        "clawguide" | "clawguideagent" | "guide" => String::from("claw-guide"),
+        "eneguide" | "eneguideagent" | "guide" => String::from("ene-guide"),
         "statusline" | "statuslinesetup" => String::from("statusline-setup"),
         _ => trimmed.to_string(),
     }

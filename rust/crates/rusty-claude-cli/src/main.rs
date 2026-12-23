@@ -32,10 +32,16 @@ mod live_engine;
 mod live_reports;
 mod live_session;
 mod live_turn;
+mod mascot;
 mod menus;
+mod open_target;
+mod panes;
 mod permission_prompt;
+mod prompt_images;
 mod provider_client;
 mod provider_recovery;
+mod session_hooks;
+mod session_view;
 mod tool_executor;
 
 use cli_args::{parse_args, CliAction};
@@ -47,6 +53,7 @@ mod render;
 mod repl_commands;
 mod setup_wizard;
 mod step_stats;
+mod syntax_themes;
 mod term_image;
 mod usage_graph;
 mod usage_log;
@@ -101,8 +108,8 @@ use tools::{
 
 const DEFAULT_MODEL: &str = "anthropic/claude-opus-4-7";
 
-/// #148: Model provenance for `claw status` JSON/text output. Records where
-/// the resolved model string came from so claws don't have to re-read argv
+/// #148: Model provenance for `ene status` JSON/text output. Records where
+/// the resolved model string came from so agents don't have to re-read argv
 /// to audit whether their `--model` flag was honored vs falling back to env
 /// or config or default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +118,7 @@ enum ModelSource {
     Flag,
     /// Runtime model environment variable (when no flag was passed).
     Env,
-    /// `model` key in `.claw.json` / `.claw/settings.json` (when neither
+    /// `model` key in `.ene.json` / `.ene/settings.json` (when neither
     /// flag nor env set it).
     Config,
     /// Compiled-in `DEFAULT_MODEL` fallback.
@@ -276,7 +283,7 @@ impl ModelProvenance {
 }
 
 fn env_model_for_runtime() -> Option<EnvModel> {
-    ["CLAW_MODEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL"]
+    ["ENE_MODEL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL"]
         .into_iter()
         .find_map(|name| {
             env::var(name)
@@ -398,20 +405,24 @@ fn show_prompt_progress(done: u64, total: u64) {
 }
 
 fn main() {
-    // `ssh` runs `claw __askpass PROMPT` (via SSH_ASKPASS) when a command
-    // claw started needs a key passphrase; see `runtime::askpass`.
+    for note in runtime::legacy_names::adopt() {
+        eprintln!("ene: {note}");
+    }
+    runtime::keep_config_home_private();
+    // `ssh` runs `ene __askpass PROMPT` (via SSH_ASKPASS) when a command
+    // ene started needs a key passphrase; see `runtime::askpass`.
     let argv: Vec<String> = std::env::args().collect();
     if argv.get(1).map(String::as_str) == Some(runtime::askpass::ASKPASS_ARG) {
         std::process::exit(runtime::askpass::run_helper(&argv[2..]));
     }
     api::set_prompt_progress_hook(show_prompt_progress);
     usage_log::start();
-    // Stops a model server claw started once no claw uses it.
+    // Stops a model server ene started once no ene uses it.
     if argv.get(1).map(String::as_str) == Some(runtime::model_server::WATCH_ARG) {
         let provider = argv.get(2).map_or("local", String::as_str);
         std::process::exit(runtime::model_server::run_watcher(provider));
     }
-    // claw desktop's model list: the same rows as `/model`, one JSON object
+    // ene desktop's model list: the same rows as `/model`, one JSON object
     // per line. Anywhere in argv, since the launcher adds its own flags.
     if argv.iter().any(|arg| arg == LIST_MODELS_ARG) {
         print_model_list();
@@ -436,7 +447,7 @@ fn main() {
         let argv: Vec<String> = std::env::args().collect();
         let json_output = raw_args_request_json_output(&argv[1..]);
         if json_output {
-            // #77/#696: classify error by prefix so downstream claws can route
+            // #77/#696: classify error by prefix so downstream agents can route
             // without regex-scraping prose. Keep the legacy `type`/`kind`
             // fields and add the stable status/error_kind/action contract used
             // by non-interactive command guards.
@@ -481,7 +492,10 @@ fn main() {
                         "value".to_string(),
                         serde_json::json!(invalid_output_format_value(&message)),
                     );
-                    object.insert("expected".to_string(), serde_json::json!(["text", "json"]));
+                    object.insert(
+                        "expected".to_string(),
+                        serde_json::json!(["text", "json", "stream-json"]),
+                    );
                 }
             } else if kind == "invalid_tool_name" {
                 let (tool_name, available, aliases) = invalid_tool_name_details(&message);
@@ -512,7 +526,7 @@ fn main() {
             // #156: Add machine-readable error kind to text output so stderr observers
             // don't need to regex-scrape the prose.
             let kind = classify_error_kind(&message);
-            if message.contains("`claw --help`") {
+            if message.contains("`ene --help`") {
                 eprintln!(
                     "[error-kind: {kind}]
 error: {message}"
@@ -522,7 +536,7 @@ error: {message}"
                     "[error-kind: {kind}]
 error: {message}
 
-Run `claw --help` for usage."
+Run `ene --help` for usage."
                 );
             }
         }
@@ -615,7 +629,7 @@ fn classify_error_kind(message: &str) -> &'static str {
         "api_http_error"
     } else if message.contains("mcpServers") {
         "malformed_mcp_config"
-    } else if message.contains(".claw/settings.json") || message.contains(".claw.json") {
+    } else if message.contains(".ene/settings.json") || message.contains(".ene.json") {
         // #763: config file JSON parse / validation errors (e.g. unterminated string, type mismatch)
         "config_parse_error"
     } else if message.starts_with("empty prompt") {
@@ -647,13 +661,13 @@ fn classify_error_kind(message: &str) -> &'static str {
         // #765: removed subcommands (login, logout) — hint contains migration guidance
         "removed_subcommand"
     } else if message.starts_with("unknown subcommand:") {
-        // #785/#825: typo/unknown top-level subcommand (e.g. `claw dump` → did you mean dump-manifests?)
+        // #785/#825: typo/unknown top-level subcommand (e.g. `ene dump` → did you mean dump-manifests?)
         // Unified under command_not_found in #825.
         "command_not_found"
     } else if message.starts_with("unexpected extra arguments")
         || message.starts_with("unexpected_extra_args:")
     {
-        // #766: extra positionals after commands that take no arguments (e.g. claw diff)
+        // #766: extra positionals after commands that take no arguments (e.g. ene diff)
         // #784: export extra-positional errors use the typed prefix form
         "unexpected_extra_args"
     } else if message.starts_with("invalid_resume_argument:") {
@@ -742,32 +756,32 @@ fn fallback_hint_for_error_kind(kind: &str) -> Option<&'static str> {
             Some("You have hit the API rate limit. Wait and retry, or reduce request frequency.")
         }
         "missing_credentials" => {
-            Some("Set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN before running claw.")
+            Some("Set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN before running ene.")
         }
         "config_parse_error" => Some(
-            "Fix the JSON syntax or schema in the referenced .claw/settings.json or .claw.json file, then rerun the command.",
+            "Fix the JSON syntax or schema in the referenced .ene/settings.json or .ene.json file, then rerun the command.",
         ),
         // #787: session load failures have no \n-delimited hint from the OS error path
         "session_load_failed" => Some(
-            "Pass a path to a .jsonl session file, not a directory. Managed sessions live in .claw/sessions/.",
+            "Pass a path to a .jsonl session file, not a directory. Managed sessions live in .ene/sessions/.",
         ),
         "session_path_is_directory" => Some(
-            "--resume expects a .jsonl session file path, not a directory. Run `claw --output-format json /session list` to list managed sessions.",
+            "--resume expects a .jsonl session file path, not a directory. Run `ene --output-format json /session list` to list managed sessions.",
         ),
         // #793: plugins uninstall/enable/disable of non-existing plugin propagates through
         // the ? operator with no \n delimiter, so split_error_hint returns None.
-        "plugin_not_found" => Some("Run `claw plugins list` to see installed plugins."),
+        "plugin_not_found" => Some("Run `ene plugins list` to see installed plugins."),
         // #794: plugins install with a path that doesn't exist
         "plugin_source_not_found" => Some(
             "Check that the path or URL is correct. Use a local directory or a valid registry id.",
         ),
         // #795: skills install/show of a non-existing skill path or name
         "skill_not_found" => Some(
-            "Run `claw skills list` to see available skills, or `claw skills install <path>` to install a new one.",
+            "Run `ene skills list` to see available skills, or `ene skills install <path>` to install a new one.",
         ),
         // #795/#431: unsupported/invalid skills lifecycle input should include actionable local guidance.
         "unsupported_skills_action" => Some(
-            "Supported: list, show <name>, install <path>, uninstall <name>, help. Run `claw skills help` for details.",
+            "Supported: list, show <name>, install <path>, uninstall <name>, help. Run `ene skills help` for details.",
         ),
         "invalid_install_source" => Some(
             "Pass a local skill directory containing SKILL.md or a standalone markdown file.",
@@ -863,7 +877,7 @@ impl std::fmt::Display for InvalidOutputPathError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "invalid_output_path: {}: `{}`\nUsage: claw export [PATH] [--session SESSION] [--output PATH]",
+            "invalid_output_path: {}: `{}`\nUsage: ene export [PATH] [--session SESSION] [--output PATH]",
             self.reason.as_str(),
             self.path
         )
@@ -1116,7 +1130,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     apply_saved_provider_credentials();
     // `Agent` sub-agents run on the engine, with this session's provider
     // setup (thinking budget, fallbacks).
-    tools::set_subagent_runner(Some(claw_engine::subagent::runner(
+    tools::set_subagent_runner(Some(ene_engine::subagent::runner(
         Arc::new(|model: &str, agent_id: &str| {
             live_engine::engine_provider(model, agent_id).map_err(|error| error.to_string())
         }),
@@ -1217,7 +1231,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Ok(session) = env::var(background::SESSION_ENV) {
                 cli.resume_session(Some(session))?;
             }
+            cli.session_started_if_new();
             let result = cli.run_turn_with_output(&effective_prompt, output_format, compact);
+            cli.session_ended("other");
             let result = result.and_then(|()| match cli.turn_failure.take() {
                 Some(error) => Err(error.into()),
                 None => Ok(()),
@@ -1251,8 +1267,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             desktop_agent::run(model, allowed_tools, permission_mode, resume, incognito)?;
         }
         CliAction::Desktop => launch_desktop_app()?,
-        CliAction::Web { options } => claw_web::run(&options)?,
-        CliAction::RunDueTasks => std::process::exit(claw_web::run_due_tasks()),
+        CliAction::Web { options } => ene_web::run(&options)?,
+        CliAction::RunDueTasks => std::process::exit(ene_web::run_due_tasks()),
         CliAction::SessionList { output_format } => run_session_list(output_format)?,
         CliAction::State { output_format } => run_worker_state(output_format)?,
         CliAction::Init { output_format } => run_init(output_format)?,
@@ -1329,7 +1345,7 @@ enum LocalHelpTopic {
     Doctor,
     Acp,
     // #141: extend the local-help pattern to every subcommand so
-    // `claw <subcommand> --help` has one consistent contract.
+    // `ene <subcommand> --help` has one consistent contract.
     Init,
     State,
     Resume,
@@ -1340,7 +1356,7 @@ enum LocalHelpTopic {
     SystemPrompt,
     DumpManifests,
     BootstrapPlan,
-    // #720: subsystem help topics so `claw help agents` etc. route to usage JSON
+    // #720: subsystem help topics so `ene help agents` etc. route to usage JSON
     Agents,
     Skills,
     Plugins,
@@ -1462,14 +1478,14 @@ fn raw_args_request_json_output(args: &[String]) -> bool {
         let value = value.trim();
         return !value.eq_ignore_ascii_case("text");
     }
-    env::var("CLAW_OUTPUT_FORMAT").ok().is_some_and(|value| {
+    env::var("ENE_OUTPUT_FORMAT").ok().is_some_and(|value| {
         let value = value.trim();
         !value.is_empty() && !value.eq_ignore_ascii_case("text")
     })
 }
 
 fn output_format_selection_from_env() -> Result<OutputFormatSelection, String> {
-    match env::var("CLAW_OUTPUT_FORMAT") {
+    match env::var("ENE_OUTPUT_FORMAT") {
         Ok(raw) if !raw.trim().is_empty() => Ok(OutputFormatSelection {
             format: CliOutputFormat::parse(&raw)?,
             source: OutputFormatSource::Env,
@@ -1504,8 +1520,10 @@ impl CliOutputFormat {
         match value.trim() {
             value if value.eq_ignore_ascii_case("text") => Ok(Self::Text),
             value if value.eq_ignore_ascii_case("json") => Ok(Self::Json),
+            // JSON too; a prompt's comes line by line (see `stream_json`).
+            value if value.eq_ignore_ascii_case(stream_json::FORMAT) => Ok(Self::Json),
             other => Err(format!(
-                "invalid_output_format: unsupported value for --output-format: {other}\nExpected: text, json\nHint: Use --output-format text or --output-format json."
+                "invalid_output_format: unsupported value for --output-format: {other}\nExpected: text, json, stream-json\nHint: Use --output-format text or --output-format json."
             )),
         }
     }
@@ -1579,7 +1597,7 @@ fn parse_single_word_command_alias(
     // Diagnostic verbs (help, version, status, sandbox, doctor, state) accept only the verb itself
     // or --help / -h as a suffix. Any other suffix args are unrecognized.
     let verb = &rest[0];
-    // `claw security` and `claw security audit`: the same read-only audit.
+    // `ene security` and `ene security audit`: the same read-only audit.
     if verb == "security" && (rest.len() == 1 || (rest.len() == 2 && rest[1] == "audit")) {
         return Some(Ok(CliAction::Security {
             output_format,
@@ -1600,7 +1618,7 @@ fn parse_single_word_command_alias(
             // "doctor --help -h" is valid, routed to parse_local_help_action() instead
             return None;
         }
-        // #720: `claw help <topic>` — when the verb is "help" and exactly one
+        // #720: `ene help <topic>` — when the verb is "help" and exactly one
         // non-flag argument follows, try to route to the topic's handler.
         if verb == "help" && rest.len() == 2 {
             let topic_name = rest[1].as_str();
@@ -1650,12 +1668,12 @@ fn parse_single_word_command_alias(
             msg.push_str("\nDid you mean `--output-format json`?");
         } else {
             // #752: generic fallback hint so cli_parse errors always have non-null hint
-            msg.push_str(&format!("\nRun `claw {} --help` for usage.", verb));
+            msg.push_str(&format!("\nRun `ene {} --help` for usage.", verb));
         }
         return Some(Err(msg));
     }
 
-    // #720: `claw help <topic>` — when `help` is the verb and a topic follows,
+    // #720: `ene help <topic>` — when `help` is the verb and a topic follows,
     // try to route to the topic's help handler instead of erroring.
     if rest.len() == 2 && rest[0] == "help" {
         let topic_name = rest[1].as_str();
@@ -1695,7 +1713,7 @@ fn parse_single_word_command_alias(
         return Some(Ok(CliAction::Help { output_format }));
     }
 
-    // #453: fire guard for multi-word CLI subcommands too (claw cost list, claw model list, etc.)
+    // #453: fire guard for multi-word CLI subcommands too (ene cost list, ene model list, etc.)
     // For slash commands that are commonly used as prompts (explain, cost, tokens, etc.),
     // only fire the guard when there's exactly one token.
     if rest.is_empty() {
@@ -1766,11 +1784,11 @@ fn bare_slash_command_guidance(command_name: &str) -> Option<String> {
     // #745: newline before remediation text so split_error_hint populates hint field
     let guidance = if slash_command.resume_supported {
         format!(
-            "`claw {command_name}` is a slash command.\nUse `claw --resume SESSION.jsonl /{canonical_name}` or start `claw` and run `/{canonical_name}`."
+            "`ene {command_name}` is a slash command.\nUse `ene --resume SESSION.jsonl /{canonical_name}` or start `ene` and run `/{canonical_name}`."
         )
     } else {
         format!(
-            "`claw {command_name}` is a slash command.\nStart `claw` and run `/{canonical_name}` inside the REPL."
+            "`ene {command_name}` is a slash command.\nStart `ene` and run `/{canonical_name}` inside the REPL."
         )
     };
     // #772: help text still mentions the alias, but the remediation shows canonical form
@@ -1779,20 +1797,20 @@ fn bare_slash_command_guidance(command_name: &str) -> Option<String> {
 
 fn compact_interactive_only_error() -> String {
     // #749: newline before remediation so split_error_hint populates hint field
-    "interactive_only: `claw compact` is an interactive/session command.\nStart `claw` and run `/compact`, or use `claw --resume SESSION.jsonl /compact` to compact an existing session."
+    "interactive_only: `ene compact` is an interactive/session command.\nStart `ene` and run `/compact`, or use `ene --resume SESSION.jsonl /compact` to compact an existing session."
         .to_string()
 }
 
 fn removed_auth_surface_error(command_name: &str) -> String {
     // #765: two-line format so split_error_hint() extracts hint into JSON envelope
     format!(
-        "`claw {command_name}` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
+        "`ene {command_name}` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
     )
 }
 
 fn unexpected_diff_args_error(extra: &[String]) -> String {
     format!(
-        "unexpected extra arguments after `claw diff`: {}\nUsage: claw diff",
+        "unexpected extra arguments after `ene diff`: {}\nUsage: ene diff",
         extra.join(" ")
     )
 }
@@ -1801,7 +1819,7 @@ fn parse_acp_args(args: &[String], output_format: CliOutputFormat) -> Result<Cli
     match args {
         [] => Ok(CliAction::Acp { output_format }),
         _ => Err(String::from(
-            "unsupported_acp_invocation: unsupported ACP invocation.\nUse `claw acp` for its status or `claw acp serve` to run the agent for an editor; other ACP subcommands are unsupported.",
+            "unsupported_acp_invocation: unsupported ACP invocation.\nUse `ene acp` for its status or `ene acp serve` to run the agent for an editor; other ACP subcommands are unsupported.",
         )),
     }
 }
@@ -1897,7 +1915,7 @@ fn parse_direct_slash_cli_action(
             // unknown_slash_command.
             if matches!(name.as_str(), "approve" | "yes" | "y" | "deny" | "no" | "n") {
                 Err(format!(
-                    "interactive_only: /{name} requires an active tool call in the REPL.\nStart `claw` and use /{name} to approve or deny a pending tool execution."
+                    "interactive_only: /{name} requires an active tool call in the REPL.\nStart `ene` and use /{name} to approve or deny a pending tool execution."
                 ))
             } else {
                 Err(format_unknown_direct_slash_command(&name))
@@ -1917,12 +1935,12 @@ fn parse_direct_slash_cli_action(
             if is_resume_safe {
                 format!(
                     // #738: newline before remediation so split_error_hint populates hint field
-                    "interactive_only: slash command {command_name} requires a live session.\nStart `claw` and run it there, or use `claw --resume SESSION.jsonl {command_name}` / `claw --resume {latest} {command_name}`.",
+                    "interactive_only: slash command {command_name} requires a live session.\nStart `ene` and run it there, or use `ene --resume SESSION.jsonl {command_name}` / `ene --resume {latest} {command_name}`.",
                     latest = LATEST_SESSION_REFERENCE,
                 )
             } else {
                 format!(
-                    "interactive_only: slash command {command_name} requires a live REPL session.\nStart `claw` and run it there."
+                    "interactive_only: slash command {command_name} requires a live REPL session.\nStart `ene` and run it there."
                 )
             }
         }),
@@ -1933,7 +1951,7 @@ fn parse_direct_slash_cli_action(
 
 fn format_unknown_option(option: &str) -> String {
     if option == "--" {
-        return "end_of_flags: `--` terminates flag parsing. Pass literal prompt text after it, for example `claw -- \"-literal prompt\"`.\nRun `claw --help` for usage.".to_string();
+        return "end_of_flags: `--` terminates flag parsing. Pass literal prompt text after it, for example `ene -- \"-literal prompt\"`.\nRun `ene --help` for usage.".to_string();
     }
     let mut message = format!("unknown option: {option}");
     if let Some(suggestion) = suggest_closest_term(option, CLI_OPTION_SUGGESTIONS) {
@@ -1941,7 +1959,7 @@ fn format_unknown_option(option: &str) -> String {
         message.push_str(suggestion);
         message.push('?');
     }
-    message.push_str("\nRun `claw --help` for usage.");
+    message.push_str("\nRun `ene --help` for usage.");
     message
 }
 
@@ -1959,7 +1977,7 @@ fn format_unknown_direct_slash_command(name: &str) -> String {
         message.push('\n');
         message.push_str(note);
     }
-    message.push_str("\nRun `claw --help` for CLI usage, or start `claw` and use /help.");
+    message.push_str("\nRun `ene --help` for CLI usage, or start `ene` and use /help.");
     message
 }
 
@@ -1983,7 +2001,7 @@ fn format_unknown_slash_command(name: &str) -> String {
 fn omc_compatibility_note_for_unknown_slash_command(name: &str) -> Option<&'static str> {
     name.starts_with("oh-my-claudecode:")
         .then_some(
-            "Compatibility note: `/oh-my-claudecode:*` is a Claude Code/OMC plugin command. `claw` does not yet load plugin slash commands, Claude statusline stdin, or OMC session hooks.",
+            "Compatibility note: `/oh-my-claudecode:*` is a Claude Code/OMC plugin command. `ene` does not yet load plugin slash commands, Claude statusline stdin, or OMC session hooks.",
         )
 }
 
@@ -2278,7 +2296,7 @@ fn allowed_tools_missing_error() -> String {
 }
 
 fn compact_missing_argument_error() -> String {
-    "missing_argument: --compact requires prompt text, piped stdin, or a subcommand. argument: prompt or subcommand\nUsage: claw --compact <prompt>  or  echo '<prompt>' | claw --compact"
+    "missing_argument: --compact requires prompt text, piped stdin, or a subcommand. argument: prompt or subcommand\nUsage: ene --compact <prompt>  or  echo '<prompt>' | ene --compact"
         .to_string()
 }
 
@@ -2506,12 +2524,12 @@ fn parse_system_prompt_args(
                 // #99: validate --cwd path exists and is a directory
                 if !cwd.exists() {
                     return Err(format!(
-                        "invalid_cwd: path '{value}' does not exist.\nUsage: claw system-prompt --cwd <existing-directory>"
+                        "invalid_cwd: path '{value}' does not exist.\nUsage: ene system-prompt --cwd <existing-directory>"
                     ));
                 }
                 if !cwd.is_dir() {
                     return Err(format!(
-                        "invalid_cwd: path '{value}' is not a directory.\nUsage: claw system-prompt --cwd <existing-directory>"
+                        "invalid_cwd: path '{value}' is not a directory.\nUsage: ene system-prompt --cwd <existing-directory>"
                     ));
                 }
                 index += 2;
@@ -2540,9 +2558,9 @@ fn parse_system_prompt_args(
                 // #790: use unknown_option: prefix + \n hint so classify_error_kind returns
                 // unknown_option and split_error_hint extracts the remediation text.
                 let hint = if other == "--json" {
-                    "Did you mean `--output-format json`? Usage: claw system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
+                    "Did you mean `--output-format json`? Usage: ene system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
                 } else {
-                    "Usage: claw system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
+                    "Usage: ene system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
                 };
                 return Err(format!(
                     "unknown_option: unknown system-prompt option: {other}.\n{hint}"
@@ -2580,7 +2598,7 @@ fn parse_export_args(args: &[String], output_format: CliOutputFormat) -> Result<
             "--output" | "-o" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| format!("missing_flag_value: missing value for {}.\nUsage: claw export [PATH] [--session SESSION] [--output PATH]", args[index]))?;
+                    .ok_or_else(|| format!("missing_flag_value: missing value for {}.\nUsage: ene export [PATH] [--session SESSION] [--output PATH]", args[index]))?;
                 output_path = Some(PathBuf::from(value));
                 index += 2;
             }
@@ -2589,7 +2607,7 @@ fn parse_export_args(args: &[String], output_format: CliOutputFormat) -> Result<
                 index += 1;
             }
             other if other.starts_with('-') => {
-                return Err(format!("unknown_option: unknown export option: {other}.\nRun `claw export --help` for usage."));
+                return Err(format!("unknown_option: unknown export option: {other}.\nRun `ene export --help` for usage."));
             }
             other if output_path.is_none() => {
                 output_path = Some(PathBuf::from(other));
@@ -2597,7 +2615,7 @@ fn parse_export_args(args: &[String], output_format: CliOutputFormat) -> Result<
             }
             other => {
                 // #784: use typed prefix so classify_error_kind returns unexpected_extra_args
-                return Err(format!("unexpected_extra_args: unexpected export argument: {other}.\nUsage: claw export [PATH] [--session SESSION] [--output PATH]"));
+                return Err(format!("unexpected_extra_args: unexpected export argument: {other}.\nUsage: ene export [PATH] [--session SESSION] [--output PATH]"));
             }
         }
     }
@@ -2620,7 +2638,7 @@ fn parse_dump_manifests_args(
         if arg == "--manifests-dir" {
             let value = args
                 .get(index + 1)
-                .ok_or_else(|| String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: claw dump-manifests --manifests-dir <path> [--output-format json]"))?;
+                .ok_or_else(|| String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: ene dump-manifests --manifests-dir <path> [--output-format json]"))?;
             manifests_dir = Some(PathBuf::from(value));
             index += 2;
             continue;
@@ -2628,13 +2646,13 @@ fn parse_dump_manifests_args(
         if let Some(value) = arg.strip_prefix("--manifests-dir=") {
             if value.is_empty() {
                 // #786: empty --manifests-dir= is also a missing value
-                return Err(String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: claw dump-manifests --manifests-dir <path> [--output-format json]"));
+                return Err(String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: ene dump-manifests --manifests-dir <path> [--output-format json]"));
             }
             manifests_dir = Some(PathBuf::from(value));
             index += 1;
             continue;
         }
-        return Err(format!("unknown_option: unknown dump-manifests option: {arg}.\nRun `claw dump-manifests --help` for usage."));
+        return Err(format!("unknown_option: unknown dump-manifests option: {arg}.\nRun `ene dump-manifests --help` for usage."));
     }
 
     Ok(CliAction::DumpManifests {
@@ -2643,7 +2661,7 @@ fn parse_dump_manifests_args(
     })
 }
 
-/// Whether a bare `claw --resume` opens the REPL: only with a terminal to
+/// Whether a bare `ene --resume` opens the REPL: only with a terminal to
 /// type in. Parse tests (often run from a terminal) keep the one-shot form.
 fn resume_opens_repl() -> bool {
     !cfg!(test) && io::stdin().is_terminal() && io::stdout().is_terminal()
@@ -2681,7 +2699,7 @@ fn parse_resume_args(
         if current_command.is_empty() {
             // #768: typed prefix + \n hint so split_error_hint() extracts hint into JSON envelope
             return Err(format!(
-                "invalid_resume_argument: `{token}` is not a slash command.\nUsage: claw --resume <session-id|latest> /<slash-command>  (e.g. /compact, /status)"
+                "invalid_resume_argument: `{token}` is not a slash command.\nUsage: ene --resume <session-id|latest> /<slash-command>  (e.g. /compact, /status)"
             ));
         }
 
@@ -2717,6 +2735,7 @@ mod resume;
 #[allow(unused_imports)]
 pub use resume::*;
 
+mod voice;
 mod workspace_status;
 #[allow(unused_imports)]
 pub use workspace_status::*;
@@ -2805,7 +2824,7 @@ struct LiveCli {
     pending_attachments: Vec<ContentBlock>,
     /// The last `/btw` question and its answer.
     last_btw: Option<(String, String)>,
-    /// The `/goal` claw keeps working toward, and the last one met.
+    /// The `/goal` ene keeps working toward, and the last one met.
     goal: Option<String>,
     last_goal_met: Option<String>,
     /// The session whose saved goal `goal` reflects (see
@@ -2832,6 +2851,7 @@ struct RuntimePluginState {
     mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
 }
 
+mod mcp_questions;
 mod mcp_state;
 #[allow(unused_imports)]
 pub use mcp_state::*;
@@ -2849,6 +2869,7 @@ mod status;
 pub use status::*;
 
 mod help;
+mod stream_json;
 #[allow(unused_imports)]
 pub use help::*;
 
@@ -2869,6 +2890,7 @@ mod model_routing;
 pub use model_routing::*;
 
 mod tool_display;
+mod tool_groups;
 #[allow(unused_imports)]
 pub use tool_display::*;
 
@@ -2955,17 +2977,14 @@ fn convert_messages(messages: &[ConversationMessage]) -> Vec<InputMessage> {
 
 #[allow(clippy::too_many_lines)]
 fn print_help_to(out: &mut impl Write) -> io::Result<()> {
-    writeln!(out, "claw v{VERSION}")?;
+    writeln!(out, "ene v{VERSION}")?;
     writeln!(out)?;
     writeln!(out, "Usage:")?;
-    writeln!(
-        out,
-        "  claw [--model MODEL] [--allowedTools TOOL[,TOOL...]]"
-    )?;
+    writeln!(out, "  ene [--model MODEL] [--allowedTools TOOL[,TOOL...]]")?;
     writeln!(out, "      Start the interactive REPL")?;
     writeln!(
         out,
-        "  claw [--model MODEL] [--output-format text|json] prompt [--stdin] [TEXT]"
+        "  ene [--model MODEL] [--output-format text|json] prompt [--stdin] [TEXT]"
     )?;
     writeln!(
         out,
@@ -2973,7 +2992,7 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "  claw [--model MODEL] [--output-format text|json] TEXT"
+        "  ene [--model MODEL] [--output-format text|json] TEXT"
     )?;
     writeln!(out, "      Shorthand non-interactive prompt mode")?;
     writeln!(
@@ -2982,42 +3001,42 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "  claw --resume [SESSION.jsonl|session-id|latest] [/status] [/compact] [...]"
+        "  ene --resume [SESSION.jsonl|session-id|latest] [/status] [/compact] [...]"
     )?;
     writeln!(
         out,
         "      Inspect or maintain a saved session without entering the REPL"
     )?;
-    writeln!(out, "  claw help")?;
+    writeln!(out, "  ene help")?;
     writeln!(out, "      Alias for --help")?;
-    writeln!(out, "  claw version")?;
+    writeln!(out, "  ene version")?;
     writeln!(out, "      Alias for --version")?;
-    writeln!(out, "  claw status")?;
+    writeln!(out, "  ene status")?;
     writeln!(
         out,
         "      Show the current local workspace status snapshot"
     )?;
-    writeln!(out, "  claw sandbox")?;
+    writeln!(out, "  ene sandbox")?;
     writeln!(out, "      Show the current sandbox isolation snapshot")?;
-    writeln!(out, "  claw trust")?;
+    writeln!(out, "  ene trust")?;
     writeln!(
         out,
         "      Review and approve this directory's project config files"
     )?;
-    writeln!(out, "  claw doctor")?;
+    writeln!(out, "  ene doctor")?;
     writeln!(
         out,
         "      Diagnose local auth, config, workspace, and sandbox health"
     )?;
     writeln!(
         out,
-        "  claw --web [--port <port>] [--host <address>] [--no-open]"
+        "  ene --web [--port <port>] [--host <address>] [--no-open]"
     )?;
     writeln!(
         out,
-        "      The chat app in your browser: projects, settings, scheduled tasks (alias: claw web)"
+        "      The chat app in your browser: projects, settings, scheduled tasks (alias: ene web)"
     )?;
-    writeln!(out, "  claw acp [serve]")?;
+    writeln!(out, "  ene acp [serve]")?;
     writeln!(
         out,
         "      Show ACP/Zed editor integration status (currently unsupported; aliases: --acp, -acp)"
@@ -3027,16 +3046,16 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
         out,
         "      Warning: do not `{DEPRECATED_INSTALL_COMMAND}` (deprecated stub)"
     )?;
-    writeln!(out, "  claw dump-manifests [--manifests-dir PATH]")?;
-    writeln!(out, "  claw bootstrap-plan")?;
-    writeln!(out, "  claw agents")?;
-    writeln!(out, "  claw mcp")?;
-    writeln!(out, "  claw skills")?;
-    writeln!(out, "  claw system-prompt [--cwd PATH] [--date YYYY-MM-DD]")?;
-    writeln!(out, "  claw init")?;
+    writeln!(out, "  ene dump-manifests [--manifests-dir PATH]")?;
+    writeln!(out, "  ene bootstrap-plan")?;
+    writeln!(out, "  ene agents")?;
+    writeln!(out, "  ene mcp")?;
+    writeln!(out, "  ene skills")?;
+    writeln!(out, "  ene system-prompt [--cwd PATH] [--date YYYY-MM-DD]")?;
+    writeln!(out, "  ene init")?;
     writeln!(
         out,
-        "  claw export [PATH] [--session SESSION] [--output PATH]"
+        "  ene export [PATH] [--session SESSION] [--output PATH]"
     )?;
     writeln!(
         out,
@@ -3050,15 +3069,15 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "  --output-format FORMAT     Non-interactive output format: text or json (case-insensitive)"
+        "  --output-format FORMAT     Non-interactive output format: text, json, or stream-json (a prompt's\n                              events as they happen, one JSON object per line)"
     )?;
     writeln!(
         out,
-        "                              CLAW_OUTPUT_FORMAT sets the default; flags override env"
+        "                              ENE_OUTPUT_FORMAT sets the default; flags override env"
     )?;
     writeln!(
         out,
-        "                              Log env vars: CLAW_LOG or RUST_LOG"
+        "                              Log env vars: ENE_LOG or RUST_LOG"
     )?;
     writeln!(
         out,
@@ -3107,7 +3126,7 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "Session shortcuts:")?;
     writeln!(
         out,
-        "  REPL turns auto-save to .claw/sessions/<session-id>.{PRIMARY_SESSION_EXTENSION}"
+        "  REPL turns auto-save to .ene/sessions/<session-id>.{PRIMARY_SESSION_EXTENSION}"
     )?;
     writeln!(
         out,
@@ -3118,33 +3137,33 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
         "  Use /session list in the REPL to browse managed sessions"
     )?;
     writeln!(out, "Examples:")?;
-    writeln!(out, "  claw --model claude-opus \"summarize this repo\"")?;
+    writeln!(out, "  ene --model claude-opus \"summarize this repo\"")?;
     writeln!(
         out,
-        "  claw --output-format json prompt \"explain src/main.rs\""
+        "  ene --output-format json prompt \"explain src/main.rs\""
     )?;
-    writeln!(out, "  claw --compact \"summarize Cargo.toml\" | wc -l")?;
+    writeln!(out, "  ene --compact \"summarize Cargo.toml\" | wc -l")?;
     writeln!(
         out,
-        "  claw --allowedTools read,glob \"summarize Cargo.toml\""
+        "  ene --allowedTools read,glob \"summarize Cargo.toml\""
     )?;
-    writeln!(out, "  claw --resume {LATEST_SESSION_REFERENCE}")?;
+    writeln!(out, "  ene --resume {LATEST_SESSION_REFERENCE}")?;
     writeln!(
         out,
-        "  claw --resume {LATEST_SESSION_REFERENCE} /status /diff /export notes.txt"
+        "  ene --resume {LATEST_SESSION_REFERENCE} /status /diff /export notes.txt"
     )?;
-    writeln!(out, "  claw agents")?;
-    writeln!(out, "  claw mcp show my-server")?;
-    writeln!(out, "  claw /skills")?;
-    writeln!(out, "  claw doctor")?;
+    writeln!(out, "  ene agents")?;
+    writeln!(out, "  ene mcp show my-server")?;
+    writeln!(out, "  ene /skills")?;
+    writeln!(out, "  ene doctor")?;
     writeln!(out, "  source of truth: {OFFICIAL_REPO_URL}")?;
     writeln!(
         out,
         "  do not run `{DEPRECATED_INSTALL_COMMAND}` — it installs a deprecated stub"
     )?;
-    writeln!(out, "  claw init")?;
-    writeln!(out, "  claw export")?;
-    writeln!(out, "  claw export conversation.md")?;
+    writeln!(out, "  ene init")?;
+    writeln!(out, "  ene export")?;
+    writeln!(out, "  ene export conversation.md")?;
     Ok(())
 }
 
@@ -3337,7 +3356,7 @@ mod dump_manifests_tests {
     #[test]
     fn dump_manifests_defaults_to_rust_resolver_inventory() {
         let root =
-            std::env::temp_dir().join(format!("claw_test_rust_manifests_{}", std::process::id()));
+            std::env::temp_dir().join(format!("ene_test_rust_manifests_{}", std::process::id()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).expect("workspace should exist");
 
@@ -3364,7 +3383,7 @@ mod dump_manifests_tests {
     #[test]
     fn dump_manifests_scopes_explicit_manifest_dir_without_upstream_ts() {
         let root = std::env::temp_dir().join(format!(
-            "claw_test_explicit_manifest_dir_{}",
+            "ene_test_explicit_manifest_dir_{}",
             std::process::id()
         ));
         let workspace = root.join("workspace");
@@ -3384,7 +3403,7 @@ mod dump_manifests_tests {
     #[test]
     fn dump_manifests_missing_explicit_dir_has_typed_kind() {
         let root = std::env::temp_dir().join(format!(
-            "claw_test_missing_manifest_dir_{}",
+            "ene_test_missing_manifest_dir_{}",
             std::process::id()
         ));
         let workspace = root.join("workspace");

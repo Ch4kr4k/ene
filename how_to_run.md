@@ -1,8 +1,8 @@
-# claw-analog — как запускать и как это устроено
+# ene-analog — как запускать и как это устроено
 
-Минимальный агент поверх того же стека API, что и основной CLI [`claw`](rust/README.md): провайдеры Anthropic / OpenAI‑совместимые / xAI выбираются по модели и переменным окружения (см. [USAGE.md](USAGE.md)).
+Минимальный агент поверх того же стека API, что и основной CLI [`ene`](rust/README.md): провайдеры Anthropic / OpenAI‑совместимые / xAI выбираются по модели и переменным окружения (см. [USAGE.md](USAGE.md)).
 
-Дальше в примерах **рабочий каталог** — папка **`claw-code-main\rust`** (внутри клона репозитория). Если приглашение PowerShell уже `…\claw-code-main\rust>`, **не** выполняйте второй раз `cd rust` (иначе будет `rust\rust` и ошибка пути).
+Дальше в примерах **рабочий каталог** — папка **`ene-main\rust`** (внутри клона репозитория). Если приглашение PowerShell уже `…\ene-main\rust>`, **не** выполняйте второй раз `cd rust` (иначе будет `rust\rust` и ошибка пути).
 
 ## Требования
 
@@ -12,45 +12,45 @@
 ## Сборка и справка
 
 ```powershell
-cd D:\path\to\claw-code-main\rust
-cargo build -p claw-analog
-cargo run -p claw-analog -- --help
+cd D:\path\to\ene-main\rust
+cargo build -p ene-analog
+cargo run -p ene-analog -- --help
 ```
 
 ### Диагностика (`doctor`)
 
-Подкоманда **`claw-analog doctor`** (у неё свой `--help`, отдельно от основного режима):
+Подкоманда **`ene-analog doctor`** (у неё свой `--help`, отдельно от основного режима):
 
-- **превью конфигурации** — итог после слияния **`.claw-analog.toml`** (путь `<workspace>/.claw-analog.toml` или **`--config`**) и **тех же флагов**, что у основного run: **`--model`**, **`--permission`**, **`--preset`**, **`--output-format`**, **`--stream`**, **`--no-stream`**, **`--no-runtime-enforcer`**, **`--accept-danger-non-interactive`**, плюс **`--profile`** для отображения пути к профилю. Печатаются контракт NDJSON (`schema`, `format_version`), эффективные поля и строки **provenance** (что победило: CLI, TOML или default);
+- **превью конфигурации** — итог после слияния **`.ene-analog.toml`** (путь `<workspace>/.ene-analog.toml` или **`--config`**) и **тех же флагов**, что у основного run: **`--model`**, **`--permission`**, **`--preset`**, **`--output-format`**, **`--stream`**, **`--no-stream`**, **`--no-runtime-enforcer`**, **`--accept-danger-non-interactive`**, плюс **`--profile`** для отображения пути к профилю. Печатаются контракт NDJSON (`schema`, `format_version`), эффективные поля и строки **provenance** (что победило: CLI, TOML или default);
 - статус типовых переменных (**без** значений: только `set` / `unset` и длина строки);
-- поиск workspace вверх от cwd (или **`--manifest-dir`**) и по умолчанию **`cargo check -p claw-analog`** (только компиляция, **не** перезаписывает `target\debug\claw-analog.exe` — иначе на Windows при `cargo run … doctor` часто «Отказано в доступе» при вложенном `cargo build`);
-- **`--release-build`** — **`cargo build --release -p claw-analog`** (бинарь в `target\release\`, не конфликтует с запущенным debug‑exe);
+- поиск workspace вверх от cwd (или **`--manifest-dir`**) и по умолчанию **`cargo check -p ene-analog`** (только компиляция, **не** перезаписывает `target\debug\ene-analog.exe` — иначе на Windows при `cargo run … doctor` часто «Отказано в доступе» при вложенном `cargo build`);
+- **`--release-build`** — **`cargo build --release -p ene-analog`** (бинарь в `target\release\`, не конфликтует с запущенным debug‑exe);
 - **`--no-build`** — пропустить cargo;
 - **`--tcp-ping`** (алиас **`--mock`**) — TCP **`connect`** к хосту:порту из **`ANTHROPIC_BASE_URL`** (или к дефолтному `https://api.anthropic.com`); не проверяет HTTP/TLS и тело ответа.
 
-Примеры (из каталога `…\claw-code-main\rust`):
+Примеры (из каталога `…\ene-main\rust`):
 
 ```powershell
-cargo run -p claw-analog -- doctor
-cargo run -p claw-analog -- doctor --no-build
-cargo run -p claw-analog -- doctor --tcp-ping
-cargo run -p claw-analog -- doctor -w D:\path\to\repo --preset implement
-cargo run -p claw-analog -- doctor --release-build
+cargo run -p ene-analog -- doctor
+cargo run -p ene-analog -- doctor --no-build
+cargo run -p ene-analog -- doctor --tcp-ping
+cargo run -p ene-analog -- doctor -w D:\path\to\repo --preset implement
+cargo run -p ene-analog -- doctor --release-build
 ```
 
 ### Проверка конфигурации без API (`config validate`)
 
-Подкоманда **`claw-analog config validate`**:
+Подкоманда **`ene-analog config validate`**:
 
-- парсит **`.claw-analog.toml`** (по умолчанию `<workspace>/.claw-analog.toml`, переопределение **`--config`**) и выводит краткий **merge preview** (как у `doctor`, но **только TOML + defaults**, без флагов основного run);
-- проверяет **`profile.toml`**: тот же порядок, что у run (`--profile`, поле `profile` в TOML, иначе дефолтный `~/.claw-analog/profile.toml` при наличии файла);
+- парсит **`.ene-analog.toml`** (по умолчанию `<workspace>/.ene-analog.toml`, переопределение **`--config`**) и выводит краткий **merge preview** (как у `doctor`, но **только TOML + defaults**, без флагов основного run);
+- проверяет **`profile.toml`**: тот же порядок, что у run (`--profile`, поле `profile` в TOML, иначе дефолтный `~/.ene-analog/profile.toml` при наличии файла);
 - **никаких** запросов к LLM и сети API.
 
 **`--strict`** — ошибка (код выхода 1), если файла конфигурации нет или профиль не читается.
 
 ```powershell
-cargo run -p claw-analog -- config validate -w D:\path\to\repo
-cargo run -p claw-analog -- config validate --strict -w .
+cargo run -p ene-analog -- config validate -w D:\path\to\repo
+cargo run -p ene-analog -- config validate --strict -w .
 ```
 
 ### Дополнение оболочки (`complete`)
@@ -58,7 +58,7 @@ cargo run -p claw-analog -- config validate --strict -w .
 Скрипт автодополнения в **stdout** (перенаправьте в файл из документации вашей оболочки):
 
 ```powershell
-cargo run -p claw-analog -- complete powershell >> $PROFILE
+cargo run -p ene-analog -- complete powershell >> $PROFILE
 # bash:zsh:fish — см. вывод `complete --help`
 ```
 
@@ -69,29 +69,29 @@ cargo run -p claw-analog -- complete powershell >> $PROFILE
 Одна задача в аргументе (или текст с **stdin**):
 
 ```powershell
-# из ...\claw-code-main\rust
-cargo run -p claw-analog -- -w D:\path\to\repo "Кратко опиши структуру rust/crates"
+# из ...\ene-main\rust
+cargo run -p ene-analog -- -w D:\path\to\repo "Кратко опиши структуру rust/crates"
 ```
 
 С **живым выводом** (SSE через `stream_message`):
 
 ```powershell
-cargo run -p claw-analog -- --stream -w . "Объясни claw-analog в двух предложениях"
+cargo run -p ene-analog -- --stream -w . "Объясни ene-analog в двух предложениях"
 ```
 
 Разрешить **запись файлов** в workspace:
 
 ```powershell
-cargo run -p claw-analog -- --permission workspace-write -w . "Добавь комментарий в начало crates/claw-analog/Cargo.toml"
+cargo run -p ene-analog -- --permission workspace-write -w . "Добавь комментарий в начало crates/ene-analog/Cargo.toml"
 ```
 
 Отключить проверку через **`runtime::PermissionEnforcer`** (только своя тюрьма путей; не рекомендуется):
 
 ```powershell
-cargo run -p claw-analog -- --no-runtime-enforcer -w . "…"
+cargo run -p ene-analog -- --no-runtime-enforcer -w . "…"
 ```
 
-Полезные лимиты (CLI **перекрывает** значения из `.claw-analog.toml`, см. ниже):
+Полезные лимиты (CLI **перекрывает** значения из `.ene-analog.toml`, см. ниже):
 
 | Флаг | Значение по умолчанию | Назначение |
 |------|------------------------|------------|
@@ -107,13 +107,13 @@ cargo run -p claw-analog -- --no-runtime-enforcer -w . "…"
 | `--preset` | — | `none` \| `audit` \| `explain` \| `implement` — см. раздел ниже |
 | `--session` | — | Путь к JSON-сессии (относительно `-w`, если не абсолютный): сохранение истории и resume |
 | `--save-session` | — | Дополнительный путь: тот же снимок сессии пишется сюда при каждом сохранении (можно **без** `--session`, чтобы только экспортировать JSON после прогона) |
-| `--profile` | — | TOML с полем `line` (подмешивается в system). Без флага: пробуется `%USERPROFILE%\.claw-analog\profile.toml` (Windows) / `~/.claw-analog/profile.toml` |
+| `--profile` | — | TOML с полем `line` (подмешивается в system). Без флага: пробуется `%USERPROFILE%\.ene-analog\profile.toml` (Windows) / `~/.ene-analog/profile.toml` |
 | `--permission` | `read-only` | см. ниже: `read-only`, `workspace-write`, `prompt`, `danger-full-access`, `allow` |
 | `--accept-danger-non-interactive` | — | Разрешить `danger-full-access` / `allow`, когда stdin **не** TTY (CI; осознанный риск). В TOML: `accept_danger_non_interactive = true` |
 
-Конфиг по умолчанию читается из **`<workspace>/.claw-analog.toml`**, если файл существует. Другой путь: **`--config PATH`**. Неизвестные ключи в TOML — ошибка парсинга (строгая схема).
+Конфиг по умолчанию читается из **`<workspace>/.ene-analog.toml`**, если файл существует. Другой путь: **`--config PATH`**. Неизвестные ключи в TOML — ошибка парсинга (строгая схема).
 
-Пример `.claw-analog.toml`:
+Пример `.ene-analog.toml`:
 
 ```toml
 model = "sonnet"
@@ -122,8 +122,8 @@ output_format = "rich"
 permission = "read-only"
 language = "en"
 preset = "audit"
-session = ".claw-analog.session.json"
-profile = "~/.claw-analog/profile.toml"
+session = ".ene-analog.session.json"
+profile = "~/.ene-analog/profile.toml"
 no_runtime_enforcer = false
 accept_danger_non_interactive = false
 max_read_bytes = 262144
@@ -132,15 +132,15 @@ max_list_entries = 500
 grep_max_lines = 200
 glob_max_paths = 2000
 glob_max_depth = 32
-# Опционально: RAG (`claw-rag-service`) — см. раздел про RAG ниже
+# Опционально: RAG (`ene-rag-service`) — см. раздел про RAG ниже
 # rag_base_url = "http://127.0.0.1:8787"
 # rag_timeout_secs = 30
 # rag_top_k_max = 32
 ```
 
-**RAG (`retrieve_context`):** если заданы **`RAG_BASE_URL`** (per-env) или непустой **`rag_base_url`** в `.claw-analog.toml`, в набор инструментов добавляется **`retrieve_context`** (семантический поиск по уже проиндексированному воркспейсу). Значение — корень HTTP сервиса, без суффикса `/v1` (запрос идёт на `{base}/v1/query`). Таймаут и верхняя граница **`top_k`** задаются **`rag_timeout_secs`** и **`rag_top_k_max`** (по умолчанию 30 с и 32; «жёсткий» потолок 256). Индексация по-прежнему отдельной командой **`claw-rag-service`**, см. [`docs/rag-web-ui.md`](docs/rag-web-ui.md).
+**RAG (`retrieve_context`):** если заданы **`RAG_BASE_URL`** (per-env) или непустой **`rag_base_url`** в `.ene-analog.toml`, в набор инструментов добавляется **`retrieve_context`** (семантический поиск по уже проиндексированному воркспейсу). Значение — корень HTTP сервиса, без суффикса `/v1` (запрос идёт на `{base}/v1/query`). Таймаут и верхняя граница **`top_k`** задаются **`rag_timeout_secs`** и **`rag_top_k_max`** (по умолчанию 30 с и 32; «жёсткий» потолок 256). Индексация по-прежнему отдельной командой **`ene-rag-service`**, см. [`docs/rag-web-ui.md`](docs/rag-web-ui.md).
 
-**`permission`** (как у полного `claw`, те же строки в TOML):
+**`permission`** (как у полного `ene`, те же строки в TOML):
 
 | Значение | Инструмент `write_file` | Неинтерактив (stdin не TTY) |
 |----------|-------------------------|------------------------------|
@@ -183,10 +183,10 @@ line = "Короткая подсказка стиля (одна строка в
 | `list_dir` | read-only+ | Список каталога (не рекурсивно) |
 | `glob_workspace` | read-only+ | Список **путей файлов** под `-w`: аргументы `pattern` (glob относительно `root`, слэши `/`), опционально `root` (по умолчанию `.`), `max_paths` (урезается лимитом CLI). В шаблоне нельзя `..`. |
 | `grep_workspace` | read-only+ | Та же **литеральная** подстрока по строкам, что и раньше; ровно один из селекторов: `path`, массив `paths` или `glob` (+ опционально `glob_root`). Общий бюджет строк — `max_lines` и `--grep-max-lines`. В нескольких файлах формат строк: `относительный/путь:номер_строки:содержимое`. |
-| `grep_search` | read-only+ | Тот же обработчик, что у `grep_workspace` (совместимость промптов с полным `claw`). |
+| `grep_search` | read-only+ | Тот же обработчик, что у `grep_workspace` (совместимость промптов с полным `ene`). |
 | `git_diff` | read-only+ | `git diff` (без цвета) внутри репозитория в `-w`. Опционально `cached` (staged), `rev_range`, `context_lines`, `paths`. Вывод ограничен `--max-read-bytes`. |
 | `git_log` | read-only+ | `git log` (без цвета) внутри репозитория в `-w`. Опционально `max_count` (по умолчанию 20), `rev_range`, `paths`. Вывод ограничен `--max-read-bytes`. |
-| `retrieve_context` | read-only+ | Только если задан **`RAG_BASE_URL`** или **`rag_base_url`** в TOML: HTTP **`POST {base}/v1/query`** к `claw-rag-service`, ответ — пути и сниппеты чанков (лимиты см. выше). |
+| `retrieve_context` | read-only+ | Только если задан **`RAG_BASE_URL`** или **`rag_base_url`** в TOML: HTTP **`POST {base}/v1/query`** к `ene-rag-service`, ответ — пути и сниппеты чанков (лимиты см. выше). |
 | `write_file` | `workspace-write`, `danger-full-access` или `allow` | Запись файла; родительские каталоги создаются при необходимости (`prompt` не даёт записать через Enforcer) |
 
 ## Принципы работы
@@ -197,7 +197,7 @@ line = "Короткая подсказка стиля (одна строка в
 4. **Цикл агента**: запрос к провайдеру → если `stop_reason == tool_use`, выполняются вызовы, результаты уходят в историю как `tool_result` → следующий раунд.
 5. **Стриминг**: при `--stream` текст ассистента печатается по мере прихода дельт; история для следующего раунда собирается из SSE так же, как в полном пайплайне (индексы блоков + JSON tool input). Отключить стриминг при настройке из файла можно флагом **`--no-stream`**.
 
-Логи вида `[claw-analog] ...` пишутся в **stderr**. В режиме **rich** ответ модели — обычный текст в **stdout**; в режиме **json** в **stdout** идёт только **NDJSON** (см. ниже).
+Логи вида `[ene-analog] ...` пишутся в **stderr**. В режиме **rich** ответ модели — обычный текст в **stdout**; в режиме **json** в **stdout** идёт только **NDJSON** (см. ниже).
 
 ## Вывод JSON (CI и внешние агенты)
 
@@ -207,7 +207,7 @@ line = "Короткая подсказка стиля (одна строка в
 
 | `type` | Когда |
 |--------|--------|
-| `run_start` | Старт прогона: **`schema`** (`claw-analog-ndjson`), **`format_version`**, далее `workspace`, `model`, `stream`, `permission`, опционально `preset`, `session`, опционально `session_save`, булево **`rag_enabled`** (есть ли база для `retrieve_context`) |
+| `run_start` | Старт прогона: **`schema`** (`ene-analog-ndjson`), **`format_version`**, далее `workspace`, `model`, `stream`, `permission`, опционально `preset`, `session`, опционально `session_save`, булево **`rag_enabled`** (есть ли база для `retrieve_context`) |
 | `turn_start` | Начало раунда с моделью (`turn`) |
 | `assistant_text_delta` | Только при `--stream`: фрагмент текста ассистента |
 | `assistant_turn` | Итог раунда: `stop_reason`, `usage`, полный `text`, массив `tool_calls` |
@@ -218,9 +218,9 @@ line = "Короткая подсказка стиля (одна строка в
 Пример (PowerShell): разбор потока построчно удобен **`jq`** или любом JSON‑парсере.
 
 ```powershell
-# из ...\claw-code-main\rust
+# из ...\ene-main\rust
 $env:ANTHROPIC_API_KEY = "sk-ant-..."
-cargo run -p claw-analog -- --output-format json -w . "Summarize rust/README.md" 2>$null | ForEach-Object { $_ | ConvertFrom-Json | Select-Object -ExpandProperty type }
+cargo run -p ene-analog -- --output-format json -w . "Summarize rust/README.md" 2>$null | ForEach-Object { $_ | ConvertFrom-Json | Select-Object -ExpandProperty type }
 ```
 
 С **`--stream`** в stdout сначала идут события `assistant_text_delta`, затем для того же раунда — одна строка `assistant_turn` с полным собранным `text` (удобно для воспроизводимых логов).
@@ -236,30 +236,30 @@ cargo run -p claw-analog -- --output-format json -w . "Summarize rust/README.md"
 Юнит‑тесты и интеграция с локальным **mock-anthropic-service**:
 
 ```powershell
-# из ...\claw-code-main\rust
-cargo test -p claw-analog
+# из ...\ene-main\rust
+cargo test -p ene-analog
 ```
 
-В **GitHub Actions** отдельный job **`claw-analog (test + clippy -p)`** гоняет `cargo test -p claw-analog` и `cargo clippy -p claw-analog --no-deps` (в дополнение к полному `cargo test` / `clippy` по workspace).
+В **GitHub Actions** отдельный job **`ene-analog (test + clippy -p)`** гоняет `cargo test -p ene-analog` и `cargo clippy -p ene-analog --no-deps` (в дополнение к полному `cargo test` / `clippy` по workspace).
 
-При параллельном запуске тестов переменные окружения Anthropic изолированы **mutex**‑ом только для mock‑сценария; при сбоях можно запустить `cargo test -p claw-analog -- --test-threads=1`.
+При параллельном запуске тестов переменные окружения Anthropic изолированы **mutex**‑ом только для mock‑сценария; при сбоях можно запустить `cargo test -p ene-analog -- --test-threads=1`.
 
-## Отдельно: `claw-rag-service` (RAG)
+## Отдельно: `ene-rag-service` (RAG)
 
-Индексация воркспейса и HTTP API живут в **`cargo run -p claw-rag-service`** (`ingest` + `serve`). После `serve` откройте **`http://127.0.0.1:8787/`** — лёгкий UI (stats + поиск). К `claw-analog` подключается через **`RAG_BASE_URL`** / `retrieve_context`. Подробности и env: [`docs/rag-web-ui.md`](docs/rag-web-ui.md).
+Индексация воркспейса и HTTP API живут в **`cargo run -p ene-rag-service`** (`ingest` + `serve`). После `serve` откройте **`http://127.0.0.1:8787/`** — лёгкий UI (stats + поиск). К `ene-analog` подключается через **`RAG_BASE_URL`** / `retrieve_context`. Подробности и env: [`docs/rag-web-ui.md`](docs/rag-web-ui.md).
 
 ### Ingest (один или несколько репозиториев)
 
 `ingest` принимает **повторяемый** `--workspace` — это позволяет сделать **cross-repo RAG** (несколько реп в одну БД/коллекцию).
 
 ```powershell
-# из ...\claw-code-main\rust
+# из ...\ene-main\rust
 
 # один workspace
-cargo run -p claw-rag-service -- ingest --workspace "D:\v\kria\s6"
+cargo run -p ene-rag-service -- ingest --workspace "D:\v\kria\s6"
 
 # несколько workspace (cross-repo)
-cargo run -p claw-rag-service -- ingest --workspace "D:\repo1" --workspace "D:\repo2"
+cargo run -p ene-rag-service -- ingest --workspace "D:\repo1" --workspace "D:\repo2"
 ```
 
 В ответах `path` будет вида `repoId:relative/path` (чтобы не было коллизий одинаковых путей между репозиториями).
@@ -269,8 +269,8 @@ cargo run -p claw-rag-service -- ingest --workspace "D:\repo1" --workspace "D:\r
 Для локальных прогонов/тестов можно включить mock-эмбеддинги:
 
 ```powershell
-$env:CLAW_RAG_MOCK_PROVIDERS = "1"
-cargo run -p claw-rag-service -- ingest --workspace "D:\v\kria\s6"
+$env:ENE_RAG_MOCK_PROVIDERS = "1"
+cargo run -p ene-rag-service -- ingest --workspace "D:\v\kria\s6"
 ```
 
 ### Qdrant (рекомендуемый локальный вариант) через Docker
@@ -288,49 +288,49 @@ docker run --rm -p 6333:6333 -p 6334:6334 -e QDRANT__SERVICE__GRPC_PORT=6334 qdr
 Вариант через именованный volume Docker:
 
 ```powershell
-docker volume create claw-qdrant-data
+docker volume create ene-qdrant-data
 docker run --rm -p 6333:6333 -p 6334:6334 `
   -e QDRANT__SERVICE__GRPC_PORT=6334 `
-  -v claw-qdrant-data:/qdrant/storage `
+  -v ene-qdrant-data:/qdrant/storage `
   qdrant/qdrant
 ```
 
 Вариант через bind-mount (путь на хосте):
 
 ```powershell
-mkdir .claw-qdrant | Out-Null
+mkdir .ene-qdrant | Out-Null
 docker run --rm -p 6333:6333 -p 6334:6334 `
   -e QDRANT__SERVICE__GRPC_PORT=6334 `
-  -v "${PWD}/.claw-qdrant:/qdrant/storage" `
+  -v "${PWD}/.ene-qdrant:/qdrant/storage" `
   qdrant/qdrant
 ```
 
 Затем включите env и запускайте ingest с фичей `qdrant-index`:
 
 ```powershell
-$env:CLAW_RAG_QDRANT_URL = "http://127.0.0.1:6334"
-$env:CLAW_RAG_QDRANT_COLLECTION = "claw_rag_chunks"
+$env:ENE_RAG_QDRANT_URL = "http://127.0.0.1:6334"
+$env:ENE_RAG_QDRANT_COLLECTION = "ene_rag_chunks"
 
 # (опционально) без реального API для эмбеддингов
-$env:CLAW_RAG_MOCK_PROVIDERS = "1"
+$env:ENE_RAG_MOCK_PROVIDERS = "1"
 
-cargo run -p claw-rag-service --features qdrant-index -- ingest --workspace "D:\v\kria\s6"
+cargo run -p ene-rag-service --features qdrant-index -- ingest --workspace "D:\v\kria\s6"
 ```
 
 `ingest` сам создаст коллекцию, если её ещё нет (по размерности эмбеддингов).
 
-### Запуск через Docker (Qdrant + claw-rag-service)
+### Запуск через Docker (Qdrant + ene-rag-service)
 
 Если хочется поднимать всё одной командой, удобнее использовать `docker compose`.
 
 1) Запуск сервисов:
 
 ```powershell
-cd D:\path\to\claw-code-main
+cd D:\path\to\ene-main
 docker compose up --build
 ```
 
-Примечание: образ `rag-serve`/`rag-ingest` собирается на достаточно свежем Rust (см. `rust/crates/claw-rag-service/Dockerfile`), потому что `qdrant-client` может требовать более новую версию Rust, чем старые pinned-теги.
+Примечание: образ `rag-serve`/`rag-ingest` собирается на достаточно свежем Rust (см. `rust/crates/ene-rag-service/Dockerfile`), потому что `qdrant-client` может требовать более новую версию Rust, чем старые pinned-теги.
 
 Если сборка Docker падает и вы видите строки вроде `transferring context: 21.02GB`, проверьте что:
 
@@ -353,16 +353,16 @@ docker compose run --rm rag-ingest ingest --workspace "/workspaces/main"
 
 По умолчанию `rag-ingest` пишет индекс в общий volume, так что `rag-serve` сразу увидит чанки.
 
-### Подключение к `claw-analog`
+### Подключение к `ene-analog`
 
 ```powershell
 $env:RAG_BASE_URL = "http://127.0.0.1:8787"
-cargo run -p claw-analog -- -w "D:\v\kria\s6" "Найди где реализован ingest в RAG сервисе"
+cargo run -p ene-analog -- -w "D:\v\kria\s6" "Найди где реализован ingest в RAG сервисе"
 ```
 
 ## Auto‑TDD (автопроверки после `write_file`/`edit_file`)
 
-В полном `claw` (и в других потребителях `runtime`) можно включить автозапуск линтера/тестов после успешных write-инструментов через `.claw/settings.json`:
+В полном `ene` (и в других потребителях `runtime`) можно включить автозапуск линтера/тестов после успешных write-инструментов через `.ene/settings.json`:
 
 ```json
 {
@@ -378,11 +378,11 @@ cargo run -p claw-analog -- -w "D:\v\kria\s6" "Найди где реализо�
 }
 ```
 
-## Отличия от полного `claw`
+## Отличия от полного `ene`
 
 - Узкий набор инструментов (нет bash/MCP/плагинов).
 - Проще аудировать и ограничивать по `--permission` и лимитам.
-- Основной продукт по-прежнему `cargo run -p rusty-claude-cli` → бинарь `claw`.
+- Основной продукт по-прежнему `cargo run -p rusty-claude-cli` → бинарь `ene`.
 
 ## Дальнейшая разработка
 

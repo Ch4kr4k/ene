@@ -125,7 +125,7 @@ pub(crate) fn build_boot_preflight_snapshot(
         trusted_roots_count: trusted_roots.len(),
         required_binaries: vec![
             BinaryPreflight {
-                name: "claw",
+                name: "ene",
                 available: env::current_exe().is_ok_and(|path| path.exists()),
             },
             BinaryPreflight {
@@ -176,11 +176,11 @@ pub(crate) fn tmux_control_socket_preflight() -> ControlSocketPreflight {
 }
 
 pub(crate) fn last_failed_boot_reason(cwd: &Path) -> Option<String> {
-    env::var("CLAW_LAST_FAILED_BOOT_REASON")
+    env::var("ENE_LAST_FAILED_BOOT_REASON")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .or_else(|| {
-            fs::read_to_string(cwd.join(".claw").join("last-failed-boot.txt"))
+            fs::read_to_string(cwd.join(".ene").join("last-failed-boot.txt"))
                 .ok()
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())

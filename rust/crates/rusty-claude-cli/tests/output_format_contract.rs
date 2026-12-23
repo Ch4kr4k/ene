@@ -48,7 +48,7 @@ fn export_help_emits_bounded_json_when_requested_384() {
     assert_eq!(parsed["command"], "export");
     assert_eq!(
         parsed["usage"],
-        "claw export [--session <id|latest>] [--output <path>] [--output-format <format>]"
+        "ene export [--session <id|latest>] [--output <path>] [--output-format <format>]"
     );
     assert_eq!(parsed["defaults"]["session"], "latest");
     assert!(parsed["options"].as_array().expect("options").len() >= 4);
@@ -60,7 +60,7 @@ fn export_help_preserves_plaintext_in_text_mode_384() {
     let root = unique_temp_dir("export-help-text");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    let output = run_claw(&root, &["export", "--help"], &[]);
+    let output = run_ene(&root, &["export", "--help"], &[]);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -69,7 +69,7 @@ fn export_help_preserves_plaintext_in_text_mode_384() {
     );
     let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
     assert!(stdout.starts_with("Export\n"));
-    assert!(stdout.contains("Usage            claw export"));
+    assert!(stdout.contains("Usage            ene export"));
     serde_json::from_str::<Value>(&stdout).expect_err("text help should remain plaintext");
 }
 
@@ -96,7 +96,7 @@ fn assert_doctor_help_json_contract(parsed: &Value) {
     assert_eq!(parsed["status"], "ok");
     assert_eq!(parsed["topic"], "doctor");
     assert_eq!(parsed["command"], "doctor");
-    assert_eq!(parsed["usage"], "claw doctor [--output-format <format>]");
+    assert_eq!(parsed["usage"], "ene doctor [--output-format <format>]");
     assert_eq!(parsed["local_only"], true);
     assert_eq!(parsed["requires_credentials"], false);
     assert_eq!(parsed["requires_provider_request"], false);
@@ -120,7 +120,7 @@ fn doctor_help_text_stays_plaintext_and_local_702() {
     let root = unique_temp_dir("doctor-help-text-702");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    let output = run_claw(&root, &["doctor", "--help"], &[]);
+    let output = run_ene(&root, &["doctor", "--help"], &[]);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -129,7 +129,7 @@ fn doctor_help_text_stays_plaintext_and_local_702() {
     );
     let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
     assert!(stdout.starts_with("Doctor\n"));
-    assert!(stdout.contains("Usage            claw doctor"));
+    assert!(stdout.contains("Usage            ene doctor"));
     assert!(stdout.contains("no provider request or session resume required"));
     serde_json::from_str::<Value>(&stdout).expect_err("text help should remain plaintext");
 }
@@ -139,14 +139,14 @@ fn resume_session_compact_help_short_circuits_before_config_or_auth_427() {
     let root = unique_temp_dir("session-help-local-427");
     let config_home = root.join("config-home");
     let home = root.join("home");
-    fs::create_dir_all(root.join(".claw")).expect("project config dir should exist");
+    fs::create_dir_all(root.join(".ene")).expect("project config dir should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
-    fs::write(root.join(".claw").join("settings.json"), "{").expect("broken config should write");
+    fs::write(root.join(".ene").join("settings.json"), "{").expect("broken config should write");
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -162,7 +162,7 @@ fn resume_session_compact_help_short_circuits_before_config_or_auth_427() {
         (&["compact", "--help"], "Compact\n"),
     ];
     for (args, heading) in text_cases {
-        let output = run_claw(&root, args, &envs);
+        let output = run_ene(&root, args, &envs);
         assert!(
             output.status.success(),
             "{args:?} should exit 0 before auth/config; stdout:\n{}\n\nstderr:\n{}",
@@ -215,7 +215,7 @@ fn resume_missing_session_json_reports_local_store_before_auth_427() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -224,7 +224,7 @@ fn resume_missing_session_json_reports_local_store_before_auth_427() {
         ("OPENAI_API_KEY", ""),
     ];
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "resume",
@@ -256,7 +256,7 @@ fn resume_missing_session_json_reports_local_store_before_auth_427() {
     assert!(
         parsed["sessions_dir"]
             .as_str()
-            .is_some_and(|path| path.contains(".claw") && path.contains("sessions")),
+            .is_some_and(|path| path.contains(".ene") && path.contains("sessions")),
         "missing-session JSON should expose the searched sessions_dir: {parsed}"
     );
 }
@@ -281,7 +281,7 @@ fn version_emits_json_when_requested() {
     assert!(
         parsed["human_readable"]
             .as_str()
-            .is_some_and(|text| text.contains("Claw Code")),
+            .is_some_and(|text| text.contains("Ene")),
         "version JSON should keep text output only in human_readable: {parsed}"
     );
     let git_sha = parsed["git_sha"]
@@ -366,7 +366,7 @@ fn version_status_doctor_include_binary_provenance_797() {
     let root = git_temp_dir("binary-provenance-797");
     fs::write(root.join("tracked.txt"), "v1").expect("write tracked file");
     let git_commands: &[&[&str]] = &[
-        &["config", "user.email", "test@claw.test"],
+        &["config", "user.email", "test@ene.test"],
         &["config", "user.name", "Test"],
         &["add", "tracked.txt"],
         &["commit", "-m", "init"],
@@ -459,7 +459,7 @@ fn direct_resume_safe_slash_commands_route_to_local_json_actions_831() {
         ("/diff", "diff", &["ok"][..]),
         ("/status", "status", &["ok"][..]),
     ] {
-        let output = run_claw(&root, &["--output-format", "json", command], &[]);
+        let output = run_ene(&root, &["--output-format", "json", command], &[]);
         assert!(
             output.status.success(),
             "{command} should route to a local CliAction, stdout:\n{}\n\nstderr:\n{}",
@@ -525,7 +525,7 @@ fn default_permission_mode_is_workspace_write_and_audited_428() {
     fs::create_dir_all(&home).expect("home should exist");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -591,7 +591,7 @@ fn invalid_permission_mode_json_is_typed_428() {
     let root = unique_temp_dir("invalid-permission-mode-428");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--permission-mode",
@@ -661,7 +661,7 @@ fn global_cwd_flag_reports_typed_invalid_paths_429() {
     fs::write(&file, "not a dir").expect("file fixture should write");
 
     let missing = root.join("missing");
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--cwd",
@@ -682,7 +682,7 @@ fn global_cwd_flag_reports_typed_invalid_paths_429() {
     assert_eq!(parsed["path"], missing.to_str().expect("utf8 missing path"));
     assert!(output.stderr.is_empty());
 
-    let file_output = run_claw(
+    let file_output = run_ene(
         &root,
         &[
             "--cwd",
@@ -699,7 +699,7 @@ fn global_cwd_flag_reports_typed_invalid_paths_429() {
     assert_eq!(file_json["kind"], "invalid_cwd");
     assert_eq!(file_json["reason"], "not_a_directory");
 
-    let empty_output = run_claw(&root, &["--cwd", "", "status", "--output-format=json"], &[]);
+    let empty_output = run_ene(&root, &["--cwd", "", "status", "--output-format=json"], &[]);
     assert_eq!(empty_output.status.code(), Some(1));
     let empty_stdout = String::from_utf8_lossy(&empty_output.stdout);
     let empty_json: Value = serde_json::from_str(empty_stdout.trim())
@@ -714,7 +714,7 @@ fn export_invalid_output_path_reports_typed_json_430() {
     fs::create_dir_all(&root).expect("temp dir should exist");
 
     let missing_relative = "missing/transcript.md";
-    let missing_output = run_claw(
+    let missing_output = run_ene(
         &root,
         &["--output-format", "json", "export", missing_relative],
         &[],
@@ -736,7 +736,7 @@ fn export_invalid_output_path_reports_typed_json_430() {
 
     let directory = root.join("existing-directory");
     fs::create_dir_all(&directory).expect("directory fixture should exist");
-    let directory_output = run_claw(
+    let directory_output = run_ene(
         &root,
         &[
             "--output-format=json",
@@ -773,11 +773,11 @@ fn status_json_accepts_namespaced_model_env_and_surfaces_alias_426() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
-        ("CLAW_MODEL", "opus"),
+        ("ENE_MODEL", "opus"),
         ("ANTHROPIC_MODEL", ""),
         ("ANTHROPIC_DEFAULT_MODEL", ""),
     ];
@@ -791,7 +791,7 @@ fn status_json_accepts_namespaced_model_env_and_surfaces_alias_426() {
         parsed["model_alias_resolved_to"],
         "anthropic/claude-opus-4-7"
     );
-    assert_eq!(parsed["model_env_var"], "CLAW_MODEL");
+    assert_eq!(parsed["model_env_var"], "ENE_MODEL");
 }
 
 #[test]
@@ -805,15 +805,15 @@ fn status_json_warns_on_invalid_model_env_426() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
-        ("CLAW_MODEL", ""),
+        ("ENE_MODEL", ""),
         ("ANTHROPIC_MODEL", "bogus-model-xyz"),
         ("ANTHROPIC_DEFAULT_MODEL", ""),
     ];
-    let output = run_claw(&root, &["--output-format", "json", "status"], &envs);
+    let output = run_ene(&root, &["--output-format", "json", "status"], &envs);
     assert!(
         output.status.success(),
         "invalid env model should produce status warn, not process abort; stdout:\n{}\n\nstderr:\n{}",
@@ -845,8 +845,8 @@ fn acp_guidance_emits_json_when_requested() {
     let root = unique_temp_dir("acp-json");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    // `claw acp` reports how to connect an editor; `claw acp serve` runs it.
-    let output = run_claw(&root, &["--output-format", "json", "acp"], &[]);
+    // `ene acp` reports how to connect an editor; `ene acp serve` runs it.
+    let output = run_ene(&root, &["--output-format", "json", "acp"], &[]);
     assert_eq!(output.status.code(), Some(0), "acp status should succeed");
     let acp: Value =
         serde_json::from_slice(&output.stdout).expect("acp stdout should be valid json");
@@ -854,7 +854,7 @@ fn acp_guidance_emits_json_when_requested() {
     assert_eq!(acp["schema_version"], "1.0");
     assert_eq!(acp["status"], "available");
     assert_eq!(acp["supported"], true);
-    assert_eq!(acp["launch_command"], "claw acp serve");
+    assert_eq!(acp["launch_command"], "ene acp serve");
     assert_eq!(acp["protocol"]["json_rpc"], true);
     assert_eq!(acp["protocol"]["daemon"], false);
     assert!(acp["protocol"]["endpoint"].is_null());
@@ -878,7 +878,7 @@ fn acp_guidance_emits_json_when_requested() {
     assert!(acp["message"]
         .as_str()
         .expect("acp message")
-        .contains("claw acp serve"));
+        .contains("ene acp serve"));
 }
 
 #[test]
@@ -897,7 +897,7 @@ fn inventory_commands_emit_structured_json_when_requested() {
         &[
             ("HOME", isolated_home.to_str().expect("utf8 home")),
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 isolated_config.to_str().expect("utf8 config home"),
             ),
             (
@@ -919,7 +919,7 @@ fn inventory_commands_emit_structured_json_when_requested() {
     let agents_show_env = [
         ("HOME", isolated_home.to_str().expect("utf8 home")),
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             isolated_config.to_str().expect("utf8 config home"),
         ),
         (
@@ -928,8 +928,8 @@ fn inventory_commands_emit_structured_json_when_requested() {
         ),
     ];
     // #789: agents show not-found now exits 1 (parity with skills #788);
-    // use run_claw directly instead of assert_json_command_with_env which checks success.
-    let agents_show_out = run_claw(
+    // use run_ene directly instead of assert_json_command_with_env which checks success.
+    let agents_show_out = run_ene(
         &root,
         &[
             "--output-format",
@@ -1098,7 +1098,7 @@ fn plugins_json_surfaces_lifecycle_contract_when_plugin_is_installed() {
         &[
             ("HOME", home.to_str().expect("home path should be utf8")),
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 config_home.to_str().expect("config path should be utf8"),
             ),
         ],
@@ -1164,7 +1164,7 @@ fn agents_command_emits_structured_agent_entries_when_requested() {
         &[
             ("HOME", home.to_str().expect("utf8 home")),
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 isolated_config.to_str().expect("utf8 config home"),
             ),
             (
@@ -1180,14 +1180,14 @@ fn agents_command_emits_structured_agent_entries_when_requested() {
     assert_eq!(parsed["summary"]["active"], 2);
     assert_eq!(parsed["summary"]["shadowed"], 1);
     assert_eq!(parsed["agents"][0]["name"], "planner");
-    assert_eq!(parsed["agents"][0]["source"]["id"], "project_claw");
+    assert_eq!(parsed["agents"][0]["source"]["id"], "project_ene");
     assert_eq!(parsed["agents"][0]["source"]["label"], "Project roots");
     assert_eq!(parsed["agents"][0]["source"]["detail_label"], Value::Null);
     assert_eq!(parsed["agents"][0]["active"], true);
     assert_eq!(parsed["agents"][1]["name"], "verifier");
     assert_eq!(parsed["agents"][2]["name"], "planner");
     assert_eq!(parsed["agents"][2]["active"], false);
-    assert_eq!(parsed["agents"][2]["shadowed_by"]["id"], "project_claw");
+    assert_eq!(parsed["agents"][2]["shadowed_by"]["id"], "project_ene");
 }
 
 #[test]
@@ -1216,7 +1216,7 @@ fn agents_and_skills_inventory_share_source_schema_702() {
     let envs = [
         ("HOME", home.to_str().expect("utf8 home")),
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             isolated_config.to_str().expect("utf8 config home"),
         ),
         (
@@ -1245,10 +1245,10 @@ fn agents_and_skills_inventory_share_source_schema_702() {
             "inventory source must expose detail_label for a stable cross-resource path: {source}"
         );
     }
-    assert_eq!(agent_source["id"], "project_claw");
+    assert_eq!(agent_source["id"], "project_ene");
     assert_eq!(agent_source["label"], "Project roots");
     assert_eq!(agent_source["detail_label"], Value::Null);
-    assert_eq!(skill_source["id"], "project_claw");
+    assert_eq!(skill_source["id"], "project_ene");
     assert_eq!(skill_source["label"], "Project roots");
     assert_eq!(skill_source["detail_label"], Value::Null);
 
@@ -1258,7 +1258,7 @@ fn agents_and_skills_inventory_share_source_schema_702() {
         .iter()
         .find(|skill| skill["name"] == "deploy")
         .expect("legacy command skill should be listed");
-    assert_eq!(legacy_skill["source"]["id"], "project_claw");
+    assert_eq!(legacy_skill["source"]["id"], "project_ene");
     assert_eq!(legacy_skill["source"]["label"], "Project roots");
     assert_eq!(legacy_skill["source"]["detail_label"], "legacy /commands");
     assert_eq!(
@@ -1293,7 +1293,7 @@ fn bootstrap_and_system_prompt_emit_json_when_requested() {
 }
 
 #[test]
-fn memory_files_load_claude_claw_agents_and_surface_json_438() {
+fn memory_files_load_claude_ene_agents_and_surface_json_438() {
     let root = unique_temp_dir("memory-files-438");
     let config_home = root.join("config-home");
     let home = root.join("home");
@@ -1301,11 +1301,11 @@ fn memory_files_load_claude_claw_agents_and_surface_json_438() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(root.join("CLAUDE.md"), "MARKER-FROM-CLAUDE-MD\n").expect("write CLAUDE.md");
-    fs::write(root.join("CLAW.md"), "MARKER-FROM-CLAW-MD\n").expect("write CLAW.md");
+    fs::write(root.join("ENE.md"), "MARKER-FROM-ENE-MD\n").expect("write ENE.md");
     fs::write(root.join("AGENTS.md"), "MARKER-FROM-AGENTS-MD\n").expect("write AGENTS.md");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -1320,7 +1320,7 @@ fn memory_files_load_claude_claw_agents_and_surface_json_438() {
         .iter()
         .map(|file| file["source"].as_str().expect("memory source"))
         .collect::<Vec<_>>();
-    assert_eq!(sources, vec!["claude_md", "claw_md", "agents_md"]);
+    assert_eq!(sources, vec!["claude_md", "ene_md", "agents_md"]);
     assert!(memory_files
         .iter()
         .all(|file| file["path"].as_str().is_some()));
@@ -1344,10 +1344,10 @@ fn memory_files_load_claude_claw_agents_and_surface_json_438() {
         assert_json_command_with_env(&root, &["--output-format", "json", "system-prompt"], &envs);
     let message = prompt["message"].as_str().expect("prompt message");
     assert!(message.contains("MARKER-FROM-CLAUDE-MD"));
-    assert!(message.contains("MARKER-FROM-CLAW-MD"));
+    assert!(message.contains("MARKER-FROM-ENE-MD"));
     assert!(message.contains("MARKER-FROM-AGENTS-MD"));
     assert_eq!(prompt["memory_file_count"], 3);
-    assert_eq!(prompt["memory_files"][1]["source"], "claw_md");
+    assert_eq!(prompt["memory_files"][1]["source"], "ene_md");
 
     let doctor = assert_json_command_with_env(&root, &["--output-format", "json", "doctor"], &envs);
     let memory = doctor["checks"]
@@ -1390,7 +1390,7 @@ fn memory_discovery_stops_at_git_root_and_reports_origins_439() {
     .expect("write deep");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -1624,7 +1624,7 @@ fn resumed_inventory_commands_emit_structured_json_when_requested() {
         ],
         &[
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 config_home.to_str().expect("utf8 config home"),
             ),
             ("HOME", home.to_str().expect("utf8 home")),
@@ -1645,7 +1645,7 @@ fn resumed_inventory_commands_emit_structured_json_when_requested() {
         ],
         &[
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 config_home.to_str().expect("utf8 config home"),
             ),
             ("HOME", home.to_str().expect("utf8 home")),
@@ -1667,7 +1667,7 @@ fn resumed_inventory_commands_emit_structured_json_when_requested() {
         ],
         &[
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 config_home.to_str().expect("utf8 config home"),
             ),
             ("HOME", home.to_str().expect("utf8 home")),
@@ -1695,7 +1695,7 @@ fn resumed_inventory_commands_emit_structured_json_when_requested() {
         ],
         &[
             (
-                "CLAW_CONFIG_HOME",
+                "ENE_CONFIG_HOME",
                 config_home.to_str().expect("utf8 config home"),
             ),
             ("HOME", home.to_str().expect("utf8 home")),
@@ -1806,11 +1806,11 @@ fn mcp_json_reports_required_optional_and_redacts_secret_values() {
     let root = unique_temp_dir("mcp-required-optional");
     let config_home = unique_temp_dir("mcp-required-optional-config-home");
     let home = root.join("home");
-    fs::create_dir_all(root.join(".claw")).expect("workspace config should exist");
+    fs::create_dir_all(root.join(".ene")).expect("workspace config should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(
-        root.join(".claw").join("settings.json"),
+        root.join(".ene").join("settings.json"),
         r#"{
           "mcpServers": {
             "required-stdio": {
@@ -1836,7 +1836,7 @@ fn mcp_json_reports_required_optional_and_redacts_secret_values() {
     trust_project_config(&root, &config_home);
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("config home"),
         ),
         ("HOME", home.to_str().expect("home")),
@@ -1903,7 +1903,7 @@ fn mcp_degraded_config_and_failed_usage_are_distinct_json_contracts() {
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(
-        workspace.join(".claw.json"),
+        workspace.join(".ene.json"),
         r#"{
           "mcpServers": {
             "valid-server": {
@@ -1927,7 +1927,7 @@ fn mcp_degraded_config_and_failed_usage_are_distinct_json_contracts() {
     trust_project_config(&workspace, &config_home);
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("config home"),
         ),
         ("HOME", home.to_str().expect("home")),
@@ -1981,7 +1981,7 @@ fn mcp_degraded_config_and_failed_usage_are_distinct_json_contracts() {
         "empty-command"
     );
 
-    let failed_output = run_claw(
+    let failed_output = run_ene(
         &workspace,
         &["--output-format", "json", "mcp", "list", "extra"],
         &envs,
@@ -2032,7 +2032,7 @@ fn local_json_surfaces_have_non_empty_action_contract_714() {
     let envs = [
         ("HOME", home.to_str().expect("home utf8")),
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("config utf8"),
         ),
         ("CODEX_HOME", codex_home.to_str().expect("codex utf8")),
@@ -2125,14 +2125,14 @@ fn inventory_commands_deduplicate_config_deprecation_warnings_per_process() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
 
     for args in [&["plugins", "list"][..], &["mcp", "list"][..]] {
-        let output = run_claw(&root, args, &envs);
+        let output = run_ene(&root, args, &envs);
         assert!(
             output.status.success(),
             "args={args:?}\nstdout:\n{}\n\nstderr:\n{}",
@@ -2165,12 +2165,12 @@ fn config_json_reports_deprecations_structurally_without_stderr_duplicate_815() 
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
-    let output = run_claw(&root, &["--output-format", "json", "config"], &envs);
+    let output = run_ene(&root, &["--output-format", "json", "config"], &envs);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2196,7 +2196,7 @@ fn config_json_reports_deprecations_structurally_without_stderr_duplicate_815() 
         "JSON config should not duplicate collected config deprecations on stderr:\n{stderr}"
     );
 
-    let text_output = run_claw(&root, &["config"], &envs);
+    let text_output = run_ene(&root, &["config"], &envs);
     assert!(
         text_output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2225,12 +2225,12 @@ fn status_deduplicates_config_deprecation_warnings_per_invocation_425() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
-    let output = run_claw(&root, &["status"], &envs);
+    let output = run_ene(&root, &["status"], &envs);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2252,16 +2252,16 @@ fn config_json_attributes_precedence_and_shadowed_keys_425() {
     let root = unique_temp_dir("config-precedence-425");
     let config_home = unique_temp_dir("config-precedence-425-config-home");
     let home = root.join("home");
-    fs::create_dir_all(root.join(".claw")).expect("workspace config should exist");
+    fs::create_dir_all(root.join(".ene")).expect("workspace config should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(
-        root.join(".claw.json"),
+        root.join(".ene.json"),
         r#"{"model":"anthropic/claude-sonnet-4-6","env":{"A":"legacy","B":"legacy"}}"#,
     )
     .expect("legacy project config fixture should write");
     fs::write(
-        root.join(".claw").join("settings.json"),
+        root.join(".ene").join("settings.json"),
         r#"{"model":"anthropic/claude-opus-4-6","env":{"A":"settings","C":"settings"}}"#,
     )
     .expect("project settings fixture should write");
@@ -2269,7 +2269,7 @@ fn config_json_attributes_precedence_and_shadowed_keys_425() {
     trust_project_config(&root, &config_home);
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -2282,18 +2282,18 @@ fn config_json_attributes_precedence_and_shadowed_keys_425() {
             file["source"] == "project"
                 && file["path"]
                     .as_str()
-                    .is_some_and(|path| path.ends_with(".claw.json"))
+                    .is_some_and(|path| path.ends_with(".ene.json"))
         })
-        .expect("project .claw.json entry");
+        .expect("project .ene.json entry");
     let settings = files
         .iter()
         .find(|file| {
             file["source"] == "project"
                 && file["path"]
                     .as_str()
-                    .is_some_and(|path| path.ends_with(".claw/settings.json"))
+                    .is_some_and(|path| path.ends_with(".ene/settings.json"))
         })
-        .expect("project .claw/settings.json entry");
+        .expect("project .ene/settings.json entry");
 
     assert_eq!(legacy["status"], "loaded");
     assert_eq!(settings["status"], "loaded");
@@ -2326,7 +2326,7 @@ fn config_json_attributes_precedence_and_shadowed_keys_425() {
             .expect("legacy winning keys")
             .iter()
             .any(|value| value.as_str() == Some("env.B")),
-        "unshadowed legacy keys should remain attributed to .claw.json: {legacy}"
+        "unshadowed legacy keys should remain attributed to .ene.json: {legacy}"
     );
 }
 
@@ -2337,12 +2337,12 @@ fn config_section_json_tolerates_unknown_keys_as_warnings_425() {
     let home = root.join("home");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
-    fs::write(root.join(".claw.json"), r#"{"model":"opus","alpha":"x"}"#)
+    fs::write(root.join(".ene.json"), r#"{"model":"opus","alpha":"x"}"#)
         .expect("legacy config fixture should write");
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -2373,24 +2373,24 @@ fn config_json_reports_structured_unloaded_file_reasons_407() {
     let root = unique_temp_dir("config-file-status-407");
     let config_home = root.join("config-home");
     let home = root.join("home");
-    fs::create_dir_all(root.join(".claw")).expect("workspace config should exist");
+    fs::create_dir_all(root.join(".ene")).expect("workspace config should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
-    fs::write(root.join(".claw.json"), "{not json").expect("legacy skip fixture should write");
+    fs::write(root.join(".ene.json"), "{not json").expect("legacy skip fixture should write");
     fs::write(
-        root.join(".claw").join("settings.json"),
+        root.join(".ene").join("settings.json"),
         r#"{"model":"opus"}"#,
     )
     .expect("project config fixture should write");
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
-    let output = run_claw(&root, &["--output-format", "json", "config"], &envs);
+    let output = run_ene(&root, &["--output-format", "json", "config"], &envs);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2438,22 +2438,22 @@ fn config_json_list_reports_parse_errors_without_dropping_file_statuses_407() {
     let root = unique_temp_dir("config-file-load-error-407");
     let config_home = root.join("config-home");
     let home = root.join("home");
-    fs::create_dir_all(root.join(".claw")).expect("workspace config should exist");
+    fs::create_dir_all(root.join(".ene")).expect("workspace config should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
     fs::create_dir_all(&home).expect("home should exist");
     fs::write(config_home.join("settings.json"), r#"{"model":"sonnet"}"#)
         .expect("user config fixture should write");
-    fs::write(root.join(".claw").join("settings.json"), "{not json")
+    fs::write(root.join(".ene").join("settings.json"), "{not json")
         .expect("invalid project config fixture should write");
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
-    let output = run_claw(&root, &["--output-format", "json", "config"], &envs);
+    let output = run_ene(&root, &["--output-format", "json", "config"], &envs);
     assert!(
         output.status.success(),
         "config list should be best-effort even with one parse-broken file; stdout:\n{}\n\nstderr:\n{}",
@@ -2491,7 +2491,7 @@ fn global_json_surfaces_suppress_config_deprecation_stderr_810_821_824() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -2543,7 +2543,7 @@ fn global_json_surfaces_suppress_config_deprecation_stderr_810_821_824() {
             "list",
         ),
     ] {
-        let output = run_claw(&root, &args, &envs);
+        let output = run_ene(&root, &args, &envs);
         assert!(
             output.status.success(),
             "args={args:?}\nstdout:\n{}\n\nstderr:\n{}",
@@ -2587,13 +2587,13 @@ fn local_text_surface_preserves_config_deprecation_stderr_816() {
 
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
     ];
 
-    let output = run_claw(&root, &["doctor"], &envs);
+    let output = run_ene(&root, &["doctor"], &envs);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2612,7 +2612,7 @@ fn assert_json_command(current_dir: &Path, args: &[&str]) -> Value {
 }
 
 fn assert_json_command_with_env(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Value {
-    let output = run_claw(current_dir, args, envs);
+    let output = run_ene(current_dir, args, envs);
     assert!(
         output.status.success(),
         "stdout:\n{}\n\nstderr:\n{}",
@@ -2636,10 +2636,10 @@ fn assert_non_empty_action(parsed: &Value, args: &[&str]) {
     );
 }
 
-fn run_claw(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = hermetic(env!("CARGO_BIN_EXE_claw"));
+fn run_ene(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = hermetic(env!("CARGO_BIN_EXE_ene"));
     command.current_dir(current_dir).args(args);
-    for key in ["CLAW_OUTPUT_FORMAT", "CLAW_LOG", "RUST_LOG"] {
+    for key in ["ENE_OUTPUT_FORMAT", "ENE_LOG", "RUST_LOG"] {
         if !envs.iter().any(|(env_key, _)| *env_key == key) {
             command.env_remove(key);
         }
@@ -2647,7 +2647,7 @@ fn run_claw(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output 
     for (key, value) in envs {
         command.env(key, value);
     }
-    command.output().expect("claw should launch")
+    command.output().expect("ene should launch")
 }
 
 fn parse_json_stdout(output: &Output, context: &str) -> Value {
@@ -2712,26 +2712,26 @@ fn write_legacy_command(root: &Path, name: &str, description: &str) {
     .expect("legacy command fixture should write");
 }
 
-/// A `claw` command that cannot see the developer's own setup: a fresh,
-/// empty home and config home (so `~/.claw/settings.json`, its default model
+/// An `ene` command that cannot see the developer's own setup: a fresh,
+/// empty home and config home (so `~/.ene/settings.json`, its default model
 /// and `modelServers` do not apply), no local-server variables, and no model
-/// server started or stopped. A test that sets `HOME` or `CLAW_CONFIG_HOME`
+/// server started or stopped. A test that sets `HOME` or `ENE_CONFIG_HOME`
 /// itself overrides these, since a later `.env` wins.
 fn hermetic(bin: &str) -> Command {
     let home = unique_temp_dir("home");
-    fs::create_dir_all(home.join(".claw")).expect("temp home should exist");
+    fs::create_dir_all(home.join(".ene")).expect("temp home should exist");
     let mut command = Command::new(bin);
     command
         .env("HOME", &home)
-        .env("CLAW_CONFIG_HOME", home.join(".claw"))
-        .env("CLAW_MANAGE_SERVER", "0")
-        .env_remove("CLAW_LOCAL_BASE_URL")
-        .env_remove("CLAW_LOCAL_API_KEY")
-        .env_remove("CLAW_SEARXNG_URL");
+        .env("ENE_CONFIG_HOME", home.join(".ene"))
+        .env("ENE_MANAGE_SERVER", "0")
+        .env_remove("ENE_LOCAL_BASE_URL")
+        .env_remove("ENE_LOCAL_API_KEY")
+        .env_remove("ENE_SEARXNG_URL");
     command
 }
 
-/// The user approving the workspace's config files with `claw trust`; these
+/// The user approving the workspace's config files with `ene trust`; these
 /// tests are about what the files set, not about the trust gate. The config
 /// home must be outside the workspace, which cannot vouch for itself.
 fn trust_project_config(cwd: &Path, config_home: &Path) {
@@ -2748,14 +2748,14 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .as_millis();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "claw-output-format-{label}-{}-{millis}-{counter}",
+        "ene-output-format-{label}-{}-{millis}-{counter}",
         std::process::id()
     ))
 }
 
 #[test]
 fn diff_json_has_status_and_result_field_702() {
-    // #458/#702: `claw diff --output-format json` must have status ∈ {ok,error}
+    // #458/#702: `ene diff --output-format json` must have status ∈ {ok,error}
     // and a `result` field to distinguish clean/changes/no-repo states.
     let root = unique_temp_dir("diff-json-status");
     fs::create_dir_all(&root).expect("temp dir should exist");
@@ -2825,7 +2825,7 @@ fn diff_json_changed_file_count_deduplication_733() {
         .output()
         .expect("git init");
     Command::new("git")
-        .args(["config", "user.email", "test@claw.test"])
+        .args(["config", "user.email", "test@ene.test"])
         .current_dir(&root)
         .output()
         .expect("git config email");
@@ -2847,12 +2847,12 @@ fn diff_json_changed_file_count_deduplication_733() {
         .expect("git commit");
 
     // Clean state: changed_file_count must be 0
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
     let clean = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "diff"])
         .output()
-        .expect("claw diff clean");
+        .expect("ene diff clean");
     let clean_json: serde_json::Value =
         serde_json::from_slice(&clean.stdout).expect("diff clean stdout must be valid JSON");
     assert_eq!(clean_json["result"], "clean", "fresh repo must be clean");
@@ -2876,7 +2876,7 @@ fn diff_json_changed_file_count_deduplication_733() {
         .current_dir(&root)
         .args(["--output-format", "json", "diff"])
         .output()
-        .expect("claw diff dirty");
+        .expect("ene diff dirty");
     let dirty_json: serde_json::Value =
         serde_json::from_slice(&dirty.stdout).expect("diff dirty stdout must be valid JSON");
     assert_eq!(
@@ -2892,93 +2892,93 @@ fn diff_json_changed_file_count_deduplication_733() {
 
 #[test]
 fn prompt_no_arg_json_error_kind_750() {
-    // #751/#750/#823: `claw prompt --output-format json` with no prompt argument must emit
+    // #751/#750/#823: `ene prompt --output-format json` with no prompt argument must emit
     // error_kind:"missing_prompt" with stdout JSON, empty stderr, and a non-empty hint.
     // Before #823 the structured envelope could be routed to stderr, leaving stdout empty.
     let root = unique_temp_dir("prompt-no-arg");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     let output = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "prompt"])
         .output()
-        .expect("claw prompt should run");
+        .expect("ene prompt should run");
     assert!(
         !output.status.success(),
-        "claw prompt with no arg must exit non-zero"
+        "ene prompt with no arg must exit non-zero"
     );
     assert_eq!(
         output.status.code(),
         Some(1),
-        "claw prompt with no arg must exit rc=1 (#823)"
+        "ene prompt with no arg must exit rc=1 (#823)"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr, "",
-        "claw prompt (no arg) --output-format json must keep stderr empty (#823); got: {stderr}"
+        "ene prompt (no arg) --output-format json must keep stderr empty (#823); got: {stderr}"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|_| {
         panic!(
-            "claw prompt (no arg) --output-format json must emit valid stdout JSON; got: {stdout}"
+            "ene prompt (no arg) --output-format json must emit valid stdout JSON; got: {stdout}"
         )
     });
     assert_eq!(
         parsed["error_kind"], "missing_prompt",
-        "claw prompt no-arg must have error_kind:missing_prompt (#750/#823); got: {parsed}"
+        "ene prompt no-arg must have error_kind:missing_prompt (#750/#823); got: {parsed}"
     );
     let hint = parsed["hint"].as_str().unwrap_or("");
     assert!(
         !hint.is_empty(),
-        "claw prompt no-arg hint must be non-empty (#750/#823)"
+        "ene prompt no-arg hint must be non-empty (#750/#823)"
     );
     assert!(
-        hint.contains("claw prompt") || hint.contains("echo"),
-        "hint should mention 'claw prompt' or 'echo': {hint}"
+        hint.contains("ene prompt") || hint.contains("echo"),
+        "hint should mention 'ene prompt' or 'echo': {hint}"
     );
 }
 
 #[test]
 fn prompt_empty_arg_json_stdout_missing_prompt_823() {
-    // #823: `claw --output-format json prompt ""` must match the missing prompt
+    // #823: `ene --output-format json prompt ""` must match the missing prompt
     // channel contract: rc=1, stdout JSON, error_kind:"missing_prompt", empty stderr.
     let root = unique_temp_dir("prompt-empty-arg-823");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     let output = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "prompt", ""])
         .output()
-        .expect("claw prompt empty arg should run");
+        .expect("ene prompt empty arg should run");
     assert_eq!(
         output.status.code(),
         Some(1),
-        "claw prompt empty arg must exit rc=1 (#823)"
+        "ene prompt empty arg must exit rc=1 (#823)"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr, "",
-        "claw prompt empty arg --output-format json must keep stderr empty (#823); got: {stderr}"
+        "ene prompt empty arg --output-format json must keep stderr empty (#823); got: {stderr}"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|_| {
         panic!(
-            "claw prompt empty arg --output-format json must emit valid stdout JSON; got: {stdout}"
+            "ene prompt empty arg --output-format json must emit valid stdout JSON; got: {stdout}"
         )
     });
     assert_eq!(
         parsed["error_kind"], "missing_prompt",
-        "claw prompt empty arg must have error_kind:missing_prompt (#823); got: {parsed}"
+        "ene prompt empty arg must have error_kind:missing_prompt (#823); got: {parsed}"
     );
     assert_eq!(
         parsed["action"], "abort",
-        "claw prompt empty arg must retain abort action (#823); got: {parsed}"
+        "ene prompt empty arg must retain abort action (#823); got: {parsed}"
     );
     assert!(
         parsed["hint"].as_str().is_some_and(|h| !h.is_empty()),
-        "claw prompt empty arg missing_prompt hint must be non-empty (#823)"
+        "ene prompt empty arg missing_prompt hint must be non-empty (#823)"
     );
 }
 
@@ -2988,14 +2988,14 @@ fn flag_value_errors_have_error_kind_and_hint_756() {
     // Before #756: all returned error_kind:"unknown" + hint:null.
     let root = unique_temp_dir("flag-value-errors");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     // Case 1: --reasoning-effort with invalid value
     let out = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "--reasoning-effort", "HIGH"])
         .output()
-        .expect("claw --reasoning-effort HIGH should run");
+        .expect("ene --reasoning-effort HIGH should run");
     assert!(
         !out.status.success(),
         "invalid reasoning-effort must exit non-zero"
@@ -3025,7 +3025,7 @@ fn flag_value_errors_have_error_kind_and_hint_756() {
         .current_dir(&root)
         .args(["--output-format", "json", "--model"])
         .output()
-        .expect("claw --model (no value) should run");
+        .expect("ene --model (no value) should run");
     assert!(
         !out2.status.success(),
         "missing --model value must exit non-zero"
@@ -3051,7 +3051,7 @@ fn output_format_flags_and_env_have_typed_contract_433() {
     let root = unique_temp_dir("output-format-433");
     fs::create_dir_all(&root).expect("temp dir");
 
-    let repeated = run_claw(
+    let repeated = run_ene(
         &root,
         &[
             "--output-format",
@@ -3074,7 +3074,7 @@ fn output_format_flags_and_env_have_typed_contract_433() {
     assert_eq!(repeated_json["format_raw"], "JSON");
     assert_eq!(repeated_json["format_overridden"][0], "text");
 
-    let repeated_text = run_claw(
+    let repeated_text = run_ene(
         &root,
         &[
             "--output-format",
@@ -3108,15 +3108,15 @@ fn output_format_flags_and_env_have_typed_contract_433() {
     }
 
     let from_env =
-        assert_json_command_with_env(&root, &["status"], &[("CLAW_OUTPUT_FORMAT", "json")]);
+        assert_json_command_with_env(&root, &["status"], &[("ENE_OUTPUT_FORMAT", "json")]);
     assert_eq!(from_env["kind"], "status");
     assert_eq!(from_env["format_source"], "env");
     assert_eq!(from_env["format_raw"], "json");
 
-    let flag_overrides_env = run_claw(
+    let flag_overrides_env = run_ene(
         &root,
         &["--output-format", "json", "status"],
-        &[("CLAW_OUTPUT_FORMAT", "text")],
+        &[("ENE_OUTPUT_FORMAT", "text")],
     );
     assert!(flag_overrides_env.status.success());
     let override_json = parse_json_stdout(&flag_overrides_env, "flag overrides env output-format");
@@ -3128,7 +3128,7 @@ fn output_format_flags_and_env_have_typed_contract_433() {
         Some(0)
     );
 
-    let invalid = run_claw(&root, &["--output-format", "YAML", "status"], &[]);
+    let invalid = run_ene(&root, &["--output-format", "YAML", "status"], &[]);
     assert_eq!(invalid.status.code(), Some(1));
     assert!(
         invalid.stderr.is_empty(),
@@ -3140,7 +3140,7 @@ fn output_format_flags_and_env_have_typed_contract_433() {
     assert_eq!(invalid_json["value"], "YAML");
     assert_eq!(
         invalid_json["expected"],
-        serde_json::json!(["text", "json"])
+        serde_json::json!(["text", "json", "stream-json"])
     );
     assert!(invalid_json["hint"]
         .as_str()
@@ -3149,12 +3149,12 @@ fn output_format_flags_and_env_have_typed_contract_433() {
     let help = assert_json_command(&root, &["--output-format", "json", "help"]);
     let help_text = help["message"].as_str().expect("help message");
     assert!(
-        help_text.contains("CLAW_OUTPUT_FORMAT"),
-        "help should document CLAW_OUTPUT_FORMAT: {help_text}"
+        help_text.contains("ENE_OUTPUT_FORMAT"),
+        "help should document ENE_OUTPUT_FORMAT: {help_text}"
     );
     assert!(
-        help_text.contains("CLAW_LOG"),
-        "help should document CLAW_LOG: {help_text}"
+        help_text.contains("ENE_LOG"),
+        "help should document ENE_LOG: {help_text}"
     );
     assert!(
         help_text.contains("RUST_LOG"),
@@ -3165,9 +3165,9 @@ fn output_format_flags_and_env_have_typed_contract_433() {
         &root,
         &["doctor"],
         &[
-            ("CLAW_OUTPUT_FORMAT", "json"),
-            ("CLAW_LOG", "debug"),
-            ("RUST_LOG", "claw=debug"),
+            ("ENE_OUTPUT_FORMAT", "json"),
+            ("ENE_LOG", "debug"),
+            ("RUST_LOG", "ene=debug"),
         ],
     );
     let system_check = doctor["checks"]
@@ -3176,9 +3176,9 @@ fn output_format_flags_and_env_have_typed_contract_433() {
         .iter()
         .find(|check| check["name"] == "system")
         .expect("system check");
-    assert_eq!(system_check["claw_output_format"], "json");
-    assert_eq!(system_check["claw_log"], "debug");
-    assert_eq!(system_check["rust_log"], "claw=debug");
+    assert_eq!(system_check["ene_output_format"], "json");
+    assert_eq!(system_check["ene_log"], "debug");
+    assert_eq!(system_check["rust_log"], "ene=debug");
 }
 
 #[test]
@@ -3186,7 +3186,7 @@ fn allowed_tools_errors_have_typed_json_and_alias_map_432() {
     let root = unique_temp_dir("allowed-tools-432");
     fs::create_dir_all(&root).expect("temp dir");
 
-    let missing = run_claw(
+    let missing = run_ene(
         &root,
         &["--allowedTools", "status", "--output-format", "json"],
         &[],
@@ -3204,7 +3204,7 @@ fn allowed_tools_errors_have_typed_json_and_alias_map_432() {
         .as_str()
         .is_some_and(|hint| { hint.contains("--allowedTools") && hint.contains("read,glob") }));
 
-    let invalid = run_claw(
+    let invalid = run_ene(
         &root,
         &["--output-format", "json", "--allowedTools", "teleport"],
         &[],
@@ -3229,7 +3229,7 @@ fn allowed_tools_errors_have_typed_json_and_alias_map_432() {
 
 #[test]
 fn short_p_flag_swallows_no_flags_755() {
-    // #755: `claw -p hello --output-format json` must parse --output-format json
+    // #755: `ene -p hello --output-format json` must parse --output-format json
     // as a flag rather than swallowing it as part of the prompt. Before #755,
     // args[index+1..].join(" ") consumed all remaining tokens into the prompt.
     // After #755, -p consumes exactly one token and remaining flags are parsed.
@@ -3237,7 +3237,7 @@ fn short_p_flag_swallows_no_flags_755() {
     // was interpreted as a flag, not literal prompt text).
     let root = unique_temp_dir("short-p-flags");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     // -p hello --output-format json: with no credentials, should fail with
     // missing_credentials (not missing_prompt), proving --output-format json was parsed.
@@ -3247,10 +3247,10 @@ fn short_p_flag_swallows_no_flags_755() {
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .output()
-        .expect("claw -p should run");
+        .expect("ene -p should run");
     assert!(
         !output.status.success(),
-        "claw -p hello --output-format json must exit non-zero (no credentials)"
+        "ene -p hello --output-format json must exit non-zero (no credentials)"
     );
     // #819/#820/#823: abort envelopes route to stdout in JSON mode
     let raw = String::from_utf8_lossy(&output.stdout)
@@ -3272,14 +3272,14 @@ fn short_p_flag_swallows_no_flags_755() {
         .current_dir(&root)
         .args(["--output-format", "json", "-p", "--model", "sonnet"])
         .output()
-        .expect("claw -p flag-as-prompt should run");
+        .expect("ene -p flag-as-prompt should run");
     let raw2 = String::from_utf8_lossy(&output2.stdout)
         .lines()
         .filter(|l| l.starts_with('{'))
         .collect::<Vec<_>>()
         .join("");
     let parsed2: serde_json::Value = serde_json::from_str(&raw2)
-        .unwrap_or_else(|_| panic!("claw -p --model must emit JSON to stdout; got: {raw2}"));
+        .unwrap_or_else(|_| panic!("ene -p --model must emit JSON to stdout; got: {raw2}"));
     assert_eq!(
         parsed2["error_kind"], "missing_prompt",
         "flag-like token after -p must be rejected as missing_prompt (#755): {parsed2}"
@@ -3292,21 +3292,21 @@ fn short_p_flag_swallows_no_flags_755() {
 
 #[test]
 fn short_p_flag_no_arg_json_error_kind_753() {
-    // #753: `claw --output-format json -p` (no prompt) must emit error_kind:"missing_prompt"
+    // #753: `ene --output-format json -p` (no prompt) must emit error_kind:"missing_prompt"
     // and non-empty hint. Before #753 it returned error_kind:"unknown" + hint:null.
     // Parity with #750 which fixed the explicit `prompt` verb.
     let root = unique_temp_dir("short-p-no-arg");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     let output = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "-p"])
         .output()
-        .expect("claw -p should run");
+        .expect("ene -p should run");
     assert!(
         !output.status.success(),
-        "claw -p with no arg must exit non-zero"
+        "ene -p with no arg must exit non-zero"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let raw = if stdout.trim().starts_with('{') {
@@ -3319,30 +3319,30 @@ fn short_p_flag_no_arg_json_error_kind_753() {
             .join("")
     };
     let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
-        panic!("claw -p (no arg) --output-format json must emit valid JSON; got: {raw}")
+        panic!("ene -p (no arg) --output-format json must emit valid JSON; got: {raw}")
     });
     assert_eq!(
         parsed["error_kind"], "missing_prompt",
-        "claw -p no-arg must have error_kind:missing_prompt (#753); got: {parsed}"
+        "ene -p no-arg must have error_kind:missing_prompt (#753); got: {parsed}"
     );
     let hint = parsed["hint"].as_str().unwrap_or("");
     assert!(
         !hint.is_empty(),
-        "claw -p no-arg hint must be non-empty (#753)"
+        "ene -p no-arg hint must be non-empty (#753)"
     );
     assert!(
-        hint.contains("claw -p") || hint.contains("claw prompt"),
-        "hint should mention 'claw -p' or 'claw prompt': {hint}"
+        hint.contains("ene -p") || hint.contains("ene prompt"),
+        "hint should mention 'ene -p' or 'ene prompt': {hint}"
     );
 }
 
 #[test]
 fn bare_slash_command_hint_745() {
-    // #747/#745: claw <slash-cmd> --output-format json must return non-null hint.
+    // #747/#745: ene <slash-cmd> --output-format json must return non-null hint.
     // bare_slash_command_guidance() previously had no \n so split_error_hint returned hint:null.
     let root = unique_temp_dir("bare-slash-hint");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     // issue and pr are non-resume-supported; commit is resume-supported.
     // All must emit non-null hint in their interactive_only error envelope.
@@ -3352,10 +3352,10 @@ fn bare_slash_command_hint_745() {
             .args(["--output-format", "json", cmd])
             .env("ANTHROPIC_API_KEY", "test")
             .output()
-            .expect("claw should run");
+            .expect("ene should run");
         assert!(
             !output.status.success(),
-            "claw {cmd} outside REPL must exit non-zero"
+            "ene {cmd} outside REPL must exit non-zero"
         );
         // Error envelope is on stderr (type:error path) or stdout
         let stderr = String::from_utf8_lossy(&output.stderr)
@@ -3370,37 +3370,37 @@ fn bare_slash_command_hint_745() {
             stdout.trim().to_string()
         };
         let parsed: serde_json::Value = serde_json::from_str(&raw)
-            .unwrap_or_else(|_| panic!("claw {cmd} must emit JSON; got: {raw}"));
+            .unwrap_or_else(|_| panic!("ene {cmd} must emit JSON; got: {raw}"));
         assert_eq!(
             parsed["error_kind"], "interactive_only",
-            "claw {cmd} must have error_kind:interactive_only (#745)"
+            "ene {cmd} must have error_kind:interactive_only (#745)"
         );
         let hint = parsed["hint"].as_str().unwrap_or("");
         assert!(
             !hint.is_empty(),
-            "claw {cmd} --output-format json hint must be non-empty (#745); got null"
+            "ene {cmd} --output-format json hint must be non-empty (#745); got null"
         );
     }
 }
 
 #[test]
 fn config_unsupported_section_json_hint_741() {
-    // #744/#741: claw config <unknown-section> --output-format json must return
+    // #744/#741: ene config <unknown-section> --output-format json must return
     // error_kind:unsupported_config_section with a non-null hint and supported_sections[].
     // This is the regression guard for #741 (hint was null before fix).
     let root = unique_temp_dir("config-unsupported-section");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
 
     for section in &["list", "show", "bogus"] {
         let output = hermetic(bin)
             .current_dir(&root)
             .args(["--output-format", "json", "config", section])
             .output()
-            .expect("claw config should run");
+            .expect("ene config should run");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|_| {
-            panic!("claw config {section} --output-format json must emit valid JSON; got: {stdout}")
+            panic!("ene config {section} --output-format json must emit valid JSON; got: {stdout}")
         });
         assert_eq!(
             parsed["kind"], "config",
@@ -3435,12 +3435,12 @@ fn config_help_returns_structured_section_list_344() {
     // #344: /config help should return a structured section list, not an error
     let root = unique_temp_dir("config-help");
     fs::create_dir_all(&root).expect("temp dir");
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
     let output = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "config", "help"])
         .output()
-        .expect("claw config help should run");
+        .expect("ene config help should run");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: serde_json::Value =
         serde_json::from_str(stdout.trim()).expect("config help should emit valid JSON");
@@ -3461,20 +3461,20 @@ fn config_help_returns_structured_section_list_344() {
 
 #[test]
 fn export_json_has_kind_702() {
-    // #458/#702: `claw export --output-format json` must emit kind:export.
+    // #458/#702: `ene export --output-format json` must emit kind:export.
     // We check only the kind field to avoid flakiness from session-store state.
     // A success path with an actual session would also carry status:ok.
     let root = unique_temp_dir("export-json-kind");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
     // Run without asserting exit code — may fail with no sessions or legacy sessions.
-    let bin = env!("CARGO_BIN_EXE_claw");
+    let bin = env!("CARGO_BIN_EXE_ene");
     let output = hermetic(bin)
         .current_dir(&root)
         .args(["--output-format", "json", "export"])
         .env("ANTHROPIC_API_KEY", "test")
         .output()
-        .expect("claw binary should run");
+        .expect("ene binary should run");
 
     // On success stdout has kind:export; on failure stderr has type:error.
     // Either way, both envelopes must be valid JSON.
@@ -3514,7 +3514,7 @@ fn export_missing_session_json_error_uses_stdout_819() {
     let root = unique_temp_dir("export-missing-session-819");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -3551,17 +3551,17 @@ fn export_missing_session_json_error_uses_stdout_819() {
 
 #[test]
 fn config_parse_error_has_typed_error_kind_and_hint_764() {
-    // #764: Malformed .claw/settings.json must emit error_kind:config_parse_error
+    // #764: Malformed .ene/settings.json must emit error_kind:config_parse_error
     // and a non-null hint in --output-format json mode (was error_kind:"unknown"
     // + hint:null before #763/#764 fixes).
     let root = unique_temp_dir("config-parse-error-764");
-    fs::create_dir_all(root.join(".claw")).expect("temp .claw dir should exist");
+    fs::create_dir_all(root.join(".ene")).expect("temp .ene dir should exist");
 
     // Write an invalid JSON file (type mismatch: model must be a string)
-    fs::write(root.join(".claw").join("settings.json"), r#"{"model": 99}"#)
+    fs::write(root.join(".ene").join("settings.json"), r#"{"model": 99}"#)
         .expect("settings.json should write");
 
-    let output = run_claw(&root, &["--output-format", "json", "config", "show"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "config", "show"], &[]);
     assert!(
         !output.status.success(),
         "malformed settings.json should cause non-zero exit"
@@ -3587,7 +3587,7 @@ fn config_parse_error_has_typed_error_kind_and_hint_764() {
 
 #[test]
 fn login_logout_subcommands_point_to_repl_commands_765() {
-    // #765: the JSON envelope for `claw login` / `claw logout` must carry a typed
+    // #765: the JSON envelope for `ene login` / `ene logout` must carry a typed
     // error_kind and a non-null hint (before: error_kind:"unknown" + hint:null).
     // This fork has `/login` and `/logout` in the REPL, so the subcommands are
     // interactive-only and the hint names the slash command.
@@ -3595,41 +3595,41 @@ fn login_logout_subcommands_point_to_repl_commands_765() {
     fs::create_dir_all(&root).expect("temp dir should exist");
 
     for subcmd in &["login", "logout"] {
-        let output = run_claw(&root, &["--output-format", "json", subcmd], &[]);
+        let output = run_ene(&root, &["--output-format", "json", subcmd], &[]);
         assert!(
             !output.status.success(),
-            "claw {subcmd} should exit non-zero"
+            "ene {subcmd} should exit non-zero"
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         let json_line = stdout
             .lines()
             .find(|l| l.trim_start().starts_with('{'))
-            .unwrap_or_else(|| panic!("claw {subcmd} stdout should contain a JSON envelope (#819/#820/#823: abort envelopes route to stdout in JSON mode)"));
+            .unwrap_or_else(|| panic!("ene {subcmd} stdout should contain a JSON envelope (#819/#820/#823: abort envelopes route to stdout in JSON mode)"));
         let parsed: serde_json::Value =
             serde_json::from_str(json_line).expect("error envelope should be valid JSON");
 
         assert_eq!(
             parsed["error_kind"], "interactive_only",
-            "claw {subcmd} must return error_kind:interactive_only (#765)"
+            "ene {subcmd} must return error_kind:interactive_only (#765)"
         );
         let hint = parsed["hint"].as_str().unwrap_or("");
         assert!(
             hint.contains(&format!("/{subcmd}")),
-            "claw {subcmd} hint must name the /{subcmd} REPL command, got: {hint:?}"
+            "ene {subcmd} hint must name the /{subcmd} REPL command, got: {hint:?}"
         );
     }
 }
 
 #[test]
 fn diff_extra_args_have_typed_error_kind_and_hint_766() {
-    // #766: `claw diff --bogus` returned error_kind:"unknown" + hint:null.
+    // #766: `ene diff --bogus` returned error_kind:"unknown" + hint:null.
     // `diff` takes no arguments; extra args were unclassified with no remediation.
     let root = git_temp_dir("diff-extra-args-766");
 
     assert_diff_unexpected_extra_args_json(
         &root,
         &["--output-format", "json", "diff", "--bogus"],
-        "claw diff --bogus",
+        "ene diff --bogus",
     );
 }
 
@@ -3643,11 +3643,11 @@ fn diff_trailing_json_after_malformed_args_is_bounded_json_3129() {
     for (args, label) in [
         (
             &["diff", "--bogus-flag", "--output-format", "json"][..],
-            "claw diff --bogus-flag --output-format json",
+            "ene diff --bogus-flag --output-format json",
         ),
         (
             &["diff", "does-not-exist", "--output-format", "json"][..],
-            "claw diff does-not-exist --output-format json",
+            "ene diff does-not-exist --output-format json",
         ),
         (
             &[
@@ -3657,7 +3657,7 @@ fn diff_trailing_json_after_malformed_args_is_bounded_json_3129() {
                 "--output-format",
                 "json",
             ][..],
-            "claw diff --cached --bogus-flag --output-format json",
+            "ene diff --cached --bogus-flag --output-format json",
         ),
     ] {
         assert_diff_unexpected_extra_args_json(&root, args, label);
@@ -3677,7 +3677,7 @@ fn git_temp_dir(prefix: &str) -> PathBuf {
 }
 
 fn assert_diff_unexpected_extra_args_json(root: &Path, args: &[&str], label: &str) {
-    let output = run_claw(root, args, &[]);
+    let output = run_ene(root, args, &[]);
     assert!(
         !output.status.success(),
         "{label} should exit non-zero; stdout:\n{}\nstderr:\n{}",
@@ -3719,20 +3719,20 @@ fn assert_diff_unexpected_extra_args_json(root: &Path, args: &[&str], label: &st
 
 #[test]
 fn resume_non_slash_trailing_arg_has_typed_error_kind_and_hint_768() {
-    // #768: `claw --resume latest compact` (missing leading /) returned
+    // #768: `ene --resume latest compact` (missing leading /) returned
     // error_kind:"unknown" + hint:null. Resume is orchestration-critical;
     // wrappers need a machine-readable signal with a recovery hint.
     let root = unique_temp_dir("resume-invalid-arg-768");
     fs::create_dir_all(&root).expect("temp dir should exist");
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &["--output-format", "json", "--resume", "latest", "compact"],
         &[],
     );
     assert!(
         !output.status.success(),
-        "claw --resume latest compact should exit non-zero"
+        "ene --resume latest compact should exit non-zero"
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json_line = stdout
@@ -3759,7 +3759,7 @@ fn resume_non_slash_trailing_arg_has_typed_error_kind_and_hint_768() {
 
 #[test]
 fn session_with_unknown_subcommand_returns_interactive_only_not_credentials_767() {
-    // #767: `claw session bogus` bypassed all guards and fell through to
+    // #767: `ene session bogus` bypassed all guards and fell through to
     // CliAction::Prompt, reaching the credential-check gate and returning
     // error_kind:"missing_credentials" instead of a structured routing error.
     // Fix: explicit "session" match arm returns interactive_only guidance.
@@ -3767,27 +3767,27 @@ fn session_with_unknown_subcommand_returns_interactive_only_not_credentials_767(
     fs::create_dir_all(&root).expect("temp dir should exist");
 
     for sub in &["bogus", "nuke", "delete-all"] {
-        let output = run_claw(&root, &["--output-format", "json", "session", sub], &[]);
+        let output = run_ene(&root, &["--output-format", "json", "session", sub], &[]);
         assert!(
             !output.status.success(),
-            "claw session {sub} should exit non-zero"
+            "ene session {sub} should exit non-zero"
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         let json_line = stdout
             .lines()
             .find(|l| l.trim_start().starts_with('{'))
-            .unwrap_or_else(|| panic!("claw session {sub} stderr should contain JSON"));
+            .unwrap_or_else(|| panic!("ene session {sub} stderr should contain JSON"));
         let parsed: serde_json::Value =
             serde_json::from_str(json_line).expect("error envelope should be valid JSON");
 
         assert_eq!(
             parsed["error_kind"], "interactive_only",
-            "claw session {sub} must return error_kind:interactive_only (#767), not missing_credentials"
+            "ene session {sub} must return error_kind:interactive_only (#767), not missing_credentials"
         );
         let hint = parsed["hint"].as_str().unwrap_or("");
         assert!(
             !hint.is_empty(),
-            "claw session {sub} must return non-null hint (#767)"
+            "ene session {sub} must return non-null hint (#767)"
         );
         assert!(
             hint.contains("/session") || hint.contains("--resume"),
@@ -3798,8 +3798,8 @@ fn session_with_unknown_subcommand_returns_interactive_only_not_credentials_767(
 
 #[test]
 fn slash_only_verbs_with_args_return_interactive_only_not_credentials_770() {
-    // #770: `claw cost breakdown`, `claw clear --force`, `claw memory reset`,
-    // and `claw ultraplan bogus` all fell through to CliAction::Prompt and
+    // #770: `ene cost breakdown`, `ene clear --force`, `ene memory reset`,
+    // and `ene ultraplan bogus` all fell through to CliAction::Prompt and
     // reached the credential gate, returning error_kind:"missing_credentials".
     // These remain slash-only commands; multi-token invocations should return
     // interactive_only guidance. `model` is now a local bounded surface (#807).
@@ -3818,10 +3818,10 @@ fn slash_only_verbs_with_args_return_interactive_only_not_credentials_770() {
             .chain(std::iter::once("json"))
             .chain(args.iter().copied())
             .collect();
-        let output = run_claw(&root, &full_args, &[]);
+        let output = run_ene(&root, &full_args, &[]);
         assert!(
             !output.status.success(),
-            "claw {} should exit non-zero",
+            "ene {} should exit non-zero",
             args.join(" ")
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -3831,7 +3831,7 @@ fn slash_only_verbs_with_args_return_interactive_only_not_credentials_770() {
             .find(|l| l.trim_start().starts_with('{'))
             .unwrap_or_else(|| {
                 panic!(
-                    "claw {} stderr should contain JSON, got: {stderr}",
+                    "ene {} stderr should contain JSON, got: {stderr}",
                     args.join(" ")
                 )
             });
@@ -3841,13 +3841,13 @@ fn slash_only_verbs_with_args_return_interactive_only_not_credentials_770() {
         assert_eq!(
             parsed["error_kind"],
             "interactive_only",
-            "claw {} must return error_kind:interactive_only (#770), not missing_credentials",
+            "ene {} must return error_kind:interactive_only (#770), not missing_credentials",
             args.join(" ")
         );
         let hint = parsed["hint"].as_str().unwrap_or("");
         assert!(
             !hint.is_empty(),
-            "claw {} must return non-null hint (#770)",
+            "ene {} must return non-null hint (#770)",
             args.join(" ")
         );
     }
@@ -3855,7 +3855,7 @@ fn slash_only_verbs_with_args_return_interactive_only_not_credentials_770() {
 
 #[test]
 fn agents_plugins_mcp_unknown_subcommand_have_hint_774() {
-    // #774: `claw agents bogus`, `claw plugins bogus`, `claw mcp bogus` returned
+    // #774: `ene agents bogus`, `ene plugins bogus`, `ene mcp bogus` returned
     // hint:null despite having correct error_kind. Fixed by adding \n delimiter
     // to error strings in commands/src/lib.rs and explicit hint in mcp JSON envelope.
     let root = unique_temp_dir("unknown-subcommands-774");
@@ -3863,7 +3863,7 @@ fn agents_plugins_mcp_unknown_subcommand_have_hint_774() {
 
     // agents bogus
     {
-        let output = run_claw(&root, &["--output-format", "json", "agents", "bogus"], &[]);
+        let output = run_ene(&root, &["--output-format", "json", "agents", "bogus"], &[]);
         assert!(!output.status.success(), "agents bogus should fail");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let json_line = stdout
@@ -3885,7 +3885,7 @@ fn agents_plugins_mcp_unknown_subcommand_have_hint_774() {
 
     // plugins bogus
     {
-        let output = run_claw(&root, &["--output-format", "json", "plugins", "bogus"], &[]);
+        let output = run_ene(&root, &["--output-format", "json", "plugins", "bogus"], &[]);
         assert!(!output.status.success(), "plugins bogus should fail");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let json_line = stdout
@@ -3903,7 +3903,7 @@ fn agents_plugins_mcp_unknown_subcommand_have_hint_774() {
 
     // mcp bogus
     {
-        let output = run_claw(&root, &["--output-format", "json", "mcp", "bogus"], &[]);
+        let output = run_ene(&root, &["--output-format", "json", "mcp", "bogus"], &[]);
         assert!(!output.status.success(), "mcp bogus should fail");
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3929,7 +3929,7 @@ fn mcp_show_missing_server_name_returns_missing_argument_830() {
     let root = unique_temp_dir("mcp-show-missing-830");
     fs::create_dir_all(&root).expect("temp dir");
 
-    let output = run_claw(&root, &["--output-format", "json", "mcp", "show"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "mcp", "show"], &[]);
     assert!(
         !output.status.success(),
         "mcp show without server must fail"
@@ -3985,27 +3985,27 @@ fn interactive_only_guard_batch_769_to_771() {
         &["fork", "newbranch"],
     ];
 
-    let model_output = run_claw(
+    let model_output = run_ene(
         &root,
         &["--output-format", "json", "model", "opus", "extra"],
         &[],
     );
     assert!(
         !model_output.status.success(),
-        "claw model opus extra should exit non-zero"
+        "ene model opus extra should exit non-zero"
     );
     let model_stdout = String::from_utf8_lossy(&model_output.stdout);
     let model_json: serde_json::Value = serde_json::from_str(model_stdout.trim())
-        .unwrap_or_else(|_| panic!("claw model opus extra should emit JSON, got: {model_stdout}"));
+        .unwrap_or_else(|_| panic!("ene model opus extra should emit JSON, got: {model_stdout}"));
     assert_eq!(
         model_json["error_kind"], "unexpected_extra_args",
-        "claw model opus extra should now stay local and typed (#807), not missing_credentials: {model_json}"
+        "ene model opus extra should now stay local and typed (#807), not missing_credentials: {model_json}"
     );
     assert!(
         model_json["hint"]
             .as_str()
             .is_some_and(|hint| !hint.is_empty()),
-        "claw model opus extra should include a usage hint: {model_json}"
+        "ene model opus extra should include a usage hint: {model_json}"
     );
 
     for args in cases {
@@ -4013,10 +4013,10 @@ fn interactive_only_guard_batch_769_to_771() {
             .chain(std::iter::once("json"))
             .chain(args.iter().copied())
             .collect();
-        let output = run_claw(&root, &full_args, &[]);
+        let output = run_ene(&root, &full_args, &[]);
         assert!(
             !output.status.success(),
-            "claw {} should exit non-zero",
+            "ene {} should exit non-zero",
             args.join(" ")
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -4026,7 +4026,7 @@ fn interactive_only_guard_batch_769_to_771() {
             .find(|l| l.trim_start().starts_with('{'))
             .unwrap_or_else(|| {
                 panic!(
-                    "claw {} should emit JSON, got stderr: {stderr}",
+                    "ene {} should emit JSON, got stderr: {stderr}",
                     args.join(" ")
                 )
             });
@@ -4034,14 +4034,14 @@ fn interactive_only_guard_batch_769_to_771() {
         assert_eq!(
             parsed["error_kind"],
             "interactive_only",
-            "claw {} must return interactive_only, got {:?}",
+            "ene {} must return interactive_only, got {:?}",
             args.join(" "),
             parsed["error_kind"]
         );
         let hint = parsed["hint"].as_str().unwrap_or("");
         assert!(
             !hint.is_empty(),
-            "claw {} must have non-null hint",
+            "ene {} must have non-null hint",
             args.join(" ")
         );
     }
@@ -4067,7 +4067,7 @@ fn resume_plugin_mutations_are_typed_interactive_only_777() {
 
     for mutation in &["install", "enable", "disable", "uninstall", "update"] {
         let cmd = format!("/plugins {mutation} my-plugin");
-        let output = run_claw(
+        let output = run_ene(
             &root,
             &[
                 "--resume",
@@ -4102,7 +4102,7 @@ fn resume_plugin_mutations_are_typed_interactive_only_777() {
             "/plugins {mutation} must have non-null hint (#777)"
         );
         assert!(
-            hint.contains("claw") || hint.contains("REPL") || hint.contains("plugins"),
+            hint.contains("ene") || hint.contains("REPL") || hint.contains("plugins"),
             "/plugins {mutation} hint must reference live session or CLI, got: {hint:?}"
         );
     }
@@ -4123,7 +4123,7 @@ fn resume_skills_invocation_is_typed_interactive_only_779() {
     let session_file = write_session_fixture(&root, "resume-skills-779", None);
 
     // A non-empty skills arg that would classify as Invoke
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--resume",
@@ -4158,14 +4158,14 @@ fn resume_skills_invocation_is_typed_interactive_only_779() {
         "resumed /skills invocation must have non-null hint (#779)"
     );
     assert!(
-        hint.contains("claw") || hint.contains("REPL") || hint.contains("skills"),
+        hint.contains("ene") || hint.contains("REPL") || hint.contains("skills"),
         "hint must reference live session or CLI, got: {hint:?}"
     );
 }
 
 #[test]
 fn acp_unsupported_invocation_has_hint_782() {
-    // #782: `claw acp start` returned error_kind:unsupported_acp_invocation but hint:null
+    // #782: `ene acp start` returned error_kind:unsupported_acp_invocation but hint:null
     // because the remediation text was on the same line as the error message.
     // Fix: add \n-delimited hint so split_error_hint extracts it.
     let root = unique_temp_dir("acp-unsupported-782");
@@ -4176,7 +4176,7 @@ fn acp_unsupported_invocation_has_hint_782() {
         .output()
         .ok();
 
-    let output = run_claw(&root, &["--output-format", "json", "acp", "start"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "acp", "start"], &[]);
     assert!(!output.status.success(), "acp start should fail");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json_line = stdout
@@ -4200,7 +4200,7 @@ fn acp_unsupported_invocation_has_hint_782() {
 
 #[test]
 fn init_json_envelope_has_hint_and_already_initialized_783() {
-    // #783: claw --output-format json init was missing the hint field entirely.
+    // #783: ene --output-format json init was missing the hint field entirely.
     // Also added already_initialized: bool so orchestrators can detect the idempotent
     // case without checking created.len() == 0.
     let root = unique_temp_dir("init-hint-783");
@@ -4212,7 +4212,7 @@ fn init_json_envelope_has_hint_and_already_initialized_783() {
         .ok();
 
     // Fresh init — already_initialized should be false, hint should mention CLAUDE.md
-    let output = run_claw(&root, &["--output-format", "json", "init"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "init"], &[]);
     assert!(output.status.success(), "init should succeed");
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -4246,41 +4246,41 @@ fn init_json_envelope_has_hint_and_already_initialized_783() {
     assert_eq!(
         parsed["created"],
         json!([
-            ".claw/",
-            ".claw/settings.json",
-            ".claw.json",
+            ".ene/",
+            ".ene/settings.json",
+            ".ene.json",
             ".gitignore",
             "CLAUDE.md"
         ]),
-        "fresh init should materialize .claw/settings.json and safe .claw.json"
+        "fresh init should materialize .ene/settings.json and safe .ene.json"
     );
     assert_eq!(
         parsed["deferred"],
-        json!([".claw/sessions/"]),
+        json!([".ene/sessions/"]),
         "session storage should be reported as deferred until first save"
     );
     assert_eq!(parsed["partial"], json!([]));
-    let claw_json = fs::read_to_string(root.join(".claw.json")).expect("read .claw.json");
+    let ene_json = fs::read_to_string(root.join(".ene.json")).expect("read .ene.json");
     assert!(
-        claw_json.contains("\"defaultMode\": \"acceptEdits\""),
-        "init must not scaffold dontAsk in .claw.json: {claw_json}"
+        ene_json.contains("\"defaultMode\": \"acceptEdits\""),
+        "init must not scaffold dontAsk in .ene.json: {ene_json}"
     );
     assert!(
-        !claw_json.contains("dontAsk"),
-        "init must not scaffold unsafe dontAsk permission mode: {claw_json}"
+        !ene_json.contains("dontAsk"),
+        "init must not scaffold unsafe dontAsk permission mode: {ene_json}"
     );
-    let settings_json = root.join(".claw").join("settings.json");
+    let settings_json = root.join(".ene").join("settings.json");
     assert!(
         settings_json.is_file(),
-        "init should template .claw/settings.json"
+        "init should template .ene/settings.json"
     );
     assert!(
-        !root.join(".claw").join("sessions").exists(),
+        !root.join(".ene").join("sessions").exists(),
         "sessions directory should remain deferred until first save"
     );
 
     // Idempotent re-init — already_initialized should be true
-    let output2 = run_claw(&root, &["--output-format", "json", "init"], &[]);
+    let output2 = run_ene(&root, &["--output-format", "json", "init"], &[]);
     assert!(output2.status.success(), "re-init should succeed");
     let stderr2 = String::from_utf8_lossy(&output2.stderr);
     let stdout2 = String::from_utf8_lossy(&output2.stdout);
@@ -4304,48 +4304,43 @@ fn init_json_envelope_has_hint_and_already_initialized_783() {
         "re-init hint should acknowledge workspace exists, got: {hint2:?}"
     );
 
-    let existing_claw_root = unique_temp_dir("init-existing-claw-436");
-    fs::create_dir_all(existing_claw_root.join(".claw")).expect("existing .claw dir");
-    let partial_output = run_claw(
-        &existing_claw_root,
+    let existing_ene_root = unique_temp_dir("init-existing-ene-436");
+    fs::create_dir_all(existing_ene_root.join(".ene")).expect("existing .ene dir");
+    let partial_output = run_ene(
+        &existing_ene_root,
         &["--output-format", "json", "init"],
         &[],
     );
     assert!(
         partial_output.status.success(),
-        "init with existing .claw should succeed"
+        "init with existing .ene should succeed"
     );
     let partial_stdout = String::from_utf8_lossy(&partial_output.stdout);
     let partial: serde_json::Value =
         serde_json::from_str(partial_stdout.trim()).expect("partial init should emit valid JSON");
     assert_eq!(
         partial["partial"],
-        json!([".claw/"]),
-        "existing .claw with newly-created settings should report partial .claw/"
+        json!([".ene/"]),
+        "existing .ene with newly-created settings should report partial .ene/"
     );
     assert_eq!(
         partial["created"],
-        json!([
-            ".claw/settings.json",
-            ".claw.json",
-            ".gitignore",
-            "CLAUDE.md"
-        ]),
-        "init should still create missing sub-files when .claw already exists"
+        json!([".ene/settings.json", ".ene.json", ".gitignore", "CLAUDE.md"]),
+        "init should still create missing sub-files when .ene already exists"
     );
     assert!(
-        existing_claw_root
-            .join(".claw")
+        existing_ene_root
+            .join(".ene")
             .join("settings.json")
             .is_file(),
-        "existing .claw must receive missing settings template"
+        "existing .ene must receive missing settings template"
     );
 }
 
 #[test]
 fn export_arg_errors_have_typed_kind_and_hint_784() {
-    // #784: `claw export --output` (missing flag value) returned error_kind:"unknown" + hint:null.
-    // `claw export a.md b.md` (extra positional) also returned unknown+null.
+    // #784: `ene export --output` (missing flag value) returned error_kind:"unknown" + hint:null.
+    // `ene export a.md b.md` (extra positional) also returned unknown+null.
     // Both export arg errors now use typed prefixes + usage hint.
     let root = unique_temp_dir("export-arg-errors-784");
     fs::create_dir_all(&root).expect("temp dir");
@@ -4356,7 +4351,7 @@ fn export_arg_errors_have_typed_kind_and_hint_784() {
         .ok();
 
     // Missing --output value
-    let out1 = run_claw(
+    let out1 = run_ene(
         &root,
         &["--output-format", "json", "export", "--output"],
         &[],
@@ -4382,7 +4377,7 @@ fn export_arg_errors_have_typed_kind_and_hint_784() {
     );
 
     // Extra positional argument
-    let out2 = run_claw(
+    let out2 = run_ene(
         &root,
         &["--output-format", "json", "export", "first.md", "second.md"],
         &[],
@@ -4410,7 +4405,7 @@ fn export_arg_errors_have_typed_kind_and_hint_784() {
 
 #[test]
 fn unknown_subcommand_returns_typed_kind_785() {
-    // #785: `claw dump` (a near-miss for dump-manifests) returned error_kind:"unknown"
+    // #785: `ene dump` (a near-miss for dump-manifests) returned error_kind:"unknown"
     // because the classifier had no arm for "unknown subcommand:" prose prefix.
     // Fix: added "unknown_subcommand" arm in classify_error_kind.
     let root = unique_temp_dir("unknown-subcommand-785");
@@ -4422,7 +4417,7 @@ fn unknown_subcommand_returns_typed_kind_785() {
         .ok();
 
     // "dump" is close enough to "dump-manifests" to trigger the typo suggestion path
-    let output = run_claw(&root, &["--output-format", "json", "dump"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "dump"], &[]);
     assert!(!output.status.success(), "unknown subcommand should fail");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let j: serde_json::Value = stdout
@@ -4439,14 +4434,14 @@ fn unknown_subcommand_returns_typed_kind_785() {
     // hint should point at the suggestion and/or --help
     let hint = j["hint"].as_str().unwrap_or("");
     assert!(
-        hint.contains("dump-manifests") || hint.contains("--help") || hint.contains("claw"),
+        hint.contains("dump-manifests") || hint.contains("--help") || hint.contains("ene"),
         "hint should reference the suggested subcommand or help, got: {hint:?}"
     );
 }
 
 #[test]
 fn dump_manifests_missing_dir_has_typed_kind_and_hint_786() {
-    // #786: `claw dump-manifests --manifests-dir` (no value) and `--manifests-dir=` (empty)
+    // #786: `ene dump-manifests --manifests-dir` (no value) and `--manifests-dir=` (empty)
     // both emitted plain "--manifests-dir requires a path" with error_kind:"unknown" + hint:null.
     // Fix: use missing_flag_value: prefix + \n usage hint.
     let root = unique_temp_dir("dump-manifests-missing-dir-786");
@@ -4458,7 +4453,7 @@ fn dump_manifests_missing_dir_has_typed_kind_and_hint_786() {
         .ok();
 
     // Case 1: --manifests-dir with no following value (next arg is --output-format)
-    let out1 = run_claw(
+    let out1 = run_ene(
         &root,
         &[
             "--output-format",
@@ -4491,7 +4486,7 @@ fn dump_manifests_missing_dir_has_typed_kind_and_hint_786() {
     );
 
     // Case 2: --manifests-dir= with empty value
-    let out2 = run_claw(
+    let out2 = run_ene(
         &root,
         &[
             "--output-format",
@@ -4521,7 +4516,7 @@ fn dump_manifests_missing_dir_has_typed_kind_and_hint_786() {
 
 #[test]
 fn resume_directory_path_returns_typed_kind_and_hint_787() {
-    // #787: `claw --resume /tmp` (directory instead of .jsonl file) returned
+    // #787: `ene --resume /tmp` (directory instead of .jsonl file) returned
     // error_kind:"session_load_failed" + hint:null. The OS error "Is a directory (os error 21)"
     // had no \n delimiter so split_error_hint returned None, and the resume error path
     // didn't call fallback_hint_for_error_kind.
@@ -4536,7 +4531,7 @@ fn resume_directory_path_returns_typed_kind_and_hint_787() {
         .ok();
 
     // Pass the root directory itself as the session path
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4573,7 +4568,7 @@ fn resume_directory_path_returns_typed_kind_and_hint_787() {
 
 #[test]
 fn skills_show_not_found_emits_single_json_object_788() {
-    // #788: `claw --output-format json skills show no-such-skill` emitted TWO JSON objects:
+    // #788: `ene --output-format json skills show no-such-skill` emitted TWO JSON objects:
     // one from the skills handler (action:"show", status:"error") and a second from the
     // top-level error handler (action:"abort"). The skills handler returned Err() after
     // printing its JSON, which caused the ? propagation to trigger a duplicate envelope.
@@ -4586,7 +4581,7 @@ fn skills_show_not_found_emits_single_json_object_788() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4674,7 +4669,7 @@ fn skills_show_not_found_emits_single_json_object_788() {
 
 #[test]
 fn agents_show_not_found_exits_nonzero_789() {
-    // #789: `claw --output-format json agents show <not-found>` returned exit 0 despite
+    // #789: `ene --output-format json agents show <not-found>` returned exit 0 despite
     // emitting status:"error". print_agents had no error check — just println + Ok(()).
     // Skills was fixed in #788 (exit 1 via process::exit); agents/plugins had the same gap.
     let root = unique_temp_dir("agents-show-exit-789");
@@ -4685,7 +4680,7 @@ fn agents_show_not_found_exits_nonzero_789() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4709,7 +4704,7 @@ fn agents_show_not_found_exits_nonzero_789() {
 
 #[test]
 fn plugins_show_not_found_exits_nonzero_789() {
-    // #789: same as agents — `claw --output-format json plugins show <not-found>` exited 0
+    // #789: same as agents — `ene --output-format json plugins show <not-found>` exited 0
     // despite status:"error". The not-found branch used `return Ok(())` instead of exit(1).
     let root = unique_temp_dir("plugins-show-exit-789");
     fs::create_dir_all(&root).expect("temp dir");
@@ -4719,7 +4714,7 @@ fn plugins_show_not_found_exits_nonzero_789() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4743,7 +4738,7 @@ fn plugins_show_not_found_exits_nonzero_789() {
 
 #[test]
 fn system_prompt_unknown_option_returns_typed_kind_790() {
-    // #790: `claw --output-format json system-prompt bogus` returned error_kind:"unknown" + hint:null.
+    // #790: `ene --output-format json system-prompt bogus` returned error_kind:"unknown" + hint:null.
     // The unknown-option branch emitted plain "unknown system-prompt option: bogus" with no typed
     // prefix. Fix: use unknown_option: prefix + \n usage hint.
     let root = unique_temp_dir("system-prompt-unknown-opt-790");
@@ -4755,7 +4750,7 @@ fn system_prompt_unknown_option_returns_typed_kind_790() {
         .ok();
 
     // Generic unknown option
-    let out1 = run_claw(
+    let out1 = run_ene(
         &root,
         &["--output-format", "json", "system-prompt", "bogus"],
         &[],
@@ -4776,12 +4771,12 @@ fn system_prompt_unknown_option_returns_typed_kind_790() {
         .as_str()
         .expect("unknown_option must have hint (#790)");
     assert!(
-        h1.contains("system-prompt") || h1.contains("claw"),
+        h1.contains("system-prompt") || h1.contains("ene"),
         "hint should reference system-prompt usage, got: {h1:?}"
     );
 
     // Special --json case: hint should mention --output-format json
-    let out2 = run_claw(
+    let out2 = run_ene(
         &root,
         &["--output-format", "json", "system-prompt", "--json"],
         &[],
@@ -4805,9 +4800,9 @@ fn system_prompt_unknown_option_returns_typed_kind_790() {
 
 #[test]
 fn config_extra_args_have_non_null_hint_791() {
-    // #791: `claw config show bogus-key` and `claw config set a b` returned
+    // #791: `ene config show bogus-key` and `ene config set a b` returned
     // error_kind:"unexpected_extra_args" + hint:null because the error message
-    // "unexpected extra arguments after `claw config ...`: ..." had no \n delimiter.
+    // "unexpected extra arguments after `ene config ...`: ..." had no \n delimiter.
     // Fix: appended \n + usage hint to the format string.
     let root = unique_temp_dir("config-extra-args-791");
     fs::create_dir_all(&root).expect("temp dir");
@@ -4818,7 +4813,7 @@ fn config_extra_args_have_non_null_hint_791() {
         .ok();
 
     // config show with extra positional arg
-    let out1 = run_claw(
+    let out1 = run_ene(
         &root,
         &["--output-format", "json", "config", "show", "bogus-key"],
         &[],
@@ -4839,12 +4834,12 @@ fn config_extra_args_have_non_null_hint_791() {
         .as_str()
         .expect("unexpected_extra_args must have hint (#791)");
     assert!(
-        h1.contains("config") || h1.contains("claw"),
+        h1.contains("config") || h1.contains("ene"),
         "hint should reference config usage, got: {h1:?}"
     );
 
     // config set with extra positionals
-    let out2 = run_claw(
+    let out2 = run_ene(
         &root,
         &[
             "--output-format",
@@ -4872,7 +4867,7 @@ fn config_extra_args_have_non_null_hint_791() {
 
 #[test]
 fn agents_list_flag_shaped_filter_returns_unknown_option_792() {
-    // #792: `claw --output-format json agents list --bogus-flag` silently returned
+    // #792: `ene --output-format json agents list --bogus-flag` silently returned
     // status:"ok" count:0 instead of an error. The list filter arm in
     // handle_agents_slash_command_json treated "--bogus-flag" as a name substring
     // filter (no agents match), producing a false-positive empty success result.
@@ -4885,7 +4880,7 @@ fn agents_list_flag_shaped_filter_returns_unknown_option_792() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4913,14 +4908,14 @@ fn agents_list_flag_shaped_filter_returns_unknown_option_792() {
         .as_str()
         .expect("unknown_option must have hint (#792)");
     assert!(
-        h.contains("claw agents list") || h.contains("filter"),
+        h.contains("ene agents list") || h.contains("filter"),
         "hint should reference correct usage, got: {h:?}"
     );
 }
 
 #[test]
 fn skills_list_flag_shaped_filter_returns_unknown_option_792() {
-    // #792: same gap as agents — `claw skills list --bogus-flag` returned success
+    // #792: same gap as agents — `ene skills list --bogus-flag` returned success
     // with empty list instead of unknown_option error.
     let root = unique_temp_dir("skills-list-flag-792");
     fs::create_dir_all(&root).expect("temp dir");
@@ -4930,7 +4925,7 @@ fn skills_list_flag_shaped_filter_returns_unknown_option_792() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -4957,14 +4952,14 @@ fn skills_list_flag_shaped_filter_returns_unknown_option_792() {
     assert!(
         j["hint"]
             .as_str()
-            .is_some_and(|h| h.contains("claw skills list") || h.contains("filter")),
+            .is_some_and(|h| h.contains("ene skills list") || h.contains("filter")),
         "hint should reference correct usage (#792)"
     );
 }
 
 #[test]
 fn plugins_list_flag_shaped_filter_returns_cli_parse_on_stdout_793_817() {
-    // #793: `claw plugins list --bogus-flag` silently returned status:"ok" with empty
+    // #793: `ene plugins list --bogus-flag` silently returned status:"ok" with empty
     // plugins list instead of an error. The list filter branch in print_plugins treated
     // "--bogus-flag" as an id substring filter and found no matches, producing a false-positive.
     // #817: in JSON mode, handled local parse errors now return error_kind:"cli_parse"
@@ -4977,7 +4972,7 @@ fn plugins_list_flag_shaped_filter_returns_cli_parse_on_stdout_793_817() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5007,14 +5002,14 @@ fn plugins_list_flag_shaped_filter_returns_cli_parse_on_stdout_793_817() {
         .as_str()
         .expect("error must have hint (#793/#803)");
     assert!(
-        h.contains("plugins list") || h.contains("filter") || h.contains("claw"),
+        h.contains("plugins list") || h.contains("filter") || h.contains("ene"),
         "hint should reference plugins list usage, got: {h:?}"
     );
 }
 
 #[test]
 fn plugins_uninstall_not_found_has_hint_793() {
-    // #793: `claw plugins uninstall no-such-plugin` returned plugin_not_found + hint:null.
+    // #793: `ene plugins uninstall no-such-plugin` returned plugin_not_found + hint:null.
     // The error propagated from plugins_command_payload_for via ? with no \n delimiter;
     // split_error_hint returned None and plugin_not_found wasn't in the fallback table.
     // Fix: added "plugin_not_found" entry to fallback_hint_for_error_kind().
@@ -5026,7 +5021,7 @@ fn plugins_uninstall_not_found_has_hint_793() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5053,14 +5048,14 @@ fn plugins_uninstall_not_found_has_hint_793() {
         .as_str()
         .expect("plugin_not_found must have non-null hint (#793)");
     assert!(
-        h.contains("plugins list") || h.contains("claw plugins"),
+        h.contains("plugins list") || h.contains("ene plugins"),
         "hint should reference plugins list, got: {h:?}"
     );
 }
 
 #[test]
 fn plugins_install_not_found_path_returns_typed_kind_794() {
-    // #794: `claw plugins install /nonexistent/path` returned error_kind:"unknown" + hint:null.
+    // #794: `ene plugins install /nonexistent/path` returned error_kind:"unknown" + hint:null.
     // The message "plugin source ... was not found" had no classifier arm; fell to "unknown".
     // Fix: added "plugin_source_not_found" classifier arm + fallback hint table entry.
     let root = unique_temp_dir("plugins-install-794");
@@ -5071,7 +5066,7 @@ fn plugins_install_not_found_path_returns_typed_kind_794() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5119,7 +5114,7 @@ fn skills_lifecycle_errors_have_typed_local_json_795_431() {
         .ok();
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -5128,7 +5123,7 @@ fn skills_lifecycle_errors_have_typed_local_json_795_431() {
         ("OPENAI_API_KEY", ""),
     ];
 
-    let missing_arg = run_claw(
+    let missing_arg = run_ene(
         &root,
         &["skills", "install", "--output-format", "json"],
         &envs,
@@ -5148,7 +5143,7 @@ fn skills_lifecycle_errors_have_typed_local_json_795_431() {
         .as_str()
         .is_some_and(|hint| !hint.is_empty()));
 
-    let invalid_source = run_claw(
+    let invalid_source = run_ene(
         &root,
         &["skills", "install", "bogus-name", "--output-format", "json"],
         &envs,
@@ -5170,7 +5165,7 @@ fn skills_lifecycle_errors_have_typed_local_json_795_431() {
         .as_str()
         .is_some_and(|hint| { hint.contains("local path") || hint.contains("SKILL.md") }));
 
-    let missing_uninstall = run_claw(
+    let missing_uninstall = run_ene(
         &root,
         &[
             "skills",
@@ -5221,7 +5216,7 @@ fn skills_install_uninstall_roundtrip_stays_local_431() {
     let skill_source = source_root.join("roundtrip");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -5230,7 +5225,7 @@ fn skills_install_uninstall_roundtrip_stays_local_431() {
         ("OPENAI_API_KEY", ""),
     ];
 
-    let install = run_claw(
+    let install = run_ene(
         &root,
         &[
             "skills",
@@ -5259,7 +5254,7 @@ fn skills_install_uninstall_roundtrip_stays_local_431() {
     );
     assert!(installed_path.join("SKILL.md").is_file());
 
-    let uninstall = run_claw(
+    let uninstall = run_ene(
         &root,
         &[
             "skills",
@@ -5300,7 +5295,7 @@ fn agents_create_scaffolds_toml_and_lists_locally_431() {
     fs::create_dir_all(&home).expect("home");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -5309,7 +5304,7 @@ fn agents_create_scaffolds_toml_and_lists_locally_431() {
         ("OPENAI_API_KEY", ""),
     ];
 
-    let create = run_claw(
+    let create = run_ene(
         &root,
         &["agents", "create", "my-agent", "--output-format", "json"],
         &envs,
@@ -5321,7 +5316,7 @@ fn agents_create_scaffolds_toml_and_lists_locally_431() {
         String::from_utf8_lossy(&create.stderr)
     );
     let create_json = parse_json_stdout(&create, "agents create my-agent");
-    let agent_path = root.join(".claw").join("agents").join("my-agent.toml");
+    let agent_path = root.join(".ene").join("agents").join("my-agent.toml");
     let reported_agent_path = PathBuf::from(
         create_json["path"]
             .as_str()
@@ -5356,7 +5351,7 @@ fn agents_create_scaffolds_toml_and_lists_locally_431() {
 
 #[test]
 fn agents_show_extra_positional_arg_returns_unexpected_extra_796() {
-    // #796: `claw agents show <name> <extra>` treated the full "name extra" as a single
+    // #796: `ene agents show <name> <extra>` treated the full "name extra" as a single
     // agent name, producing agent_not_found for "name extra" instead of flagging the
     // unexpected extra argument. Fix: detect space-containing "name" and return
     // unexpected_extra_args with usage hint.
@@ -5368,7 +5363,7 @@ fn agents_show_extra_positional_arg_returns_unexpected_extra_796() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5396,14 +5391,14 @@ fn agents_show_extra_positional_arg_returns_unexpected_extra_796() {
         .as_str()
         .expect("unexpected_extra_args must have hint (#796)");
     assert!(
-        h.contains("claw agents show") || h.contains("Usage"),
+        h.contains("ene agents show") || h.contains("Usage"),
         "hint should reference usage, got: {h:?}"
     );
 }
 
 #[test]
 fn skills_show_extra_positional_arg_returns_unexpected_extra_796() {
-    // #796: same gap as agents — `claw skills show <name> <extra>` treated "name extra"
+    // #796: same gap as agents — `ene skills show <name> <extra>` treated "name extra"
     // as a single skill name → skill_not_found. Fix: detect space-containing name.
     let root = unique_temp_dir("skills-show-extra-796");
     fs::create_dir_all(&root).expect("temp dir");
@@ -5413,7 +5408,7 @@ fn skills_show_extra_positional_arg_returns_unexpected_extra_796() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5440,16 +5435,16 @@ fn skills_show_extra_positional_arg_returns_unexpected_extra_796() {
     assert!(
         j["hint"]
             .as_str()
-            .is_some_and(|h| h.contains("claw skills show") || h.contains("Usage")),
+            .is_some_and(|h| h.contains("ene skills show") || h.contains("Usage")),
         "hint should reference usage (#796)"
     );
 }
 
 #[test]
 fn plugins_extra_args_have_non_null_hint_797() {
-    // #797: `claw plugins show <name> <extra>` returned unexpected_extra_args + hint:null.
+    // #797: `ene plugins show <name> <extra>` returned unexpected_extra_args + hint:null.
     // The plugins arg parser at the top level emitted "unexpected extra arguments after
-    // `claw plugins show ...`: ..." with no \n delimiter. Parity with #791 config fix.
+    // `ene plugins show ...`: ..." with no \n delimiter. Parity with #791 config fix.
     let root = unique_temp_dir("plugins-extra-args-797");
     fs::create_dir_all(&root).expect("temp dir");
     std::process::Command::new("git")
@@ -5458,7 +5453,7 @@ fn plugins_extra_args_have_non_null_hint_797() {
         .output()
         .ok();
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--output-format",
@@ -5498,7 +5493,7 @@ fn plugins_list_trailing_dash_json_error_uses_stdout_817() {
     let root = unique_temp_dir("plugins-list-dash-817");
     fs::create_dir_all(&root).expect("temp dir");
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &["--output-format", "json", "plugins", "list", "--"],
         &[],
@@ -5527,7 +5522,7 @@ fn plugins_list_trailing_dash_text_error_stays_on_stderr_817() {
     let root = unique_temp_dir("plugins-list-dash-text-817");
     fs::create_dir_all(&root).expect("temp dir");
 
-    let output = run_claw(&root, &["plugins", "list", "--"], &[]);
+    let output = run_ene(&root, &["plugins", "list", "--"], &[]);
     assert!(
         !output.status.success(),
         "plugins list -- text mode must exit non-zero (#817)"
@@ -5541,14 +5536,14 @@ fn plugins_list_trailing_dash_text_error_stays_on_stderr_817() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[error-kind: cli_parse]"), "{stderr}");
     assert!(
-        stderr.contains("unknown option for `claw plugins list`: --"),
+        stderr.contains("unknown option for `ene plugins list`: --"),
         "{stderr}"
     );
 }
 
 #[test]
 fn empty_prompt_has_non_null_hint_798() {
-    // #798: `claw --output-format json ""` returned empty_prompt + hint:null.
+    // #798: `ene --output-format json ""` returned empty_prompt + hint:null.
     // The error message "empty prompt: provide a subcommand..." had no \n delimiter.
     let root = unique_temp_dir("empty-prompt-798");
     fs::create_dir_all(&root).expect("temp dir");
@@ -5558,7 +5553,7 @@ fn empty_prompt_has_non_null_hint_798() {
         .output()
         .ok();
 
-    let output = run_claw(&root, &["--output-format", "json", ""], &[]);
+    let output = run_ene(&root, &["--output-format", "json", ""], &[]);
     assert!(
         !output.status.success(),
         "empty prompt must exit non-zero (#798)"
@@ -5574,14 +5569,14 @@ fn empty_prompt_has_non_null_hint_798() {
         .as_str()
         .expect("empty_prompt must have non-null hint (#798)");
     assert!(
-        h.contains("claw") || h.contains("Usage"),
+        h.contains("ene") || h.contains("Usage"),
         "hint should reference usage, got: {h:?}"
     );
 }
 
 #[test]
 fn diff_non_git_dir_has_error_kind_and_hint_801() {
-    // #801: `claw --output-format json diff` in a non-git directory returned
+    // #801: `ene --output-format json diff` in a non-git directory returned
     // status:"error" + result:"no_git_repo" but had no error_kind, hint, or
     // message fields — violating the error envelope contract. Fix: added all
     // three fields to the no_git_repo JSON branch.
@@ -5589,7 +5584,7 @@ fn diff_non_git_dir_has_error_kind_and_hint_801() {
     fs::create_dir_all(&root).expect("temp dir");
     // Intentionally NOT running git init
 
-    let output = run_claw(&root, &["--output-format", "json", "diff"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "diff"], &[]);
     // diff non-git may exit 0 (custom JSON handler) — check envelope content
     let stdout = String::from_utf8_lossy(&output.stdout);
     let j: serde_json::Value =
@@ -5650,7 +5645,7 @@ fn models_json_and_model_help_json_are_local_807() {
     let root = unique_temp_dir("models-local-json-807");
     std::fs::create_dir_all(&root).expect("create temp dir");
 
-    let models = run_claw(&root, &["models", "--output-format", "json"], &[]);
+    let models = run_ene(&root, &["models", "--output-format", "json"], &[]);
     let models_json = assert_local_json_without_missing_credentials(&models, "models");
     assert_eq!(
         models_json["action"], "list",
@@ -5661,7 +5656,7 @@ fn models_json_and_model_help_json_are_local_807() {
         "models must be local: {models_json}"
     );
 
-    let help = run_claw(&root, &["model", "help", "--output-format", "json"], &[]);
+    let help = run_ene(&root, &["model", "help", "--output-format", "json"], &[]);
     let help_json = assert_local_json_without_missing_credentials(&help, "help");
     assert_eq!(
         help_json["command"], "models",
@@ -5675,7 +5670,7 @@ fn settings_json_and_help_json_are_local_808() {
     let root = unique_temp_dir("settings-local-json-808");
     std::fs::create_dir_all(&root).expect("create temp dir");
 
-    let settings = run_claw(&root, &["settings", "--output-format", "json"], &[]);
+    let settings = run_ene(&root, &["settings", "--output-format", "json"], &[]);
     let settings_json = assert_local_json_without_missing_credentials(&settings, "config");
     assert_eq!(
         settings_json["action"], "show",
@@ -5686,7 +5681,7 @@ fn settings_json_and_help_json_are_local_808() {
         "settings section: {settings_json}"
     );
 
-    let help = run_claw(&root, &["settings", "help", "--output-format", "json"], &[]);
+    let help = run_ene(&root, &["settings", "help", "--output-format", "json"], &[]);
     let help_json = assert_local_json_without_missing_credentials(&help, "help");
     assert_eq!(
         help_json["command"], "settings",
@@ -5700,7 +5695,7 @@ fn settings_json_and_help_json_are_local_808() {
 fn unknown_subcommand_json_emits_command_not_found() {
     let root = unique_temp_dir("unknown-cmd-json-825");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["--output-format", "json", "foobar"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "foobar"], &[]);
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -5729,7 +5724,7 @@ fn unknown_subcommand_json_emits_command_not_found() {
 fn unknown_subcommand_text_emits_command_not_found_on_stderr() {
     let root = unique_temp_dir("unknown-cmd-text-825");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["foobar"], &[]);
+    let output = run_ene(&root, &["foobar"], &[]);
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -5752,7 +5747,7 @@ fn unknown_subcommand_text_emits_command_not_found_on_stderr() {
 fn unknown_subcommand_typo_with_suggestions_json_emits_command_not_found() {
     let root = unique_temp_dir("unknown-cmd-typo-825");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["--output-format", "json", "statuz"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "statuz"], &[]);
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -5773,7 +5768,7 @@ fn unknown_subcommand_typo_with_suggestions_json_emits_command_not_found() {
 fn multi_word_unknown_subcommand_json_emits_command_not_found_826() {
     let root = unique_temp_dir("multi-word-command-not-found-826");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["--output-format", "json", "foobar", "baz"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "foobar", "baz"], &[]);
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -5785,7 +5780,7 @@ fn multi_word_unknown_subcommand_json_emits_command_not_found_826() {
     );
     let hint = j["hint"].as_str().unwrap_or_default();
     assert!(
-        hint.contains("claw prompt") || hint.contains("--help"),
+        hint.contains("ene prompt") || hint.contains("--help"),
         "hint should explain prompt/command recovery, got: {hint:?}"
     );
     assert!(
@@ -5804,7 +5799,7 @@ fn compact_flag_missing_argument_and_shorthand_prompt_contract_435() {
     std::fs::create_dir_all(&home).expect("create home");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("config home utf8"),
         ),
         ("HOME", home.to_str().expect("home utf8")),
@@ -5813,7 +5808,7 @@ fn compact_flag_missing_argument_and_shorthand_prompt_contract_435() {
         ("OPENAI_API_KEY", ""),
     ];
 
-    let missing = run_claw(&root, &["--output-format", "json", "--compact"], &envs);
+    let missing = run_ene(&root, &["--output-format", "json", "--compact"], &envs);
     assert_eq!(missing.status.code(), Some(1));
     assert!(
         missing.stderr.is_empty(),
@@ -5824,7 +5819,7 @@ fn compact_flag_missing_argument_and_shorthand_prompt_contract_435() {
     assert_eq!(missing_json["error_kind"], "missing_argument");
     assert_eq!(missing_json["argument"], "prompt or subcommand");
 
-    let prompt = run_claw(
+    let prompt = run_ene(
         &root,
         &["--output-format", "json", "--compact", "hello"],
         &envs,
@@ -5848,7 +5843,7 @@ fn compact_flag_missing_argument_and_shorthand_prompt_contract_435() {
 fn direct_unknown_slash_command_emits_typed_error_kind() {
     let root = unique_temp_dir("direct-unknown-slash-827");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["--output-format", "json", "/boguscommand"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "/boguscommand"], &[]);
     assert_eq!(output.status.code(), Some(1), "unknown slash should exit 1");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -5874,7 +5869,7 @@ fn resume_unknown_slash_command_emits_typed_error_kind_827() {
     std::fs::create_dir_all(&root).expect("create temp dir");
     let session_path = write_session_fixture(&root, "resume-unknown-slash-827", Some("hello"));
 
-    let output = run_claw(
+    let output = run_ene(
         &root,
         &[
             "--resume",
@@ -5910,7 +5905,7 @@ fn approve_deny_outside_repl_emits_interactive_only() {
     let root = unique_temp_dir("approve-deny-828");
     std::fs::create_dir_all(&root).expect("create temp dir");
     for cmd in &["/approve", "/yes", "/deny", "/no"] {
-        let output = run_claw(&root, &["--output-format", "json", cmd], &[]);
+        let output = run_ene(&root, &["--output-format", "json", cmd], &[]);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let j: serde_json::Value = serde_json::from_str(stdout.trim())
@@ -5933,7 +5928,7 @@ fn non_resume_safe_interactive_only_hint_omits_resume_suggestion() {
     std::fs::create_dir_all(&root).expect("create temp dir");
     // /commit, /pr, /issue, /bughunter, /ultraplan are not resume-safe
     for cmd in &["/commit", "/pr", "/issue", "/bughunter", "/ultraplan"] {
-        let output = run_claw(&root, &["--output-format", "json", cmd], &[]);
+        let output = run_ene(&root, &["--output-format", "json", cmd], &[]);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let j: serde_json::Value = serde_json::from_str(stdout.trim())
             .unwrap_or_else(|_| panic!("{cmd} must emit JSON (#829), got: {stdout:?}"));
@@ -5954,7 +5949,7 @@ fn non_resume_safe_interactive_only_hint_omits_resume_suggestion() {
 fn resume_safe_interactive_only_hint_includes_resume_suggestion() {
     let root = unique_temp_dir("resume-hint-829");
     std::fs::create_dir_all(&root).expect("create temp dir");
-    let output = run_claw(&root, &["--output-format", "json", "/compact"], &[]);
+    let output = run_ene(&root, &["--output-format", "json", "/compact"], &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let j: serde_json::Value = serde_json::from_str(stdout.trim())
         .unwrap_or_else(|_| panic!("/compact must emit JSON (#829), got: {stdout:?}"));

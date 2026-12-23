@@ -1,17 +1,17 @@
 //! Signing in to an `OpenCode` Console account, instead of pasting an API key.
 //!
-//! The Console offers the OAuth device flow (RFC 8628) to any CLI: claw asks
-//! for a code, the user approves it in the browser, and claw polls for the
-//! tokens. The session is kept in `~/.claw/credentials.json` and serves the
+//! The Console offers the OAuth device flow (RFC 8628) to any CLI: ene asks
+//! for a code, the user approves it in the browser, and ene polls for the
+//! tokens. The session is kept in `~/.ene/credentials.json` and serves the
 //! `opencode/` models whenever `OPENCODE_API_KEY` is not set.
 //!
 //! Access tokens are short-lived, and each refresh token works once: using
 //! an old one revokes the whole session. So refreshes are serialized between
-//! claw processes with a lock file, and run on a thread of their own, which
+//! ene processes with a lock file, and run on a thread of their own, which
 //! a cancelled turn cannot stop between the reply and saving it.
 //!
 //! `OpenCode` sells models two ways, each with an API of its own: through the
-//! Go subscription, and from a balance. claw shows them as one provider and
+//! Go subscription, and from a balance. ene shows them as one provider and
 //! uses the subscription for the models it includes ([`on_go`]).
 
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -25,10 +25,10 @@ use crate::error::ApiError;
 /// The variable holding an `OpenCode` API key, which wins over the account.
 pub const API_KEY_ENV: &str = "OPENCODE_API_KEY";
 /// Another Console to sign in to (a self-hosted one, or a test server).
-const SERVER_ENV: &str = "CLAW_OPENCODE_CONSOLE_URL";
+const SERVER_ENV: &str = "ENE_OPENCODE_CONSOLE_URL";
 const DEFAULT_SERVER: &str = "https://opencode.ai/console";
-const CLIENT_ID: &str = "claw";
-const USER_AGENT: &str = concat!("claw/", env!("CARGO_PKG_VERSION"));
+const CLIENT_ID: &str = "ene";
+const USER_AGENT: &str = concat!("ene/", env!("CARGO_PKG_VERSION"));
 const CREDENTIALS_ENTRY: &str = "opencode";
 /// Refresh this long before the token expires.
 const REFRESH_MARGIN_SECS: u64 = 60;
@@ -348,7 +348,7 @@ fn usable(session: &Session, rejected: Option<&str>) -> bool {
 fn refresh(rejected: Option<&str>) -> Result<Session, ApiError> {
     let _lock = lock()?;
     let mut session = saved_session().ok_or_else(|| ApiError::Auth(SIGNED_OUT.to_string()))?;
-    // Another claw may have refreshed it while this one waited.
+    // Another ene may have refreshed it while this one waited.
     if usable(&session, rejected) {
         return Ok(session);
     }
@@ -398,7 +398,7 @@ pub(crate) fn identify(
 ) -> reqwest::RequestBuilder {
     static PROCESS_SESSION: OnceLock<String> = OnceLock::new();
     let session = session_id.unwrap_or_else(|| {
-        PROCESS_SESSION.get_or_init(|| format!("claw-{}-{}", now(), std::process::id()))
+        PROCESS_SESSION.get_or_init(|| format!("ene-{}-{}", now(), std::process::id()))
     });
     request
         .header("user-agent", USER_AGENT)
@@ -629,10 +629,10 @@ mod tests {
         fn new(name: &str) -> Self {
             let lock = crate::test_env_lock();
             let dir =
-                std::env::temp_dir().join(format!("claw-opencode-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("ene-opencode-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let previous = std::env::var_os("CLAW_CONFIG_HOME");
-            std::env::set_var("CLAW_CONFIG_HOME", &dir);
+            let previous = std::env::var_os("ENE_CONFIG_HOME");
+            std::env::set_var("ENE_CONFIG_HOME", &dir);
             Self {
                 dir,
                 previous,
@@ -644,8 +644,8 @@ mod tests {
     impl Drop for Home {
         fn drop(&mut self) {
             match self.previous.take() {
-                Some(previous) => std::env::set_var("CLAW_CONFIG_HOME", previous),
-                None => std::env::remove_var("CLAW_CONFIG_HOME"),
+                Some(previous) => std::env::set_var("ENE_CONFIG_HOME", previous),
+                None => std::env::remove_var("ENE_CONFIG_HOME"),
             }
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -694,7 +694,7 @@ mod tests {
             let login = start_at(&server).await.unwrap();
             assert_eq!(login.user_code, "ABCD-EFGH");
             assert_eq!(login.url, format!("{server}/device?user_code=ABCD-EFGH"));
-            assert!(requests.lock().unwrap()[0].contains(r#""client_id":"claw""#));
+            assert!(requests.lock().unwrap()[0].contains(r#""client_id":"ene""#));
             let poll = async || poll_device_login(&login).await;
             assert!(matches!(poll().await, Ok(DevicePoll::Pending)));
             assert!(matches!(poll().await, Ok(DevicePoll::SlowDown)));
@@ -803,7 +803,7 @@ mod tests {
             assert!(requests[2].contains("Bearer new"));
             assert!(requests[2].contains("x-org-id: org_1"));
             assert!(requests[2].contains("x-opencode-session: chat-1"));
-            assert!(requests[2].contains("user-agent: claw/"));
+            assert!(requests[2].contains("user-agent: ene/"));
         });
     }
 

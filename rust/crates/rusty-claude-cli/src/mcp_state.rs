@@ -44,7 +44,7 @@ pub(crate) fn record_mcp_status(servers: &[String], discovery: &runtime::McpTool
         .unwrap_or_else(std::sync::PoisonError::into_inner) = rows;
 }
 
-/// `WaitForMcpServers`: claw connects MCP servers when the session (or
+/// `WaitForMcpServers`: ene connects MCP servers when the session (or
 /// `/mcp reconnect`) builds its runtime, so there is nothing left to wait
 /// for; this reports how each named (or every) server came out.
 pub(crate) fn mcp_wait_report(
@@ -71,7 +71,7 @@ pub(crate) fn mcp_wait_report(
     })
 }
 
-/// `ListAgents`' rows for background claw sessions.
+/// `ListAgents`' rows for background ene sessions.
 pub(crate) fn background_session_rows() -> Vec<serde_json::Value> {
     background::entries()
         .into_iter()
@@ -389,9 +389,29 @@ impl RuntimeMcpState {
             self.manager
                 .call_tool(qualified_tool_name, arguments.clone()),
         );
-        // The server asked for sign-in: ask for a token now and try once
-        // more, instead of failing the call.
+        // A saved sign-in whose token is over is refreshed by connecting
+        // again, which the next call does.
+        let first = match first {
+            Err(runtime::McpServerManagerError::Authentication { server_name, .. })
+                if saved_sign_in(&server_name) =>
+            {
+                self.runtime.block_on(
+                    self.manager
+                        .call_tool(qualified_tool_name, arguments.clone()),
+                )
+            }
+            other => other,
+        };
+        // The server asked for sign-in: do that now (in the browser, else by
+        // asking for a token) and try once more, instead of failing the call.
         let response = match first {
+            Err(runtime::McpServerManagerError::Authentication { server_name, .. })
+                if browser_sign_in(&server_name) =>
+            {
+                self.runtime
+                    .block_on(self.manager.call_tool(qualified_tool_name, arguments))
+                    .map_err(|error| ToolError::new(error.to_string()))?
+            }
             Err(runtime::McpServerManagerError::Authentication { server_name, .. }) => {
                 let token = crate::ask::ask_secret(&format!(
                     "MCP server `{server_name}` needs you to sign in. Paste an access token for this session (Enter to skip): "
@@ -399,7 +419,7 @@ impl RuntimeMcpState {
                 .filter(|token| !token.trim().is_empty())
                 .ok_or_else(|| {
                     ToolError::new(format!(
-                        "MCP server `{server_name}` refused the credentials (HTTP 401/403); fix its headers or headersHelper, or sign in when asked"
+                        "MCP server `{server_name}` refused the credentials (HTTP 401/403); sign in with `/mcp login {server_name}` (or `ene mcp login {server_name}`), or fix its headers or headersHelper"
                     ))
                 })?;
                 runtime::set_mcp_session_token(&server_name, Some(&token));
@@ -490,6 +510,75 @@ impl RuntimeMcpState {
         }))
         .map_err(|error| ToolError::new(error.to_string()))
     }
+}
+
+/// The address and OAuth settings of configured server `name`.
+pub(crate) fn mcp_sign_in_target(name: &str) -> Result<(String, runtime::McpOAuthConfig), String> {
+    let cwd = env::current_dir().map_err(|error| error.to_string())?;
+    let config = ConfigLoader::default_for(cwd)
+        .load()
+        .map_err(|error| error.to_string())?;
+    let server = config
+        .mcp()
+        .servers()
+        .get(name)
+        .ok_or_else(|| format!("unknown MCP server: {name}"))?;
+    runtime::mcp_oauth::sign_in_target(&server.config)
+}
+
+fn saved_sign_in(server: &str) -> bool {
+    mcp_sign_in_target(server).is_ok_and(|(url, _)| runtime::mcp_oauth::signed_in(server, &url))
+}
+
+/// Signs in to `server` in the browser when a user is there. Whether that
+/// worked.
+fn browser_sign_in(server: &str) -> bool {
+    if !runtime::turn_keys::watching() || !io::stdin().is_terminal() {
+        return false;
+    }
+    let Ok((url, oauth)) = mcp_sign_in_target(server) else {
+        return false;
+    };
+    match tools::sign_in_to_mcp_server(server, &url, &oauth) {
+        Ok(()) => true,
+        Err(error) => {
+            println!("{error}");
+            false
+        }
+    }
+}
+
+/// `mcp login <server>` and `mcp logout <server>`.
+pub(crate) fn mcp_login(action: &str, server: &str) -> Result<String, String> {
+    let (url, oauth) = mcp_sign_in_target(server)?;
+    if action == "logout" {
+        return Ok(if runtime::mcp_oauth::sign_out(server, &url)? {
+            format!("Signed out of MCP server `{server}`: its tokens were deleted here.")
+        } else {
+            format!("There is no sign-in to MCP server `{server}`.")
+        });
+    }
+    let abort = runtime::HookAbortSignal::new();
+    let signal = abort.clone();
+    let name = server.to_string();
+    let sign_in = thread::spawn(move || {
+        let _scope = runtime::TurnAbortScope::enter(&signal);
+        tools::sign_in_to_mcp_server(&name, &url, &oauth)
+    });
+    if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        let waited = crate::ask::wait_for(
+            || "Waiting for the browser… (Esc cancels)".to_string(),
+            || sign_in.is_finished().then_some(()),
+            || {},
+        );
+        if !matches!(waited, Ok(Some(()))) {
+            abort.abort();
+        }
+    }
+    sign_in
+        .join()
+        .map_err(|_| "the sign-in stopped unexpectedly".to_string())??;
+    Ok(format!("Signed in to MCP server `{server}`."))
 }
 
 pub(crate) fn build_runtime_mcp_state(
@@ -622,7 +711,7 @@ pub(crate) fn mcp_annotation_flag(tool: &McpTool, key: &str) -> bool {
 /// Claude Code. Exit with Ctrl+C twice at the prompt, Ctrl+D or `/exit`.
 pub(crate) fn ignore_ctrl_c_in_repl() {
     let _ = thread::Builder::new()
-        .name("claw-sigint".to_string())
+        .name("ene-sigint".to_string())
         .spawn(|| {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

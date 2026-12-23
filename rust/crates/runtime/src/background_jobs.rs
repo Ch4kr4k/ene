@@ -431,14 +431,14 @@ impl BackgroundJobs {
         let ids: Vec<String> = self.list().into_iter().map(|job| job.id).collect();
         if ids.is_empty() {
             format!(
-                "no background job `{id}`: no background jobs are running in this claw process. \
-                 Jobs end when claw exits, so a job started in an earlier run or before the \
+                "no background job `{id}`: no background jobs are running in this ene process. \
+                 Jobs end when ene exits, so a job started in an earlier run or before the \
                  session was resumed is gone; do not poll it again. Start the command again \
                  (run_in_background) if you still need it."
             )
         } else {
             format!(
-                "no background job `{id}`; running jobs: {}. A job from an earlier run of claw \
+                "no background job `{id}`; running jobs: {}. A job from an earlier run of ene \
                  is gone; start the command again if you still need it.",
                 ids.join(", ")
             )
@@ -630,7 +630,7 @@ mod tests {
     fn unknown_job_lists_known_ids() {
         let jobs = BackgroundJobs::default();
         let err = jobs.read_new("bg9", Duration::ZERO).unwrap_err();
-        assert!(err.contains("no background jobs are running in this claw process"));
+        assert!(err.contains("no background jobs are running in this ene process"));
     }
 
     #[test]

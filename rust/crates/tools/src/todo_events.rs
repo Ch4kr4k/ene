@@ -3,7 +3,7 @@
 //! what happened to each task (`task.created`, `task.started`,
 //! `task.completed`, `task.reopened`, `task.removed`). The events are
 //! returned with the tool result and appended as JSON lines next to the
-//! todo store (`.clawd-todos.events.jsonl`), so orchestrators and status
+//! todo store (`.ene-todos.events.jsonl`), so orchestrators and status
 //! tools can follow a session's progress without parsing the transcript.
 
 use std::io::Write as _;
@@ -168,8 +168,8 @@ mod tests {
     fn events_append_as_json_lines_beside_the_store() {
         let dir = std::env::temp_dir().join(format!("todo-events-{}", now_ms()));
         std::fs::create_dir_all(&dir).expect("dir");
-        let store = dir.join(".clawd-todos.json");
-        assert_eq!(log_path(&store), dir.join(".clawd-todos.events.jsonl"));
+        let store = dir.join(".ene-todos.json");
+        assert_eq!(log_path(&store), dir.join(".ene-todos.events.jsonl"));
         append(&store, &diff(&[], &[item("a", TodoStatus::Pending)], 7));
         append(&store, &diff(&[], &[item("b", TodoStatus::Completed)], 8));
         let log = std::fs::read_to_string(log_path(&store)).expect("log");

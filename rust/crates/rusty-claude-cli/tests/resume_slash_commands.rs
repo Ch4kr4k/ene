@@ -29,7 +29,7 @@ fn resumed_binary_accepts_slash_commands_with_arguments() {
         .expect("session should persist");
 
     // when
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--resume",
@@ -56,7 +56,7 @@ fn resumed_binary_accepts_slash_commands_with_arguments() {
     assert!(stdout.contains("Session cleared"));
     assert!(stdout.contains("Mode             resumed session reset"));
     assert!(stdout.contains("Previous session"));
-    assert!(stdout.contains("Resume previous  claw --resume"));
+    assert!(stdout.contains("Resume previous  ene --resume"));
     assert!(stdout.contains("Backup           "));
     assert!(stdout.contains("Session file     "));
 
@@ -87,7 +87,7 @@ fn status_command_applies_cli_flags_end_to_end() {
     fs::create_dir_all(&temp_dir).expect("temp dir should exist");
 
     // when
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--model",
@@ -117,8 +117,8 @@ fn resumed_config_command_loads_settings_files_end_to_end() {
     // given
     let temp_dir = unique_temp_dir("resume-config");
     let project_dir = temp_dir.join("project");
-    let config_home = temp_dir.join("home").join(".claw");
-    fs::create_dir_all(project_dir.join(".claw")).expect("project config dir should exist");
+    let config_home = temp_dir.join("home").join(".ene");
+    fs::create_dir_all(project_dir.join(".ene")).expect("project config dir should exist");
     fs::create_dir_all(&config_home).expect("config home should exist");
 
     let session_path = project_dir.join("session.jsonl");
@@ -130,14 +130,14 @@ fn resumed_config_command_loads_settings_files_end_to_end() {
     fs::write(config_home.join("settings.json"), r#"{"model":"haiku"}"#)
         .expect("user config should write");
     fs::write(
-        project_dir.join(".claw").join("settings.local.json"),
+        project_dir.join(".ene").join("settings.local.json"),
         r#"{"model":"opus"}"#,
     )
     .expect("local config should write");
 
     // when
     trust_project_config(&project_dir, &config_home);
-    let output = run_claw_with_env(
+    let output = run_ene_with_env(
         &project_dir,
         &[
             "--resume",
@@ -145,7 +145,7 @@ fn resumed_config_command_loads_settings_files_end_to_end() {
             "/config",
             "model",
         ],
-        &[("CLAW_CONFIG_HOME", config_home.to_str().expect("utf8 path"))],
+        &[("ENE_CONFIG_HOME", config_home.to_str().expect("utf8 path"))],
     );
 
     // then
@@ -167,7 +167,7 @@ fn resumed_config_command_loads_settings_files_end_to_end() {
     ));
     assert!(stdout.contains(
         project_dir
-            .join(".claw")
+            .join(".ene")
             .join("settings.local.json")
             .to_str()
             .expect("utf8 path")
@@ -207,7 +207,7 @@ fn resume_latest_restores_the_most_recent_managed_session() {
         .expect("newer session should persist");
 
     // when
-    let output = run_claw(&project_dir, &["--resume", "latest", "/status"]);
+    let output = run_ene(&project_dir, &["--resume", "latest", "/status"]);
 
     // then
     assert!(
@@ -235,7 +235,7 @@ fn resume_latest_missing_session_fails_without_creating_session_dirs_435() {
     fs::create_dir_all(&home).expect("home should exist");
     let envs = [
         (
-            "CLAW_CONFIG_HOME",
+            "ENE_CONFIG_HOME",
             config_home.to_str().expect("utf8 config home"),
         ),
         ("HOME", home.to_str().expect("utf8 home")),
@@ -245,8 +245,8 @@ fn resume_latest_missing_session_fails_without_creating_session_dirs_435() {
     ];
 
     // when — both text and JSON resume failures should be non-zero and read-only.
-    let text = run_claw_with_env(&project_dir, &["--resume", "latest"], &envs);
-    let json = run_claw_with_env(
+    let text = run_ene_with_env(&project_dir, &["--resume", "latest"], &envs);
+    let json = run_ene_with_env(
         &project_dir,
         &["--output-format", "json", "--resume", "latest"],
         &envs,
@@ -285,8 +285,8 @@ fn resume_latest_missing_session_fails_without_creating_session_dirs_435() {
     assert_eq!(parsed["action"], "restore");
     assert_eq!(parsed["error_kind"], "no_managed_sessions");
     assert!(
-        !project_dir.join(".claw").exists(),
-        "failed resume must not create .claw/session directories"
+        !project_dir.join(".ene").exists(),
+        "failed resume must not create .ene/session directories"
     );
 }
 
@@ -308,9 +308,9 @@ fn resumed_status_command_emits_structured_json_when_requested() {
         .expect("session should persist");
 
     // when
-    // Use an isolated CLAW_CONFIG_HOME so ~/.claw/settings.json is not loaded,
+    // Use an isolated ENE_CONFIG_HOME so ~/.ene/settings.json is not loaded,
     // which would cause loaded_config_files to be non-zero (#65).
-    let output = run_claw_with_env(
+    let output = run_ene_with_env(
         &temp_dir,
         &[
             "--output-format",
@@ -319,7 +319,7 @@ fn resumed_status_command_emits_structured_json_when_requested() {
             session_path.to_str().expect("utf8 path"),
             "/status",
         ],
-        &[("CLAW_CONFIG_HOME", config_home.to_str().expect("utf8 path"))],
+        &[("ENE_CONFIG_HOME", config_home.to_str().expect("utf8 path"))],
     );
 
     // then
@@ -364,7 +364,7 @@ fn resumed_status_surfaces_persisted_model() {
     session.save_to_path(&session_path).expect("persist ok");
 
     // when
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -402,7 +402,7 @@ fn resumed_sandbox_command_emits_structured_json_when_requested() {
         .expect("session should persist");
 
     // when
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -442,7 +442,7 @@ fn resumed_version_command_emits_structured_json() {
         .save_to_path(&session_path)
         .expect("session should persist");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -480,7 +480,7 @@ fn resumed_export_command_emits_structured_json() {
         .expect("write ok");
     session.save_to_path(&session_path).expect("persist ok");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -512,7 +512,7 @@ fn resumed_help_command_emits_structured_json() {
         .save_to_path(&session_path)
         .expect("persist ok");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -548,7 +548,7 @@ fn resumed_no_command_emits_restored_json() {
         .expect("write ok");
     session.save_to_path(&session_path).expect("persist ok");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -580,7 +580,7 @@ fn resumed_live_only_command_reports_interactive_only_json() {
         .save_to_path(&session_path)
         .expect("persist ok");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -601,7 +601,7 @@ fn resumed_live_only_command_reports_interactive_only_json() {
     assert!(
         parsed["hint"]
             .as_str()
-            .is_some_and(|hint| hint.contains("claw --resume")),
+            .is_some_and(|hint| hint.contains("ene --resume")),
         "{parsed}"
     );
 }
@@ -615,7 +615,7 @@ fn resumed_unknown_command_reports_unknown_json() {
         .save_to_path(&session_path)
         .expect("persist ok");
 
-    let output = run_claw(
+    let output = run_ene(
         &temp_dir,
         &[
             "--output-format",
@@ -633,24 +633,24 @@ fn resumed_unknown_command_reports_unknown_json() {
     assert_eq!(parsed["kind"], "unknown_slash_command", "{parsed}");
 }
 
-fn run_claw(current_dir: &Path, args: &[&str]) -> Output {
-    run_claw_with_env(current_dir, args, &[])
+fn run_ene(current_dir: &Path, args: &[&str]) -> Output {
+    run_ene_with_env(current_dir, args, &[])
 }
 
 fn workspace_session(root: &Path) -> Session {
     Session::new().with_workspace_root(root.to_path_buf())
 }
 
-fn run_claw_with_env(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_claw"));
+fn run_ene_with_env(current_dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ene"));
     command.current_dir(current_dir).args(args);
     for (key, value) in envs {
         command.env(key, value);
     }
-    command.output().expect("claw should launch")
+    command.output().expect("ene should launch")
 }
 
-/// The user approving the workspace's config files with `claw trust`; these
+/// The user approving the workspace's config files with `ene trust`; these
 /// tests are about what the files set, not about the trust gate. The config
 /// home must be outside the workspace, which cannot vouch for itself.
 fn trust_project_config(cwd: &Path, config_home: &Path) {
@@ -667,7 +667,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .as_millis();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "claw-{label}-{}-{millis}-{counter}",
+        "ene-{label}-{}-{millis}-{counter}",
         std::process::id()
     ))
 }

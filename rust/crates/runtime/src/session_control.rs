@@ -19,7 +19,7 @@ use crate::session::{parse_created_at_ms_from_session_id, Session, SessionError}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionStore {
     /// Resolved root of the session namespace, e.g.
-    /// `/home/user/project/.claw/sessions/a1b2c3d4e5f60718/`.
+    /// `/home/user/project/.ene/sessions/a1b2c3d4e5f60718/`.
     sessions_root: PathBuf,
     /// The canonical workspace path that was fingerprinted.
     workspace_root: PathBuf,
@@ -28,7 +28,7 @@ pub struct SessionStore {
 impl SessionStore {
     /// Build a store from the server's current working directory.
     ///
-    /// The on-disk layout is `<cwd>/.claw/sessions/<workspace_hash>/`,
+    /// The on-disk layout is `<cwd>/.ene/sessions/<workspace_hash>/`,
     /// created lazily on first successful session save.
     pub fn from_cwd(cwd: impl AsRef<Path>) -> Result<Self, SessionControlError> {
         let cwd = cwd.as_ref();
@@ -38,7 +38,7 @@ impl SessionStore {
         // fails (e.g. the directory doesn't exist yet).
         let canonical_cwd = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let sessions_root = canonical_cwd
-            .join(".claw")
+            .join(".ene")
             .join("sessions")
             .join(workspace_fingerprint(&canonical_cwd));
         Ok(Self {
@@ -189,8 +189,8 @@ impl SessionStore {
         {
             return Ok(latest);
         }
-        // Fallback: scan all workspace namespaces under ~/.claw/sessions/
-        // and project-local .claw/sessions/ so /resume latest finds sessions
+        // Fallback: scan all workspace namespaces under ~/.ene/sessions/
+        // and project-local .ene/sessions/ so /resume latest finds sessions
         // from other workspaces.
         if let Some(latest) = self
             .scan_global_sessions()?
@@ -224,6 +224,7 @@ impl SessionStore {
         // Its full transcript and a running turn's steps go with it.
         let _ = fs::remove_file(crate::session::transcript_path(&handle.path));
         let _ = fs::remove_file(crate::session::inflight_path(&handle.path));
+        let _ = fs::remove_dir_all(crate::session::images_path(&handle.path));
         Ok(handle)
     }
 
@@ -320,14 +321,14 @@ impl SessionStore {
     }
 
     /// Scan all known session storage locations for sessions from any workspace.
-    /// Checks both the global root (~/.claw/sessions/) and the project-local
-    /// .claw/sessions/ parent directory. Used as a fallback when the current
+    /// Checks both the global root (~/.ene/sessions/) and the project-local
+    /// .ene/sessions/ parent directory. Used as a fallback when the current
     /// workspace has no sessions.
     #[allow(clippy::unnecessary_wraps)]
     fn scan_global_sessions(&self) -> Result<Vec<ManagedSessionSummary>, SessionControlError> {
         let mut sessions = Vec::new();
 
-        // Scan global root: ~/.claw/sessions/<fingerprint>/
+        // Scan global root: ~/.ene/sessions/<fingerprint>/
         let global_root = global_sessions_root();
         if let Ok(entries) = fs::read_dir(&global_root) {
             for entry in entries.flatten() {
@@ -338,7 +339,7 @@ impl SessionStore {
             }
         }
 
-        // Scan project-local parent: <cwd>/.claw/sessions/<fingerprint>/
+        // Scan project-local parent: <cwd>/.ene/sessions/<fingerprint>/
         // Sessions are stored here by from_cwd(), so we must check all
         // fingerprint subdirs, not just the current workspace's.
         if let Some(local_parent) = self.legacy_sessions_root() {
@@ -523,7 +524,7 @@ pub fn workspace_fingerprint(workspace_root: &Path) -> String {
 }
 
 /// The global sessions directory shared across all workspaces.
-/// Points to `~/.claw/sessions/` (or `$CLAW_CONFIG_HOME/sessions/`).
+/// Points to `~/.ene/sessions/` (or `$ENE_CONFIG_HOME/sessions/`).
 #[must_use]
 pub fn global_sessions_root() -> PathBuf {
     crate::config::default_config_home().join("sessions")
@@ -765,24 +766,24 @@ fn session_id_from_path(path: &Path) -> Option<String> {
 }
 
 fn format_missing_session_reference(reference: &str, sessions_root: &Path) -> String {
-    // #80: show the actual workspace-fingerprint directory instead of lying about .claw/sessions/
+    // #80: show the actual workspace-fingerprint directory instead of lying about .ene/sessions/
     let fingerprint_dir = sessions_root
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or("<unknown>");
     format!(
-        "session not found: {reference}\nHint: managed sessions live in .claw/sessions/{fingerprint_dir}/ (workspace-specific partition).\nTry `{LATEST_SESSION_REFERENCE}` for the most recent session or `/session list` in the REPL."
+        "session not found: {reference}\nHint: managed sessions live in .ene/sessions/{fingerprint_dir}/ (workspace-specific partition).\nTry `{LATEST_SESSION_REFERENCE}` for the most recent session or `/session list` in the REPL."
     )
 }
 
 fn format_no_managed_sessions(sessions_root: &Path) -> String {
-    // #80: show the actual workspace-fingerprint directory instead of lying about .claw/sessions/
+    // #80: show the actual workspace-fingerprint directory instead of lying about .ene/sessions/
     let fingerprint_dir = sessions_root
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or("<unknown>");
     format!(
-        "no managed sessions found in .claw/sessions/{fingerprint_dir}/\nStart `claw` to create a session, then rerun with `--resume {LATEST_SESSION_REFERENCE}`.\nNote: /resume {LATEST_SESSION_REFERENCE} searches all workspaces."
+        "no managed sessions found in .ene/sessions/{fingerprint_dir}/\nStart `ene` to create a session, then rerun with `--resume {LATEST_SESSION_REFERENCE}`.\nNote: /resume {LATEST_SESSION_REFERENCE} searches all workspaces."
     )
 }
 
@@ -792,7 +793,7 @@ fn format_all_sessions_empty(sessions_root: &Path) -> String {
         .and_then(|f| f.to_str())
         .unwrap_or("<unknown>");
     format!(
-        "all sessions are empty (0 messages) in .claw/sessions/{fingerprint_dir}/\nThis usually means a fresh `claw` session is running but no messages have been sent yet.\nWait for a response in your other session, then try `--resume {LATEST_SESSION_REFERENCE}` again."
+        "all sessions are empty (0 messages) in .ene/sessions/{fingerprint_dir}/\nThis usually means a fresh `ene` session is running but no messages have been sent yet.\nWait for a response in your other session, then try `--resume {LATEST_SESSION_REFERENCE}` again."
     )
 }
 
@@ -1090,10 +1091,10 @@ mod tests {
         // when
         let store = SessionStore::from_cwd(&workspace).expect("store should build");
 
-        // then — resolving the store must not create .claw/session partitions.
+        // then — resolving the store must not create .ene/session partitions.
         assert!(
-            !workspace.join(".claw").exists(),
-            "session store construction must not create .claw side effects"
+            !workspace.join(".ene").exists(),
+            "session store construction must not create .ene side effects"
         );
         assert!(
             !store.sessions_dir().exists(),
@@ -1207,7 +1208,7 @@ mod tests {
         let workspace_b = fs::canonicalize(&workspace_b).unwrap_or(workspace_b);
 
         let store_b = SessionStore::from_cwd(&workspace_b).expect("store b should build");
-        let legacy_root = workspace_b.join(".claw").join("sessions");
+        let legacy_root = workspace_b.join(".ene").join("sessions");
         fs::create_dir_all(&legacy_root).expect("legacy root should exist");
         let legacy_path = legacy_root.join("legacy-cross.jsonl");
         let session = Session::new()
@@ -1241,7 +1242,7 @@ mod tests {
         // #151: canonicalize for path-representation consistency with store.
         let base = fs::canonicalize(&base).unwrap_or(base);
         let store = SessionStore::from_cwd(&base).expect("store should build");
-        let legacy_root = base.join(".claw").join("sessions");
+        let legacy_root = base.join(".ene").join("sessions");
         let legacy_path = legacy_root.join("legacy-safe.jsonl");
         fs::create_dir_all(&legacy_root).expect("legacy root should exist");
         let session = Session::new()
@@ -1271,7 +1272,7 @@ mod tests {
         // #151: canonicalize for path-representation consistency with store.
         let base = fs::canonicalize(&base).unwrap_or(base);
         let store = SessionStore::from_cwd(&base).expect("store should build");
-        let legacy_root = base.join(".claw").join("sessions");
+        let legacy_root = base.join(".ene").join("sessions");
         let legacy_path = legacy_root.join("legacy-unbound.json");
         fs::create_dir_all(&legacy_root).expect("legacy root should exist");
         let session = Session::new().with_persistence_path(legacy_path.clone());
@@ -1319,7 +1320,7 @@ mod tests {
         let base = temp_dir();
         fs::create_dir_all(&base).expect("base dir should exist");
         let isolated_config_home = base.join("config-home");
-        let _claw_config_home = EnvVarGuard::set("CLAW_CONFIG_HOME", &isolated_config_home);
+        let _ene_config_home = EnvVarGuard::set("ENE_CONFIG_HOME", &isolated_config_home);
         let store = SessionStore::from_cwd(&base).expect("store should build");
 
         let empty_handle = store.create_handle("empty-session");

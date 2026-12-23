@@ -1,6 +1,6 @@
-//! `claw security` (also `claw security audit`): a read-only pass over the
-//! settings that decide what claw may do on this machine, in the same check
-//! format as `claw doctor`. Nothing is changed; each warning says how to fix
+//! `ene security` (also `ene security audit`): a read-only pass over the
+//! settings that decide what ene may do on this machine, in the same check
+//! format as `ene doctor`. Nothing is changed; each warning says how to fix
 //! it.
 
 #[allow(clippy::wildcard_imports)]
@@ -231,7 +231,7 @@ fn check_project_configs(
         }
     }
     let ignored = if untrusted > 0 {
-        format!("; {untrusted} untrusted file(s) ignored until `claw trust`")
+        format!("; {untrusted} untrusted file(s) ignored until `ene trust`")
     } else {
         String::new()
     };
@@ -247,7 +247,7 @@ fn check_project_configs(
                 "{} trusted project file(s) change what runs here{ignored}",
                 risky.len()
             ),
-            "check these settings are yours; `claw trust` re-asks once a file changes",
+            "check these settings are yours; `ene trust` re-asks once a file changes",
         );
         check.details = risky;
         check
@@ -302,10 +302,7 @@ fn check_plugins(
         .collect();
     let policy = config.plugins().install_policy().is_some();
     if external.is_empty() {
-        ok(
-            "plugins",
-            "no installed plugin from outside claw is enabled",
-        )
+        ok("plugins", "no installed plugin from outside ene is enabled")
     } else if config.plugins().allow().is_none() {
         let mut check = warn(
             "plugins",
@@ -356,7 +353,7 @@ fn check_credentials(config_home: &Path) -> DiagnosticCheck {
         if has_key {
             "the saved API key is readable by you only"
         } else {
-            "no API key saved in claw's settings"
+            "no API key saved in ene's settings"
         },
     )
 }
@@ -364,7 +361,8 @@ fn check_credentials(config_home: &Path) -> DiagnosticCheck {
 /// Saved memories held back for review (see `runtime::memory_provenance`);
 /// `None` when there are none.
 fn check_quarantined_memories(cwd: &Path) -> Option<DiagnosticCheck> {
-    let pending = runtime::quarantined_memories(&runtime::memory_dir(cwd));
+    let mut pending = runtime::quarantined_memories(&runtime::memory_dir(cwd));
+    pending.extend(runtime::quarantined_memories(&runtime::shared_memory_dir()));
     if pending.is_empty() {
         return None;
     }

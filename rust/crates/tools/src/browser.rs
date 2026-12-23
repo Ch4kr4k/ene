@@ -5,10 +5,10 @@
 //!
 //! It works on elements, not pixels, so it is reliable and cheap next to
 //! X11 clicking. Chrome refuses remote control of the everyday profile, so
-//! claw runs its own Chrome with the profile `~/.claw/browser` (logins made
+//! ene runs its own Chrome with the profile `~/.ene/browser` (logins made
 //! there are kept). A Chrome already listening on the port is reused.
-//! `CLAW_BROWSER_PORT` (default 9222), `CLAW_BROWSER` (the program) and
-//! `CLAW_BROWSER_PROFILE` (the profile folder) change the defaults.
+//! `ENE_BROWSER_PORT` (default 9222), `ENE_BROWSER` (the program) and
+//! `ENE_BROWSER_PROFILE` (the profile folder) change the defaults.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -242,7 +242,7 @@ fn page_action(page: &Page, action: &str, input: &BrowserInput) -> Result<Value,
             }
             let shot = page.call("Page.captureScreenshot", params)?;
             let png = base64_decode(shot["data"].as_str().ok_or("no screenshot data")?)?;
-            let dir = std::env::temp_dir().join("claw-browser");
+            let dir = std::env::temp_dir().join("ene-browser");
             std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -260,7 +260,7 @@ fn page_action(page: &Page, action: &str, input: &BrowserInput) -> Result<Value,
     }
 }
 
-/// Visible links, buttons and fields, numbered with `data-claw-id`.
+/// Visible links, buttons and fields, numbered with `data-ene-id`.
 const ELEMENTS_JS: &str = r#"(() => {
   const selector = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=option], [contenteditable=""], [contenteditable=true], [onclick]';
   const out = [];
@@ -270,7 +270,7 @@ const ELEMENTS_JS: &str = r#"(() => {
     const style = getComputedStyle(el);
     if (r.width < 2 || r.height < 2 || style.visibility === 'hidden' || style.display === 'none') continue;
     n += 1;
-    el.setAttribute('data-claw-id', String(n));
+    el.setAttribute('data-ene-id', String(n));
     if (out.length >= 200) continue;
     const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.name || '').trim().replace(/\s+/g, ' ');
     const item = { id: n, tag: el.tagName.toLowerCase(), text: label.slice(0, 80) };
@@ -285,7 +285,7 @@ const ELEMENTS_JS: &str = r#"(() => {
 
 fn element_js(input: &BrowserInput) -> Result<String, String> {
     match (input.id, input.selector.as_deref()) {
-        (Some(id), _) => Ok(format!("document.querySelector('[data-claw-id=\"{id}\"]')")),
+        (Some(id), _) => Ok(format!("document.querySelector('[data-ene-id=\"{id}\"]')")),
         (None, Some(selector)) => Ok(format!("document.querySelector({})", js_string(selector))),
         _ => Err("needs `id` (from elements) or `selector`".to_string()),
     }
@@ -309,18 +309,18 @@ fn normalize_url(url: &str) -> String {
 // ------------------------------------------------------------- the browser
 
 fn port() -> u16 {
-    std::env::var("CLAW_BROWSER_PORT")
+    std::env::var("ENE_BROWSER_PORT")
         .ok()
         .and_then(|port| port.parse().ok())
         .unwrap_or(9222)
 }
 
-/// Starts claw's Chrome unless one answers on `port`.
+/// Starts ene's Chrome unless one answers on `port`.
 fn ensure_browser(port: u16, headless: bool) -> Result<(), String> {
     if http(port, "GET", "/json/version").is_ok() {
         return Ok(());
     }
-    let program = std::env::var("CLAW_BROWSER").ok().or_else(|| {
+    let program = std::env::var("ENE_BROWSER").ok().or_else(|| {
         [
             "google-chrome-stable",
             "google-chrome",
@@ -336,13 +336,13 @@ fn ensure_browser(port: u16, headless: bool) -> Result<(), String> {
         })
         .map(str::to_string)
     });
-    let program = program.ok_or("no Chrome or Chromium found (set CLAW_BROWSER)")?;
-    let profile = match std::env::var_os("CLAW_BROWSER_PROFILE") {
+    let program = program.ok_or("no Chrome or Chromium found (set ENE_BROWSER)")?;
+    let profile = match std::env::var_os("ENE_BROWSER_PROFILE") {
         Some(dir) => PathBuf::from(dir),
         None => std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("HOME is not set")?
-            .join(".claw")
+            .join(".ene")
             .join("browser"),
     };
     let mut args = vec![
@@ -910,10 +910,10 @@ mod tests {
     #[test]
     #[ignore = "starts Chrome"]
     fn drives_a_page() {
-        std::env::set_var("CLAW_BROWSER_PORT", "9333");
-        let dir = std::env::temp_dir().join("claw-browser-test");
+        std::env::set_var("ENE_BROWSER_PORT", "9333");
+        let dir = std::env::temp_dir().join("ene-browser-test");
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("CLAW_BROWSER_PROFILE", dir.join("profile"));
+        std::env::set_var("ENE_BROWSER_PROFILE", dir.join("profile"));
         let page = dir.join("page.html");
         std::fs::write(
             &page,
@@ -933,10 +933,10 @@ mod tests {
         let button = elements.iter().find(|e| e["text"] == "Go").unwrap()["id"]
             .as_u64()
             .unwrap();
-        act(json!({"action": "type", "id": input, "text": "claw's test"})).unwrap();
+        act(json!({"action": "type", "id": input, "text": "ene's test"})).unwrap();
         act(json!({"action": "click", "id": button})).unwrap();
         let read = act(json!({"action": "read", "selector": "#out"})).unwrap();
-        assert_eq!(read["text"], "got claw's test");
+        assert_eq!(read["text"], "got ene's test");
         let shot = act(json!({"action": "screenshot"})).unwrap();
         assert!(std::fs::read(shot["path"].as_str().unwrap())
             .unwrap()

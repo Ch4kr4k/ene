@@ -42,7 +42,7 @@ fn goal_file(id: &str) -> std::path::PathBuf {
 /// Marks a saved goal that runs in fresh-context rounds.
 const FRESH_MARK: &str = "[fresh] ";
 /// Where fresh rounds keep the notes the next round starts from.
-const GOAL_PROGRESS_FILE: &str = ".claw/goal-progress.md";
+const GOAL_PROGRESS_FILE: &str = ".ene/goal-progress.md";
 /// Longest round report passed to the next fresh round.
 const MAX_ROUND_REPORT: usize = 3_000;
 
@@ -201,7 +201,7 @@ fn builtin_styles() -> Vec<OutputStyle> {
         prompt: prompt.to_string(),
     };
     vec![
-        style("default", "claw's normal replies", ""),
+        style("default", "ene's normal replies", ""),
         style(
             "explanatory",
             "Explains implementation choices and codebase patterns as it works",
@@ -221,11 +221,11 @@ fn builtin_styles() -> Vec<OutputStyle> {
 }
 
 /// Custom styles: markdown files with `name`/`description` frontmatter in
-/// `.claw/output-styles/` or `.claude/output-styles/`, in the project or the
+/// `.ene/output-styles/` or `.claude/output-styles/`, in the project or the
 /// user folder (Claude Code's format).
 fn custom_styles(cwd: &Path) -> Vec<OutputStyle> {
     let mut dirs = vec![
-        cwd.join(".claw").join("output-styles"),
+        cwd.join(".ene").join("output-styles"),
         cwd.join(".claude").join("output-styles"),
         runtime::default_config_home().join("output-styles"),
     ];
@@ -255,6 +255,15 @@ fn custom_styles(cwd: &Path) -> Vec<OutputStyle> {
         }
     }
     styles
+}
+
+/// The names `/output-style` takes in `cwd`.
+pub(crate) fn output_style_names(cwd: &Path) -> Vec<String> {
+    builtin_styles()
+        .into_iter()
+        .chain(custom_styles(cwd))
+        .map(|style| style.name)
+        .collect()
 }
 
 fn parse_style_file(path: &Path) -> Option<OutputStyle> {
@@ -376,6 +385,17 @@ impl LiveCli {
 
     /// `/btw [question]`: a side question; without one, shows the last.
     pub(crate) fn run_btw(&mut self, question: Option<&str>) -> CommandResult {
+        // On a terminal it is a chat beside the conversation.
+        if runtime::turn_keys::side::enabled() {
+            match question
+                .map(str::trim)
+                .filter(|question| !question.is_empty())
+            {
+                Some(question) => runtime::turn_keys::side::ask(question),
+                None => runtime::turn_keys::side::toggle(),
+            }
+            return Ok(false);
+        }
         let Some(question) = question.map(str::trim).filter(|q| !q.is_empty()) else {
             match &self.last_btw {
                 Some((question, answer)) => {
@@ -440,9 +460,9 @@ impl LiveCli {
                 match (&self.goal, &self.last_goal_met) {
                     (Some(goal), _) => println!("Goal: {goal}\n  /goal clear to drop it."),
                     (None, Some(met)) => println!("No active goal. Last goal met: {met}"),
-                    (None, None) => println!(
-                        "No goal set. /goal <condition> keeps claw working until it holds."
-                    ),
+                    (None, None) => {
+                        println!("No goal set. /goal <condition> keeps ene working until it holds.")
+                    }
                 }
                 Ok(false)
             }
@@ -470,7 +490,7 @@ impl LiveCli {
                     );
                 }
                 self.set_goal(Some(condition.to_string()));
-                println!("Goal set: {condition}\n  claw keeps working until it holds (up to {MAX_GOAL_ROUNDS} rounds; Esc pauses, /goal clear drops it).");
+                println!("Goal set: {condition}\n  ene keeps working until it holds (up to {MAX_GOAL_ROUNDS} rounds; Esc pauses, /goal clear drops it).");
                 self.pursue_goal();
                 Ok(true)
             }
@@ -694,7 +714,7 @@ impl LiveCli {
                 let mark = if style.name == current { "●" } else { " " };
                 println!("  {mark} {:<12} {}", style.name, style.description);
             }
-            println!("  {DIM}Add your own as .claude/output-styles/<name>.md or .claw/output-styles/<name>.md{RESET}");
+            println!("  {DIM}Add your own as .claude/output-styles/<name>.md or .ene/output-styles/<name>.md{RESET}");
             return Ok(false);
         };
         let Some(style) = styles
@@ -717,7 +737,7 @@ impl LiveCli {
         let current = if active { "fullscreen" } else { "default" };
         match mode.map(|m| m.trim().to_ascii_lowercase()).as_deref() {
             None | Some("") => println!(
-                "View: {current}\n  /tui fullscreen: claw draws the window, the input stays at the bottom\n  /tui default: inline, output stays in the terminal's history"
+                "View: {current}\n  /tui fullscreen: ene draws the window, the input stays at the bottom\n  /tui default: inline, output stays in the terminal's history"
             ),
             Some("fullscreen" | "full") => {
                 runtime::save_user_setting("tui", None)?;
@@ -822,7 +842,7 @@ impl LiveCli {
         Ok(false)
     }
 
-    /// `/bug [report]` and `/feedback [report]`: a local bundle (claw has
+    /// `/bug [report]` and `/feedback [report]`: a local bundle (ene has
     /// nowhere to send it) with the report, the setup and the session.
     pub(crate) fn run_report(&mut self, kind: &str, text: Option<&str>) -> CommandResult {
         self.persist_session()?;
@@ -834,7 +854,7 @@ impl LiveCli {
             .join(format!("{kind}-{stamp}"));
         fs::create_dir_all(&dir)?;
         let report = format!(
-            "# claw {kind} report\n\n{}\n\n## Setup\n- claw {}\n- model: {}\n- permission mode: {}\n- OS: {} {}\n- terminal: {}\n- working directory: {}\n- session: {} ({} messages)\n",
+            "# ene {kind} report\n\n{}\n\n## Setup\n- ene {}\n- model: {}\n- permission mode: {}\n- OS: {} {}\n- terminal: {}\n- working directory: {}\n- session: {} ({} messages)\n",
             text.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("(no description given)"),
             env!("CARGO_PKG_VERSION"),
             self.model,
@@ -862,7 +882,7 @@ impl LiveCli {
         let cwd = env::current_dir()?;
         let skills = commands::skill_inventory(&cwd)?;
         println!(
-            "{} skills available (claw reads skill folders each time, so new and changed skills are already picked up).",
+            "{} skills available (ene reads skill folders each time, so new and changed skills are already picked up).",
             skills.len()
         );
         for (name, description, _) in skills.iter().take(30) {
@@ -993,7 +1013,7 @@ impl LiveCli {
         Ok(false)
     }
 
-    /// `/background [prompt]`: a background claw process continues this
+    /// `/background [prompt]`: a background ene process continues this
     /// conversation; this terminal starts a fresh one.
     pub(crate) fn run_background(&mut self, prompt: Option<&str>) -> CommandResult {
         if self.runtime.session().messages.is_empty() && prompt.is_none() {
@@ -1104,7 +1124,7 @@ pub(crate) fn advisor_section(model: &str) -> String {
     )
 }
 
-/// What `/terminal-setup` says about the terminal claw runs in.
+/// What `/terminal-setup` says about the terminal ene runs in.
 fn terminal_report() -> String {
     let var = |name: &str| env::var(name).unwrap_or_default();
     let term = var("TERM");
@@ -1226,7 +1246,7 @@ pub(crate) fn custom_status_line(
 /// Counts `Skill` tool uses per skill name in this project's sessions.
 fn skill_use_counts(cwd: &Path) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
-    let mut stack = vec![cwd.join(".claw").join("sessions")];
+    let mut stack = vec![cwd.join(".ene").join("sessions")];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
@@ -1251,7 +1271,7 @@ fn skill_use_counts(cwd: &Path) -> std::collections::BTreeMap<String, usize> {
     counts
 }
 
-const POWERUP: &str = "A quick tour of claw
+const POWERUP: &str = "A quick tour of ene
 
 Input
   Shift/Alt+Enter or Ctrl+J   newline; paste keeps newlines
@@ -1273,7 +1293,7 @@ Full-screen view
 
 Memory and instructions
   CLAUDE.md, AGENTS.md, .claude/rules/, @imports, and ~/.claude/CLAUDE.md are loaded
-  claw keeps its own memories across sessions; /memory lists them
+  ene keeps its own memories across sessions; /memory lists them
 
 Sessions
   /undo, /rewind             roll back files and conversation
@@ -1343,8 +1363,8 @@ mod tests {
 
     #[test]
     fn skill_uses_are_counted_from_transcripts() {
-        let root = std::env::temp_dir().join(format!("claw-skill-uses-{}", std::process::id()));
-        let sessions = root.join(".claw").join("sessions").join("abc");
+        let root = std::env::temp_dir().join(format!("ene-skill-uses-{}", std::process::id()));
+        let sessions = root.join(".ene").join("sessions").join("abc");
         std::fs::create_dir_all(&sessions).expect("dir");
         std::fs::write(
             sessions.join("s.jsonl"),
@@ -1383,7 +1403,7 @@ mod tests {
 
     #[test]
     fn style_files_use_claude_code_frontmatter() {
-        let dir = std::env::temp_dir().join(format!("claw-style-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-style-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("pirate.md");
         std::fs::write(

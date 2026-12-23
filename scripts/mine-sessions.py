@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Finds claw turns that went wrong, as raw material for new eval tasks.
+"""Finds ene turns that went wrong, as raw material for new eval tasks.
 
-Scans the session files of every workspace claw has recorded
-(~/.claw/workspaces.txt, plus ~/.claw/sessions), splits them into turns
+Scans the session files of every workspace ene has recorded
+(~/.ene/workspaces.txt, plus ~/.ene/sessions), splits them into turns
 (a user prompt and everything up to the next one) and scores each turn on
 signs of failure:
 
-  tool errors (and runs of them), the same call repeated, claw's own guard
+  tool errors (and runs of them), the same call repeated, ene's own guard
   notes (a loop stopped, a repeated call blocked, a reply cut off), a turn
   with no answer at the end, very long turns, and a next prompt that
   sounds like a complaint ("still broken", "that's wrong", "try again").
@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-CONFIG_HOME = Path.home() / ".claw"
+CONFIG_HOME = Path.home() / ".ene"
 
 GUARD_MARKERS = {
     "loop_stopped": re.compile(r"kept repeating|stuck repeating|stopped: the model", re.I),
@@ -60,7 +60,7 @@ def session_files(since_days):
         for line in listing.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             if line and not line.startswith("/tmp"):
-                roots.add(Path(line) / ".claw" / "sessions")
+                roots.add(Path(line) / ".ene" / "sessions")
     cutoff = time.time() - since_days * 86400 if since_days else 0
     files = set()
     for root in roots:
@@ -96,7 +96,7 @@ def user_text(message):
     if message.get("role") != "user":
         return None
     texts = [block.get("text", "") for block in message.get("blocks", []) if block.get("type") == "text"]
-    # claw's injected reminders (time, context) are not what the user asked.
+    # ene's injected reminders (time, context) are not what the user asked.
     return REMINDER.sub("", "\n".join(texts)).strip() or None
 
 

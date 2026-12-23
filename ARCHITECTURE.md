@@ -1,6 +1,6 @@
-# Claw Code Architecture
+# Ene Architecture
 
-How the `claw` binary is put together: which crate owns what, how one request
+How the `ene` binary is put together: which crate owns what, how one request
 flows from the prompt to the model and through tools, and where state lives.
 For day-to-day use, see [`MANUAL.md`](./MANUAL.md). For build and command
 references, see [`USAGE.md`](./USAGE.md) and [`rust/README.md`](./rust/README.md).
@@ -10,8 +10,8 @@ Line numbers below are approximate landmarks; the big files move often.
 ## Repository layout
 
 ```text
-claw-code/
-├── rust/                 # canonical Cargo workspace (15 crates) → `claw` binary
+ene/
+├── rust/                 # canonical Cargo workspace (15 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
@@ -23,7 +23,7 @@ claw-code/
 ## Crates
 
 ```text
-                     rusty-claude-cli  (bin: claw)
+                     rusty-claude-cli  (bin: ene)
           ┌──────────┬──────┴──────┬───────────┬─────────┐
           ▼          ▼             ▼           ▼         ▼
         tools ──► commands      plugins       api     runtime
@@ -35,7 +35,7 @@ claw-code/
 
 | Crate | Kind | Owns |
 |---|---|---|
-| `rusty-claude-cli` | bin `claw` | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
+| `rusty-claude-cli` | bin `ene` | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
 | `runtime` | lib | `ConversationRuntime` (a session with its client, tool executor, usage and compaction), the turn guards (`turn_guards`, `text_tool_calls`), sessions, config, permissions policy, prompt assembly, hooks, MCP, compaction, snapshots, background jobs, turn-time keyboard watcher |
 | `api` | lib | Provider clients (Anthropic Messages, OpenAI-compatible: OpenAI, xAI, DashScope, Ollama, local servers), SSE parsing, HTTP client/timeouts/proxies, `ApiError` |
 | `tools` | lib | The tool registry: 60 tool specs with JSON schemas and their implementations (`execute_tool`) |
@@ -45,9 +45,9 @@ claw-code/
 | `telemetry` | lib | Request identity and analytics sinks |
 | `mock-anthropic-service` | lib+bin | Scripted `/v1/messages` mock used by CLI integration tests and the parity harness |
 | `compat-harness` | lib | Extracts upstream manifests for parity comparison |
-| `claw-analog` | lib+bin | A lean alternate agent loop over `api` + `runtime` |
-| `claw-engine` | lib | claw on the Infinity runtime (`infinity-agent-core`): `ClawModelProvider` (claw's providers as an Infinity `ModelProvider`), `ClawTool` (registry tools with policy checks; fast tools inline, slow ones dispatched so the thread yields), the `parallel_tools` batch, the turn guards (`guards`, `reply`), and `Engine` (a local agent system on a `LocalSet`, child threads included). Every turn runs here; see [`docs/infinity-engine.md`](docs/infinity-engine.md) |
-| `claw-rag-service` | bin | Standalone axum RAG service (SQLite, optional Qdrant) |
+| `ene-analog` | lib+bin | A lean alternate agent loop over `api` + `runtime` |
+| `ene-engine` | lib | ene on the Infinity runtime (`infinity-agent-core`): `EneModelProvider` (ene's providers as an Infinity `ModelProvider`), `EneTool` (registry tools with policy checks; fast tools inline, slow ones dispatched so the thread yields), the `parallel_tools` batch, the turn guards (`guards`, `reply`), and `Engine` (a local agent system on a `LocalSet`, child threads included). Every turn runs here; see [`docs/infinity-engine.md`](docs/infinity-engine.md) |
+| `ene-rag-service` | bin | Standalone axum RAG service (SQLite, optional Qdrant) |
 
 Dependency rules that matter:
 
@@ -65,11 +65,11 @@ Dependency rules that matter:
 | `input.rs` | Raw-mode line editor (crossterm): markdown highlighting, multi-line input, paste placeholders, `/` command menu, tab completion, persistent history, Ctrl+C handling |
 | `render.rs` | Streaming markdown renderer (word-by-word text, syntax-highlighted code via syntect, buffered tables), tool-call lines, diffs, the "thinking" animation, themes |
 | `repl_commands.rs` | REPL-only commands: checkpoints (`/undo`, `/rewind`), `/plan`, `/effort`, `/usage`, `/context`, `/tasks`, `/files`, `/copy`, `/paste`, `/image`, `/theme`, `/retry`, `/add-dir`, `/rename`, prompt-backed review commands |
-| `init.rs`, `setup_wizard.rs` | `claw init` scaffolding and the first-run provider setup |
+| `init.rs`, `setup_wizard.rs` | `ene init` scaffolding and the first-run provider setup |
 
 ## The asynchronous engine
 
-Every turn runs on `claw-engine` (the previous synchronous loop,
+Every turn runs on `ene-engine` (the previous synchronous loop,
 `ConversationRuntime::run_turn`, was removed). Every input is a message to a thread. A thread's
 slice runs one completion and persists the turn, then dispatches its tool
 call and yields; the result comes back as a new message. Threads are FIFO
@@ -77,14 +77,14 @@ inside themselves and concurrent with each other, and the model creates
 them with `spawn_thread`.
 
 ```text
-REPL / claw -p ──► LiveCli::run_turn_inner ──► live_engine ──► Engine::run_turn_blocking
+REPL / ene -p ──► LiveCli::run_turn_inner ──► live_engine ──► Engine::run_turn_blocking
               (multi-thread tokio runtime + LocalSet)
                  LaunchingSystem ── root thread ── child threads …
-                   │ ModelProvider = ClawPrompt(ClawModelProvider)
+                   │ ModelProvider = EnePrompt(EneModelProvider)
                    │   strip Infinity's base prompt, pack a reply's calls
                    │   into `parallel_tools`, unpack them for the provider;
                    │   check each reply (reply.rs) and tell TurnGuards
-                   │ Tool = ClawTool (hooks → policy → TurnGuards → tool)
+                   │ Tool = EneTool (hooks → policy → TurnGuards → tool)
                    │   inline: execute_synchronous (spawn_blocking)
                    │   slow:   execute → spawn_blocking → result message
                    ▼
@@ -95,7 +95,7 @@ The run ends when every thread is idle. `-p`, `--compact`, `/btw` and
 internal prompts use the same engine (`run_engine_turn_quiet`,
 `run_engine_side_prompt`). `Agent` sub-agents stay owned by `tools`, which
 runs each sub-agent turn through the `tools::SubagentRunner` the CLI
-installs at startup (`claw_engine::subagent::runner`): a separate engine per
+installs at startup (`ene_engine::subagent::runner`): a separate engine per
 turn on the agent's id, with only that agent's tools and a cap of 32 model
 calls. The design and the phase plan are in
 [`docs/infinity-engine.md`](docs/infinity-engine.md).
@@ -129,12 +129,12 @@ Key points:
   settings never leak. The root thread's id is the session id, which keeps
   the system prompt, and a local server's prompt cache, the same.
 - **Parallel tool calls.** The calls of one reply go to the internal
-  `parallel_tools` tool (`claw_engine::batch`): each run of consecutive
+  `parallel_tools` tool (`ene_engine::batch`): each run of consecutive
   read-only calls (`read_file`, `grep_search`, `WebFetch`, …) runs on scoped
   threads; any other call runs alone. Order is preserved, so a write never
   overtakes a read.
 - **Full-screen view.** The REPL draws the whole window (`turn_keys::screen`,
-  entered from `run_repl`, `CLAW_FULLSCREEN=0` to skip). For the session,
+  entered from `run_repl`, `ENE_FULLSCREEN=0` to skip). For the session,
   stdout and stderr go into a pipe; a relay thread feeds the bytes into a
   small terminal emulator (`turn_keys::vt`): the conversation is kept as
   unwrapped lines of styled cells (wrapped when drawn, so resizes reflow) and
@@ -155,8 +155,20 @@ Key points:
   footer's "N shells" or a job's start line, or `/tasks view`) draws a job's
   output tail (`BackgroundJobs::peek`, which leaves the model's read offset
   alone) in place of the conversation, redrawn while it is open.
+  Cells also carry a link and a no-wrap block: links (OSC 8) are found under
+  the pointer, and a block printed with autowrap off (`?7l`, code and tables)
+  is cut at the edge and scrolled sideways. A click on a link, a file name or
+  an image goes to the CLI (`open_target.rs`), which opens a browser, the
+  file panel (over the diff panel) or the viewer. A group of tool calls
+  (`tool_groups.rs`) is a live fold (`fold_begin_live`): `fold_drop_live`
+  takes the line back so that its next form replaces it.
+- **Images in sessions.** An image sent with a prompt stays on its message
+  (`engine::attach_images`), so later turns see it. On disk the message names
+  a file in `<session>.jsonl.images/` (by content hash; only such names are
+  read back); without the file it loads as a text note. A resumed session is
+  drawn again by the live view's own code (`live_engine::show_conversation`).
 - **Images from tools.** Tool results are text; a tool names a picture with
-  an output line `claw-image: /path.png` (`runtime::tool_images`), and the
+  an output line `ene-image: /path.png` (`runtime::tool_images`), and the
   engine attaches it to the tool result as an image part, sending only the
   newest two (`reply::prepare_history`). The OpenAI-compatible request moves
   such image messages after the whole run of tool results, so parallel tool
@@ -169,7 +181,7 @@ Key points:
   description or a note (`provider_recovery::images_as_text`, called by
   the engine provider's `with_image_text`).
 - **COM automation.** `tools/src/com.rs` keeps one PowerShell process per
-  claw session (started with `-EncodedCommand`, `-STA`), so COM objects
+  ene session (started with `-EncodedCommand`, `-STA`), so COM objects
   survive between calls. Each call sends a JSON line with base64 PowerShell
   generated from the action; the host runs it in the global scope and
   answers with a marked JSON line (2-D arrays as rows, COM objects
@@ -187,8 +199,8 @@ Key points:
   (`rusty-claude-cli/src/mermaid.rs`, called from `render.rs` when a fence
   closes, streamed or not) sends that SVG through `term_image::show_bytes`,
   or uses `mermaid-text` for box-drawing text when the terminal has no
-  graphics. claw-web (`render.rs`) embeds the SVG as an `<img>` (dark and light
-  variants); the optional claw-desktop window (`markdown_view.rs`) hands it to iced's `svg`
+  graphics. ene-web (`render.rs`) embeds the SVG as an `<img>` (dark and light
+  variants); the optional ene-desktop window (`markdown_view.rs`) hands it to iced's `svg`
   widget, cached by source and theme, and falls back to the highlighted code
   block while the source does not parse.
 - **Diffs and the diff panel.** Write and edit tools report unified-diff
@@ -211,13 +223,17 @@ Key points:
   and the single pending wake-up of a self-paced `/loop` (ScheduleWakeup).
   The line editor polls it while idle, next to background-job notices; due
   prompts come back as `ReadOutcome::Wake` and run as turns, so a scheduled
-  prompt never interrupts a running one. A Monitor is a background job
+  prompt never interrupts a running one. Cron tasks are kept in
+  `~/.ene/scheduled/`, one file per session, locked while that session lives;
+  a new session in the same folder takes over unlocked ones. A Monitor is a background job
   (`BackgroundJobs::start_monitor`) whose new lines a watcher thread turns
   into notices every 250 ms, with a timeout and a lines-per-minute cap.
 - **Local tools.** `tools::local_tools` implements Claude Code tools without a
   hosted service: worktrees (`git worktree`, cwd switch), sub-agent messaging
   (finished agents keep their `Session`; SendMessage resumes them on a thread,
-  replies arrive as notices), notifications, findings, feedback drafts, user
+  replies arrive as notices; `runtime::live_sessions` reaches other running
+  ene sessions through a locked file and an inbox folder each in
+  `~/.ene/live/`), notifications, findings, feedback drafts, user
   files, EndConversation (a flag the REPL checks before each prompt) and
   WaitForMcpServers (status the CLI records after MCP discovery). The CLI
   supplies background-session rows and MCP status through setter hooks.
@@ -247,7 +263,7 @@ Key points:
   no-echo mode and reads keys: a line finished with Enter is queued and
   delivered to the model before its next step; unfinished text is pre-filled
   at the next prompt. A status line at the bottom shows what is being typed.
-- **Tool output cap.** `CLAW_TOOL_RESULT_MAX_CHARS` truncates what a single
+- **Tool output cap.** `ENE_TOOL_RESULT_MAX_CHARS` truncates what a single
   tool call sends back to the model (unset: no cap), to protect small context
   windows. `read_file` results go to the model as plain text with a
   `[path: lines a-b of n]` header and are cut at a line boundary, ending with
@@ -281,19 +297,21 @@ Key points:
   write the compaction summary themselves (`ApiClient::summarize`,
   `runtime::SUMMARY_SYSTEM_PROMPT`); local ones keep the summary built from the
   messages. Non-`read_file` tool results are capped per model
-  (`tool_output_budget`) and saved whole to `~/.claw/tool-output/` when cut.
+  (`tool_output_budget`) and saved whole to `~/.ene/tool-output/` when cut.
   Session JSONL keeps blocks up to 256k characters. OpenRouter requests for
   Anthropic and Gemini models carry `cache_control` markers
   (`openai_compat::add_cache_markers`).
 - **Side questions during a turn.** `/btw` typed while a turn runs goes to
   `turn_keys::set_side_question_handler`: the CLI answers it on a thread from
-  the last request sent to the model (`SIDE_CONTEXT`) and the answer is printed
-  as soon as it arrives (`turn_keys::push_side_answer`). Other slash commands
+  the last request sent to the model (`SIDE_CONTEXT`) and the answer goes to
+  the side chat (`turn_keys/side.rs`: its state, keys and box; the full-screen
+  pane is a `screen` panel). Never call into the screen with the chat locked. Other slash commands
   go to `turn_keys::set_command_handler` (`run_command_during_turn`): the ones
-  that need no `LiveCli` run on the key watcher's thread, the rest stay queued
+  that need no `LiveCli`, or only read the session (`session_view.rs`, a copy
+  of it with the usage so far), run on the key watcher's thread, the rest stay queued
   for the REPL loop and are never passed to the model. Typed messages reach the
   model after a tool step or, when the step was the final reply, continue the
-  turn (`ConversationRuntime::pass_queued_to_running_turn`). claw desktop's
+  turn (`ConversationRuntime::pass_queued_to_running_turn`). ene desktop's
   agent queues prompts that arrive during a turn with
   `turn_keys::queue_for_running_turn`.
 - **Reasoning across a turn's steps.** The OpenAI-compatible request sends
@@ -303,7 +321,7 @@ Key points:
   hermes and opencode do. Without it, thinking models
   lost their plan between tool calls and re-derived it at every step. For
   `local/` models each step's reasoning is replayed from its end, at most
-  4,000 characters (`replayed_reasoning`, `CLAW_REASONING_REPLAY_MAX_CHARS`):
+  4,000 characters (`replayed_reasoning`, `ENE_REASONING_REPLAY_MAX_CHARS`):
   one 36k-character step otherwise took ~9k tokens of a 32k window on every
   later step. A reply
   cut off while still thinking is continued with the tail of that thinking and
@@ -342,7 +360,7 @@ Key points:
   `bash -c` when bash is installed (`runtime::shell_program`), else `sh -c`;
   where `sh` is dash, models' bash syntax (`<(...)`, `[[ ]]`) failed.
 - **Tolerant tool calls.** Calls by other agents' tool names (`Read`, `read`,
-  `Bash`) resolve to claw's tools (`CliToolExecutor::resolve_tool_name`), and
+  `Bash`) resolve to ene's tools (`CliToolExecutor::resolve_tool_name`), and
   the file tools accept their argument names (`file_path`, `oldString`, …).
   `edit_file` matches exactly, then with typographic quotes/dashes/spaces as
   plain ones, then line by line ignoring trailing whitespace and `\r`, then
@@ -391,20 +409,20 @@ Reasoning goes back to a model between the steps of the running turn: as text to
 local and interleaved models, as the original reasoning items over the Responses
 API (carried as the thinking block's signature, `responses:{model, items}`), and
 signed to Anthropic, which is never sent anyone else's. The engine library forgets
-thinking without a signature, so `claw-engine/src/provider.rs` marks it
+thinking without a signature, so `ene-engine/src/provider.rs` marks it
 (`UNSIGNED`) until it is sent; neither mark nor items are saved in the session.
 
 `api/src/http_client.rs` builds every `reqwest` client:
 
-- `CLAW_API_CONNECT_TIMEOUT` (default 30 s) bounds connecting.
-- `CLAW_API_REQUEST_TIMEOUT` (default 300 s; 1800 s for local servers, i.e.
+- `ENE_API_CONNECT_TIMEOUT` (default 30 s) bounds connecting.
+- `ENE_API_REQUEST_TIMEOUT` (default 300 s; 1800 s for local servers, i.e.
   Ollama and localhost/private-network base URLs) is an **idle read
   timeout**: the longest wait for the next piece of data. A stream that keeps
   producing chunks is never cut off, however long it runs. Local servers get
   the longer default because Ollama sends a tool call in one piece once it is
   complete, so a slow GPU writing a large file is silent for minutes.
-- On the engine, `claw_engine::watch` adds a **stall timeout** before a
-  reply's first chunk (60 s; 900 s for `local/`; `CLAW_STALL_TIMEOUT_SECS`):
+- On the engine, `ene_engine::watch` adds a **stall timeout** before a
+  reply's first chunk (60 s; 900 s for `local/`; `ENE_STALL_TIMEOUT_SECS`):
   the first stall is retried by Infinity, a second in a row ends the reply.
 - Proxies come from `HTTP(S)_PROXY`/`NO_PROXY` or the `proxy_url` setting.
 
@@ -416,9 +434,9 @@ any body-read failure (including timeouts and dropped connections) as
 
 For `local/` models the window comes from the server itself:
 `api/src/providers/local_window.rs` asks llama.cpp's `/props?model=<id>` (next
-to the `CLAW_LOCAL_BASE_URL` API root; the model id lets a router-mode server
+to the `ENE_LOCAL_BASE_URL` API root; the model id lets a router-mode server
 answer for that model) for `n_ctx`, caches it per model for 30 s, and falls
-back to `CLAW_CONTEXT_WINDOW` for servers without `/props`. From it,
+back to `ENE_CONTEXT_WINDOW` for servers without `/props`. From it,
 `max_tokens_for_model` asks for a quarter of the window as the reply budget
 (instead of 64K, which let a reply run until the window was full), and
 `build_runtime_with_plugin_state` sets the auto-compaction threshold to what
@@ -430,7 +448,7 @@ threshold. Within a turn the same threshold is `EngineConfig::compact_at`:
 see "Compacting a running turn" below.
 
 A reply that stops at the token limit (`max_tokens` / `length`) is noted by
-`ClawModelProvider` in the reply's `ReplyFlags` (Infinity's final chunk has
+`EneModelProvider` in the reply's `ReplyFlags` (Infinity's final chunk has
 no stop reason). The reply check then does not run a last tool call whose
 input is unfinished JSON (the thread is told to send less per call), and a
 text-only reply is continued with a reminder, up to 3 times in a row,
@@ -438,16 +456,16 @@ instead of ending the turn silently.
 
 ## Context-window recovery
 
-**Harness hooks** (`claw_engine::harness`, `docs/harness-hooks.md`): when
-`CLAW_HARNESS_DIR` (or the user setting `harnessDir`) names a directory, its
+**Harness hooks** (`ene_engine::harness`, `docs/harness-hooks.md`): when
+`ENE_HARNESS_DIR` (or the user setting `harnessDir`) names a directory, its
 executables run at four points of every engine turn: `init_context` (engine,
-added like an attachment), `hint` (`ClawPrompt::invoke_model`, added to the
+added like an attachment), `hint` (`EnePrompt::invoke_model`, added to the
 one request), `check_action` and `recover` (`ToolHost::run`, around the
 permission check and after the turn guards). JSON in and out; a failing
 hook is skipped. `EngineConfig`'s constructors pick the harness up, so
 sub-agents use it too.
 
-`claw_engine::provider::error_class` maps a context-overflow error
+`ene_engine::provider::error_class` maps a context-overflow error
 (`ApiError::is_context_window_failure`: `context_window`,
 `exceed_context_size`, llama.cpp's "Context size has been exceeded") to
 Infinity's `ErrorClass::ContextOverflow`. Infinity then recovers in one of
@@ -455,7 +473,7 @@ two ways (`recover_from_overflow` in `infinity-agent-core`): when the only
 new input is one tool result, it is replaced with a "too large" placeholder
 and the completion retried; otherwise pending tool results are settled as
 interrupted, new user input is dropped and the completion fails. The
-engine notices that failure (`claw_engine::watch` records the overflow, and
+engine notices that failure (`ene_engine::watch` records the overflow, and
 `TurnOutcome::context_overflow` is set when the root's completion then
 fails); the CLI compacts with `ConversationRuntime::compact_after_overflow`
 (as if the session filled the threshold, with a quarter of it assumed for
@@ -464,9 +482,9 @@ prevented rather than repaired: `ConversationRuntime::auto_compact` compacts
 the session after a turn, and between the steps of a long one.
 
 **Compacting a running turn.** Before each request of the root thread,
-`claw_engine::pause::ContextPause` adds the size of the last request and reply
+`ene_engine::pause::ContextPause` adds the size of the last request and reply
 to an estimate of the new tool results. At `EngineConfig::compact_at` tokens
-`ClawPrompt` answers with an empty reply instead of asking the model:
+`EnePrompt` answers with an empty reply instead of asking the model:
 Infinity keeps the results in the history, has nothing left to do, and the
 run ends with `TurnOutcome::context_full`. `LiveCli::run_on` then compacts
 the session and the turn runs on with `COMPACTED_CONTINUE_PROMPT` (the
@@ -476,7 +494,7 @@ nothing could be compacted or when two runs in a row were full again within
 two replies. Infinity has a compaction of its own at 3/4 of the window, but
 it goes by `ModelEntry::context_window`, which is the 200k default for a
 `local/` model: it never ran for those, and a 64k window filled up until every
-reply was cut off. Sub-agents (`claw_engine::subagent`) do not pause yet.
+reply was cut off. Sub-agents (`ene_engine::subagent`) do not pause yet.
 
 Auto-compaction sizes what it keeps: it estimates the prompt overhead
 (system prompt, tools) from the last request and keeps 4, 2 or 1 recent
@@ -490,7 +508,7 @@ outcome) across later compactions, so a model on a small window still knows
 which edits and builds it already did. The window comes from
 `known_context_window`: `api::local_context_window` for `local/` models, else
 `api::model_token_limit`, else `api::hosted_context_window` (the models.dev
-catalog in `api::providers::catalog`, cached in `~/.claw/cache/`, then the
+catalog in `api::providers::catalog`, cached in `~/.ene/cache/`, then the
 provider's `/models` list). The same catalog supplies the OpenAI-compatible
 providers that `api::all_hosted_providers` lists after the built-in and custom
 ones (`catalog_hosted`, loaded only when a model prefix is not otherwise
@@ -498,7 +516,7 @@ known).
 
 Compaction never splits an assistant tool-use message from its tool result.
 
-Text claw sent itself (`turn_guards::user_words`: `<system-reminder>` blocks,
+Text ene sent itself (`turn_guards::user_words`: `<system-reminder>` blocks,
 notes about cut-off replies) is left out of the summary's user requests,
 current work and timeline, and marked as an automatic note in the transcript a
 model summarizes. A "tool call was cut off" note used to be carried on as the
@@ -545,12 +563,16 @@ match one argument (`(key:glob)`, `PermissionRuleMatcher::Param`), and
 
 `runtime/src/hooks.rs` runs every hook event through one path
 (`HookRunner::run_call` with a `HookCall`: event, subject for matchers, env,
-JSON payload). Tool events are run by `claw-engine/src/tools.rs`;
+JSON payload). Tool events are run by `ene-engine/src/tools.rs`;
 `UserPromptSubmit` (may block the turn: `TurnOutcome::blocked`, or add
 context with the prompt's attachments) and `Interrupt` by
-`claw-engine/src/engine.rs`; `PreSkillShellCommand` by
+`ene-engine/src/engine.rs`; `PreSkillShellCommand` by
 `tools/src/skill_shell.rs` when the Skill tool expands a skill's
-`` !`command` `` lines. Each hook command carries its `onFailure`.
+`` !`command` `` lines. The session's events are the CLI's
+(`rusty-claude-cli/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
+`PreCompact`, and `Stop`, which starts another engine turn with the hook's
+reason (the engine itself knows nothing of it); `SubagentStop` does the same
+in `tools/src/agent.rs`. Each hook command carries its `onFailure`.
 `disableAllHooks` and `disableSkillShellExecution` are `USER_WINS_FLAGS` in
 `runtime/src/config.rs`: a user-level `true` survives the merge.
 
@@ -559,13 +581,15 @@ context with the prompt's attachments) and `Interrupt` by
 `runtime/src/prompt.rs` builds the system prompt from:
 
 - the built-in instructions and environment section;
-- user-level instruction files: `~/.claw/CLAUDE.md`, `~/.claw/AGENTS.md`, and
+- user-level instruction files: `~/.ene/CLAUDE.md`, `~/.ene/AGENTS.md`, and
   Claude Code's `~/.claude/CLAUDE.md` and `~/.claude/rules/`
   (`config::claude_config_home`, `$CLAUDE_CONFIG_DIR`);
 - `@path` imports in any of these files, followed up to 5 levels;
-- project instruction files up to the git root (`CLAUDE.md`, `CLAW.md`,
-  `AGENTS.md`, `.claw/…`, `.claude/CLAUDE.md`), rule directories
-  (`.claw/rules/`, `.claw/rules.local/`, `.claude/rules/`) and imported rules from other tools
+- project instruction files up to the git root (`CLAUDE.md`, `ENE.md`,
+  `AGENTS.md`, `.ene/…`, `.claude/CLAUDE.md`), rule directories
+  (`.ene/rules/`, `.ene/rules.local/`, `.claude/rules/`; files with `paths:`
+  come with the first matching tool call instead: `path_rules.rs`,
+  `context_hints.rs`) and imported rules from other tools
   (Cursor, Copilot, Windsurf, …; `rulesImport` setting);
 - git status and the diff. A diff over 8,000 characters is replaced by
   `git diff --stat`, so it can't fill a local model's whole context;
@@ -573,7 +597,7 @@ context with the prompt's attachments) and `Interrupt` by
   plus the project's `MEMORY.md` index (cut at 200 lines). The model writes
   memory files itself with `write_file`/`edit_file`; `permissions.rs` treats
   the memory folder as inside the workspace, so changing a memory never asks.
-  Off with `autoMemoryEnabled: false` or `CLAW_AUTO_MEMORY=0`.
+  Off with `autoMemoryEnabled: false` or `ENE_AUTO_MEMORY=0`.
   Provenance (`runtime/src/memory_provenance.rs`): the engine's tool host
   notes results of untrusted tools (web, browser, downloads, MCP) per user
   turn (`begin_turn` / `note_tool_result`), and a memory file written while
@@ -581,6 +605,10 @@ context with the prompt's attachments) and `Interrupt` by
   the learning review's memories likewise when the reviewed conversation
   holds untrusted results (`learning::apply_review_from`). The rendered
   index leaves quarantined memories out until `/memory approve`.
+  A second folder, `~/.ene/memory/`, is shared by all projects.
+  `memory_recall.rs` ranks memories against each prompt and the CLI puts the
+  matching ones in front of it. Learning reviews that failed wait in
+  `~/.ene/learning/queue/` (`learning_queue.rs`).
 
 - the skills list (`learning::skills_section`): every skill the Skill tool
   can load, learned ones marked.
@@ -613,7 +641,7 @@ next prompt (at once in full-screen mode).
 ### Goals, forks and per-turn context
 
 `/goal` (`claude_commands.rs::pursue_goal`) saves the goal in
-`~/.claw/goals/<session>.txt` (`[fresh] ` marks `--fresh`), loads it when the
+`~/.ene/goals/<session>.txt` (`[fresh] ` marks `--fresh`), loads it when the
 session changes (`sync_goal_with_session`), and stops on `GOAL MET` or on two
 `GOAL BLOCKED:` rounds in a row; `--fresh` rounds switch to a new session
 first (`start_goal_round_session`). `with_job_notices` prefixes each user
@@ -636,12 +664,14 @@ read them (body, `tools:`, `model:`) from the roots `/agents` uses;
 `tools::execute_agent_with_spawn` treats any `subagent_type` outside
 `BUILTIN_SUBAGENT_TYPES` as one, building its system prompt with
 `build_agent_system_prompt_with_role` and its tool set with
-`custom_agent_tools` (Claude Code names mapped to claw's). The CLI lists them
+`custom_agent_tools` (Claude Code names mapped to ene's). `isolation:
+worktree` runs the agent on a thread with a current directory of its own
+(`unshare(CLONE_FS)`, Linux; its engine's threads and commands inherit it). The CLI lists them
 in the system prompt (`custom_agents_section`).
 
 ### Turn guards
 
-`claw_engine::guards::TurnGuards` is shared by a turn's tool host, provider
+`ene_engine::guards::TurnGuards` is shared by a turn's tool host, provider
 wrapper and control loop, with state per thread (the helpers live in
 `runtime::turn_guards`). Before a call (`ToolHost::run`, after hooks and the
 permission check): the repeated-result check (`RepeatGuard`,
@@ -654,7 +684,7 @@ After a call: failure notes, `threats::tool_result_warning` for web/MCP
 tools, `context_hints::ContextHints` (subdirectory instruction files, shared
 across a session's turns through an `Arc<Mutex<…>>` the CLI keeps), a short
 note in place of a read the conversation already holds, and, on the root,
-background jobs that finished. After a reply (`claw_engine::reply`): an
+background jobs that finished. After a reply (`ene_engine::reply`): an
 empty reply is requested once more; `is_repetition_dominated`/
 `is_runaway_repetition` mark a looped reply, whose text is replaced with
 `REPETITION_NOTE` in later requests and in the session and which is not
@@ -668,38 +698,45 @@ moves inline `<think>` blocks of OpenAI-compatible streams to thinking, and
 reply has no native call (their markup is left out of later requests).
 `tool_spill`
 saves long output (bash over 16 KiB, capped results) under
-`~/.claw/tool-output/`, which `classify_read_path_permission` treats like the
+`~/.ene/tool-output/`, which `classify_read_path_permission` treats like the
 workspace. `ExecuteCode` (`tools/src/code_exec.rs`) serves read-only tools to
 a Python script over a Unix socket in a temporary folder of the working
 directory, the only place the sandbox lets the script reach.
+
+`tools::workflow` runs its scripts through the same `code_exec::run_script`,
+on a thread of its own with its own stop signal. Agent results go to a journal
+keyed by prompt, agent type and model; a resumed run replays the script and
+answers those calls from the journal. The CLI's `panes.rs` draws the live view,
+and the panes plugins declare (`PluginPaneManifest`), in the renderer's
+file-panel slot; `voice.rs` is `/voice`, with recognition in `tools::media`.
 
 ## State on disk
 
 | What | Where |
 |---|---|
-| User config home | `$CLAW_CONFIG_HOME`, else `~/.claw/` |
-| User settings (theme, provider, …) | `~/.claw/settings.json` (mode 0600) |
-| Account sign-ins (OpenCode) | `~/.claw/credentials.json` (mode 0600). `api/src/providers/opencode.rs` runs the OAuth device flow and reads the token per request; refresh tokens work once, so refreshes hold `credentials.lock` across claw processes |
-| Prompt history | `~/.claw/history.jsonl` |
-| Usage log | `~/.claw/usage.jsonl` (mode 0600): every model call's tokens, written by `usage_log.rs` through `api::set_usage_hook`, which `ProviderClient` calls when a reply ends or is cut short |
-| Auto memory | `~/.claw/projects/<project path, non-alphanumerics → ->/memory/` (`$CLAW_CONFIG_HOME/projects/…` when set), Claude Code's format but claw's own folder (`MEMORY.md` index + one file per memory) |
-| Sessions | `.claw/sessions/` in the workspace (JSONL, resumable with `--resume`) |
-| Checkpoints | Shadow git repo `~/.claw/checkpoints/<hash>.git` whose work tree is the project; the project's own `.git` is never touched. Disabled for `$HOME`, `/`, huge folders, missing git, or `CLAW_SNAPSHOTS=0` |
+| User config home | `$ENE_CONFIG_HOME`, else `~/.ene/` |
+| User settings (theme, provider, …) | `~/.ene/settings.json` (mode 0600) |
+| Account sign-ins (OpenCode) | `~/.ene/credentials.json` (mode 0600). `api/src/providers/opencode.rs` runs the OAuth device flow and reads the token per request; refresh tokens work once, so refreshes hold `credentials.lock` across ene processes |
+| Prompt history | `~/.ene/history.jsonl` |
+| Usage log | `~/.ene/usage.jsonl` (mode 0600): every model call's tokens, written by `usage_log.rs` through `api::set_usage_hook`, which `ProviderClient` calls when a reply ends or is cut short |
+| Auto memory | `~/.ene/projects/<project path, non-alphanumerics → ->/memory/` (`$ENE_CONFIG_HOME/projects/…` when set), Claude Code's format but ene's own folder (`MEMORY.md` index + one file per memory) |
+| Sessions | `.ene/sessions/` in the workspace (JSONL, resumable with `--resume`) |
+| Checkpoints | Shadow git repo `~/.ene/checkpoints/<hash>.git` whose work tree is the project; the project's own `.git` is never touched. Disabled for `$HOME`, `/`, huge folders, missing git, or `ENE_SNAPSHOTS=0` |
 | Background jobs | In memory (`runtime/src/background_jobs.rs`); output buffered up to 1 MB per job; killed when the REPL exits |
-| Project config | `.claw.json`, `.claw/settings.json`, `.claw/settings.local.json` (see [`USAGE.md`](./USAGE.md#config-file-resolution-order)); only presentation keys apply until trusted |
-| Project config trust | `~/.claw/trusted-project-configs.json` (mode 0600): canonical path → SHA-256 of the parsed file, written only by `claw trust` and user edits through claw (`runtime/src/project_trust.rs`) |
-| Known workspaces | `~/.claw/workspaces.txt`: every folder claw started a session in, for the desktop app |
-| Desktop app state | `~/.claw/desktop.json` (projects, chat titles, which sessions the app started, preferences, scheduled tasks); `~/.claw/desktop.pid` (the running app, `claw --web` or the desktop window: `claw --run-due-tasks`, run by `~/.config/systemd/user/claw-scheduled-tasks.timer`, leaves tasks to it; see `claw-desktop/src/headless.rs`); `~/.claw/web-token` (mode 0600, the web app's access token); `~/.claw/web-uploads/` (files attached in the web app); project instructions in `<folder>/.claw/instructions.md`; skills, MCP servers and turned-off tools go to claw's own `~/.claw/skills` and `~/.claw/settings.json` |
+| Project config | `.ene.json`, `.ene/settings.json`, `.ene/settings.local.json` (see [`USAGE.md`](./USAGE.md#config-file-resolution-order)); only presentation keys apply until trusted |
+| Project config trust | `~/.ene/trusted-project-configs.json` (mode 0600): canonical path → SHA-256 of the parsed file, written only by `ene trust` and user edits through ene (`runtime/src/project_trust.rs`) |
+| Known workspaces | `~/.ene/workspaces.txt`: every folder ene started a session in, for the desktop app |
+| Desktop app state | `~/.ene/desktop.json` (projects, chat titles, which sessions the app started, preferences, scheduled tasks); `~/.ene/desktop.pid` (the running app, `ene --web` or the desktop window: `ene --run-due-tasks`, run by `~/.config/systemd/user/ene-scheduled-tasks.timer`, leaves tasks to it; see `ene-desktop/src/headless.rs`); `~/.ene/web-token` (mode 0600, the web app's access token); `~/.ene/web-uploads/` (files attached in the web app); project instructions in `<folder>/.ene/instructions.md`; skills, MCP servers and turned-off tools go to ene's own `~/.ene/skills` and `~/.ene/settings.json` |
 
 ## Web app (and the optional desktop window)
 
-`claw --web` (crate `claw-web`, linked into the `claw` binary) serves the chat
-app to a browser. The server holds the state; the page (`claw-web/assets/`,
+`ene --web` (crate `ene-web`, linked into the `ene` binary) serves the chat
+app to a browser. The server holds the state; the page (`ene-web/assets/`,
 plain JavaScript, no libraries, so it works offline) shows it:
 
 ```
-browser ──GET /api/state, /api/chat/:id──▶ claw-web (axum, one Mutex<Web>)
-        ◀──────── /api/events (SSE) ─────  │  per chat: claw desktop-agent
+browser ──GET /api/state, /api/chat/:id──▶ ene-web (axum, one Mutex<Web>)
+        ◀──────── /api/events (SSE) ─────  │  per chat: ene desktop-agent
         ──POST /api/chat/:id/send …──────▶ │  (JSON lines on stdin/stdout)
 ```
 
@@ -714,26 +751,26 @@ browser ──GET /api/state, /api/chat/:id──▶ claw-web (axum, one Mutex<W
   themes; an unfinished block in a streaming reply stays code), both cached by
   content. Raw HTML is escaped, links keep only http(s)/mailto/in-page targets,
   local images and file links go through `/api/file`.
-- `server.rs`: access control. The token (`~/.claw/web-token`) arrives once
+- `server.rs`: access control. The token (`~/.ene/web-token`) arrives once
   as `/?token=` and becomes an HttpOnly SameSite=Strict cookie; the Host header
-  must be one the server listens as (DNS rebinding); POSTs need `X-Claw: 1`
+  must be one the server listens as (DNS rebinding); POSTs need `X-Ene: 1`
   and a same-origin Origin (CSRF). Pages get a strict CSP (`script-src
   'self'`); `/api/file` serves media as itself and everything else as
   `text/plain`, under `CSP: sandbox`.
 - `lib.rs`: binds 127.0.0.1:8787 (or the next free port, or reuses a running
-  instance), sets `claw_desktop::agent::set_claw_program(current_exe)` so
-  agents, `__list-models` and scheduled runs use this claw, refreshes sessions
+  instance), sets `ene_desktop::agent::set_ene_program(current_exe)` so
+  agents, `__list-models` and scheduled runs use this ene, refreshes sessions
   and models every 8 s, runs due tasks every 30 s, and ends every agent on
   Ctrl+C or Quit.
 
-The non-GUI core is crate `claw-desktop` built as a library: `agent.rs`
-(one `claw desktop-agent [--resume <session.jsonl>] [--incognito]` per chat,
+The non-GUI core is crate `ene-desktop` built as a library: `agent.rs`
+(one `ene desktop-agent [--resume <session.jsonl>] [--incognito]` per chat,
 `rusty-claude-cli/src/desktop_agent.rs`), `sessions.rs` (reads session files,
-so terminal sessions appear too), `store.rs` (`~/.claw/desktop.json`, model
-choices), `settings.rs` (edits claw's `settings.json`: `mcpServers`,
+so terminal sessions appear too), `store.rs` (`~/.ene/desktop.json`, model
+choices), `settings.rs` (edits ene's `settings.json`: `mcpServers`,
 `permissions.deniedTools`, keeping a `.bak`; installs skills) and
 `headless.rs` (scheduled tasks via `runtime::scheduler::CronSchedule`, the
-systemd timer, `claw --run-due-tasks`). Each turn of the agent runs on the
+systemd timer, `ene --run-due-tasks`). Each turn of the agent runs on the
 engine with `LiveCli`'s `engine_config` (`desktop_engine_attempt`);
 `EngineView` turns the engine's events into the app's (`text`, `thinking`,
 `tool_call`, `tool_result`, child replies as `notice`),
@@ -745,11 +782,11 @@ answer, and `cancel` trips the turn's `HookAbortSignal` like Esc.
 disk. The agent adds a system-prompt section telling the model it can show
 images with Markdown and that commands have no terminal.
 
-The iced desktop window (`claw-desktop/src/main.rs`, `view.rs`,
+The iced desktop window (`ene-desktop/src/main.rs`, `view.rs`,
 `update.rs`, `markdown_view.rs`, `theme.rs`) is behind the crate's `gui`
 feature and its binary has `required-features = ["gui"]`, so a normal
 workspace build compiles none of iced, rfd or GTK. CI lints it with
-`cargo clippy -p claw-desktop --features gui`.
+`cargo clippy -p ene-desktop --features gui`.
 
 ## Checkpoints and undo
 
@@ -765,10 +802,10 @@ the session's first snapshot as its baseline.
 (`tools::list_agents`; each run gets a `HookAbortSignal` in
 `SubagentTurn::abort`, which `/tasks stop` sets and the engine runner joins
 with the parent turn's), scheduled tasks and the `/loop` wake-up.
-MCP servers' notifications are handed to `runtime::mcp_events` while claw
+MCP servers' notifications are handed to `runtime::mcp_events` while ene
 reads their responses; resource updates become background notices.
 `runtime::otel` exports events as OTLP/HTTP JSON log records from a
-background thread when `CLAW_ENABLE_TELEMETRY=1`.
+background thread when `ENE_ENABLE_TELEMETRY=1`.
 
 `bash` with `run_in_background: true` registers the process in the global
 job registry instead of waiting for it. The model reads output with
@@ -787,7 +824,7 @@ slide specs, and `write_xlsx` edits workbooks in place.
 ## Testing
 
 - Unit tests live inline (`#[cfg(test)] mod tests`) at the end of each file.
-- `rusty-claude-cli/tests/` runs the real `claw` binary against
+- `rusty-claude-cli/tests/` runs the real `ene` binary against
   `mock-anthropic-service`. `output_format_contract.rs` pins the JSON
   contract of every subcommand.
 - `rust/mock_parity_scenarios.json` drives the parity harness
@@ -800,7 +837,7 @@ slide specs, and `write_xlsx` edits workbooks in place.
 `rusty-claude-cli/src/command_actions.rs`. Legacy report variants remain available
 for `--resume`; mutation dispatch is limited to the live REPL. The settings layer
 validates assignment batches before writing, preserves unrelated JSON keys, and
-atomically replaces `.claw/settings.local.json`. Theme, model, and permission-mode
+atomically replaces `.ene/settings.local.json`. Theme, model, and permission-mode
 edits update live state; rebuilding the runtime reloads permission rules, memory,
 plugins, and MCP discovery. MCP enablement uses the boolean map `mcpServerStates`:
 project-local `true` can override inherited `false`, unlike additive array settings.
@@ -814,7 +851,7 @@ legacy SSE, WebSocket and SDK servers are listed as unsupported. MCP tools are
 deferred behind `ToolSearch`, which the engine always registers, even when
 `--allowedTools` does not name it.
 
-Artifacts stay under `.claw/artifacts`; attachment resolves canonical paths to
+Artifacts stay under `.ene/artifacts`; attachment resolves canonical paths to
 reject traversal and symlink escape, enforces a 1 MiB UTF-8 limit, and persists the
 attached text in the session. Generation/reference commands send explicit prompts
 through the normal tool and permission pipeline. Account commands launch fixed
@@ -822,6 +859,12 @@ HTTPS destinations as process arguments and never send conversation state.
 External editors temporarily release the full-screen renderer and restore it on
 return. The line editor's optional Vim mode implements insert/normal state and a
 small documented motion set without changing Ctrl-key handling.
+
+Requests a server sends while ene waits for its response (`elicitation/create`,
+`ping`) are answered in the same read loops by `runtime::mcp_elicitation`; the
+CLI sets the handler that asks the user (`mcp_questions.rs`), and only then is
+the `elicitation` capability announced. `mcp_elicitation::within` is the tool
+time limit, which stands still while a question is open.
 
 ## Shell sandbox execution
 
@@ -839,9 +882,14 @@ bwrap gets `--clearenv` with a short allowlist, and `HOME_SECRETS`,
 `XDG_RUNTIME_DIR` and the reachable host sockets are covered (tmpfs, or
 `/dev/null` for files) before the writable roots are bound. Mounts are applied in order: read-only root,
 writable roots, then the paths that execute later outside the sandbox
-(`.git/hooks`, `.git/config`, `.envrc`, claw's project config) read-only inside
-each writable root. The file-writing tools run in claw itself, so
+(`.git/hooks`, `.git/config`, `.envrc`, ene's project config) read-only inside
+each writable root. The file-writing tools run in ene itself, so
 `PermissionPolicy` requires full access for writes to those same paths.
+`sandbox.filesystem.ask` paths are masked last, with something of mode 0, so
+that opening them fails. `runtime::sandbox_ask` asks before a command that
+names one, or after one that was refused there, through a handler the CLI
+sets; a refused command is never rerun by ene itself.
+
 `sandbox.excludedCommands` (`SandboxConfig::excludes`) runs a command on the
 host when every simple command in it starts with an entry; a sandboxed command
 that fails on a refused write gets a note telling the model to request a host
@@ -861,8 +909,8 @@ tool dispatch cannot manufacture approval through JSON. Scope teardown clears an
 unused grant. Ordinary commands cannot weaken the configured sandbox through
 per-call override fields. Background jobs use the same checked launcher.
 
-The parent Claw process is the host executor; it is not itself launched inside the
-per-command sandbox. An outer sandbox on Claw still applies to host requests.
+The parent Ene process is the host executor; it is not itself launched inside the
+per-command sandbox. An outer sandbox on Ene still applies to host requests.
 This boundary covers Bash writes and requested network namespaces, not
 confidentiality of host files; localhost stays reachable without network
 isolation. Other tools retain their own permission

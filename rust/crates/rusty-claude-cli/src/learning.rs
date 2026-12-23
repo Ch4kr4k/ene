@@ -7,6 +7,11 @@
 //! prompt it already processed and only reads the instruction. A new
 //! prompt cancels a review still running: on a one-slot local server it
 //! would otherwise make the user's next turn wait.
+//!
+//! A reply that is no JSON is asked for once more, with what was wrong. A
+//! review that still fails (the model is down, say) or was cut off with ene
+//! waits on disk ([`runtime::learning_queue`]) and is tried again after a
+//! later turn that the model answered.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,7 +19,8 @@ use std::time::Duration;
 
 use api::{InputContentBlock, InputMessage, MessageRequest, OutputContentBlock};
 use runtime::learning::{self, TurnSignals};
-use runtime::ConversationMessage;
+use runtime::learning_queue::{self, Claim, ReviewJob};
+use runtime::{ConversationMessage, MessageRole};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -55,8 +61,16 @@ pub(crate) fn after_turn(conversation: &[ConversationMessage], turn: &[Conversat
     let due = owed
         || (learning::should_review(&signals)
             && (turns >= MIN_TURNS_BETWEEN || signals.correction));
-    if due && start(conversation.to_vec(), signals, false) {
-        PENDING.store(false, Ordering::SeqCst);
+    if due {
+        if start(conversation.to_vec(), signals, false) {
+            PENDING.store(false, Ordering::SeqCst);
+        }
+    } else if turn
+        .last()
+        .is_some_and(|message| message.role == MessageRole::Assistant)
+    {
+        // The model just answered, so a review it was down for can run.
+        retry_queued();
     }
 }
 
@@ -105,7 +119,48 @@ pub(crate) fn review_now(conversation: &[ConversationMessage]) -> String {
 
 /// Starts the review thread; false when there is no request to build on.
 fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bool) -> bool {
-    let Some((client, mut request)) = crate::SIDE_CONTEXT
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let untrusted = runtime::memory_provenance::untrusted_sources(&conversation);
+    let job = ReviewJob {
+        cwd,
+        signals,
+        untrusted,
+        attempts: 0,
+        queued_at: 0,
+    };
+    let started = launch(move || {
+        // On disk while it runs: a review that fails, or is cut off when ene
+        // is closed, is tried again later.
+        let claim = learning_queue::start(job.clone(), &conversation);
+        (claim, job, conversation, asked)
+    });
+    if started {
+        TURNS_SINCE.store(0, Ordering::SeqCst);
+        PAUSED_TOOL_CALLS.store(0, Ordering::SeqCst);
+    }
+    started
+}
+
+/// Starts the oldest review that failed before, if one waits.
+fn retry_queued() {
+    if learning_queue::waiting() == 0 || RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some((claim, conversation)) = learning_queue::take_next() else {
+        return;
+    };
+    let job = claim.job.clone();
+    launch(move || (Some(claim), job, conversation, false));
+}
+
+/// What a review thread works on: its place in the queue (if it could be
+/// written), the job, the conversation, and whether the user asked for it.
+type Work = (Option<Claim>, ReviewJob, Vec<ConversationMessage>, bool);
+
+/// Runs a review on a thread of its own; false when one is running or
+/// nothing was sent to a model yet. `work` is made on the thread.
+fn launch(work: impl FnOnce() -> Work + Send + 'static) -> bool {
+    let Some((client, request)) = crate::SIDE_CONTEXT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
@@ -116,49 +171,10 @@ fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bo
         return false;
     }
     CANCEL.store(false, Ordering::SeqCst);
-    TURNS_SINCE.store(0, Ordering::SeqCst);
-    PAUSED_TOOL_CALLS.store(0, Ordering::SeqCst);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let untrusted = runtime::memory_provenance::untrusted_sources(&conversation);
     std::thread::spawn(move || {
-        let prompt = learning::review_prompt(&cwd, &signals);
-        let mut messages = crate::convert_messages(&conversation);
-        let instruction = InputContentBlock::Text { text: prompt };
-        match messages.last_mut() {
-            Some(last) if last.role == "user" => last.content.push(instruction),
-            _ => messages.push(InputMessage {
-                role: "user".to_string(),
-                content: vec![instruction],
-            }),
-        }
-        request.messages = messages;
-        request.stream = false;
-        request.max_tokens = request.max_tokens.min(8_192);
-        let outcome = run_review(&client, request);
+        let work = work();
+        let notice = review(&client, request, work);
         RUNNING.store(false, Ordering::SeqCst);
-        let why = if asked {
-            "asked".to_string()
-        } else {
-            signals_summary(&signals)
-        };
-        let notice = match outcome {
-            Ok(Some(reply)) => {
-                let (notice, logged) = report(&cwd, &reply, asked, &untrusted);
-                learning::record_review(&format!("({why}) {logged}"));
-                notice
-            }
-            Ok(None) => {
-                PENDING.store(true, Ordering::SeqCst);
-                learning::record_review(&format!(
-                    "({why}) cancelled: a new prompt came first; runs again after the next turn"
-                ));
-                None
-            }
-            Err(error) => {
-                learning::record_review(&format!("({why}) failed: {error}"));
-                asked.then(|| format!("learning review failed: {error}"))
-            }
-        };
         if let Some(notice) = notice {
             learning::push_notice(notice);
             if runtime::turn_keys::screen::active() {
@@ -169,10 +185,120 @@ fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bo
     true
 }
 
-/// The review model's reply; `None` when cancelled.
+/// Does one review and files what it learned: the line to show the user.
+fn review(
+    client: &api::ProviderClient,
+    mut request: MessageRequest,
+    (claim, job, conversation, asked): Work,
+) -> Option<String> {
+    let prompt = learning::review_prompt(&job.cwd, &job.signals);
+    let mut messages = crate::convert_messages(&conversation);
+    push_user_text(&mut messages, prompt);
+    let reply_budget = request.max_tokens;
+    request.messages = messages;
+    request.stream = false;
+    request.max_tokens = reply_budget.min(8_192);
+    let mut why = if asked {
+        "asked".to_string()
+    } else {
+        signals_summary(&job.signals)
+    };
+    if job.attempts > 0 {
+        why.push_str(&format!(", try {}", job.attempts + 1));
+    }
+    let mut outcome = run_review(client, request.clone(), true);
+    if let Ok(Some(reply)) = &outcome {
+        if let Err(error) = readable(reply) {
+            // Told what was wrong with it, most models get it right. The
+            // main model is asked: the auxiliary one may be too small.
+            learning::record_review(&format!("({why}) unreadable reply: {error}; asked again"));
+            if !reply.trim().is_empty() {
+                request.messages.push(InputMessage {
+                    role: "assistant".to_string(),
+                    content: vec![InputContentBlock::Text {
+                        text: reply.clone(),
+                    }],
+                });
+            }
+            push_user_text(
+                &mut request.messages,
+                format!(
+                    "<system-reminder>\nThat could not be read ({error}). Call no tools and \
+                     explain nothing: reply with only the JSON object \
+                     {{\"skills\": [...], \"memories\": [...]}}, or \
+                     {{\"skills\": [], \"memories\": []}} if nothing is worth saving.\n</system-reminder>"
+                ),
+            );
+            // An empty reply is often one that ran out while thinking.
+            request.max_tokens = reply_budget.min(16_384);
+            outcome = run_review(client, request, false);
+        }
+    }
+    let failure = match outcome {
+        Ok(Some(reply)) => match readable(&reply) {
+            Ok(review) => {
+                let (notice, logged) = report(&job.cwd, &review, asked, &job.untrusted);
+                learning::record_review(&format!("({why}) {logged}"));
+                if let Some(claim) = claim {
+                    claim.done();
+                }
+                return notice;
+            }
+            Err(error) => format!("unreadable reply: {error}"),
+        },
+        Ok(None) => {
+            learning::record_review(&format!(
+                "({why}) cancelled: a new prompt came first; runs again after the next turn"
+            ));
+            match claim {
+                // An older conversation: only the queue still has it.
+                Some(claim) if job.attempts > 0 => {
+                    let _ = claim.release();
+                }
+                // This one: the next review reads it, with what came after.
+                claim => {
+                    PENDING.store(true, Ordering::SeqCst);
+                    if let Some(claim) = claim {
+                        claim.done();
+                    }
+                }
+            }
+            return None;
+        }
+        Err(error) => format!("failed: {error}"),
+    };
+    let next = if claim.is_some_and(Claim::failed) {
+        "tried again after a later turn"
+    } else {
+        "given up"
+    };
+    learning::record_review(&format!("({why}) {failure}; {next}"));
+    asked.then(|| format!("learning review {failure}; {next}"))
+}
+
+/// Adds `text` as the user's last words in `messages`.
+fn push_user_text(messages: &mut Vec<InputMessage>, text: String) {
+    let block = InputContentBlock::Text { text };
+    match messages.last_mut() {
+        Some(last) if last.role == "user" => last.content.push(block),
+        _ => messages.push(InputMessage {
+            role: "user".to_string(),
+            content: vec![block],
+        }),
+    }
+}
+
+/// The review in a model's reply, or what is wrong with it.
+fn readable(reply: &str) -> Result<learning::Review, String> {
+    learning::parse_review(&crate::without_tool_call_markup(reply))
+}
+
+/// The review model's reply; `None` when cancelled. With `auxiliary` the
+/// auxiliary model is asked first, when one is set.
 fn run_review(
     main_client: &api::ProviderClient,
     request: MessageRequest,
+    auxiliary: bool,
 ) -> Result<Option<String>, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -194,7 +320,7 @@ fn run_review(
             }
         })
     };
-    if let Some((model, client)) = crate::auxiliary_model() {
+    if let Some((model, client)) = auxiliary.then(crate::auxiliary_model).flatten() {
         let mut aux = request.clone();
         aux.model.clone_from(&model);
         aux.max_tokens = aux.max_tokens.min(crate::max_tokens_for_model(&model));
@@ -231,26 +357,16 @@ fn signals_summary(signals: &TurnSignals) -> String {
     parts.join(", ")
 }
 
-/// Applies the review in `reply`: the line to show the user, if any, and
+/// Applies `review`: the line to show the user, if any, and
 /// the line for the review log.
 fn report(
     cwd: &std::path::Path,
-    reply: &str,
+    review: &learning::Review,
     asked: bool,
     untrusted: &[String],
 ) -> (Option<String>, String) {
-    let reply = crate::without_tool_call_markup(reply);
-    let review = match learning::parse_review(&reply) {
-        Ok(review) => review,
-        Err(error) => {
-            return (
-                asked.then(|| format!("learning review: {error}")),
-                format!("unreadable reply: {error}"),
-            )
-        }
-    };
     // Memories from a conversation with untrusted content wait for review.
-    let applied = learning::apply_review_from(cwd, &review, untrusted);
+    let applied = learning::apply_review_from(cwd, review, untrusted);
     let saved = applied
         .iter()
         .filter(|change| change.ok)

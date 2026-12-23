@@ -17,7 +17,7 @@ pub(super) enum OptionalConfigFile {
 }
 
 pub(super) fn read_optional_json_object(path: &Path) -> Result<OptionalConfigFile, ConfigError> {
-    let is_legacy_config = path.file_name().and_then(|name| name.to_str()) == Some(".claw.json");
+    let is_legacy_config = path.file_name().and_then(|name| name.to_str()) == Some(".ene.json");
     let contents = match fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -311,6 +311,11 @@ pub(super) fn parse_hooks_object_partial(
             config.pre_skill_shell_command.push(command);
         },
     );
+    for event in SESSION_HOOK_EVENTS {
+        parse_hook_event_partial(&mut config, hooks, event, context, |config, command| {
+            config.push_session_event(event, command);
+        });
+    }
     for event in hooks.keys().filter(|event| !is_supported_hook_event(event)) {
         config.push_invalid_hook(RuntimeInvalidHookConfig {
             event: event.clone(),
@@ -333,7 +338,7 @@ pub(super) fn is_supported_hook_event(event: &str) -> bool {
             | "UserPromptSubmit"
             | "Interrupt"
             | "PreSkillShellCommand"
-    )
+    ) || SESSION_HOOK_EVENTS.contains(&event)
 }
 
 pub(super) fn parse_hook_event_partial(
@@ -697,6 +702,13 @@ pub(super) fn parse_optional_sandbox_config(
                 "merged settings.sandbox.filesystem",
             )?
             .unwrap_or_default(),
+            None => Vec::new(),
+        },
+        ask: match sandbox.get("filesystem").and_then(JsonValue::as_object) {
+            Some(filesystem) => {
+                optional_string_array(filesystem, "ask", "merged settings.sandbox.filesystem")?
+                    .unwrap_or_default()
+            }
             None => Vec::new(),
         },
     })

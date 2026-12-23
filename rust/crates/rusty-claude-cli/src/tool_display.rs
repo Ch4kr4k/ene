@@ -90,41 +90,78 @@ pub(crate) fn slash_command_completion_candidates_with_sessions(
     completions.into_iter().collect()
 }
 
-/// The literal values of a command's first argument, from its hint:
-/// `[low|medium|high]` gives all three; `<path>` or `[scope]` give none.
-pub(crate) fn hint_values(hint: Option<&str>) -> Vec<&str> {
-    let Some(hint) = hint else {
+/// The arguments an argument hint spells out, e.g. `low`, `medium` and
+/// `high` for `[low|medium|high]`, and `edit user` for `[list|edit
+/// [project|user]]`. What stands for a value (`<id>`, `[model|off]`'s
+/// `model`) is left out.
+pub(crate) fn hint_values(hint: Option<&str>) -> Vec<String> {
+    const PLACEHOLDERS: [&str; 5] = ["model", "condition", "branch", "path", "prompt"];
+    let Some(inner) = hint.and_then(|hint| bracketed(hint, '[', ']').or(bracketed(hint, '<', '>')))
+    else {
         return Vec::new();
     };
-    let first = hint.split_whitespace().next().unwrap_or_default();
-    let inner = first
-        .trim_start_matches(['[', '<'])
-        .trim_end_matches([']', '>']);
-    if !inner.contains('|') {
+    let choices = split_choices(inner);
+    if choices.len() < 2 {
         return Vec::new();
     }
-    inner
-        .split('|')
-        .filter(|value| {
-            !value.is_empty()
-                && value
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-        })
-        .collect()
+    let mut values = Vec::new();
+    for choice in choices {
+        let (word, rest) = choice.split_once(' ').unwrap_or((choice, ""));
+        let literal = !word.is_empty()
+            && word
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'));
+        if !literal || PLACEHOLDERS.contains(&word) {
+            continue;
+        }
+        values.push(word.to_string());
+        values.extend(
+            hint_values(Some(rest))
+                .iter()
+                .map(|value| format!("{word} {value}")),
+        );
+    }
+    values
+}
+
+/// What is inside the bracket `text` starts with.
+fn bracketed(text: &str, open: char, close: char) -> Option<&str> {
+    let mut depth = 0;
+    for (at, ch) in text.char_indices() {
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth -= 1;
+        }
+        if depth == 0 {
+            return text.get(open.len_utf8()..at).filter(|_| at > 0);
+        }
+    }
+    None
+}
+
+/// `text` cut at each `|` that is not inside brackets.
+fn split_choices(text: &str) -> Vec<&str> {
+    let mut depth = 0;
+    text.split(|ch| {
+        match ch {
+            '[' | '<' => depth += 1,
+            ']' | '>' => depth -= 1,
+            _ => {}
+        }
+        ch == '|' && depth == 0
+    })
+    .collect()
 }
 
 pub(crate) const TOOL_LABEL_STYLE: &str = "\x1b[1;36m";
-pub(crate) const TOOL_BULLET_STYLE: &str = "\x1b[38;5;70m";
+pub(crate) const TOOL_BULLET_STYLE: &str = "\x1b[38;2;78;186;101m";
 pub(crate) const TOOL_TITLE_STYLE: &str = "\x1b[1m";
-pub(crate) const TOOL_DIM_STYLE: &str = "\x1b[38;5;245m";
-pub(crate) const TOOL_ERROR_STYLE: &str = "\x1b[38;5;203m";
-pub(crate) const TOOL_ADDED_STYLE: &str = "\x1b[38;5;70m";
+pub(crate) const TOOL_DIM_STYLE: &str = "\x1b[38;5;248m";
+pub(crate) const TOOL_ERROR_STYLE: &str = "\x1b[38;2;255;107;128m";
+pub(crate) const TOOL_ADDED_STYLE: &str = "\x1b[38;2;78;186;101m";
 pub(crate) const STYLE_RESET: &str = "\x1b[0m";
 
-/// One line per tool call, Claude Code style: `● Bash(uptime)`,
-/// `● Read(/etc/hosts)`. Glyphs are limited to ones FiraCode Nerd Font has
-/// (no `⏺`/`⎿`), so `●` and `└` stand in for them.
 /// A tool call as one line for the focus view: what ran, whether it worked,
 /// and for edits the lines added and removed.
 pub(crate) fn focus_tool_summary(name: &str, input: &str, ok: bool) -> String {
@@ -162,13 +199,50 @@ pub(crate) fn focus_tool_summary(name: &str, input: &str, ok: bool) -> String {
     format!("{TOOL_BULLET_STYLE}●{STYLE_RESET} {call} {mark}\x1b[2m{stat}\x1b[0m")
 }
 
+/// One line per tool call, Claude Code style: `● Bash(uptime)`,
+/// `● Read(src/main.rs)`. A file's name opens it on a click.
 pub(crate) fn format_tool_call_start(name: &str, input: &str) -> String {
-    let (label, detail) = tool_call_parts(name, input);
+    let (label, mut detail) = tool_call_parts(name, input);
     let title = tool_display_title(label);
+    if matches!(label, "read" | "write" | "edit") && runtime::turn_keys::screen::active() {
+        let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+        detail = file_link(&extract_tool_path(&parsed), &detail);
+    }
     if detail.trim().is_empty() {
         return format!("{TOOL_BULLET_STYLE}●{STYLE_RESET} {TOOL_TITLE_STYLE}{title}{STYLE_RESET}");
     }
     format!("{TOOL_BULLET_STYLE}●{STYLE_RESET} {TOOL_TITLE_STYLE}{title}{STYLE_RESET}({detail})")
+}
+
+/// `text` as a link to the file at `path`, which a click opens beside the
+/// conversation.
+fn file_link(path: &str, text: &str) -> String {
+    let path = path.replace(' ', "%20");
+    if path.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    format!("\x1b]8;;file://{path}\x1b\\{text}\x1b]8;;\x1b\\")
+}
+
+/// `path` as Claude Code shows it: relative to the working directory when
+/// it is inside, and whole in expanded output.
+fn short_path(path: &str) -> String {
+    if full_display() {
+        return path.to_string();
+    }
+    env::current_dir()
+        .ok()
+        .and_then(|cwd| {
+            Path::new(path)
+                .strip_prefix(cwd)
+                .ok()
+                .map(Path::to_path_buf)
+        })
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .map_or_else(
+            || path.to_string(),
+            |relative| relative.display().to_string(),
+        )
 }
 
 /// One line for a COM call: action, object, ProgID and member path, or the
@@ -231,14 +305,17 @@ pub(crate) fn tool_display_title(label: &str) -> String {
     }
 }
 
-/// The activity-row label for a running tool: `Running bash · cargo test`.
+/// A running tool in the activity block: `Running 1 shell command…` over
+/// its command for the calls that are grouped, else `● Name(detail)`.
 pub(crate) fn tool_activity_label(name: &str, input: &str) -> String {
     let (label, detail) = tool_call_parts(name, input);
-    let detail = detail.lines().next().unwrap_or_default().trim();
-    if detail.is_empty() {
-        format!("Running {label}")
-    } else {
-        format!("Running {label} · {detail}")
+    let detail = detail.lines().next().unwrap_or_default().trim().to_string();
+    match tool_groups::kind_of(name) {
+        Some(tool_groups::Kind::Command) => format!("Running 1 shell command…\n$ {detail}"),
+        Some(tool_groups::Kind::Read) => format!("Reading 1 file…\n{detail}"),
+        Some(tool_groups::Kind::Search) => format!("Searching for 1 pattern…\n{detail}"),
+        None if detail.is_empty() => format!("● {}", tool_display_title(label)),
+        None => format!("● {}({detail})", tool_display_title(label)),
     }
 }
 
@@ -249,18 +326,9 @@ pub(crate) fn tool_call_parts<'a>(name: &'a str, input: &str) -> (&'a str, Strin
 
     let (label, detail) = match name {
         "bash" | "Bash" => ("bash", format_bash_call(&parsed)),
-        "read_file" | "Read" => ("read", extract_tool_path(&parsed)),
-        "write_file" | "Write" => {
-            let lines = parsed
-                .get("content")
-                .and_then(|value| value.as_str())
-                .map_or(0, |content| content.lines().count());
-            (
-                "write",
-                format!("{} ({lines} lines)", extract_tool_path(&parsed)),
-            )
-        }
-        "edit_file" | "Edit" => ("edit", extract_tool_path(&parsed)),
+        "read_file" | "Read" => ("read", short_path(&extract_tool_path(&parsed))),
+        "write_file" | "Write" => ("write", short_path(&extract_tool_path(&parsed))),
+        "edit_file" | "Edit" => ("edit", short_path(&extract_tool_path(&parsed))),
         "AskUserQuestion" => (
             "ask",
             parsed
@@ -280,6 +348,14 @@ pub(crate) fn tool_call_parts<'a>(name: &'a str, input: &str) -> (&'a str, Strin
                 .unwrap_or("?")
                 .to_string(),
         ),
+        "Workflow" => (
+            name,
+            ["description", "name", "resume"]
+                .iter()
+                .find_map(|key| parsed.get(key).and_then(|value| value.as_str()))
+                .unwrap_or("script")
+                .to_string(),
+        ),
         "X11" | "x11" => ("x11", x11_summary(input)),
         "COM" | "com" => ("com", com_summary(input)),
         "Download" | "download" => (
@@ -296,13 +372,65 @@ pub(crate) fn tool_call_parts<'a>(name: &'a str, input: &str) -> (&'a str, Strin
 }
 
 /// The tool's output indented under the tool line, the first line marked
-/// with `└` like Claude Code's `⎿` (errors in red).
+/// with `⎿` (errors in red).
 pub(crate) fn format_tool_result(name: &str, output: &str, is_error: bool) -> String {
     mark_first_result_line(&format_tool_result_body(name, output, is_error))
 }
 
-pub(crate) const RESULT_FIRST_PREFIX: &str = "  └ ";
-pub(crate) const RESULT_PREFIX: &str = "    ";
+/// Most images drawn under one tool result.
+const MAX_RESULT_IMAGES: usize = 4;
+
+/// The pictures a tool result names with `ene-image: /path` lines (a
+/// `read_file` of a PNG, Browser and X11 screenshots, `image_generate`),
+/// drawn under the tool line where the terminal shows images inline
+/// (see [`crate::term_image`]). `None` when there are none or it cannot.
+pub(crate) fn tool_result_images(output: &str) -> Option<String> {
+    let mut paths: Vec<&str> = Vec::new();
+    for path in output
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix(runtime::tool_images::TOOL_IMAGE_MARKER)
+        })
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() || !crate::term_image::enabled() {
+        return None;
+    }
+    let cols = render::output_cols().map_or(80, |cols| {
+        cols.saturating_sub(2 * render::OUTPUT_MARGIN + RESULT_PREFIX.len() + 1)
+    });
+    let shown: Vec<String> = paths
+        .iter()
+        .take(MAX_RESULT_IMAGES)
+        .map(|path| match crate::term_image::show(path, cols) {
+            Ok(image) => image
+                .lines()
+                .map(|row| format!("{RESULT_PREFIX}{row}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(error) => {
+                format!("{TOOL_DIM_STYLE}{RESULT_PREFIX}(image not shown: {error}){STYLE_RESET}")
+            }
+        })
+        .collect();
+    let mut text = shown.join("\n");
+    if paths.len() > MAX_RESULT_IMAGES {
+        text.push_str(&format!(
+            "\n{TOOL_DIM_STYLE}{RESULT_PREFIX}(+{} more image(s)){STYLE_RESET}",
+            paths.len() - MAX_RESULT_IMAGES
+        ));
+    }
+    Some(text)
+}
+
+pub(crate) const RESULT_FIRST_PREFIX: &str = "⎿  ";
+pub(crate) const RESULT_PREFIX: &str = "   ";
 
 pub(crate) fn mark_first_result_line(body: &str) -> String {
     body.replacen(
@@ -343,7 +471,7 @@ pub(crate) const TOOL_OUTPUT_DISPLAY_MAX_LINES: usize = 12;
 pub(crate) const TOOL_OUTPUT_DISPLAY_MAX_CHARS: usize = 4_000;
 
 /// Indents every line of `text` under the tool line, in `style`;
-/// `format_tool_result` turns the first indent into `└`.
+/// `format_tool_result` turns the first indent into `⎿`.
 pub(crate) fn result_block(text: &str, style: &str) -> String {
     let text = if text.trim().is_empty() {
         "(no output)"
@@ -381,10 +509,14 @@ pub(crate) fn format_search_start(parsed: &serde_json::Value) -> String {
 }
 
 pub(crate) fn format_bash_call(parsed: &serde_json::Value) -> String {
-    let command = parsed
-        .get("command")
-        .and_then(|value| value.as_str())
-        .unwrap_or_default();
+    // Mask any plaintext secret (a password assignment, `sshpass -p`, …) so it
+    // never reaches the screen; `@cred:`/`@file:` handles stay visible.
+    let command = runtime::redact::redact_secrets(
+        parsed
+            .get("command")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default(),
+    );
     // Up to three lines of the command, aligned under the first.
     let lines = command.lines().collect::<Vec<_>>();
     let mut shown = lines
@@ -459,21 +591,22 @@ pub(crate) fn format_bash_result(parsed: &serde_json::Value) -> String {
                 )
             })
     };
-    if let Some(stdout) = text("stdout") {
-        blocks.push(result_block(&stdout, ""));
-    }
-    if let Some(stderr) = text("stderr") {
-        blocks.push(result_block(&stderr, TOOL_ERROR_STYLE));
-    }
     if let Some(status) = parsed
         .get("returnCodeInterpretation")
         .and_then(|value| value.as_str())
         .filter(|status| !status.is_empty() && !status.contains("success"))
     {
-        let status = status
-            .strip_prefix("exit_code:")
-            .map_or_else(|| status.to_string(), |code| format!("exit code {code}"));
+        let status = status.strip_prefix("exit_code:").map_or_else(
+            || status.to_string(),
+            |code| format!("Error: Exit code {code}"),
+        );
         blocks.push(result_block(&status, TOOL_ERROR_STYLE));
+    }
+    if let Some(stdout) = text("stdout") {
+        blocks.push(result_block(&stdout, ""));
+    }
+    if let Some(stderr) = text("stderr") {
+        blocks.push(result_block(&stderr, TOOL_ERROR_STYLE));
     }
     if blocks.is_empty() {
         blocks.push(result_block("", ""));
@@ -543,8 +676,12 @@ pub(crate) fn format_write_result(parsed: &serde_json::Value) -> String {
     if kind == "create" {
         // Like Claude Code: the line count, then the start of the file.
         let header = result_block(
-            &format!("Wrote {} lines to {path}", content.lines().count()),
-            TOOL_DIM_STYLE,
+            &format!(
+                "Wrote {} to {}",
+                bold_numbers(&diff_view::line_count(content.lines().count())),
+                short_path(&path)
+            ),
+            "",
         );
         if content.trim().is_empty() {
             return header;
@@ -604,10 +741,10 @@ pub(crate) fn format_patch_result(
     let header = result_block(
         &format!(
             "{}{}",
-            diff_view::change_summary(added, removed),
+            bold_numbers(&diff_view::change_summary(added, removed)),
             if replace_all { ", all occurrences" } else { "" }
         ),
-        TOOL_DIM_STYLE,
+        "",
     );
     if hunks.is_empty() {
         return header;
@@ -616,6 +753,23 @@ pub(crate) fn format_patch_result(
         "{header}\n{}",
         inline_diff_rows(&hunks, path, DIFF_DISPLAY_MAX_LINES)
     )
+}
+
+/// `text` with its numbers in bold.
+pub(crate) fn bold_numbers(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_number = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() != in_number {
+            in_number = !in_number;
+            out.push_str(if in_number { "\x1b[1m" } else { "\x1b[22m" });
+        }
+        out.push(ch);
+    }
+    if in_number {
+        out.push_str("\x1b[22m");
+    }
+    out
 }
 
 /// Diff rows under a tool line, as wide as the conversation. The padding
@@ -630,7 +784,7 @@ pub(crate) fn inline_diff_rows(hunks: &[diff_view::Hunk], path: &str, max_rows: 
         hunks,
         diff_view::Layout {
             width,
-            indent: RESULT_PREFIX.len(),
+            indent: RESULT_PREFIX.len() + 1,
             path,
             max_rows: (!full_display()).then_some(max_rows),
         },
@@ -878,13 +1032,28 @@ pub(crate) fn write_folded(
     brief: &str,
     full: Option<&str>,
 ) -> io::Result<()> {
+    write_fold(out, brief, full, false)
+}
+
+/// [`write_folded`]; a `live` fold can be taken back (see
+/// `screen::fold_drop_live`).
+pub(crate) fn write_fold(
+    out: &mut (impl Write + ?Sized),
+    brief: &str,
+    full: Option<&str>,
+    live: bool,
+) -> io::Result<()> {
     use runtime::turn_keys::screen;
     let Some(full) = full else {
         writeln!(out, "{brief}")?;
         return out.flush();
     };
     out.flush()?;
-    screen::fold_begin();
+    if live {
+        screen::fold_begin_live();
+    } else {
+        screen::fold_begin();
+    }
     writeln!(out, "{brief}")?;
     out.flush()?;
     screen::fold_full();

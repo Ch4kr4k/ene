@@ -11,7 +11,7 @@
 //! they used from the rest of that crate (the IP blocklist, Netscape cookie
 //! loading) and the tool around them.
 //!
-//! Cookies: a logged-in session is optional. `~/.claw/cookies/<platform>.txt`
+//! Cookies: a logged-in session is optional. `~/.ene/cookies/<platform>.txt`
 //! (Netscape format, as a browser "export cookies" extension writes it) is
 //! used when present; Instagram needs one for private or age-gated posts.
 
@@ -30,7 +30,7 @@ pub(crate) struct SocialMediaInput {
     #[serde(alias = "link")]
     url: String,
     /// Directory to save into; default the last `dest` given in this session (see
-    /// [`session_dest`]), else `~/Downloads/claw-social/<platform>`.
+    /// [`session_dest`]), else `~/Downloads/ene-social/<platform>`.
     #[serde(alias = "save_to", alias = "dir")]
     dest: Option<String>,
     /// For an Instagram profile: how many of its latest posts (default 6).
@@ -82,7 +82,7 @@ struct Saved {
     extension: &'static str,
 }
 
-/// The last `dest` given in this process (one claw process per session). A model
+/// The last `dest` given in this process (one ene process per session). A model
 /// downloading a list of posts into one folder left `dest` out of every other
 /// call; the files went to ~/Downloads and it spent a step moving each batch.
 static LAST_DEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -125,7 +125,7 @@ pub(crate) fn run(input: SocialMediaInput) -> Result<Value, String> {
     }
 
     let dir = dest.as_deref().map_or_else(
-        || home().join("Downloads/claw-social").join(platform.name()),
+        || home().join("Downloads/ene-social").join(platform.name()),
         expand_home,
     );
     std::fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
@@ -176,7 +176,7 @@ fn instagram_handle_url(text: &str) -> Option<String> {
 }
 
 /// An Instagram profile: its latest posts' links come from the page in
-/// claw's browser (Instagram's own profile API now wants a login; the page
+/// ene's browser (Instagram's own profile API now wants a login; the page
 /// still lists the grid to a logged-out browser), then each post is fetched
 /// as a single post. A user asked for "the images of user X"; the model
 /// fought the login dialog in the browser and gave up.
@@ -190,7 +190,7 @@ fn run_instagram_profile(
     if posts.is_empty() {
         return Err(
             "no posts found on that profile (private, empty, or Instagram showed a \
-                    login wall); with a cookie file at ~/.claw/cookies/instagram.txt, try \
+                    login wall); with a cookie file at ~/.ene/cookies/instagram.txt, try \
                     single post links"
                 .to_string(),
         );
@@ -229,7 +229,7 @@ fn run_instagram_profile(
 }
 
 /// The newest `wanted` post and reel links on an Instagram profile page,
-/// read in claw's browser (scrolling for more when needed).
+/// read in ene's browser (scrolling for more when needed).
 fn instagram_profile_posts(url: &str, wanted: usize) -> Result<Vec<String>, String> {
     let browser = |input: Value| -> Result<Value, String> {
         let input = serde_json::from_value(input).map_err(|error| error.to_string())?;
@@ -261,13 +261,13 @@ fn instagram_profile_posts(url: &str, wanted: usize) -> Result<Vec<String>, Stri
 async fn fetch(platform: Platform, url: &str) -> Result<Vec<Saved>, String> {
     let cookies = std::fs::read_to_string(
         home()
-            .join(".claw/cookies")
+            .join(".ene/cookies")
             .join(format!("{}.txt", platform.name())),
     )
     .ok();
     Ok(match platform {
         Platform::Instagram => {
-            let cache = home().join(".claw/cache/igd_operation_cache.json");
+            let cache = home().join(".ene/cache/igd_operation_cache.json");
             if let Some(parent) = cache.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
@@ -462,7 +462,7 @@ pub(crate) mod test_support {
         pub fn new(label: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "claw-social-test-{label}-{}-{n}",
+                "ene-social-test-{label}-{}-{n}",
                 std::process::id()
             ));
             std::fs::create_dir_all(&path).expect("create temp test dir");
@@ -546,12 +546,12 @@ mod tests {
 
 #[cfg(test)]
 mod live {
-    /// `CLAW_SOCIAL_TEST_URL=<post link> cargo test -p tools live_social -- --ignored --nocapture`
+    /// `ENE_SOCIAL_TEST_URL=<post link> cargo test -p tools live_social -- --ignored --nocapture`
     #[test]
     #[ignore = "fetches a real post over the network"]
     fn live_social() {
-        let url = std::env::var("CLAW_SOCIAL_TEST_URL").expect("CLAW_SOCIAL_TEST_URL");
-        let dest = std::env::temp_dir().join("claw-social-live");
+        let url = std::env::var("ENE_SOCIAL_TEST_URL").expect("ENE_SOCIAL_TEST_URL");
+        let dest = std::env::temp_dir().join("ene-social-live");
         let result = super::run(super::SocialMediaInput {
             url,
             dest: Some(dest.display().to_string()),

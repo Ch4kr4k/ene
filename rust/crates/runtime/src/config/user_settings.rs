@@ -4,15 +4,31 @@ use super::*;
 #[must_use]
 /// Returns the default per-user config directory used by the runtime.
 pub fn default_config_home() -> PathBuf {
-    std::env::var_os("CLAW_CONFIG_HOME")
+    std::env::var_os("ENE_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claw")))
-        .unwrap_or_else(|| PathBuf::from(".claw"))
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ene")))
+        .unwrap_or_else(|| PathBuf::from(".ene"))
 }
 
-/// Claude Code's user folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`. claw
+/// Lets only its owner into `~/.ene`: sessions, history and cookies are in
+/// there. A folder chosen with `ENE_CONFIG_HOME` is left as it is.
+pub fn keep_config_home_private() {
+    #[cfg(unix)]
+    if std::env::var_os("ENE_CONFIG_HOME").is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = default_config_home();
+        if let Ok(meta) = fs::metadata(&home) {
+            let mode = meta.permissions().mode();
+            if meta.is_dir() && mode & 0o077 != 0 {
+                let _ = fs::set_permissions(&home, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+}
+
+/// Claude Code's user folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`. ene
 /// reads the instruction files and memory kept there, so a project set up
-/// for Claude Code works the same in claw.
+/// for Claude Code works the same in ene.
 #[must_use]
 pub fn claude_config_home() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -20,7 +36,7 @@ pub fn claude_config_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))
 }
 
-/// Save provider settings to the user-level `~/.claw/settings.json`.
+/// Save provider settings to the user-level `~/.ene/settings.json`.
 /// Creates the file and directory if they don't exist. Sets file permissions
 /// to `0o600` (owner read/write only) to protect stored API keys.
 pub fn save_user_provider_settings(
@@ -75,7 +91,7 @@ pub fn save_user_provider_settings(
 }
 
 /// Set (or with `None`, remove) one top-level string key in the user-level
-/// `~/.claw/settings.json`, preserving every other key.
+/// `~/.ene/settings.json`, preserving every other key.
 pub fn save_user_setting(key: &str, value: Option<&str>) -> Result<(), ConfigError> {
     let config_home = default_config_home();
     fs::create_dir_all(&config_home).map_err(ConfigError::Io)?;
@@ -95,7 +111,7 @@ pub fn save_user_setting(key: &str, value: Option<&str>) -> Result<(), ConfigErr
     write_settings_root(&settings_path, &root)
 }
 
-/// Set one top-level key in `~/.claw/settings.json` to any JSON value,
+/// Set one top-level key in `~/.ene/settings.json` to any JSON value,
 /// preserving every other key.
 pub fn save_user_setting_value(key: &str, value: serde_json::Value) -> Result<(), ConfigError> {
     let config_home = default_config_home();
@@ -106,7 +122,7 @@ pub fn save_user_setting_value(key: &str, value: serde_json::Value) -> Result<()
     write_settings_root(&settings_path, &root)
 }
 
-/// `key` from `~/.claw/settings.json` as any JSON value.
+/// `key` from `~/.ene/settings.json` as any JSON value.
 #[must_use]
 pub fn read_user_setting_value(key: &str) -> Option<serde_json::Value> {
     read_settings_root(&default_config_home().join("settings.json"))
@@ -114,7 +130,7 @@ pub fn read_user_setting_value(key: &str) -> Option<serde_json::Value> {
         .cloned()
 }
 
-/// Read one top-level string key from the user-level `~/.claw/settings.json`.
+/// Read one top-level string key from the user-level `~/.ene/settings.json`.
 #[must_use]
 pub fn read_user_setting(key: &str) -> Option<String> {
     read_settings_root(&default_config_home().join("settings.json"))
@@ -123,7 +139,7 @@ pub fn read_user_setting(key: &str) -> Option<String> {
         .map(String::from)
 }
 
-/// Remove the `provider` section from the user-level `~/.claw/settings.json`.
+/// Remove the `provider` section from the user-level `~/.ene/settings.json`.
 pub fn clear_user_provider_settings() -> Result<(), ConfigError> {
     let config_home = default_config_home();
     let settings_path = config_home.join("settings.json");

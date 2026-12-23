@@ -1,6 +1,6 @@
-//! The harness hooks (`CLAW_HARNESS_DIR`, see docs/harness-hooks.md) run in a
-//! real `claw` turn: a tool-using scenario of the mock Anthropic service
-//! goes through all four stages, and `CLAW_HARNESS_LOG` records them.
+//! The harness hooks (`ENE_HARNESS_DIR`, see docs/harness-hooks.md) run in a
+//! real `ene` turn: a tool-using scenario of the mock Anthropic service
+//! goes through all four stages, and `ENE_HARNESS_LOG` records them.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -22,7 +22,7 @@ fn a_turn_runs_every_harness_stage() {
     let server = runtime
         .block_on(MockAnthropicService::spawn())
         .expect("mock service");
-    let root = std::env::temp_dir().join(format!("claw-harness-hooks-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ene-harness-hooks-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let workspace = root.join("workspace");
     let config_home = root.join("config-home");
@@ -42,17 +42,17 @@ fn a_turn_runs_every_harness_stage() {
     hook(&harness, "recover", r#"echo '{"note":"checked"}'"#);
     let log = root.join("harness.jsonl");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_claw"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ene"))
         .current_dir(&workspace)
         .env_clear()
         .env("ANTHROPIC_API_KEY", "test-harness-key")
         .env("ANTHROPIC_BASE_URL", server.base_url())
-        .env("CLAW_CONFIG_HOME", &config_home)
+        .env("ENE_CONFIG_HOME", &config_home)
         .env("HOME", &home)
         .env("NO_COLOR", "1")
         .env("PATH", "/usr/bin:/bin")
-        .env("CLAW_HARNESS_DIR", &harness)
-        .env("CLAW_HARNESS_LOG", &log)
+        .env("ENE_HARNESS_DIR", &harness)
+        .env("ENE_HARNESS_LOG", &log)
         .args([
             "--model",
             "sonnet",
@@ -66,7 +66,7 @@ fn a_turn_runs_every_harness_stage() {
             &format!("{SCENARIO_PREFIX}read_file_roundtrip"),
         ])
         .output()
-        .expect("claw runs");
+        .expect("ene runs");
     assert!(
         output.status.success(),
         "stdout:\n{}\nstderr:\n{}",

@@ -1,10 +1,10 @@
-//! `SessionSearch`: full-text search over past claw sessions (as hermes'
+//! `SessionSearch`: full-text search over past ene sessions (as hermes'
 //! session search), so the agent can recall what was done or decided in
-//! earlier conversations, in this folder or any other claw was used in.
+//! earlier conversations, in this folder or any other ene was used in.
 //!
-//! Sessions are the JSONL files under each workspace's `.claw/sessions/`
-//! (workspaces listed in `~/.claw/workspaces.txt`, plus the current folder)
-//! and under `~/.claw/sessions/`. Every word of the query must appear in a
+//! Sessions are the JSONL files under each workspace's `.ene/sessions/`
+//! (workspaces listed in `~/.ene/workspaces.txt`, plus the current folder)
+//! and under `~/.ene/sessions/`. Every word of the query must appear in a
 //! session; sessions are ranked by how often the words occur, newest first
 //! on a tie, and each match comes with the text around it.
 
@@ -27,7 +27,7 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: "SessionSearch",
-        description: "Search the user's past claw sessions (every folder claw was used in) for words, to recall what was done, decided or found earlier: a fix, a command that worked, a design choice, an error seen before. Every word of `query` must occur in a session; results are ranked by matches, each with its folder, date, first request and the text around the matches. Use it when the user refers to earlier work (\"like last time\", \"the bug we fixed yesterday\") or before redoing an investigation. `workspace` limits it to one folder (\".\" for the current one).",
+        description: "Search the user's past ene sessions (every folder ene was used in) for words, to recall what was done, decided or found earlier: a fix, a command that worked, a design choice, an error seen before. Every word of `query` must occur in a session; results are ranked by matches, each with its folder, date, first request and the text around the matches. Use it when the user refers to earlier work (\"like last time\", \"the bug we fixed yesterday\") or before redoing an investigation. `workspace` limits it to one folder (\".\" for the current one).",
         input_schema: json!({
             "type": "object",
             "properties": {
@@ -128,7 +128,7 @@ fn format_age(secs: u64) -> String {
     }
 }
 
-/// Every session file claw knows of, with its workspace folder; only
+/// Every session file ene knows of, with its workspace folder; only
 /// `only`'s when given.
 pub fn session_files(only: Option<&Path>) -> Vec<(String, PathBuf)> {
     let home = runtime::default_config_home();
@@ -148,12 +148,12 @@ pub fn session_files(only: Option<&Path>) -> Vec<(String, PathBuf)> {
         .into_iter()
         .filter(|workspace| only.is_none_or(|only| workspace == only))
         .map(|workspace| {
-            let sessions = workspace.join(".claw").join("sessions");
+            let sessions = workspace.join(".ene").join("sessions");
             (workspace.display().to_string(), sessions)
         })
         .collect::<Vec<_>>();
     if only.is_none() {
-        roots.push(("~/.claw".to_string(), home.join("sessions")));
+        roots.push(("~/.ene".to_string(), home.join("sessions")));
     }
     let mut files = Vec::new();
     let mut seen = BTreeSet::new();
@@ -261,7 +261,7 @@ fn match_session(path: &Path, workspace: &str, words: &[String]) -> Option<Hit> 
     })
 }
 
-fn floor_boundary(text: &str, mut at: usize) -> usize {
+pub(crate) fn floor_boundary(text: &str, mut at: usize) -> usize {
     while at > 0 && !text.is_char_boundary(at) {
         at -= 1;
     }
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn finds_sessions_containing_every_word_with_context() {
-        let dir = std::env::temp_dir().join(format!("claw-session-search-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-session-search-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session-1-0.jsonl");
         let lines = [

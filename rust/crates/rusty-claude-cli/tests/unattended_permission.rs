@@ -14,7 +14,7 @@ fn an_unattended_run_refuses_honestly_and_keeps_stdout_json() {
     let server = runtime
         .block_on(MockAnthropicService::spawn())
         .expect("mock service");
-    let root = std::env::temp_dir().join(format!("claw-unattended-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ene-unattended-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let workspace = root.join("workspace");
     let config_home = root.join("config-home");
@@ -29,12 +29,12 @@ fn an_unattended_run_refuses_honestly_and_keeps_stdout_json() {
     )
     .expect("settings");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_claw"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ene"))
         .current_dir(&workspace)
         .env_clear()
         .env("ANTHROPIC_API_KEY", "test-unattended-key")
         .env("ANTHROPIC_BASE_URL", server.base_url())
-        .env("CLAW_CONFIG_HOME", &config_home)
+        .env("ENE_CONFIG_HOME", &config_home)
         .env("HOME", &home)
         .env("NO_COLOR", "1")
         .env("PATH", "/usr/bin:/bin")
@@ -52,7 +52,7 @@ fn an_unattended_run_refuses_honestly_and_keeps_stdout_json() {
             &format!("{SCENARIO_PREFIX}bash_permission_prompt_denied"),
         ])
         .output()
-        .expect("claw runs");
+        .expect("ene runs");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

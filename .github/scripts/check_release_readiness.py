@@ -142,7 +142,7 @@ def validate_command_examples(errors: list[str]) -> None:
                 stripped = line.strip()
                 if not stripped or stripped.startswith(("#", ">")):
                     continue
-                if re.search(r"\bcargo\s+install\s+claw-code\b", stripped):
+                if re.search(r"\bcargo\s+install\s+ene\b", stripped):
                     line_no = text.count("\n", 0, match.start()) + offset + 1
                     errors.append(
                         f"{path.relative_to(ROOT)}:{line_no}: deprecated "

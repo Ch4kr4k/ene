@@ -158,7 +158,7 @@ fn describe_terminal_failure(failure: types::GraphQlFailure, logged_in: bool) ->
         // `execution error` on `xdt_api__v1__media__shortcode__web_info`,
         // so the message has to cover both readings.
         ExecutionError if logged_in => "Instagram did not return the post even with the saved \
-             login (~/.claw/cookies/instagram.txt): the link may be wrong, the post deleted, or \
+             login (~/.ene/cookies/instagram.txt): the link may be wrong, the post deleted, or \
              that account unable to see it; if the cookies are old, export them again"
             .to_string(),
         ExecutionError => {
@@ -166,7 +166,7 @@ fn describe_terminal_failure(failure: types::GraphQlFailure, logged_in: bool) ->
              is wrong, the post deleted, or it is private or shown only to logged-in users \
              (Instagram answers both the same way). If it opens in a browser where you are logged \
              in, export that browser's instagram.com cookies (Netscape format) to \
-             ~/.claw/cookies/instagram.txt and try again"
+             ~/.ene/cookies/instagram.txt and try again"
                 .to_string()
         }
         other => format!(

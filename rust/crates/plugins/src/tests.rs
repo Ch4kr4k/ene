@@ -158,7 +158,7 @@ fn write_tool_plugin_with_name(root: &Path, name: &str, version: &str, tool_name
     let script_path = root.join("tools").join("echo-json.sh");
     write_file(
             &script_path,
-            "#!/bin/sh\nINPUT=$(cat)\nprintf '{\"plugin\":\"%s\",\"tool\":\"%s\",\"input\":%s}\\n' \"$CLAWD_PLUGIN_ID\" \"$CLAWD_TOOL_NAME\" \"$INPUT\"\n",
+            "#!/bin/sh\nINPUT=$(cat)\nprintf '{\"plugin\":\"%s\",\"tool\":\"%s\",\"input\":%s}\\n' \"$ENE_PLUGIN_ID\" \"$ENE_TOOL_NAME\" \"$INPUT\"\n",
         );
     #[cfg(unix)]
     {
@@ -616,7 +616,7 @@ fn an_install_is_reviewed_before_anything_is_installed() {
         .warning
         .as_deref()
         .unwrap()
-        .contains("outside claw's sandbox"));
+        .contains("outside ene's sandbox"));
     // Nothing was installed.
     assert!(!manager
         .list_plugins()
@@ -1466,18 +1466,18 @@ fn list_installed_plugins_scans_packaged_manifests_in_install_root() {
     let _ = fs::remove_dir_all(bundled_root);
 }
 
-/// Regression test for ROADMAP #41: verify that `CLAW_CONFIG_HOME` isolation prevents
-/// host `~/.claw/plugins/` from bleeding into test runs.
+/// Regression test for ROADMAP #41: verify that `ENE_CONFIG_HOME` isolation prevents
+/// host `~/.ene/plugins/` from bleeding into test runs.
 #[test]
-fn claw_config_home_isolation_prevents_host_plugin_leakage() {
+fn ene_config_home_isolation_prevents_host_plugin_leakage() {
     let _guard = env_guard();
 
-    // Create a temp directory to act as our isolated CLAW_CONFIG_HOME
+    // Create a temp directory to act as our isolated ENE_CONFIG_HOME
     let config_home = temp_dir("isolated-home");
     let bundled_root = temp_dir("isolated-bundled");
 
-    // Set CLAW_CONFIG_HOME to our temp directory
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    // Set ENE_CONFIG_HOME to our temp directory
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
 
     // Create a test fixture plugin in the isolated config home
     let install_root = config_home.join("plugins").join("installed");
@@ -1491,7 +1491,7 @@ fn claw_config_home_isolation_prevents_host_plugin_leakage() {
 }"#,
     );
 
-    // Create PluginManager with isolated bundled_root - it should use the temp config_home, not host ~/.claw/
+    // Create PluginManager with isolated bundled_root - it should use the temp config_home, not host ~/.ene/
     let mut config = PluginManagerConfig::new(&config_home);
     config.bundled_root = Some(bundled_root.clone());
     let manager = PluginManager::new(config);
@@ -1505,7 +1505,7 @@ fn claw_config_home_isolation_prevents_host_plugin_leakage() {
     assert_eq!(
         installed.len(),
         1,
-        "should only see the test fixture plugin, not host ~/.claw/plugins/"
+        "should only see the test fixture plugin, not host ~/.ene/plugins/"
     );
     assert_eq!(
         installed[0].metadata.id, "isolated-test-plugin@external",
@@ -1513,7 +1513,7 @@ fn claw_config_home_isolation_prevents_host_plugin_leakage() {
     );
 
     // Cleanup
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     let _ = fs::remove_dir_all(config_home);
     let _ = fs::remove_dir_all(bundled_root);
 }
@@ -1656,9 +1656,9 @@ fn plugins_missing_required_dependencies_are_not_loaded() {
 
 #[test]
 fn github_shorthand_installs_from_github() {
-    match super::install::parse_install_source("github:acme/claw-plugin").expect("source") {
+    match super::install::parse_install_source("github:acme/ene-plugin").expect("source") {
         PluginInstallSource::GitUrl { url } => {
-            assert_eq!(url, "https://github.com/acme/claw-plugin.git");
+            assert_eq!(url, "https://github.com/acme/ene-plugin.git");
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -1666,4 +1666,37 @@ fn github_shorthand_installs_from_github() {
         super::install::parse_install_source("ssh://git@example.com/p.git"),
         Ok(PluginInstallSource::GitUrl { .. })
     ));
+}
+
+#[test]
+fn panes_are_checked_and_listed_for_the_install_review() {
+    let root = std::env::temp_dir().join(format!("ene-panes-{}", std::process::id()));
+    fs::create_dir_all(&root).expect("dir");
+    fs::write(root.join("pane.sh"), "#!/bin/sh\n").expect("script");
+    let load = |panes: serde_json::Value| {
+        let manifest = serde_json::json!({
+            "name": "ci", "version": "1.0.0", "description": "d", "panes": panes
+        });
+        fs::write(root.join(MANIFEST_FILE_NAME), manifest.to_string()).expect("manifest");
+        load_plugin_from_directory(&root)
+    };
+    let manifest = load(serde_json::json!([{
+        "name": "ci", "command": "./pane.sh", "refreshSeconds": 5,
+        "buttons": [{"label": "Fix", "key": "f6", "prompt": "fix it"}]
+    }]))
+    .expect("valid");
+    assert_eq!(manifest.panes[0].refresh_seconds, Some(5));
+    let runs = programs_of(&manifest).join("\n");
+    assert!(runs.contains("./pane.sh"), "{runs}");
+    assert!(runs.contains("sends: fix it"), "{runs}");
+
+    for bad in [
+        serde_json::json!([{"name": "two words", "command": "./pane.sh"}]),
+        serde_json::json!([{"name": "x", "command": "./missing.sh"}]),
+        serde_json::json!([{"name": "x", "command": "ls", "buttons": [{"label": "Nothing"}]}]),
+        serde_json::json!([{"name": "x", "command": "ls"}, {"name": "x", "command": "ls"}]),
+    ] {
+        assert!(load(bad.clone()).is_err(), "{bad}");
+    }
+    let _ = fs::remove_dir_all(root);
 }

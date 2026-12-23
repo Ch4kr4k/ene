@@ -954,13 +954,13 @@ fn collect_search_files(base_path: &Path) -> io::Result<Vec<PathBuf>> {
     }
 
     let mut files = Vec::new();
-    // Build output, dependencies, VCS internals and claw's own state (its
+    // Build output, dependencies, VCS internals and ene's own state (its
     // session logs hold whole conversations) are skipped below the searched
     // folder; searching inside one of them directly still works.
     let walk = WalkDir::new(base_path).into_iter().filter_entry(|entry| {
         entry.depth() == 0
             || !(should_skip_glob_dir(entry)
-                || (entry.file_type().is_dir() && entry.file_name() == ".claw"))
+                || (entry.file_type().is_dir() && entry.file_name() == ".ene"))
     });
     for entry in walk {
         let entry = entry.map_err(|error| io::Error::other(error.to_string()))?;
@@ -1163,7 +1163,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("time should move forward")
             .as_nanos();
-        std::env::temp_dir().join(format!("clawd-native-{name}-{unique}"))
+        std::env::temp_dir().join(format!("ene-native-{name}-{unique}"))
     }
 
     #[test]
@@ -1524,13 +1524,13 @@ mod tests {
     }
 
     #[test]
-    fn grep_skips_claw_state_and_vcs_internals_below_the_searched_folder() {
+    fn grep_skips_ene_state_and_vcs_internals_below_the_searched_folder() {
         let dir = temp_path("grep-skips");
-        for sub in [".claw/sessions", ".git", "target", "src"] {
+        for sub in [".ene/sessions", ".git", "target", "src"] {
             std::fs::create_dir_all(dir.join(sub)).expect("directory should be created");
         }
         for file in [
-            ".claw/sessions/s.jsonl",
+            ".ene/sessions/s.jsonl",
             ".git/COMMIT_EDITMSG",
             "target/out.txt",
             "src/lib.rs",
@@ -1560,8 +1560,8 @@ mod tests {
         let found = search(&dir);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].ends_with("src/lib.rs"));
-        // Searching inside claw's folder directly still works.
-        assert_eq!(search(&dir.join(".claw")).len(), 1);
+        // Searching inside ene's folder directly still works.
+        assert_eq!(search(&dir.join(".ene")).len(), 1);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

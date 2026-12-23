@@ -47,28 +47,12 @@ pub(crate) fn approval_request(
             .and_then(|value| value.get(key))
             .and_then(serde_json::Value::as_str)
     };
-    let lines_of = |text: &str, prefix: &str, max: usize| {
-        let all = text.lines().collect::<Vec<_>>();
-        let mut out = all
-            .iter()
-            .take(max)
-            .map(|line| format!("{prefix}{line}"))
-            .collect::<Vec<_>>();
-        if all.len() > max {
-            out.push(format!("… +{} lines", all.len() - max));
-        }
-        out
-    };
     let path = field("file_path")
         .or_else(|| field("filePath"))
         .or_else(|| field("path"));
     let (title, subject) = match (request.tool_name.as_str(), command) {
         ("bash" | "Bash", Some(command)) => {
-            let mut subject = command.lines().map(str::to_string).collect::<Vec<_>>();
-            if let Some(description) = field("description").filter(|d| !d.trim().is_empty()) {
-                subject.push(String::new());
-                subject.push(description.to_string());
-            }
+            let subject = command.lines().map(str::to_string).collect::<Vec<_>>();
             let title = if runtime::is_host_execution_request(&request.tool_name, &request.input) {
                 "Host command (outside sandbox)"
             } else {
@@ -76,16 +60,14 @@ pub(crate) fn approval_request(
             };
             (title.to_string(), subject)
         }
-        ("edit_file" | "Edit", _) => {
-            let mut subject = vec![path.unwrap_or("?").to_string(), String::new()];
-            subject.extend(lines_of(field("old_string").unwrap_or_default(), "- ", 6));
-            subject.extend(lines_of(field("new_string").unwrap_or_default(), "+ ", 6));
-            ("Edit file".to_string(), subject)
-        }
+        ("edit_file" | "Edit", _) => ("Edit file".to_string(), Vec::new()),
         ("write_file" | "Write", _) => {
-            let mut subject = vec![path.unwrap_or("?").to_string(), String::new()];
-            subject.extend(lines_of(field("content").unwrap_or_default(), "", 8));
-            ("Write file".to_string(), subject)
+            let title = if path.is_some_and(|path| Path::new(path).exists()) {
+                "Overwrite file"
+            } else {
+                "Create file"
+            };
+            (title.to_string(), Vec::new())
         }
         ("web_search" | "WebSearch", _) => (
             "Web search".to_string(),
@@ -110,6 +92,18 @@ pub(crate) fn approval_request(
                 format!("to {}", field("save_to").unwrap_or("~/Downloads")),
             ],
         ),
+        ("Workflow", _) => {
+            // The whole script: it runs like a shell command.
+            let script = input.as_ref().and_then(tools::workflow::script_of);
+            let mut subject = vec![field("description").unwrap_or("workflow").to_string()];
+            subject.extend(
+                script
+                    .unwrap_or_else(|| request.input.clone())
+                    .lines()
+                    .map(str::to_string),
+            );
+            ("Run a workflow (many sub-agents)".to_string(), subject)
+        }
         (name, _) => (
             format!("Tool: {name}"),
             truncate_for_summary(&request.input, 600)
@@ -118,11 +112,102 @@ pub(crate) fn approval_request(
                 .collect(),
         ),
     };
+    let shown_path = path.map(|path| {
+        env::current_dir()
+            .ok()
+            .and_then(|cwd| {
+                Path::new(path)
+                    .strip_prefix(cwd)
+                    .ok()
+                    .map(Path::to_path_buf)
+            })
+            .map_or_else(|| path.to_string(), |path| path.display().to_string())
+    });
+    let file_name = path
+        .and_then(|path| Path::new(path).file_name())
+        .map_or_else(
+            || "this file".to_string(),
+            |name| name.to_string_lossy().to_string(),
+        );
+    let (question, diff) = match title.as_str() {
+        "Edit file" => (
+            ("Do you want to make this edit to ", file_name.clone()),
+            path.map(|path| {
+                edit_preview(
+                    path,
+                    field("old_string").unwrap_or_default(),
+                    field("new_string").unwrap_or_default(),
+                )
+            }),
+        ),
+        "Create file" | "Overwrite file" => (
+            (
+                if title == "Create file" {
+                    "Do you want to create "
+                } else {
+                    "Do you want to overwrite "
+                },
+                file_name.clone(),
+            ),
+            field("content").map(|content| diff_view::Hunk {
+                old_start: 0,
+                new_start: 1,
+                lines: content.lines().map(|line| format!("+{line}")).collect(),
+            }),
+        ),
+        _ => (("Do you want to proceed", String::new()), None),
+    };
+    let always = if diff.is_some() {
+        (
+            "Yes, allow all edits during this session".to_string(),
+            String::new(),
+        )
+    } else {
+        (
+            "Yes, and don't ask again for ".to_string(),
+            session_scope.to_string(),
+        )
+    };
     approval::Request {
         title,
+        description: shown_path.clone().filter(|_| diff.is_some()).or_else(|| {
+            field("description")
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string)
+        }),
         subject,
+        diff: diff.map(|hunk| (hunk, path.unwrap_or_default().to_string())),
         note: request.reason.clone(),
-        session_scope: session_scope.to_string(),
+        question: (question.0.to_string(), question.1),
+        always,
+    }
+}
+
+/// An edit as a hunk of the file it is for, with the lines around it.
+fn edit_preview(path: &str, old: &str, new: &str) -> diff_view::Hunk {
+    const CONTEXT: usize = 3;
+    let content = fs::read_to_string(path).unwrap_or_default();
+    let (before, after) = content
+        .find(old)
+        .filter(|_| !old.is_empty())
+        .map_or(("", ""), |at| (&content[..at], &content[at + old.len()..]));
+    // The edit may start or end inside a line: show whole lines.
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let (above, head) = before.split_at(line_start);
+    let tail = after.split('\n').next().unwrap_or_default();
+    let below = after.get(tail.len() + 1..).unwrap_or_default();
+    let above: Vec<&str> = above.lines().collect();
+    let shown = &above[above.len().saturating_sub(CONTEXT)..];
+    let start = above.len() - shown.len() + 1;
+    let whole = |text: &str| format!("{head}{text}{tail}");
+    let mut lines: Vec<String> = shown.iter().map(|line| format!(" {line}")).collect();
+    lines.extend(whole(old).lines().map(|line| format!("-{line}")));
+    lines.extend(whole(new).lines().map(|line| format!("+{line}")));
+    lines.extend(below.lines().take(CONTEXT).map(|line| format!(" {line}")));
+    diff_view::Hunk {
+        old_start: start,
+        new_start: start,
+        lines,
     }
 }
 
@@ -234,7 +319,7 @@ pub(crate) fn auxiliary_side_answer(
         .filter(|text| !text.is_empty())
 }
 
-/// The launcher's short tool list for local models (`CLAW_LOCAL_CORE_TOOLS`),
+/// The launcher's short tool list for local models (`ENE_LOCAL_CORE_TOOLS`),
 /// used when a session that started on a hosted model (with every tool)
 /// falls back to a local one: a local model reads all ~60 tool descriptions
 /// about five times slower. `None` for hosted models or without the list.
@@ -245,7 +330,7 @@ pub(crate) fn local_core_tools(
     if !model.starts_with("local/") {
         return None;
     }
-    let list = env::var("CLAW_LOCAL_CORE_TOOLS").ok()?;
+    let list = env::var("ENE_LOCAL_CORE_TOOLS").ok()?;
     let names = list
         .split(',')
         .map(str::trim)
@@ -291,7 +376,7 @@ pub(crate) const ALWAYS_LOADED_TOOLS: &[&str] = &[
     "notebook_edit",
 ];
 
-/// Tools never sent to a model (they exist for claw's own tests).
+/// Tools never sent to a model (they exist for ene's own tests).
 pub(crate) const NEVER_SENT_TOOLS: &[&str] = &["TestingPermission"];
 
 /// Models that refused an image in this process (the catalog did not say,
@@ -329,7 +414,7 @@ pub(crate) fn reply_budget(model: &str) -> u32 {
 }
 
 /// A local server's thinking controls: a thinking budget (half the reply
-/// budget, `CLAW_THINKING_BUDGET` to change), and thinking off for a request
+/// budget, `ENE_THINKING_BUDGET` to change), and thinking off for a request
 /// that follows a reply cut off mid-thought. Thinking off sets both template
 /// switches: Qwen4's template raises "Conflicting thinking settings" when
 /// `enable_thinking` is false but the server's default `reasoning_effort`
@@ -350,7 +435,7 @@ pub(crate) fn local_thinking_extra_body(
         return extra_body;
     }
     let reply = i64::from(reply_budget(model));
-    let budget = env::var("CLAW_THINKING_BUDGET")
+    let budget = env::var("ENE_THINKING_BUDGET")
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(reply / 2);
@@ -369,11 +454,11 @@ pub(crate) fn local_thinking_extra_body(
 pub(crate) static LOADED_TOOLS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Whether the specialised tools go by name only (in `ToolSearch`) for
-/// every model, as Claude Code does, unless `CLAW_DEFER_TOOLS=0`. Hosted
+/// every model, as Claude Code does, unless `ENE_DEFER_TOOLS=0`. Hosted
 /// models used to get all 87 in full (~15k tokens a request): Nemotron
 /// picked from them poorly and told the user it had no tool for the web.
 pub(crate) fn defers_tools(_model: &str) -> bool {
-    env::var("CLAW_DEFER_TOOLS").map_or(true, |value| {
+    env::var("ENE_DEFER_TOOLS").map_or(true, |value| {
         !matches!(value.trim(), "0" | "false" | "off" | "no")
     })
 }
@@ -550,7 +635,7 @@ pub(crate) fn format_context_window_blocked_error(
     lines.push("Recovery".to_string());
     lines.push("  Compact          /compact".to_string());
     lines.push(format!(
-        "  Resume compact   claw --resume {session_id} /compact"
+        "  Resume compact   ene --resume {session_id} /compact"
     ));
     lines.push("  Fresh session    /clear --confirm".to_string());
     lines.push(
@@ -771,7 +856,7 @@ pub(crate) fn resolve_cli_auth_source_for_cwd() -> Result<AuthSource, api::ApiEr
 }
 
 /// The model's context window in tokens: for a `local/` model, what the
-/// server reports at `/props` (llama.cpp's `-c`), else `CLAW_CONTEXT_WINDOW`;
+/// server reports at `/props` (llama.cpp's `-c`), else `ENE_CONTEXT_WINDOW`;
 /// otherwise the model's known limit, else what its hosted provider's
 /// `/models` list says (e.g. OpenRouter's `context_length`).
 pub(crate) fn known_context_window(model: &str) -> Option<u32> {
@@ -862,3 +947,19 @@ pub(crate) fn collect_prompt_cache_events(
 /// in this build. Used to filter both REPL completions and help output so the
 /// discovery surface only shows commands that actually work (ROADMAP #39).
 pub(crate) const STUB_COMMANDS: &[&str] = &[];
+
+#[cfg(test)]
+mod edit_preview_tests {
+    #[test]
+    fn an_edit_inside_a_line_shows_whole_lines_with_their_numbers() {
+        let file = std::env::temp_dir().join(format!("ene-edit-preview-{}", std::process::id()));
+        std::fs::write(&file, "a\nb\nc\nd\nlet x = 1;\nend\n").expect("write");
+        let hunk = super::edit_preview(&file.display().to_string(), "x = 1", "x = 2");
+        std::fs::remove_file(&file).expect("remove");
+        assert_eq!(hunk.new_start, 2);
+        assert_eq!(
+            hunk.lines,
+            [" b", " c", " d", "-let x = 1;", "+let x = 2;", " end"]
+        );
+    }
+}

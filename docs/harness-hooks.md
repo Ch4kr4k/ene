@@ -1,6 +1,6 @@
 # Harness hooks
 
-claw's turn has four points where a *harness*, rather than the model, can
+ene's turn has four points where a *harness*, rather than the model, can
 steer it. Each is an optional executable in one directory, so a candidate
 harness is just a directory: an optimizer (or you) can write one, run the
 task suite with it (`scripts/run-evals.py --harness DIR`), and keep it only
@@ -14,10 +14,10 @@ and test candidate harnesses automatically (`evals/README.md`).
 
 | Setting | Meaning |
 |---|---|
-| `CLAW_HARNESS_DIR` | the harness directory (wins over the setting) |
-| `harnessDir` in `~/.claw/settings.json` | the same, for every session (user settings only: a project's `.claw.json` can't set it, so a cloned repo can't run code through it) |
-| `CLAW_HARNESS_TIMEOUT_MS` | how long a hook may take (default 10000) |
-| `CLAW_HARNESS_LOG` | a JSON-lines file recording every call: `stage`, `input`, `answer`, `error`, `ms` |
+| `ENE_HARNESS_DIR` | the harness directory (wins over the setting) |
+| `harnessDir` in `~/.ene/settings.json` | the same, for every session (user settings only: a project's `.ene.json` can't set it, so a cloned repo can't run code through it) |
+| `ENE_HARNESS_TIMEOUT_MS` | how long a hook may take (default 10000) |
+| `ENE_HARNESS_LOG` | a JSON-lines file recording every call: `stage`, `input`, `answer`, `error`, `ms` |
 
 Sub-agents (`Agent`) run with the same harness.
 
@@ -39,17 +39,17 @@ over 8000 characters are cut.
 
 A rewritten call is then authorized like any other (permission mode,
 approvals, PreToolUse hooks already ran on the original), so a harness can't
-widen what claw may do. A denied call reaches the model as an error result
+widen what ene may do. A denied call reaches the model as an error result
 ("the harness refused this call: …").
 
 ## Running untrusted harnesses
 
-A harness is code. `scripts/run-evals.py --harness DIR` therefore runs claw
+A harness is code. `scripts/run-evals.py --harness DIR` therefore runs ene
 (and with it every hook) under bubblewrap by default: read-only filesystem,
-a throwaway overlay over `~/.claw`, a private `/tmp`, and only the task's
+a throwaway overlay over `~/.ene`, a private `/tmp`, and only the task's
 scratch directory writable (see `evals/README.md`). Setting
-`CLAW_HARNESS_DIR` for your own sessions runs the hooks unconfined, with
-claw's own permissions; use it only for harnesses you have read.
+`ENE_HARNESS_DIR` for your own sessions runs the hooks unconfined, with
+ene's own permissions; use it only for harnesses you have read.
 
 ## Failure is cheap
 
@@ -76,8 +76,8 @@ The results file records the harness and, per run, how often each hook ran
 
 ## Where it lives
 
-`rust/crates/claw-engine/src/harness.rs` (the protocol); `tools.rs`
+`rust/crates/ene-engine/src/harness.rs` (the protocol); `tools.rs`
 (`ToolHost::run`: `check_action` after PreToolUse hooks and before the
 permission check, `recover` after PostToolUse hooks and the turn guards);
-`provider.rs` (`ClawPrompt::invoke_model`: `hint`); `engine.rs`
+`provider.rs` (`EnePrompt::invoke_model`: `hint`); `engine.rs`
 (`init_context`, added to the turn like an attachment).

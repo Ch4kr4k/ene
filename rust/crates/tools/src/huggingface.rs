@@ -178,7 +178,7 @@ impl Hub {
         Ok(Self {
             client: Client::builder()
                 .timeout(Duration::from_secs(30))
-                .user_agent("claw-code (HuggingFace tool)")
+                .user_agent("ene (HuggingFace tool)")
                 .build()
                 .map_err(|error| error.to_string())?,
             token: token(),

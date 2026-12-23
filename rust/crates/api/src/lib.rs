@@ -63,7 +63,7 @@ pub use telemetry::{
 
 /// Called with (prompt tokens read so far, of how many) while a local
 /// llama.cpp server reads a request's prompt (`return_progress`). A cold
-/// server reads claw's ~10k-token prompt for about two minutes before the
+/// server reads ene's ~10k-token prompt for about two minutes before the
 /// first word; without this the app looked frozen.
 static PROMPT_PROGRESS_HOOK: std::sync::OnceLock<fn(u64, u64)> = std::sync::OnceLock::new();
 
@@ -96,7 +96,7 @@ pub(crate) fn report_usage(model: &str, usage: runtime::TokenUsage) {
     }
 }
 
-/// Held by tests that change the environment, such as `CLAW_CONFIG_HOME`.
+/// Held by tests that change the environment, such as `ENE_CONFIG_HOME`.
 #[cfg(test)]
 pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

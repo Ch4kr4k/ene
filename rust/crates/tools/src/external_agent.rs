@@ -5,12 +5,12 @@
 //! stronger one this way.
 //!
 //! The other agent runs with its own model, quota, sandbox and permission
-//! rules, outside claw's sandbox (it would block their own config and
-//! cache writes), so the call needs claw's full-access permission: the user
-//! approves it unless claw already runs with full access. Esc stops it
+//! rules, outside ene's sandbox (it would block their own config and
+//! cache writes), so the call needs ene's full-access permission: the user
+//! approves it unless ene already runs with full access. Esc stops it
 //! (its whole process group), as does the timeout.
 //!
-//! The command lines can be changed in `~/.claw/settings.json`:
+//! The command lines can be changed in `~/.ene/settings.json`:
 //! `"externalAgents": {"claude": {"args": [...]}, "codex": {"args": [...]}}`,
 //! where `{prompt}` and `{output}` (Codex's last-message file) are filled in.
 
@@ -121,7 +121,7 @@ fn command_line(agent: &str, model: Option<&str>) -> Result<(String, Vec<String>
 fn run(input: &ExternalAgentInput) -> Result<String, String> {
     let (program, args) = command_line(&input.agent, input.model.as_deref())?;
     let output_file = std::env::temp_dir().join(format!(
-        "claw-external-{}-{}.txt",
+        "ene-external-{}-{}.txt",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

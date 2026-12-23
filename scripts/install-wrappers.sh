@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install-wrappers.sh — Install the launcher scripts in scripts/wrappers/:
-#   claw               ~/.local/bin/claw   (runs ~/.local/lib/claw/claw)
+#   ene               ~/.local/bin/ene   (runs ~/.local/lib/ene/ene)
 #   llama-gpu          ~/.local/bin/llama-gpu
 #   llama-gpu-switch   ~/.local/bin/llama-gpu-switch  (fork <-> stock llama.cpp)
 #   llama-models.ini   ~/.config/llama-gpu/models.ini  (`~/` becomes $HOME)
@@ -8,7 +8,7 @@
 #
 # Usage:
 #   scripts/install-wrappers.sh             # install all five
-#   scripts/install-wrappers.sh --no-llama  # only the claw launcher
+#   scripts/install-wrappers.sh --no-llama  # only the ene launcher
 #
 # Environment:
 #   PREFIX_BIN   directory for the launchers (default: ~/.local/bin)
@@ -57,9 +57,9 @@ install_file() {
     echo "✓ Installed $target" >&2
 }
 
-install_file "$WRAPPERS/claw" "$DEST/claw" 0755
-if [[ ! -x "$HOME/.local/lib/claw/claw" ]]; then
-    echo "note: ~/.local/lib/claw/claw is missing; build it with scripts/install-claw.sh" >&2
+install_file "$WRAPPERS/ene" "$DEST/ene" 0755
+if [[ ! -x "$HOME/.local/lib/ene/ene" ]]; then
+    echo "note: ~/.local/lib/ene/ene is missing; build it with scripts/install-ene.sh" >&2
 fi
 
 if [[ "$WITH_LLAMA" == 1 ]]; then

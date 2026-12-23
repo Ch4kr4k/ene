@@ -77,7 +77,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "plugin-authoring",
         aliases: &[],
-        summary: "Create a Claw plugin using the local manifest and runtime contracts",
+        summary: "Create an Ene plugin using the local manifest and runtime contracts",
         argument_hint: Some("[task]"),
         resume_supported: false,
     },
@@ -182,7 +182,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         name: "mcp",
         aliases: &[],
         summary: "Inspect MCP servers; enable, disable or reconnect server connections",
-        argument_hint: Some("[list|show <server>|enable|disable|reconnect [<server>|all]|help]"),
+        argument_hint: Some("[list|show <server>|enable|disable|reconnect [<server>|all]|login|logout <server>|help]"),
         resume_supported: true,
     },
     SlashCommandSpec {
@@ -295,7 +295,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "plugin",
         aliases: &["plugins", "marketplace"],
-        summary: "Manage Claw Code plugins",
+        summary: "Manage Ene plugins",
         argument_hint: Some(
             "[list|install <path>|enable <name>|disable <name>|uninstall <id>|update <id>]",
         ),
@@ -423,7 +423,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "update-config",
         aliases: &[],
-        summary: "Describe a settings change; the model edits the right claw settings file",
+        summary: "Describe a settings change; the model edits the right ene settings file",
         argument_hint: Some("<request>"),
         resume_supported: false,
     },
@@ -500,7 +500,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "powerup",
         aliases: &[],
-        summary: "A quick tour of claw features worth knowing",
+        summary: "A quick tour of ene features worth knowing",
         argument_hint: None,
         resume_supported: false,
     },
@@ -549,7 +549,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "debug",
         aliases: &[],
-        summary: "Troubleshoot a problem with claw itself from its config, logs and this session",
+        summary: "Troubleshoot a problem with ene itself from its config, logs and this session",
         argument_hint: Some("[description]"),
         resume_supported: false,
     },
@@ -570,7 +570,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "insights",
         aliases: &[],
-        summary: "Write an HTML report on how you use claw, from your recent sessions",
+        summary: "Write an HTML report on how you use ene, from your recent sessions",
         argument_hint: None,
         resume_supported: false,
     },
@@ -591,7 +591,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "keybindings",
         aliases: &[],
-        summary: "Create or show your keybindings file (~/.claw/keybindings.json)",
+        summary: "Create or show your keybindings file (~/.ene/keybindings.json)",
         argument_hint: None,
         resume_supported: false,
     },
@@ -633,7 +633,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "schedule",
         aliases: &[],
-        summary: "Local routines: run a prompt with `claw -p` on a cron schedule on this machine",
+        summary: "Local routines: run a prompt with `ene -p` on a cron schedule on this machine",
         argument_hint: Some("[list|add <cron> <prompt>|remove <id>|run <id>]"),
         resume_supported: false,
     },
@@ -661,7 +661,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "background",
         aliases: &["bg"],
-        summary: "Move this conversation to a background claw process and start fresh here",
+        summary: "Move this conversation to a background ene process and start fresh here",
         argument_hint: Some("[prompt]"),
         resume_supported: false,
     },
@@ -670,6 +670,27 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         aliases: &["peers"],
         summary: "List background sessions, shells and jobs",
         argument_hint: None,
+        resume_supported: false,
+    },
+    SlashCommandSpec {
+        name: "workflows",
+        aliases: &["workflow"],
+        summary: "Watch, stop, resume or save workflows: scripts that run many sub-agents in the background",
+        argument_hint: Some("[list|view <id>|run <name>|stop <id>|resume <id>|save <id> <name>]"),
+        resume_supported: false,
+    },
+    SlashCommandSpec {
+        name: "pane",
+        aliases: &["panes", "mods"],
+        summary: "Open or close a pane a plugin adds beside the conversation",
+        argument_hint: Some("[list|<name>|close|refresh]"),
+        resume_supported: false,
+    },
+    SlashCommandSpec {
+        name: "voice",
+        aliases: &[],
+        summary: "Dictate with the microphone: hold Space, or tap it to start and stop",
+        argument_hint: Some("[on|off]"),
         resume_supported: false,
     },
     SlashCommandSpec {
@@ -710,7 +731,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "learn",
         aliases: &["learned"],
-        summary: "Show what claw learned (skills, memories); review now, undo, pin",
+        summary: "Show what ene learned (skills, memories); review now, undo, pin",
         argument_hint: Some("[now|undo|pin <skill>|unpin <skill>|on|off]"),
         resume_supported: false,
     },
@@ -808,7 +829,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "changelog",
         aliases: &["release-notes"],
-        summary: "Read the bundled Claw Code changelog (was /release-notes)",
+        summary: "Read the bundled Ene changelog (was /release-notes)",
         argument_hint: None,
         resume_supported: false,
     },

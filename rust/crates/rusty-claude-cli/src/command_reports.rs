@@ -210,7 +210,7 @@ pub(crate) fn render_config_json(
                 // .hint get actionable guidance instead of null
                 let hint = if matches!(other, "list" | "show" | "info") {
                     format!(
-                        "'claw config {other}' is not a subcommand. To list all config: `claw config`. To inspect a section: `claw config <section>` where section is one of: env, hooks, model, plugins, mcp, sandbox, permissions, skills, agents, settings."
+                        "'ene config {other}' is not a subcommand. To list all config: `ene config`. To inspect a section: `ene config <section>` where section is one of: env, hooks, model, plugins, mcp, sandbox, permissions, skills, agents, settings."
                     )
                 } else {
                     format!(
@@ -328,7 +328,7 @@ pub(crate) fn render_memory_report() -> Result<String, Box<dyn std::error::Error
     if project_context.instruction_files.is_empty() {
         lines.push("Discovered files".to_string());
         lines.push(
-            "  No CLAUDE.md, CLAW.md, AGENTS.md, or scoped instruction files discovered in the current directory ancestry."
+            "  No CLAUDE.md, ENE.md, AGENTS.md, or scoped instruction files discovered in the current directory ancestry."
                 .to_string(),
         );
     } else {
@@ -371,28 +371,53 @@ pub(crate) fn render_auto_memory_lines(cwd: &Path) -> Vec<String> {
             if enabled {
                 "on"
             } else {
-                "off (autoMemoryEnabled / CLAW_AUTO_MEMORY)"
+                "off (autoMemoryEnabled / ENE_AUTO_MEMORY)"
             }
         ),
         format!("  Folder           {}", dir.display()),
     ];
+    let shared_dir = runtime::shared_memory_dir();
+    let shared = runtime::list_memories(&shared_dir);
     let memories = runtime::list_memories(&dir);
-    if memories.is_empty() {
-        lines.push("  No memories saved yet. Ask claw to remember something, or correct it and it will save the lesson.".to_string());
+    if memories.is_empty() && shared.is_empty() {
+        lines.push("  No memories saved yet. Ask ene to remember something, or correct it and it will save the lesson.".to_string());
     }
-    for memory in memories {
-        let kind = if memory.kind.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", memory.kind)
-        };
-        lines.push(format!("  - {}{kind}  {}", memory.name, memory.description));
-    }
+    let list = |lines: &mut Vec<String>, memories: Vec<runtime::MemoryEntry>| {
+        for memory in memories {
+            let kind = if memory.kind.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", memory.kind)
+            };
+            lines.push(format!("  - {}{kind}  {}", memory.name, memory.description));
+        }
+    };
+    list(&mut lines, memories);
+    lines.push(format!(
+        "  Shared by all    {} ({})",
+        shared_dir.display(),
+        shared.len()
+    ));
+    list(&mut lines, shared);
     lines.push(
-        "  Edit or delete the files to change what claw remembers; ask it to forget something to have it do so."
+        "  Edit or delete the files to change what ene remembers; ask it to forget something to have it do so."
             .to_string(),
     );
     lines
+}
+
+fn memories_json(dir: &Path) -> Vec<serde_json::Value> {
+    runtime::list_memories(dir)
+        .into_iter()
+        .map(|memory| {
+            json!({
+                "name": memory.name,
+                "description": memory.description,
+                "type": memory.kind,
+                "path": memory.path.display().to_string(),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn render_memory_json() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
@@ -421,15 +446,9 @@ pub(crate) fn render_memory_json() -> Result<serde_json::Value, Box<dyn std::err
                 .load()
                 .map_or(true, |config| runtime::memory_enabled(&config)),
             "dir": runtime::memory_dir(&cwd).display().to_string(),
-            "memories": runtime::list_memories(&runtime::memory_dir(&cwd))
-                .into_iter()
-                .map(|memory| json!({
-                    "name": memory.name,
-                    "description": memory.description,
-                    "type": memory.kind,
-                    "path": memory.path.display().to_string(),
-                }))
-                .collect::<Vec<_>>(),
+            "memories": memories_json(&runtime::memory_dir(&cwd)),
+            "shared_dir": runtime::shared_memory_dir().display().to_string(),
+            "shared_memories": memories_json(&runtime::shared_memory_dir()),
         },
     }))
 }
@@ -441,10 +460,10 @@ pub(crate) fn init_claude_md() -> Result<String, Box<dyn std::error::Error>> {
     Ok(report.render())
 }
 
-/// `claw trust`: shows each project config file in the current directory
+/// `ene trust`: shows each project config file in the current directory
 /// whose settings are being ignored, and records the user's approval of that
 /// exact content. Asks on a terminal only, so a command the model runs
-/// (`echo y | claw trust`) cannot approve anything; inside the sandbox the
+/// (`echo y | ene trust`) cannot approve anything; inside the sandbox the
 /// trust store is hidden as well.
 pub(crate) fn run_trust() -> Result<(), Box<dyn std::error::Error>> {
     let cwd = env::current_dir()?;
@@ -459,7 +478,7 @@ pub(crate) fn run_trust() -> Result<(), Box<dyn std::error::Error>> {
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(
-            "claw trust asks for confirmation on a terminal; run it yourself in this directory"
+            "ene trust asks for confirmation on a terminal; run it yourself in this directory"
                 .into(),
         );
     }
@@ -503,9 +522,9 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
-/// When claw opens in a terminal: asks about each project config file that is
+/// When ene opens in a terminal: asks about each project config file that is
 /// being ignored, once per content. Returns whether one was trusted, so its
-/// settings have to be read again. Like `claw trust`, nothing the model runs
+/// settings have to be read again. Like `ene trust`, nothing the model runs
 /// can answer it.
 pub(crate) fn ask_about_untrusted_files() -> Result<bool, Box<dyn std::error::Error>> {
     let loader = ConfigLoader::default_for(env::current_dir()?);
@@ -514,7 +533,7 @@ pub(crate) fn ask_about_untrusted_files() -> Result<bool, Box<dyn std::error::Er
         if file.ignored {
             continue;
         }
-        println!("This project has settings of its own that claw is not using yet:\n");
+        println!("This project has settings of its own that ene is not using yet:\n");
         show_untrusted_file(&file);
         let options = [
             (
@@ -558,7 +577,7 @@ pub(crate) fn run_init(output_format: CliOutputFormat) -> Result<(), Box<dyn std
 }
 
 /// #142: emit first-class structured fields alongside the legacy `message`
-/// string so claws can detect per-artifact state without substring matching.
+/// string so agents can detect per-artifact state without substring matching.
 pub(crate) fn init_json_value(
     report: &crate::init::InitReport,
     message: &str,
@@ -574,9 +593,9 @@ pub(crate) fn init_json_value(
         && report.artifacts_with_status(InitStatus::Updated).is_empty()
         && report.artifacts_with_status(InitStatus::Partial).is_empty();
     let hint = if already_initialized {
-        "Workspace already initialised. Run `claw doctor` to verify health, or edit CLAUDE.md to customise guidance."
+        "Workspace already initialised. Run `ene doctor` to verify health, or edit CLAUDE.md to customise guidance."
     } else {
-        "Review and tailor CLAUDE.md to your project, then run `claw doctor` to verify the workspace."
+        "Review and tailor CLAUDE.md to your project, then run `ene doctor` to verify the workspace."
     };
     json!({
         "kind": "init",
@@ -915,7 +934,7 @@ pub(crate) fn ultraplan_prompt(task: &str) -> String {
          1. Restate the goal and its constraints in a few lines.\n\
          2. Explore in parallel: start 2-4 sub-agents with the Agent tool (run_in_background: true), each on one area the task touches (the code paths involved, their tests, related configuration and docs, prior art in the repository). Ask each for file paths, how the code works today, and risks.\n\
          3. When they report, check the key claims yourself and resolve contradictions.\n\
-         4. Write the plan to .claw/plans/{slug}.md: goal; approach (and the alternatives rejected, with why); numbered, independently verifiable steps naming the files each touches; risks and how each is mitigated; how to verify (commands and expected results); rollback.\n\
+         4. Write the plan to .ene/plans/{slug}.md: goal; approach (and the alternatives rejected, with why); numbered, independently verifiable steps naming the files each touches; risks and how each is mitigated; how to verify (commands and expected results); rollback.\n\
          5. Reply with a short summary of the plan and its path, and ask whether to carry it out."
     )
 }
@@ -1160,6 +1179,6 @@ pub(crate) fn render_version_report() -> String {
     let branch = GIT_BRANCH.unwrap_or("unknown");
     let dirty = GIT_DIRTY.unwrap_or("unknown");
     format!(
-        "Claw Code\n  Version          {VERSION}\n  Git SHA          {git_sha}\n  Branch           {branch}\n  Dirty            {dirty}\n  Target           {target}\n  Build date       {DEFAULT_DATE}"
+        "Ene\n  Version          {VERSION}\n  Git SHA          {git_sha}\n  Branch           {branch}\n  Dirty            {dirty}\n  Target           {target}\n  Build date       {DEFAULT_DATE}"
     )
 }

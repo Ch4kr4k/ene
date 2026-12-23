@@ -11,7 +11,7 @@
 //!   bare or inside `<tool_call>`.
 //!
 //! A reply that already has a native tool call is left alone. Turned off
-//! with `CLAW_TEXT_TOOL_CALLS=0`.
+//! with `ENE_TEXT_TOOL_CALLS=0`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,10 +26,10 @@ pub struct TextToolCall {
     pub input: String,
 }
 
-/// Whether text tool calls are recovered (`CLAW_TEXT_TOOL_CALLS`, default on).
+/// Whether text tool calls are recovered (`ENE_TEXT_TOOL_CALLS`, default on).
 #[must_use]
 pub fn enabled() -> bool {
-    std::env::var("CLAW_TEXT_TOOL_CALLS").map_or(true, |value| {
+    std::env::var("ENE_TEXT_TOOL_CALLS").map_or(true, |value| {
         !matches!(value.trim(), "0" | "false" | "off" | "no")
     })
 }

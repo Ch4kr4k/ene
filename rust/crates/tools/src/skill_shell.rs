@@ -10,9 +10,8 @@
 //!
 //! Otherwise the snippet is replaced by a note saying why it did not run.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long one command may run.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -192,52 +191,41 @@ fn unquote(value: &str) -> String {
 
 /// Runs `command` with `sh -c` in the current directory, with a timeout.
 pub(crate) fn run_shell(command: &str) -> String {
-    let mut child = match Command::new("sh")
+    let mut process = Command::new("sh");
+    process
         .arg("-c")
         .arg(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    let run = runtime::own_process_group(&mut process)
         .spawn()
-    {
-        Ok(child) => child,
+        .and_then(|child| runtime::run_child(child, Some(COMMAND_TIMEOUT)));
+    let run = match run {
+        Ok(run) => run,
         Err(error) => return format!("[shell command `{command}` failed to start: {error}]"),
     };
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() > COMMAND_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break None,
-        }
-    };
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
     let mut output = stdout.trim_end().to_string();
-    match status {
-        None => output.push_str(&format!(
+    match run.end {
+        runtime::ChildEnd::Stopped => {
+            output.push_str(&format!(
+                "\n[shell command `{command}` stopped by the user]"
+            ));
+        }
+        runtime::ChildEnd::TimedOut => output.push_str(&format!(
             "\n[shell command `{command}` timed out after {}s]",
             COMMAND_TIMEOUT.as_secs()
         )),
-        Some(status) if !status.success() => {
+        runtime::ChildEnd::Exited(status) if !status.success() => {
             if !stderr.trim().is_empty() {
                 output.push('\n');
                 output.push_str(stderr.trim_end());
             }
             output.push_str(&format!("\n[exit status {}]", status.code().unwrap_or(-1)));
         }
-        Some(_) => {}
+        runtime::ChildEnd::Exited(_) => {}
     }
     if output.len() > OUTPUT_LIMIT {
         let mut cut = OUTPUT_LIMIT;
@@ -354,6 +342,9 @@ mod tests {
     #[test]
     fn runs_shell_commands_and_reports_failures() {
         assert_eq!(run_shell("printf hello"), "hello");
+        // More than a pipe holds.
+        let long = run_shell("head -c 200000 /dev/zero | tr '\\0' x");
+        assert!(long.starts_with("xxx") && !long.contains("timed out"));
         assert!(run_shell("echo oops >&2; exit 3").contains("[exit status 3]"));
     }
 }

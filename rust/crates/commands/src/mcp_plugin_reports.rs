@@ -25,7 +25,7 @@ pub(crate) fn render_mcp_report_for(
             Err(err) => {
                 let empty = McpConfigCollection::default();
                 Ok(format!(
-                    "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial MCP view\n  Details          {err}\n  Hint             `claw doctor` classifies config parse errors; fix the listed field and rerun\n\n{}",
+                    "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial MCP view\n  Details          {err}\n  Hint             `ene doctor` classifies config parse errors; fix the listed field and rerun\n\n{}",
                     render_mcp_summary_report(cwd, &empty)
                 ))
             }
@@ -51,7 +51,7 @@ pub(crate) fn render_mcp_report_for(
                     runtime_config.mcp(),
                 )),
                 Err(err) => Ok(format!(
-                    "Config load error\n  Status           fail\n  Summary          runtime config failed to load; cannot resolve `{server_name}`\n  Details          {err}\n  Hint             `claw doctor` classifies config parse errors; fix the listed field and rerun"
+                    "Config load error\n  Status           fail\n  Summary          runtime config failed to load; cannot resolve `{server_name}`\n  Details          {err}\n  Hint             `ene doctor` classifies config parse errors; fix the listed field and rerun"
                 )),
             }
         }
@@ -59,13 +59,13 @@ pub(crate) fn render_mcp_report_for(
             // `mcp list <filter>` — list does not accept arguments; treat as unsupported action.
             Ok(render_mcp_unsupported_action_text(
                 args,
-                "list accepts no filter argument; use `claw mcp list`",
+                "list accepts no filter argument; use `ene mcp list`",
             ))
         }
         Some(args) if matches!(args.split_whitespace().next(), Some("info" | "describe")) => {
             Ok(render_mcp_unsupported_action_text(
                 args,
-                "use `claw mcp show <server>` to inspect a server",
+                "use `ene mcp show <server>` to inspect a server",
             ))
         }
         Some(args) => Ok(render_mcp_usage(Some(args))),
@@ -88,7 +88,7 @@ pub(crate) fn render_mcp_unsupported_action_json(action: &str, hint: &str) -> Va
         "hint": hint,
         "usage": {
             "slash_command": "/mcp [list|show <server>|help]",
-            "direct_cli": "claw mcp [list|show <server>|help]",
+            "direct_cli": "ene mcp [list|show <server>|help]",
         },
     })
 }
@@ -189,13 +189,13 @@ pub(crate) fn render_mcp_report_json_for(
         Some(args) if args.split_whitespace().next() == Some("list") && args.contains(' ') => {
             Ok(render_mcp_unsupported_action_json(
                 args,
-                "list accepts no filter argument; use `claw mcp list`",
+                "list accepts no filter argument; use `ene mcp list`",
             ))
         }
         Some(args) if matches!(args.split_whitespace().next(), Some("info" | "describe")) => {
             Ok(render_mcp_unsupported_action_json(
                 args,
-                "use `claw mcp show <server>` to inspect a server",
+                "use `ene mcp show <server>` to inspect a server",
             ))
         }
         Some(args) => {

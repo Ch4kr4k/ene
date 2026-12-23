@@ -91,7 +91,11 @@ impl McpHttpClient {
         if let Some(helper) = transport.headers_helper.as_deref() {
             raw_headers.extend(run_headers_helper(server_name, &transport.url, helper).await?);
         }
-        if let Some(token) = session_token(server_name) {
+        let token = match session_token(server_name) {
+            Some(token) => Some(token),
+            None => crate::mcp_oauth::access_token(server_name, &transport.url).await,
+        };
+        if let Some(token) = token {
             raw_headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
             raw_headers.insert("Authorization".to_string(), format!("Bearer {token}"));
         }
@@ -233,6 +237,9 @@ impl McpHttpClient {
             return Ok(response);
         }
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            if status == StatusCode::UNAUTHORIZED {
+                crate::mcp_oauth::reject(&self.server_name, &self.url);
+            }
             return Err(io::Error::new(
                 AUTH_FAILURE_KIND,
                 format!(
@@ -262,7 +269,7 @@ impl McpHttpClient {
     }
 
     async fn read_response_message(
-        &self,
+        &mut self,
         mut response: Response,
         id: &JsonRpcId,
         method: &str,
@@ -286,6 +293,12 @@ impl McpHttpClient {
                 let complete = pending.drain(..=end).collect::<Vec<_>>();
                 for event in parser.push_chunk(&String::from_utf8_lossy(&complete)) {
                     if let Ok(value) = serde_json::from_str::<JsonValue>(&event.data) {
+                        let answer =
+                            crate::mcp_elicitation::respond(&self.server_name, &value).await;
+                        if let Some(answer) = answer {
+                            let body = serde_json::to_vec(&answer).map_err(invalid_data)?;
+                            self.post(body).await?;
+                        }
                         crate::mcp_events::observe(&self.server_name, &value);
                     }
                     if let Some(message) = matching_sse_message(&event.data, id) {
@@ -538,7 +551,8 @@ mod tests {
                 return http_response("401 Unauthorized", &[], "");
             }
         }
-        let Some(id) = request.body.get("id").cloned() else {
+        let id = request.body.get("id").cloned();
+        let (Some(id), true) = (id, request.body.get("method").is_some()) else {
             return http_response("202 Accepted", &[], "");
         };
         let result = match request.body["method"].as_str() {
@@ -571,8 +585,10 @@ mod tests {
             // A server notification first, then the response split over lines.
             let notice = json!({"jsonrpc": "2.0", "method": "notifications/message",
                 "params": {"level": "info", "data": "working"}});
+            // And a request of the server's own, which wants an answer.
+            let ping = json!({"jsonrpc": "2.0", "id": "srv-1", "method": "ping"});
             let body = format!(
-                ": keep-alive\n\nevent: message\ndata: {notice}\n\nid: 1\ndata: {message}\n\n"
+                ": keep-alive\n\nevent: message\ndata: {notice}\n\ndata: {ping}\n\nid: 1\ndata: {message}\n\n"
             );
             http_response("200 OK", &headers, &body)
         } else {
@@ -698,7 +714,15 @@ mod tests {
             };
             let (text, log) = discover_and_call(options, &[]).await;
             assert_eq!(text, "echo:hi");
-            assert_eq!(rpc_methods(&log).len(), 4);
+            let (answers, requests): (Vec<_>, Vec<_>) = log
+                .into_iter()
+                .partition(|request| request.body.get("method").is_none());
+            assert_eq!(rpc_methods(&requests).len(), 4);
+            assert_eq!(answers.len(), 3, "one for each streamed response");
+            for answer in answers {
+                assert_eq!(answer.body["id"], "srv-1");
+                assert_eq!(answer.body["result"], json!({}));
+            }
         });
     }
 
@@ -763,16 +787,16 @@ mod tests {
     #[test]
     fn http_server_expands_environment_variables_in_headers() {
         let _guard = crate::test_env_lock();
-        std::env::set_var("CLAW_TEST_MCP_HTTP_TOKEN", "secret-from-env");
+        std::env::set_var("ENE_TEST_MCP_HTTP_TOKEN", "secret-from-env");
         let options = MockOptions {
             expected_authorization: Some("Bearer secret-from-env".to_string()),
             ..MockOptions::default()
         };
         let (text, log) = block_on(discover_and_call(
             options,
-            &[("Authorization", "Bearer ${CLAW_TEST_MCP_HTTP_TOKEN}")],
+            &[("Authorization", "Bearer ${ENE_TEST_MCP_HTTP_TOKEN}")],
         ));
-        std::env::remove_var("CLAW_TEST_MCP_HTTP_TOKEN");
+        std::env::remove_var("ENE_TEST_MCP_HTTP_TOKEN");
         assert_eq!(text, "echo:hi");
         assert!(log
             .iter()
@@ -831,7 +855,7 @@ mod tests {
             expected_authorization: Some("Bearer right-token".to_string()),
             ..MockOptions::default()
         };
-        let dir = std::env::temp_dir().join(format!("claw-mcp-token-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-mcp-token-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let token = dir.join("token");
         std::fs::write(&token, "wrong-token").unwrap();

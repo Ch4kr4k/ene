@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # llama-gpu — start llama.cpp's `llama-server` (OpenAI-compatible API on
-# 127.0.0.1:8080/v1) for claw, tuned for a 4 GB GPU (GTX 1650).
+# 127.0.0.1:8080/v1) for ene, tuned for a 4 GB GPU (GTX 1650).
 # Runs in router mode: the models (and their sampling) are listed in
 # ~/.config/llama-gpu/models.ini, and each request loads the model it names,
-# so claw's `/model local/<name>` switches models. Only one model is loaded at a
+# so ene's `/model local/<name>` switches models. Only one model is loaded at a
 # time (--models-max 1); a switch unloads the other one first.
-# The default model id must match "model" in ~/.claw/settings.json; avoid a
-# "qwen/" prefix in claw, which routes to DashScope instead of this server.
+# The default model id must match "model" in ~/.ene/settings.json; avoid a
+# "qwen/" prefix in ene, which routes to DashScope instead of this server.
 # Kept in the repo as scripts/wrappers/llama-gpu (models: llama-models.ini);
 # install with scripts/install-wrappers.sh. A running server keeps its
 # settings: after changing them, `systemctl --user restart llama-gpu`.

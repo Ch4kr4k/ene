@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ene (desktop window)
+GenericName=AI coding assistant
+Comment=Chat with ene: your local and API models, with access to your files and shell
+Exec=@BIN@
+Icon=ene
+Terminal=false
+Categories=Development;Utility;
+Keywords=ai;chat;ene;llm;assistant;
+StartupWMClass=ene-desktop

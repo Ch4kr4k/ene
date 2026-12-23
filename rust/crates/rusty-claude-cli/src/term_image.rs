@@ -7,13 +7,13 @@
 //! diacritic. Being ordinary text, the placeholders also survive full-screen
 //! mode, which redraws the conversation from its own copy of the cells.
 //!
-//! `CLAW_INLINE_IMAGES=0` turns this off, `=1` forces it on.
+//! `ENE_INLINE_IMAGES=0` turns this off, `=1` forces it on.
 
 use std::collections::HashMap;
 use std::env;
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use image::imageops::FilterType;
@@ -25,16 +25,28 @@ use crate::repl_commands::{base64_encode, expand_home};
 const PLACEHOLDER: char = '\u{10EEEE}';
 
 /// Diacritics for rows 0, 1, 2, … (kitty's `rowcolumn-diacritics.txt`).
-const ROW_DIACRITICS: [char; 24] = [
+const ROW_DIACRITICS: [char; 120] = [
     '\u{0305}', '\u{030D}', '\u{030E}', '\u{0310}', '\u{0312}', '\u{033D}', '\u{033E}', '\u{033F}',
     '\u{0346}', '\u{034A}', '\u{034B}', '\u{034C}', '\u{0350}', '\u{0351}', '\u{0352}', '\u{0357}',
     '\u{035B}', '\u{0363}', '\u{0364}', '\u{0365}', '\u{0366}', '\u{0367}', '\u{0368}', '\u{0369}',
+    '\u{036A}', '\u{036B}', '\u{036C}', '\u{036D}', '\u{036E}', '\u{036F}', '\u{0483}', '\u{0484}',
+    '\u{0485}', '\u{0486}', '\u{0487}', '\u{0592}', '\u{0593}', '\u{0594}', '\u{0595}', '\u{0597}',
+    '\u{0598}', '\u{0599}', '\u{059C}', '\u{059D}', '\u{059E}', '\u{059F}', '\u{05A0}', '\u{05A1}',
+    '\u{05A8}', '\u{05A9}', '\u{05AB}', '\u{05AC}', '\u{05AF}', '\u{05C4}', '\u{0610}', '\u{0611}',
+    '\u{0612}', '\u{0613}', '\u{0614}', '\u{0615}', '\u{0616}', '\u{0617}', '\u{0657}', '\u{0658}',
+    '\u{0659}', '\u{065A}', '\u{065B}', '\u{065D}', '\u{065E}', '\u{06D6}', '\u{06D7}', '\u{06D8}',
+    '\u{06D9}', '\u{06DA}', '\u{06DB}', '\u{06DC}', '\u{06DF}', '\u{06E0}', '\u{06E1}', '\u{06E2}',
+    '\u{06E4}', '\u{06E7}', '\u{06E8}', '\u{06EB}', '\u{06EC}', '\u{0730}', '\u{0732}', '\u{0733}',
+    '\u{0735}', '\u{0736}', '\u{073A}', '\u{073D}', '\u{073F}', '\u{0740}', '\u{0741}', '\u{0743}',
+    '\u{0745}', '\u{0747}', '\u{0749}', '\u{074A}', '\u{07EB}', '\u{07EC}', '\u{07ED}', '\u{07EE}',
+    '\u{07EF}', '\u{07F0}', '\u{07F1}', '\u{07F3}', '\u{0816}', '\u{0817}', '\u{0818}', '\u{0819}',
+    '\u{081B}', '\u{081C}', '\u{081D}', '\u{081E}', '\u{081F}', '\u{0820}', '\u{0821}', '\u{0822}',
 ];
 
 /// Widest an image is drawn, in columns.
 const MAX_COLS: usize = 80;
-/// Tallest an image is drawn, in rows (one diacritic per row).
-const MAX_ROWS: usize = ROW_DIACRITICS.len();
+/// Tallest an image is drawn in the conversation, in rows.
+const MAX_ROWS: usize = 24;
 const MAX_BYTES: usize = 25 * 1024 * 1024;
 /// Base64 bytes per graphics escape, the protocol's limit.
 const CHUNK: usize = 4096;
@@ -52,10 +64,73 @@ fn sent() -> &'static Mutex<HashMap<String, Sent>> {
     SENT.get_or_init(Mutex::default)
 }
 
+/// Where an image's bytes come from, to draw it again larger.
+#[derive(Debug, Clone)]
+pub enum Source {
+    Url(String),
+    Bytes(Arc<Vec<u8>>),
+}
+
+impl Source {
+    pub fn bytes(&self) -> Result<Arc<Vec<u8>>, String> {
+        match self {
+            Self::Url(url) => load(url).map(Arc::new),
+            Self::Bytes(bytes) => Ok(Arc::clone(bytes)),
+        }
+    }
+}
+
+/// Every image drawn in the conversation, by its id, with its name.
+fn sources() -> &'static Mutex<HashMap<u32, (String, Source)>> {
+    static SOURCES: OnceLock<Mutex<HashMap<u32, (String, Source)>>> = OnceLock::new();
+    SOURCES.get_or_init(Mutex::default)
+}
+
+/// The name and source of the image whose placeholder has colour `id`.
+pub fn image_source(id: u32) -> Option<(String, Source)> {
+    sources()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&id)
+        .cloned()
+}
+
+fn remember(key: &str, name: &str, source: impl FnOnce() -> Source) {
+    sources()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(image_id(key))
+        .or_insert_with(|| (name.to_string(), source()));
+}
+
+/// The image as large as `cols` by `rows` allows: the escapes that send it,
+/// its placeholder rows and the columns it takes. `name` tells it apart.
+pub fn enlarged(
+    name: &str,
+    bytes: &[u8],
+    cols: usize,
+    rows: usize,
+) -> Result<(Vec<u8>, Vec<String>, usize), String> {
+    let rows = rows.min(ROW_DIACRITICS.len());
+    let key = format!("enlarged:{name}:{cols}x{rows}");
+    let (text, width) = show_with(&key, cols, rows, || Ok(bytes.to_vec()))?;
+    let (setup, rows) = placeholder_rows(&text);
+    Ok((setup.as_bytes().to_vec(), rows, width))
+}
+
+/// Splits what shows an image into the escapes that send it (empty when the
+/// terminal has it) and its placeholder rows.
+pub fn placeholder_rows(text: &str) -> (&str, Vec<String>) {
+    // The placeholders start with the first colour sequence.
+    let at = text.find("\x1b[38;2;").unwrap_or(0);
+    let (setup, image) = text.split_at(at);
+    (setup, image.lines().map(str::to_string).collect())
+}
+
 /// Whether replies show images inline.
 pub fn enabled() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    let supported = *SUPPORTED.get_or_init(|| match env::var("CLAW_INLINE_IMAGES").as_deref() {
+    let supported = *SUPPORTED.get_or_init(|| match env::var("ENE_INLINE_IMAGES").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
         _ => {
@@ -75,20 +150,78 @@ pub fn enabled() -> bool {
 /// What shows the image at `url` at most `max_cols` wide: the escapes that
 /// send it (the first time only) and the placeholder rows, one per line.
 pub fn show(url: &str, max_cols: usize) -> Result<String, String> {
-    show_with(url, max_cols, || load(url))
+    let shown = show_with(url, max_cols.min(MAX_COLS), MAX_ROWS, || load(url))?;
+    let name = url.rsplit('/').next().unwrap_or(url);
+    remember(url, name, || Source::Url(url.to_string()));
+    Ok(shown.0)
 }
 
 /// Like [`show`] for an image already in memory (a rendered diagram);
 /// `key` names it (`.svg` keys are drawn as SVG).
 pub fn show_bytes(key: &str, bytes: &[u8], max_cols: usize) -> Result<String, String> {
-    show_with(key, max_cols, || Ok(bytes.to_vec()))
+    show_bytes_within(key, bytes, max_cols, MAX_ROWS).map(|(image, _)| image)
+}
+
+/// Like [`show_bytes`], at most `max_rows` tall; also returns the columns
+/// the image takes.
+pub fn show_bytes_within(
+    key: &str,
+    bytes: &[u8],
+    max_cols: usize,
+    max_rows: usize,
+) -> Result<(String, usize), String> {
+    let shown = show_with(key, max_cols.min(MAX_COLS), max_rows.min(MAX_ROWS), || {
+        Ok(bytes.to_vec())
+    })?;
+    remember(key, "Image", || Source::Bytes(Arc::new(bytes.to_vec())));
+    Ok(shown)
+}
+
+/// Like [`show_bytes_within`] for a picture that is not part of the
+/// conversation: a click does not open it.
+pub fn show_unnamed(
+    key: &str,
+    bytes: &[u8],
+    max_cols: usize,
+    max_rows: usize,
+) -> Result<String, String> {
+    show_with(key, max_cols, max_rows, || Ok(bytes.to_vec())).map(|(image, _)| image)
+}
+
+/// Images above this are made smaller before they are sent to a model.
+const UPLOAD_BYTES: usize = 3_500_000;
+/// Longest side of an image made smaller, in pixels.
+const UPLOAD_SIDE: u32 = 2000;
+
+/// A large image (a 4K screenshot) as a JPEG providers accept; others, and
+/// what cannot be read, are returned as they are.
+pub fn shrink_for_upload(bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.len() <= UPLOAD_BYTES {
+        return bytes;
+    }
+    let Ok(image) = image::load_from_memory(&bytes) else {
+        return bytes;
+    };
+    let image = if image.width().max(image.height()) > UPLOAD_SIDE {
+        image.resize(UPLOAD_SIDE, UPLOAD_SIDE, FilterType::Triangle)
+    } else {
+        image
+    };
+    let mut jpeg = Vec::new();
+    match DynamicImage::ImageRgb8(image.to_rgb8())
+        .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+    {
+        Ok(()) => jpeg,
+        Err(_) => bytes,
+    }
 }
 
 fn show_with(
     url: &str,
     max_cols: usize,
+    max_rows: usize,
     load: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<String, String> {
+) -> Result<(String, usize), String> {
     let known = sent()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -99,7 +232,7 @@ fn show_with(
         Some(image) => image,
         None => {
             let bytes = load()?;
-            let (png, cols, rows) = fit(&bytes, url, max_cols.clamp(1, MAX_COLS))?;
+            let (png, cols, rows) = fit(&bytes, url, max_cols.max(1), max_rows.max(1))?;
             let image = Sent {
                 id: image_id(url),
                 cols,
@@ -122,7 +255,7 @@ fn show_with(
         out.extend(std::iter::repeat_n(PLACEHOLDER, image.cols - 1));
         out.push_str("\x1b[39m");
     }
-    Ok(out)
+    Ok((out, image.cols))
 }
 
 /// A 24-bit id (the placeholder colour) unlikely to clash with images
@@ -179,7 +312,7 @@ fn load(url: &str) -> Result<Vec<u8>, String> {
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) claw")
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) ene")
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|error| error.to_string())?;
@@ -210,12 +343,17 @@ fn cell_pixels() -> (f64, f64) {
         })
 }
 
-/// The image as a PNG scaled to fit `max_cols` by [`MAX_ROWS`] cells, and the
+/// The image as a PNG scaled to fit `max_cols` by `max_rows` cells, and the
 /// cells it takes.
-fn fit(bytes: &[u8], url: &str, max_cols: usize) -> Result<(Vec<u8>, usize, usize), String> {
+fn fit(
+    bytes: &[u8],
+    url: &str,
+    max_cols: usize,
+    max_rows: usize,
+) -> Result<(Vec<u8>, usize, usize), String> {
     let (cell_w, cell_h) = cell_pixels();
     #[allow(clippy::cast_precision_loss)]
-    let (box_w, box_h) = (max_cols as f64 * cell_w, MAX_ROWS as f64 * cell_h);
+    let (box_w, box_h) = (max_cols as f64 * cell_w, max_rows as f64 * cell_h);
     let image = if is_svg(bytes, url) {
         render_svg(bytes, box_w, box_h)?
     } else {
@@ -233,7 +371,7 @@ fn fit(bytes: &[u8], url: &str, max_cols: usize) -> Result<(Vec<u8>, usize, usiz
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let cols = ((w / cell_w).ceil() as usize).clamp(1, max_cols);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rows = ((h / cell_h).ceil() as usize).clamp(1, MAX_ROWS);
+    let rows = ((h / cell_h).ceil() as usize).clamp(1, max_rows);
     let mut png = Vec::new();
     image
         .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
@@ -321,7 +459,7 @@ fn render_svg(bytes: &[u8], box_w: f64, box_h: f64) -> Result<DynamicImage, Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{fit, is_svg, transmit, Sent, PLACEHOLDER, ROW_DIACRITICS};
+    use super::{fit, is_svg, transmit, Sent, PLACEHOLDER};
 
     #[test]
     fn svg_is_recognised_by_name_or_content() {
@@ -334,10 +472,10 @@ mod tests {
     #[test]
     fn svg_is_rendered_to_a_png_within_the_box() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="red"/></svg>"#;
-        let (png, cols, rows) = fit(svg, "a.svg", 40).unwrap();
+        let (png, cols, rows) = fit(svg, "a.svg", 40, super::MAX_ROWS).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         assert!((1..=40).contains(&cols));
-        assert!((1..=ROW_DIACRITICS.len()).contains(&rows));
+        assert!((1..=super::MAX_ROWS).contains(&rows));
     }
 
     #[test]

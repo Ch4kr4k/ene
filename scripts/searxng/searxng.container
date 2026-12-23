@@ -1,8 +1,8 @@
-# Quadlet unit: podman runs SearXNG for claw's WebSearch on 127.0.0.1:8888.
+# Quadlet unit: podman runs SearXNG for ene's WebSearch on 127.0.0.1:8888.
 # Installed to ~/.config/containers/systemd/ by scripts/install-searxng.sh;
 # systemd generates searxng.service from it.
 [Unit]
-Description=SearXNG meta search for claw (127.0.0.1:8888)
+Description=SearXNG meta search for ene (127.0.0.1:8888)
 After=network-online.target
 
 [Container]

@@ -9,7 +9,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "bash",
-            description: "Execute a shell command in the current workspace. `~` and $HOME are the user's real home directory. Output comes back as plain text ending with [exit code N]. Commands run without a terminal (stdin is closed), so use non-interactive flags: no `emerge --ask`, add `-y`/`--noconfirm` where a tool would prompt; claw asks the user itself before risky commands. Set run_in_background to true for long-running commands (servers, builds, watchers): it returns a job id at once, you are notified when the job exits, and BashOutput reads its output.",
+            description: "Execute a shell command in the current workspace. `~` and $HOME are the user's real home directory. Output comes back as plain text ending with [exit code N]. Commands run without a terminal (stdin is closed), so use non-interactive flags: no `emerge --ask`, add `-y`/`--noconfirm` where a tool would prompt; ene asks the user itself before risky commands. Set run_in_background to true for long-running commands (servers, builds, watchers): it returns a job id at once, you are notified when the job exits, and BashOutput reads its output.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -188,7 +188,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "grep_search",
-            description: "Search file contents with a regex pattern. Skips .git, .claw, node_modules, target, dist, .build and coverage below the searched path (search inside one by naming it as the path).",
+            description: "Search file contents with a regex pattern. Skips .git, .ene, node_modules, target, dist, .build and coverage below the searched path (search inside one by naming it as the path).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -264,7 +264,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "Browser",
-            description: "Use a real Chrome window (claw's own profile, logins kept) by page elements, not pixels; prefer it over X11 for anything on the web. Actions: `open` (url) in the current tab; `elements` lists visible links, buttons and fields with numbers; `click` (id or selector); `type` (text into id or selector, submit to press Enter, clear default true); `key` (Enter, Tab, Escape, ArrowDown, ctrl+a); `read` page text (selector, max_chars); `scroll` (direction); `wait` (text or selector); `back`, `forward`, `reload`; `eval` (script, JavaScript, returns its value); `screenshot` (full_page) shows you the page; `tabs`, `new_tab` (url), `switch_tab`/`close_tab` (tab); `start` (headless). Numbers from `elements` change when the page changes: list again after navigating.",
+            description: "Use a real Chrome window (ene's own profile, logins kept) by page elements, not pixels; prefer it over X11 for anything on the web. Actions: `open` (url) in the current tab; `elements` lists visible links, buttons and fields with numbers; `click` (id or selector); `type` (text into id or selector, submit to press Enter, clear default true); `key` (Enter, Tab, Escape, ArrowDown, ctrl+a); `read` page text (selector, max_chars); `scroll` (direction); `wait` (text or selector); `back`, `forward`, `reload`; `eval` (script, JavaScript, returns its value); `screenshot` (full_page) shows you the page; `tabs`, `new_tab` (url), `switch_tab`/`close_tab` (tab); `start` (headless). Numbers from `elements` change when the page changes: list again after navigating.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -329,12 +329,12 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "SocialMedia",
-            description: "Save the images and videos of an Instagram, Facebook or Pinterest post, reel, video or pin, given its link (share and short links such as pin.it and fb.watch work), or of an Instagram profile's latest posts (its link, or `@username`; `count` posts, default 6). Uses each site's own web API, so there is no need to dig image addresses out of the page. Saves into ~/Downloads/claw-social/<platform> and returns the saved paths plus `show` lines (`![…](path)`) that display the images in your reply. Public posts work without login; for others a Netscape cookie file at ~/.claw/cookies/<platform>.txt is used when present.",
+            description: "Save the images and videos of an Instagram, Facebook or Pinterest post, reel, video or pin, given its link (share and short links such as pin.it and fb.watch work), or of an Instagram profile's latest posts (its link, or `@username`; `count` posts, default 6). Uses each site's own web API, so there is no need to dig image addresses out of the page. Saves into ~/Downloads/ene-social/<platform> and returns the saved paths plus `show` lines (`![…](path)`) that display the images in your reply. Public posts work without login; for others a Netscape cookie file at ~/.ene/cookies/<platform>.txt is used when present.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "Link to the post, reel, video or pin" },
-                    "dest": { "type": "string", "description": "Directory to save into; once given, later calls in this session use it too. Default ~/Downloads/claw-social/<platform>" },
+                    "dest": { "type": "string", "description": "Directory to save into; once given, later calls in this session use it too. Default ~/Downloads/ene-social/<platform>" },
                     "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Instagram profile: how many of its latest posts (default 6)" }
                 },
                 "required": ["url"],
@@ -417,7 +417,8 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
                     "subagent_type": { "type": "string" },
                     "name": { "type": "string" },
                     "model": { "type": "string", "description": "Model for the sub-agent; defaults to the current session's model" },
-                    "run_in_background": { "type": "boolean", "description": "Return immediately; the result arrives as a notice when the agent finishes" }
+                    "run_in_background": { "type": "boolean", "description": "Return immediately; the result arrives as a notice when the agent finishes" },
+                    "isolation": { "type": "string", "enum": ["worktree"], "description": "worktree: the agent works in its own git worktree (a checkout of the last commit, on its own branch), so agents that edit files at the same time do not touch each other's or yours. Its result names the branch with its changes; without changes the worktree is removed" }
                 },
                 "required": ["description", "prompt"],
                 "additionalProperties": false
@@ -899,7 +900,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "CronCreate",
-            description: "Schedule a prompt to run in this session: recurring (default) or once, at times given by a 5-field cron expression in local time (`*/10 * * * *`, `0 9 * * 1-5`, `@hourly`). It runs as a new turn when the session is idle at that time; tasks last as long as the session.",
+            description: "Schedule a prompt to run in this session: recurring (default) or once, at times given by a 5-field cron expression in local time (`*/10 * * * *`, `0 9 * * 1-5`, `@hourly`). It runs as a new turn when the session is idle at that time; tasks stay scheduled after the session closes and run once ene is open in this folder again (CronDelete removes one).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -982,7 +983,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "McpAuth",
-            description: "Authenticate with an MCP server that requires OAuth or credentials.",
+            description: "Sign in to an MCP server that asks for it (HTTP 401): opens the user's browser and waits a few minutes for them. Without a user at the terminal it returns at once, with the command to sign in. Use it when a server reports that authentication failed.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

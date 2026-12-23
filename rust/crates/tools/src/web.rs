@@ -119,11 +119,11 @@ pub(crate) fn execute_web_search(input: &WebSearchInput) -> Result<WebSearchOutp
 }
 
 /// Hits for `query` and where they came from. A configured backend
-/// (`CLAWD_WEB_SEARCH_BASE_URL`) is used alone. Otherwise: the local
+/// (`ENE_WEB_SEARCH_BASE_URL`) is used alone. Otherwise: the local
 /// SearXNG when it answers, then DuckDuckGo (skipped for a while after it
 /// answers with its bot check), then Brave Search and Bing.
 pub(crate) fn search_hits(query: &str) -> Result<(String, Vec<SearchHit>), String> {
-    if std::env::var_os("CLAWD_WEB_SEARCH_BASE_URL").is_some() {
+    if std::env::var_os("ENE_WEB_SEARCH_BASE_URL").is_some() {
         return duckduckgo_hits(query).map(|hits| ("DuckDuckGo".to_string(), hits));
     }
     if let Some(found) = search_fallback::searxng(query) {
@@ -162,7 +162,7 @@ pub(crate) fn duckduckgo_hits(query: &str) -> Result<Vec<SearchHit>, String> {
     if hits.is_empty() && final_url.host_str().is_some() {
         hits = extract_search_hits_from_generic_links(&html);
     }
-    if std::env::var_os("CLAWD_WEB_SEARCH_BASE_URL").is_none() {
+    if std::env::var_os("ENE_WEB_SEARCH_BASE_URL").is_none() {
         hits.retain(|hit| !hit.url.contains("duckduckgo.com"));
     }
     Ok(hits)
@@ -210,7 +210,7 @@ pub(crate) fn is_private_host(host: &str) -> bool {
 }
 
 /// Follows up to 10 redirects, but never from a public address to a private
-/// one: WebFetch runs in claw itself, outside the shell sandbox, so a page
+/// one: WebFetch runs in ene itself, outside the shell sandbox, so a page
 /// could otherwise send it to `localhost` services or the cloud metadata
 /// endpoint. Asking for a private address directly still works.
 pub(crate) fn redirect_policy() -> reqwest::redirect::Policy {
@@ -239,7 +239,7 @@ pub(crate) fn build_http_client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(redirect_policy())
-        .user_agent("clawd-rust-tools/0.1")
+        .user_agent("ene-rust-tools/0.1")
         .build()
         .map_err(|error| error.to_string())
 }
@@ -260,7 +260,7 @@ pub(crate) fn normalize_fetch_url(url: &str) -> Result<String, String> {
 }
 
 pub(crate) fn build_search_url(query: &str) -> Result<reqwest::Url, String> {
-    if let Ok(base) = std::env::var("CLAWD_WEB_SEARCH_BASE_URL") {
+    if let Ok(base) = std::env::var("ENE_WEB_SEARCH_BASE_URL") {
         let mut url = reqwest::Url::parse(&base).map_err(|error| error.to_string())?;
         url.query_pairs_mut().append_pair("q", query);
         return Ok(url);

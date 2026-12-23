@@ -10,7 +10,7 @@
 //!   runs the project's type checker; errors in the edited files are sent
 //!   back to the agent so it fixes them before stopping.
 //!
-//! `"leanGate": false` in settings.json, or `CLAW_LEANGATE=0`, turns both off.
+//! `"leanGate": false` in settings.json, or `ENE_LEANGATE=0`, turns both off.
 
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
@@ -85,7 +85,7 @@ static HELD: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 /// Whether LeanGate runs (on unless switched off).
 #[must_use]
 pub fn enabled() -> bool {
-    if std::env::var("CLAW_LEANGATE")
+    if std::env::var("ENE_LEANGATE")
         .is_ok_and(|value| matches!(value.as_str(), "0" | "false" | "off"))
     {
         return false;
@@ -300,7 +300,7 @@ pub fn completion_check(edited: &[PathBuf]) -> Option<String> {
         return None;
     }
     let timeout = Duration::from_secs(
-        std::env::var("CLAW_LEANGATE_TIMEOUT_SECS")
+        std::env::var("ENE_LEANGATE_TIMEOUT_SECS")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(240),
@@ -412,7 +412,7 @@ mod tests {
         {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("claw-leangate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-leangate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(

@@ -1,6 +1,6 @@
 //! [`ConversationRuntime`]: a session with the client and tool executor
 //! that serve it, usage tracking and compaction. Turns themselves run on the
-//! Infinity engine (crate `claw-engine`); this type holds what they read and
+//! Infinity engine (crate `ene-engine`); this type holds what they read and
 //! extend.
 
 use std::collections::BTreeMap;

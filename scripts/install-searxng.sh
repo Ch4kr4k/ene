@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # install-searxng.sh — Run SearXNG (a self-hosted meta search engine) in
-# rootless podman for claw's WebSearch, on 127.0.0.1:8888, started at login.
+# rootless podman for ene's WebSearch, on 127.0.0.1:8888, started at login.
 #   scripts/searxng/settings.yml     -> ~/.config/searxng/settings.yml
 #   scripts/searxng/searxng.container -> ~/.config/containers/systemd/
 #
-# claw uses it when it answers (CLAW_SEARXNG_URL, default
-# http://127.0.0.1:8888; set CLAW_SEARXNG_URL=off to skip it).
+# ene uses it when it answers (ENE_SEARXNG_URL, default
+# http://127.0.0.1:8888; set ENE_SEARXNG_URL=off to skip it).
 # An existing settings.yml is kept (it holds the secret key).
 set -euo pipefail
 

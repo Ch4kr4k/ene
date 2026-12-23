@@ -1,0 +1,23 @@
+[package]
+name = "ene-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "ene --web: the full chat app (projects, settings, scheduled tasks) served to a browser"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+ene-desktop = { path = "../ene-desktop" }
+futures-util = { version = "0.3", default-features = false }
+mermaid-rs-renderer = { version = "0.3", default-features = false }
+pulldown-cmark = "0.13"
+runtime = { path = "../runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+syntect = "5"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs"] }
+
+[lints]
+workspace = true

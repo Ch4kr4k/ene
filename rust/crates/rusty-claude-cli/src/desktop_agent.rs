@@ -1,5 +1,5 @@
-//! `claw desktop-agent`: runs one claw session for the desktop app
-//! (`claw-desktop`) over JSON lines instead of a terminal.
+//! `ene desktop-agent`: runs one ene session for the desktop app
+//! (`ene-desktop`) over JSON lines instead of a terminal.
 //!
 //! The app starts one agent per open chat, in that chat's working directory,
 //! optionally with `--resume <session.jsonl>`, or with `--incognito` to keep
@@ -20,11 +20,11 @@
 //! `ready`, `turn_start`, `text`, `thinking`, `tool_call`, `tool_result`,
 //! `permission`, `question`, `turn_end`, `context`, `model`, `error`, and
 //! `progress` (`done`/`total` prompt tokens a local server has read). Other
-//! stdout lines (claw's own notices) are not JSON events; the app ignores
+//! stdout lines (ene's own notices) are not JSON events; the app ignores
 //! them. Everything else (settings, sandbox, permission rules, sessions,
 //! `/model` aliases) is the same as in the terminal REPL.
 //!
-//! `claw acp serve` runs the same agent for an editor, speaking the Agent
+//! `ene acp serve` runs the same agent for an editor, speaking the Agent
 //! Client Protocol instead (see [`acp`]).
 
 mod acp;
@@ -64,7 +64,7 @@ static ENGINE_TURN: AtomicBool = AtomicBool::new(false);
 static REPLIES: Mutex<Option<mpsc::Receiver<Reply>>> = Mutex::new(None);
 
 /// What the model should know about the app it is talking through.
-const DESKTOP_PROMPT: &str = "# Desktop app\nThe user is chatting through claw's desktop app, which renders your replies as Markdown with syntax-highlighted code blocks (always tag them with a language) and shows images. Images the user attaches are sent to you with their message. The app asks the user before risky commands.";
+const DESKTOP_PROMPT: &str = "# Desktop app\nThe user is chatting through ene's desktop app, which renders your replies as Markdown with syntax-highlighted code blocks (always tag them with a language) and shows images. Images the user attaches are sent to you with their message. The app asks the user before risky commands.";
 
 /// Longest tool output sent to the app for display.
 const MAX_TOOL_OUTPUT_CHARS: usize = 20_000;
@@ -81,6 +81,18 @@ enum Reply {
     Permission { id: u64, decision: String },
     Answer { id: u64, text: String },
     Cancel,
+}
+
+/// What the app's stop button ends (`None`: nothing runs).
+fn set_current_abort(abort: Option<runtime::HookAbortSignal>) {
+    *CURRENT_ABORT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = abort;
+}
+
+/// Shows `text` in the chat as a notice.
+pub(crate) fn notice(text: &str) {
+    emit(&json!({"ev": "notice", "text": text}));
 }
 
 pub(crate) fn is_active() -> bool {
@@ -342,7 +354,7 @@ impl runtime::PermissionPrompter for DesktopPermissionPrompter {
                 runtime::PermissionPromptDecision::Allow
             }
             _ => runtime::PermissionPromptDecision::Deny {
-                reason: "The user declined this in the claw desktop app.".to_string(),
+                reason: "The user declined this in the ene desktop app.".to_string(),
             },
         }
     }
@@ -463,7 +475,7 @@ fn spawn_command_reader(commands: mpsc::Sender<Command>, replies: mpsc::Sender<R
     });
 }
 
-/// `claw acp serve`: the agent for an editor, over the Agent Client
+/// `ene acp serve`: the agent for an editor, over the Agent Client
 /// Protocol, in the directory the editor's `session/new` or `session/load`
 /// names.
 pub(crate) fn run_acp(
@@ -532,7 +544,7 @@ fn run_with(
     if let Some(session) = resume {
         let fresh = cli.session.path.clone();
         if let Err(error) = cli.resume_session(Some(session.clone())) {
-            // The editor asked for a session claw does not have here.
+            // The editor asked for a session ene does not have here.
             if let Some(opening) = &acp_session {
                 acp::session_load_failed(&opening.request, &session, &error.to_string());
                 let _ = std::fs::remove_file(&fresh);
@@ -591,6 +603,7 @@ fn run_with(
         "permission_mode": cli.permission_mode.as_str(),
     }));
     cli.emit_context();
+    cli.session_started_if_new();
     if acp_session.is_none() {
         spawn_background_reporter();
     }
@@ -634,6 +647,7 @@ fn run_with(
             Command::Rewind(prompt) => cli.rewind_to_prompt(prompt),
         }
     }
+    cli.session_ended("exit");
     // Closing the chat ends what it left running in the background.
     runtime::global_background_jobs().kill_all();
     cli.runtime.shutdown_plugins()?;
@@ -833,9 +847,21 @@ impl LiveCli {
                 break;
             };
             emit(
-                &json!({"ev": "notice", "text": "LeanGate: the edited files have type errors; claw fixes them before finishing"}),
+                &json!({"ev": "notice", "text": "LeanGate: the edited files have type errors; ene fixes them before finishing"}),
             );
             status = self.run_desktop_turn_once(&report, false);
+        }
+        for round in 0..runtime::MAX_STOP_HOOK_ROUNDS {
+            if status != "done" {
+                break;
+            }
+            // The app's stop button ends a hook that takes long.
+            let abort = runtime::HookAbortSignal::new();
+            set_current_abort(Some(abort.clone()));
+            let reason = self.stop_hook(round > 0, Some(&abort));
+            set_current_abort(None);
+            let Some(reason) = reason else { break };
+            status = self.run_desktop_turn_once(&reason, false);
         }
         self.finish_checkpoint();
     }
@@ -873,7 +899,7 @@ impl LiveCli {
     }
 
     /// One turn. With `check_images`, the reply's images are checked before
-    /// the turn ends, so the app shows claw still working; ones that do not
+    /// the turn ends, so the app shows ene still working; ones that do not
     /// load go back to the model in one more turn (it had guessed addresses
     /// that did not exist).
     fn run_desktop_turn_once(&mut self, input: &str, check_images: bool) -> &'static str {
@@ -891,7 +917,7 @@ impl LiveCli {
         if check_images && status == "done" {
             if let Some(report) = crate::image_check(self.runtime.session()) {
                 emit(
-                    &json!({"ev": "notice", "text": "Some images in the reply do not load; claw asks for working ones"}),
+                    &json!({"ev": "notice", "text": "Some images in the reply do not load; ene asks for working ones"}),
                 );
                 return self.run_desktop_turn_once(&report, false);
             }
@@ -906,7 +932,7 @@ impl LiveCli {
     fn desktop_engine_attempt(&mut self, input: &str) -> &'static str {
         runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
         let mut recovery = crate::live_engine::TurnRecovery::default();
-        let mut sent = Self::with_job_notices(input);
+        let mut sent = self.with_context(input);
         loop {
             match self.desktop_engine_run(&sent, input, &mut recovery) {
                 Ok(status) => return status,
@@ -935,11 +961,9 @@ impl LiveCli {
         };
         config.compact_at = self.compact_at(recovery);
         let abort = runtime::HookAbortSignal::new();
-        *CURRENT_ABORT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(abort.clone());
+        set_current_abort(Some(abort.clone()));
         ENGINE_TURN.store(true, Ordering::SeqCst);
-        let control = claw_engine::TurnControl {
+        let control = ene_engine::TurnControl {
             abort: Some(abort),
             queued_prompts: Some(Box::new(runtime::turn_keys::take_queued_for_running_turn)),
             attachments: crate::repl_commands::attached_images(input),
@@ -950,16 +974,11 @@ impl LiveCli {
         };
         let history = self.runtime.session().messages.clone();
         let mut view = EngineView::default();
-        let result = claw_engine::Engine::new(config).run_turn_blocking(
-            &history,
-            prompt,
-            control,
-            |event| view.show(event),
-        );
+        let result =
+            ene_engine::Engine::new(config)
+                .run_turn_blocking(&history, prompt, control, |event| view.show(event));
         ENGINE_TURN.store(false, Ordering::SeqCst);
-        *CURRENT_ABORT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        set_current_abort(None);
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -977,7 +996,9 @@ impl LiveCli {
             }
         }
         self.clear_inflight();
-        if outcome.context_full.is_some() {
+        // Learning keeps things on disk; an incognito chat leaves nothing.
+        let learns = !INCOGNITO.load(Ordering::Relaxed);
+        if outcome.context_full.is_some() && learns {
             // Before run_on compacts the session: the review reads it whole.
             let messages = &self.runtime.session().messages;
             crate::learning::at_pause(messages, &messages[messages.len().saturating_sub(added)..]);
@@ -997,7 +1018,12 @@ impl LiveCli {
             return Err(next.input);
         }
         let messages = &self.runtime.session().messages;
-        crate::learning::after_turn(messages, &messages[messages.len().saturating_sub(added)..]);
+        if learns {
+            crate::learning::after_turn(
+                messages,
+                &messages[messages.len().saturating_sub(added)..],
+            );
+        }
         if let Some(event) = self.after_engine_turn(input, &outcome) {
             emit(&json!({"ev": "notice", "text": crate::auto_compaction_notice(&event)}));
         }
@@ -1034,8 +1060,8 @@ struct EngineView {
 }
 
 impl EngineView {
-    fn show(&mut self, event: &claw_engine::EngineEvent) {
-        use claw_engine::{AgentEvent, EngineEvent, ToolActivity};
+    fn show(&mut self, event: &ene_engine::EngineEvent) {
+        use ene_engine::{AgentEvent, EngineEvent, ToolActivity};
         match event {
             EngineEvent::Lifecycle { thread, .. } => {
                 // The first thread to go live is the root.
@@ -1100,8 +1126,8 @@ impl EngineView {
     /// A call as the app lists it: a batch as its calls; the engine's thread
     /// tools, which report no result of their own, as done at once.
     fn tool_call(&self, name: &str, args: &Value) {
-        if name == claw_engine::batch::BATCH_TOOL {
-            for call in claw_engine::batch::unpack_calls(args) {
+        if name == ene_engine::batch::BATCH_TOOL {
+            for call in ene_engine::batch::unpack_calls(args) {
                 emit_tool_call(&call.id, &call.name, &call.input.to_string());
             }
             return;

@@ -149,7 +149,7 @@ pub fn without_quarantine(text: &str) -> String {
         .filter(|line| !line.starts_with("quarantine:"))
         .collect();
     if kept.is_empty() {
-        // Only the mark was there: drop the frontmatter claw added.
+        // Only the mark was there: drop the frontmatter ene added.
         return body
             .trim_start_matches("\n---")
             .trim_start_matches('\n')
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn review_lists_approves_and_forgets() {
-        let dir = std::env::temp_dir().join(format!("claw-quarantine-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-quarantine-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("MEMORY.md"),

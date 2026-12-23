@@ -1,4 +1,4 @@
-//! Core runtime primitives for the `claw` CLI and supporting crates.
+//! Core runtime primitives for the `ene` CLI and supporting crates.
 //!
 //! This crate owns session persistence, permission evaluation, prompt assembly,
 //! MCP plumbing, tool-facing file operations, and the core conversation loop
@@ -17,6 +17,7 @@ mod config;
 pub mod config_validate;
 pub mod context_hints;
 mod conversation;
+pub mod engagement;
 mod file_ops;
 pub mod g004_conformance;
 mod git_context;
@@ -25,21 +26,28 @@ mod hooks;
 mod json;
 mod lane_events;
 pub mod learning;
+pub mod learning_queue;
+pub mod legacy_names;
 pub mod line_diff;
+pub mod live_sessions;
 pub mod lsp_client;
 mod mcp;
 mod mcp_client;
+pub mod mcp_elicitation;
 pub mod mcp_events;
 mod mcp_http;
 pub mod mcp_lifecycle_hardened;
+pub mod mcp_oauth;
 pub mod mcp_server;
 mod mcp_stdio;
 pub mod mcp_tool_bridge;
 mod memory;
 pub mod memory_provenance;
+pub mod memory_recall;
 pub mod model_server;
 mod oauth;
 pub mod otel;
+pub mod path_rules;
 pub mod permission_enforcer;
 mod permissions;
 pub mod plugin_lifecycle;
@@ -47,9 +55,11 @@ mod policy_engine;
 mod project_trust;
 mod prompt;
 pub mod recovery_recipes;
+pub mod redact;
 mod remote;
 mod report_schema;
 pub mod sandbox;
+pub mod sandbox_ask;
 pub mod scheduler;
 mod session;
 pub mod session_control;
@@ -111,17 +121,18 @@ pub use compact::{
 };
 pub use config::{
     claude_config_home, clear_user_provider_settings, default_config_home, hold_untrusted_warnings,
-    read_user_setting, read_user_setting_value, release_untrusted_warnings,
-    save_user_provider_settings, save_user_setting, save_user_setting_value,
-    set_session_mcp_servers, suppress_config_warnings_for_json_mode, ApiTimeoutConfig, ConfigEntry,
-    ConfigError, ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource,
-    HookOnFailure, McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig,
-    McpOAuthConfig, McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig,
-    McpStdioServerConfig, McpTransport, McpWebSocketServerConfig, OAuthConfig,
-    ProviderFallbackConfig, ResolvedPermissionMode, RulesImportConfig, RuntimeConfig,
-    RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig, RuntimeInvalidHookConfig,
-    RuntimePermissionRuleConfig, RuntimePluginConfig, RuntimeProviderConfig, ScopedMcpServerConfig,
-    UntrustedConfigFile, CLAW_SETTINGS_SCHEMA_NAME,
+    keep_config_home_private, read_user_setting, read_user_setting_value,
+    release_untrusted_warnings, save_user_provider_settings, save_user_setting,
+    save_user_setting_value, set_session_mcp_servers, suppress_config_warnings_for_json_mode,
+    ApiTimeoutConfig, ConfigEntry, ConfigError, ConfigFileReport, ConfigFileStatus,
+    ConfigInspection, ConfigLoader, ConfigSource, HookOnFailure, McpConfigCollection,
+    McpInvalidServerConfig, McpManagedProxyServerConfig, McpOAuthConfig, McpRemoteServerConfig,
+    McpSdkServerConfig, McpServerConfig, McpStdioServerConfig, McpTransport,
+    McpWebSocketServerConfig, OAuthConfig, ProviderFallbackConfig, ResolvedPermissionMode,
+    RulesImportConfig, RuntimeConfig, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig,
+    RuntimeInvalidHookConfig, RuntimePermissionRuleConfig, RuntimePluginConfig,
+    RuntimeProviderConfig, ScopedMcpServerConfig, UntrustedConfigFile, ENE_SETTINGS_SCHEMA_NAME,
+    SESSION_HOOK_EVENTS,
 };
 pub use config_validate::{
     check_unsupported_format, format_diagnostics, validate_config_file, ConfigDiagnostic,
@@ -142,6 +153,7 @@ pub use file_ops::{
 pub use git_context::{GitCommitEntry, GitContext};
 pub use hooks::{
     HookAbortSignal, HookEvent, HookProgressEvent, HookProgressReporter, HookRunResult, HookRunner,
+    MAX_STOP_HOOK_ROUNDS,
 };
 pub use lane_events::{
     compute_event_fingerprint, dedupe_superseded_commit_events, dedupe_terminal_events,
@@ -174,9 +186,9 @@ pub use mcp_stdio::{
     UnsupportedMcpServer,
 };
 pub use memory::{
-    is_memory_path, list_memories, memory_dir, memory_enabled, record_session,
-    render_memory_section, render_memory_section_for, set_anchor_hasher, touch_memory,
-    AnchorHasher, MemoryEntry, MEMORY_INDEX,
+    all_memory_dirs, is_memory_path, list_memories, memory_dir, memory_enabled, record_session,
+    render_agent_memory, render_memory_section, render_memory_section_for, set_anchor_hasher,
+    share_memory, shared_memory_dir, touch_memory, AnchorHasher, MemoryEntry, MEMORY_INDEX,
 };
 pub use memory_provenance::{quarantined_memories, QuarantinedMemory};
 pub use oauth::{
@@ -231,14 +243,14 @@ pub use sandbox::{
     SandboxRequest, SandboxStatus,
 };
 pub use session::{
-    inflight_path, transcript_path, write_inflight, ContentBlock, ConversationMessage, MessageRole,
-    Session, SessionCompaction, SessionError, SessionFork, SessionHeartbeat, SessionLiveness,
-    SessionPromptEntry,
+    images_path, inflight_path, transcript_path, write_inflight, ContentBlock, ConversationMessage,
+    MessageRole, Session, SessionCompaction, SessionError, SessionFork, SessionHeartbeat,
+    SessionLiveness, SessionPromptEntry,
 };
 pub use snapshots::{CheckpointRecord, CheckpointStack, GitSnapshots, RestoreAction};
 pub use sse::{IncrementalSseParser, SseEvent};
 pub use stale_base::{
-    check_base_commit, format_stale_base_warning, read_claw_base_file, resolve_expected_base,
+    check_base_commit, format_stale_base_warning, read_ene_base_file, resolve_expected_base,
     BaseCommitSource, BaseCommitState,
 };
 pub use stale_branch::{

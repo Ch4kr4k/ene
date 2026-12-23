@@ -113,7 +113,7 @@ fn timed_out_requests_get_a_hint() {
     assert!(super::timeout_hint(
             "http error: error decoding response body: request or response body error: operation timed out"
         )
-        .is_some_and(|hint| hint.contains("CLAW_API_REQUEST_TIMEOUT")));
+        .is_some_and(|hint| hint.contains("ENE_API_REQUEST_TIMEOUT")));
     assert!(super::timeout_hint("api returned 404 Not Found").is_none());
     assert!(super::credits_hint(
         "api returned 402 Payment Required: {\"message\":\"This request requires more credits\"}"
@@ -200,7 +200,7 @@ fn context_window_preflight_errors_render_recovery_steps() {
     );
     assert!(rendered.contains("Compact          /compact"), "{rendered}");
     assert!(
-        rendered.contains("Resume compact   claw --resume session-issue-32 /compact"),
+        rendered.contains("Resume compact   ene --resume session-issue-32 /compact"),
         "{rendered}"
     );
     assert!(
@@ -309,7 +309,7 @@ fn retry_wrapped_context_window_errors_keep_recovery_guidance() {
     );
     assert!(rendered.contains("Compact          /compact"), "{rendered}");
     assert!(
-        rendered.contains("Resume compact   claw --resume session-issue-32 /compact"),
+        rendered.contains("Resume compact   ene --resume session-issue-32 /compact"),
         "{rendered}"
     );
 }
@@ -348,7 +348,7 @@ fn env_lock() -> crate::test_lock::Guard {
 
 /// An empty home and config home and an empty project folder as the
 /// current directory while it lives, so the developer's own settings
-/// (`~/.claw`, `~/.claw.json`, `~/.config/claw`) and the repository's
+/// (`~/.ene`, `~/.ene.json`, `~/.config/ene`) and the repository's
 /// cannot change what a test parses. Holds the test lock.
 struct CleanConfig {
     _lock: crate::test_lock::Guard,
@@ -364,17 +364,17 @@ impl CleanConfig {
         let root = temp_dir();
         let home = root.join("home");
         let project = root.join("project");
-        fs::create_dir_all(home.join(".claw")).expect("clean home");
+        fs::create_dir_all(home.join(".ene")).expect("clean home");
         fs::create_dir_all(&project).expect("clean project");
         let guard = Self {
             _lock: lock,
             previous_cwd: std::env::current_dir().expect("cwd"),
             home: std::env::var_os("HOME"),
-            config_home: std::env::var_os("CLAW_CONFIG_HOME"),
+            config_home: std::env::var_os("ENE_CONFIG_HOME"),
             root,
         };
         std::env::set_var("HOME", &home);
-        std::env::set_var("CLAW_CONFIG_HOME", home.join(".claw"));
+        std::env::set_var("ENE_CONFIG_HOME", home.join(".ene"));
         std::env::set_current_dir(&project).expect("enter clean project");
         guard
     }
@@ -383,10 +383,7 @@ impl CleanConfig {
 impl Drop for CleanConfig {
     fn drop(&mut self) {
         let _ = std::env::set_current_dir(&self.previous_cwd);
-        for (name, value) in [
-            ("HOME", &self.home),
-            ("CLAW_CONFIG_HOME", &self.config_home),
-        ] {
+        for (name, value) in [("HOME", &self.home), ("ENE_CONFIG_HOME", &self.config_home)] {
             match value {
                 Some(value) => std::env::set_var(name, value),
                 None => std::env::remove_var(name),
@@ -485,24 +482,24 @@ fn default_permission_mode_uses_project_config_when_env_is_unset() {
     let root = temp_dir();
     let cwd = root.join("project");
     let config_home = root.join("config-home");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("project config dir should exist");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("project config dir should exist");
     std::fs::create_dir_all(&config_home).expect("config home should exist");
     std::fs::write(
-        cwd.join(".claw").join("settings.json"),
+        cwd.join(".ene").join("settings.json"),
         r#"{"permissionMode":"acceptEdits"}"#,
     )
     .expect("project config should write");
 
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_permission_mode = std::env::var("RUSTY_CLAUDE_PERMISSION_MODE").ok();
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
 
     let resolved = with_current_dir(&cwd, super::default_permission_mode);
 
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_permission_mode {
         Some(value) => std::env::set_var("RUSTY_CLAUDE_PERMISSION_MODE", value),
@@ -519,24 +516,24 @@ fn env_permission_mode_overrides_project_config_default() {
     let root = temp_dir();
     let cwd = root.join("project");
     let config_home = root.join("config-home");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("project config dir should exist");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("project config dir should exist");
     std::fs::create_dir_all(&config_home).expect("config home should exist");
     std::fs::write(
-        cwd.join(".claw").join("settings.json"),
+        cwd.join(".ene").join("settings.json"),
         r#"{"permissionMode":"acceptEdits"}"#,
     )
     .expect("project config should write");
 
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_permission_mode = std::env::var("RUSTY_CLAUDE_PERMISSION_MODE").ok();
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::set_var("RUSTY_CLAUDE_PERMISSION_MODE", "read-only");
 
     let resolved = with_current_dir(&cwd, super::default_permission_mode);
 
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_permission_mode {
         Some(value) => std::env::set_var("RUSTY_CLAUDE_PERMISSION_MODE", value),
@@ -553,10 +550,10 @@ fn resolve_cli_auth_source_ignores_saved_oauth_credentials() {
     let config_home = temp_dir();
     std::fs::create_dir_all(&config_home).expect("config home should exist");
 
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
     let original_api_key = std::env::var("ANTHROPIC_API_KEY").ok();
     let original_auth_token = std::env::var("ANTHROPIC_AUTH_TOKEN").ok();
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::remove_var("ANTHROPIC_API_KEY");
     std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
 
@@ -572,8 +569,8 @@ fn resolve_cli_auth_source_ignores_saved_oauth_credentials() {
         .expect_err("saved oauth should be ignored without env auth");
 
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original_api_key {
         Some(value) => std::env::set_var("ANTHROPIC_API_KEY", value),
@@ -876,7 +873,7 @@ fn default_model_alias_uses_anthropic_routing_prefix() {
     assert_eq!(resolve_model_alias("opus"), "anthropic/claude-opus-4-7");
 }
 
-/// The user approving `cwd`'s project config files with `claw trust`, for
+/// The user approving `cwd`'s project config files with `ene trust`, for
 /// tests about what those files set rather than about the trust gate.
 fn trust_project_config(cwd: &Path, config_home: &Path) {
     let loader = ConfigLoader::new(cwd, config_home);
@@ -885,14 +882,14 @@ fn trust_project_config(cwd: &Path, config_home: &Path) {
     }
 }
 
-/// Runs `f` with `CLAW_CONFIG_HOME` set to `config_home`.
+/// Runs `f` with `ENE_CONFIG_HOME` set to `config_home`.
 fn with_config_home<T>(config_home: &Path, f: impl FnOnce() -> T) -> T {
-    let previous = std::env::var_os("CLAW_CONFIG_HOME");
-    std::env::set_var("CLAW_CONFIG_HOME", config_home);
+    let previous = std::env::var_os("ENE_CONFIG_HOME");
+    std::env::set_var("ENE_CONFIG_HOME", config_home);
     let result = f();
     match previous {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     result
 }
@@ -904,17 +901,17 @@ fn user_defined_aliases_resolve_before_provider_dispatch() {
     let root = temp_dir();
     let cwd = root.join("project");
     let config_home = root.join("config-home");
-    std::fs::create_dir_all(cwd.join(".claw")).expect("project config dir should exist");
+    std::fs::create_dir_all(cwd.join(".ene")).expect("project config dir should exist");
     std::fs::create_dir_all(&config_home).expect("config home should exist");
     std::fs::write(
-            cwd.join(".claw").join("settings.json"),
+            cwd.join(".ene").join("settings.json"),
             r#"{"aliases":{"fast":"anthropic/claude-haiku-4-5-20251213","smart":"opus","cheap":"grok-3-mini"}}"#,
         )
         .expect("project config should write");
 
     trust_project_config(&cwd, &config_home);
-    let original_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    let original_config_home = std::env::var("ENE_CONFIG_HOME").ok();
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
 
     // when
     let direct = with_current_dir(&cwd, || resolve_model_alias_with_config("fast"));
@@ -924,8 +921,8 @@ fn user_defined_aliases_resolve_before_provider_dispatch() {
     let builtin = with_current_dir(&cwd, || resolve_model_alias_with_config("haiku"));
 
     match original_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     std::fs::remove_dir_all(root).expect("temp config root should clean up");
 
@@ -1565,7 +1562,7 @@ fn acp_status_json_describes_the_serve_command() {
     assert_eq!(value["kind"], "acp");
     assert_eq!(value["status"], "available");
     assert_eq!(value["supported"], true);
-    assert_eq!(value["launch_command"], "claw acp serve");
+    assert_eq!(value["launch_command"], "ene acp serve");
     assert_eq!(value["protocol"]["json_rpc"], true);
     assert_eq!(value["protocol"]["version"], 1);
     assert_eq!(value["protocol"]["daemon"], false);
@@ -1685,7 +1682,7 @@ fn export_help_json_is_bounded_and_parseable_384() {
     assert_eq!(value["command"], "export");
     assert_eq!(
         value["usage"],
-        "claw export [--session <id|latest>] [--output <path>] [--output-format <format>]"
+        "ene export [--session <id|latest>] [--output <path>] [--output-format <format>]"
     );
     assert_eq!(value["defaults"]["session"], LATEST_SESSION_REFERENCE);
     assert!(value["options"].as_array().expect("options array").len() >= 4);
@@ -1707,7 +1704,7 @@ fn plugins_degrades_on_invalid_mcp_server_without_global_config_error_440() {
     std::fs::create_dir_all(&cwd).expect("project dir should exist");
     std::fs::create_dir_all(&config_home).expect("config home should exist");
     std::fs::write(
-        cwd.join(".claw.json"),
+        cwd.join(".ene.json"),
         r#"{
   "mcpServers": {
     "missing-command": {"args": ["arg-only-no-command"]}
@@ -1715,17 +1712,17 @@ fn plugins_degrades_on_invalid_mcp_server_without_global_config_error_440() {
 }
 "#,
     )
-    .expect("write malformed .claw.json");
+    .expect("write malformed .ene.json");
 
     trust_project_config(&cwd, &config_home);
-    let previous_config_home = std::env::var("CLAW_CONFIG_HOME").ok();
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    let previous_config_home = std::env::var("ENE_CONFIG_HOME").ok();
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     let payload =
         super::plugins_command_payload_for(&cwd, None, None, super::ConfigWarningMode::EmitStderr)
             .expect("plugins list should not hard-fail on malformed MCP config");
     match previous_config_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
 
     assert_eq!(payload.status, "degraded");
@@ -1749,9 +1746,9 @@ fn plugins_degrades_on_invalid_mcp_server_without_global_config_error_440() {
 
 #[test]
 fn status_degrades_gracefully_on_malformed_mcp_config_143() {
-    // #143: previously `claw status` hard-failed on any config parse error,
+    // #143: previously `ene status` hard-failed on any config parse error,
     // taking down the entire health surface for one malformed MCP entry.
-    // `claw doctor` already degrades gracefully; this test locks `status`
+    // `ene doctor` already degrades gracefully; this test locks `status`
     // to the same contract.
     let _guard = env_lock();
     let root = temp_dir();
@@ -1761,13 +1758,13 @@ fn status_degrades_gracefully_on_malformed_mcp_config_143() {
     // config_load_error path; per-server errors are handled by the #440
     // MCP validation summary instead.
     std::fs::write(
-        cwd.join(".claw.json"),
+        cwd.join(".ene.json"),
         r#"{
   "mcpServers": "not-an-object"
 }
 "#,
     )
-    .expect("write malformed .claw.json");
+    .expect("write malformed .ene.json");
 
     let config_home = root.join("config-home");
     trust_project_config(&cwd, &config_home);
@@ -1939,8 +1936,8 @@ fn status_degrades_gracefully_on_malformed_mcp_config_143() {
 
 #[test]
 fn state_error_surfaces_actionable_worker_commands_139() {
-    // #139: the error for missing `.claw/worker-state.json` must name
-    // the concrete commands that produce worker state, otherwise claws
+    // #139: the error for missing `.ene/worker-state.json` must name
+    // the concrete commands that produce worker state, otherwise agents
     // have no discoverable path from the error to a fix.
     let _guard = env_lock();
     let root = temp_dir();
@@ -1959,27 +1956,27 @@ fn state_error_surfaces_actionable_worker_commands_139() {
     );
     // New actionable hints — this is what #139 is fixing.
     assert!(
-        message.contains("claw prompt"),
-        "error should name `claw prompt <text>` as a producer: {message}"
+        message.contains("ene prompt"),
+        "error should name `ene prompt <text>` as a producer: {message}"
     );
     assert!(
         message.contains("REPL"),
         "error should mention the interactive REPL as a producer: {message}"
     );
     assert!(
-        message.contains("claw state"),
+        message.contains("ene state"),
         "error should tell the user what to rerun once state exists: {message}"
     );
     // And the State --help topic must document the worker relationship
-    // so claws can discover the contract without hitting the error first.
+    // so agents can discover the contract without hitting the error first.
     let state_help = render_help_topic(LocalHelpTopic::State);
     assert!(
         state_help.contains("Produces state"),
         "state help must document how state is produced: {state_help}"
     );
     assert!(
-        state_help.contains("claw prompt"),
-        "state help must name `claw prompt <text>` as a producer: {state_help}"
+        state_help.contains("ene prompt"),
+        "state help must name `ene prompt <text>` as a producer: {state_help}"
     );
 }
 
@@ -2146,7 +2143,7 @@ fn classify_error_kind_returns_correct_discriminants() {
         "command_not_found" // #825: unified from unknown_subcommand
     );
     assert_eq!(
-        classify_error_kind("unsupported ACP invocation. Use `claw acp`."),
+        classify_error_kind("unsupported ACP invocation. Use `ene acp`."),
         "unsupported_acp_invocation"
     );
     assert_eq!(
@@ -2293,41 +2290,41 @@ fn classify_error_kind_returns_correct_discriminants() {
         "unknown_plugins_action"
     );
     assert_eq!(
-        classify_error_kind("missing_prompt: -p requires a prompt string.\nUsage: claw -p <text>"),
+        classify_error_kind("missing_prompt: -p requires a prompt string.\nUsage: ene -p <text>"),
         "missing_prompt"
     );
     assert_eq!(
-        classify_error_kind("/tmp/.claw/settings.json: expected ',', found end of input"),
+        classify_error_kind("/tmp/.ene/settings.json: expected ',', found end of input"),
         "config_parse_error"
     );
     assert_eq!(
-        classify_error_kind("/path/to/.claw.json: field \"model\" must be a string, got a number"),
+        classify_error_kind("/path/to/.ene.json: field \"model\" must be a string, got a number"),
         "config_parse_error"
     );
     // #765: removed auth subcommands must classify as removed_subcommand
     assert_eq!(
-            classify_error_kind(
-                "`claw login` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
-            ),
-            "removed_subcommand"
-        );
+        classify_error_kind(
+            "`ene login` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
+        ),
+        "removed_subcommand"
+    );
     // #766: unexpected extra arguments must classify as unexpected_extra_args
     assert_eq!(
         classify_error_kind(
-            "unexpected extra arguments after `claw diff`: --bogus\nUsage: claw diff"
+            "unexpected extra arguments after `ene diff`: --bogus\nUsage: ene diff"
         ),
         "unexpected_extra_args"
     );
     assert_eq!(
             classify_error_kind(
-                "`claw logout` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
+                "`ene logout` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
             ),
             "removed_subcommand"
         );
     // #768: invalid resume trailing arg must classify as invalid_resume_argument
     assert_eq!(
             classify_error_kind(
-                "invalid_resume_argument: `compact` is not a slash command.\nUsage: claw --resume <session-id|latest> /<slash-command>"
+                "invalid_resume_argument: `compact` is not a slash command.\nUsage: ene --resume <session-id|latest> /<slash-command>"
             ),
             "invalid_resume_argument"
         );
@@ -2968,7 +2965,7 @@ fn prompt_subcommand_allows_literal_typo_word() {
 fn punctuation_bearing_single_token_still_dispatches_to_prompt() {
     let _clean = CleanConfig::enter();
     // #140: Guard against test pollution — isolate cwd + env so this test
-    // doesn't pick up a stale .claw/settings.json from other tests that
+    // doesn't pick up a stale .ene/settings.json from other tests that
     // may have set `permissionMode: acceptEdits` in a shared cwd.
     let _guard = env_lock();
     let root = temp_dir();
@@ -3078,7 +3075,7 @@ fn rejects_unknown_options_with_helpful_guidance() {
     let error = parse_args(&["--resum".to_string()]).expect_err("unknown option should fail");
     assert!(error.contains("unknown option: --resum"));
     assert!(error.contains("Did you mean --resume?"));
-    assert!(error.contains("claw --help"));
+    assert!(error.contains("ene --help"));
 }
 
 #[test]
@@ -3220,7 +3217,7 @@ fn repl_help_includes_shared_commands_and_exit() {
     assert!(help.contains("/cost"));
     assert!(help.contains("/resume <session-path>"));
     assert!(help.contains("/config [key=value ...|edit|env|hooks|model|plugins]"));
-    assert!(help.contains("/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|help]"));
+    assert!(help.contains("/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|login|logout <server>|help]"));
     assert!(help.contains("/memory"));
     assert!(help.contains("/init"));
     assert!(help.contains("/diff"));
@@ -3238,9 +3235,8 @@ fn repl_help_includes_shared_commands_and_exit() {
     assert!(help.contains("/agents"));
     assert!(help.contains("/skills"));
     assert!(help.contains("/exit"));
-    assert!(help.contains(
-        "Auto-save            .claw/sessions/<workspace-fingerprint>/<session-id>.jsonl"
-    ));
+    assert!(help
+        .contains("Auto-save            .ene/sessions/<workspace-fingerprint>/<session-id>.jsonl"));
     assert!(help.contains("Resume latest        /resume latest"));
 }
 
@@ -3321,7 +3317,7 @@ fn resolve_repl_model_falls_back_to_anthropic_model_env_when_default() {
     fs::create_dir_all(&root).expect("root dir");
     let config_home = root.join("config");
     fs::create_dir_all(&config_home).expect("config home dir");
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::remove_var("ANTHROPIC_MODEL");
     std::env::set_var("ANTHROPIC_MODEL", "sonnet");
 
@@ -3331,7 +3327,7 @@ fn resolve_repl_model_falls_back_to_anthropic_model_env_when_default() {
     assert_eq!(resolved, "anthropic/claude-sonnet-4-6");
 
     std::env::remove_var("ANTHROPIC_MODEL");
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     fs::remove_dir_all(root).expect("cleanup temp dir");
 }
 
@@ -3342,7 +3338,7 @@ fn resolve_repl_model_returns_default_when_env_unset_and_no_config() {
     fs::create_dir_all(&root).expect("root dir");
     let config_home = root.join("config");
     fs::create_dir_all(&config_home).expect("config home dir");
-    std::env::set_var("CLAW_CONFIG_HOME", &config_home);
+    std::env::set_var("ENE_CONFIG_HOME", &config_home);
     std::env::remove_var("ANTHROPIC_MODEL");
 
     let resolved = with_current_dir(&root, || resolve_repl_model(DEFAULT_MODEL.to_string()))
@@ -3350,7 +3346,7 @@ fn resolve_repl_model_returns_default_when_env_unset_and_no_config() {
 
     assert_eq!(resolved, DEFAULT_MODEL);
 
-    std::env::remove_var("CLAW_CONFIG_HOME");
+    std::env::remove_var("ENE_CONFIG_HOME");
     fs::remove_dir_all(root).expect("cleanup temp dir");
 }
 
@@ -3457,20 +3453,20 @@ fn init_help_mentions_direct_subcommand() {
     let mut help = Vec::new();
     print_help_to(&mut help).expect("help should render");
     let help = String::from_utf8(help).expect("help should be utf8");
-    assert!(help.contains("claw help"));
-    assert!(help.contains("claw version"));
-    assert!(help.contains("claw status"));
-    assert!(help.contains("claw sandbox"));
-    assert!(help.contains("claw init"));
-    assert!(help.contains("claw acp [serve]"));
-    assert!(help.contains("claw agents"));
-    assert!(help.contains("claw mcp"));
-    assert!(help.contains("claw skills"));
-    assert!(help.contains("claw /skills"));
+    assert!(help.contains("ene help"));
+    assert!(help.contains("ene version"));
+    assert!(help.contains("ene status"));
+    assert!(help.contains("ene sandbox"));
+    assert!(help.contains("ene init"));
+    assert!(help.contains("ene acp [serve]"));
+    assert!(help.contains("ene agents"));
+    assert!(help.contains("ene mcp"));
+    assert!(help.contains("ene skills"));
+    assert!(help.contains("ene /skills"));
     assert!(help.contains("ultraworkers/claw-code"));
     assert!(help.contains("cargo install claw-code"));
-    assert!(!help.contains("claw login"));
-    assert!(!help.contains("claw logout"));
+    assert!(!help.contains("ene login"));
+    assert!(!help.contains("ene logout"));
 }
 
 #[test]
@@ -3628,7 +3624,7 @@ fn session_lifecycle_prefers_running_process_over_idle_shell() {
             },
             TmuxPaneSnapshot {
                 pane_id: "%2".to_string(),
-                current_command: "claw".to_string(),
+                current_command: "ene".to_string(),
                 current_path: workspace.join("rust"),
             },
         ],
@@ -3636,7 +3632,7 @@ fn session_lifecycle_prefers_running_process_over_idle_shell() {
 
     assert_eq!(lifecycle.kind, SessionLifecycleKind::RunningProcess);
     assert_eq!(lifecycle.pane_id.as_deref(), Some("%2"));
-    assert_eq!(lifecycle.pane_command.as_deref(), Some("claw"));
+    assert_eq!(lifecycle.pane_command.as_deref(), Some("ene"));
     assert!(!lifecycle.abandoned);
 }
 
@@ -3677,7 +3673,7 @@ fn session_list_surfaces_saved_dirty_abandoned_lifecycle() {
     git(&["init", "--quiet"], &workspace);
     git(&["config", "user.email", "tests@example.com"], &workspace);
     git(&["config", "user.name", "Rusty Claude Tests"], &workspace);
-    fs::write(workspace.join(".gitignore"), ".claw/\n").expect("write gitignore");
+    fs::write(workspace.join(".gitignore"), ".ene/\n").expect("write gitignore");
     fs::write(workspace.join("tracked.txt"), "hello\n").expect("write tracked");
     git(&["add", ".gitignore", "tracked.txt"], &workspace);
     git(&["commit", "-m", "init", "--quiet"], &workspace);
@@ -3822,7 +3818,7 @@ fn status_json_surfaces_session_lifecycle_for_clawhip() {
         session_lifecycle: SessionLifecycleSummary {
             kind: SessionLifecycleKind::RunningProcess,
             pane_id: Some("%9".to_string()),
-            pane_command: Some("claw".to_string()),
+            pane_command: Some("ene".to_string()),
             pane_path: Some(PathBuf::from("/tmp/project")),
             workspace_dirty: false,
             abandoned: false,
@@ -3862,7 +3858,7 @@ fn status_json_surfaces_session_lifecycle_for_clawhip() {
     );
     assert_eq!(
         value["workspace"]["session_lifecycle"]["pane_command"],
-        "claw"
+        "ene"
     );
     assert_eq!(value["workspace"]["session_lifecycle"]["abandoned"], false);
     assert_eq!(value["workspace"]["branch_freshness"]["fresh"], true);
@@ -3901,7 +3897,7 @@ fn boot_preflight_snapshot_reports_machine_readable_contract_fields() {
     git(&["config", "user.email", "tests@example.com"], &workspace);
     git(&["config", "user.name", "Rusty Claude Tests"], &workspace);
     fs::write(workspace.join("tracked.txt"), "hello\n").expect("write tracked");
-    fs::write(workspace.join(".claw.json"), r#"{"trustedRoots": ["."]}"#).expect("write config");
+    fs::write(workspace.join(".ene.json"), r#"{"trustedRoots": ["."]}"#).expect("write config");
     git(&["add", "tracked.txt"], &workspace);
     git(&["commit", "-m", "init", "--quiet"], &workspace);
 
@@ -4278,10 +4274,10 @@ fn help_mentions_jsonl_resume_examples() {
     let mut help = Vec::new();
     print_help_to(&mut help).expect("help should render");
     let help = String::from_utf8(help).expect("help should be utf8");
-    assert!(help.contains("claw --resume [SESSION.jsonl|session-id|latest]"));
+    assert!(help.contains("ene --resume [SESSION.jsonl|session-id|latest]"));
     assert!(help.contains("Use `latest` with --resume, /resume, or /session switch"));
-    assert!(help.contains("claw --resume latest"));
-    assert!(help.contains("claw --resume latest /status /diff /export notes.txt"));
+    assert!(help.contains("ene --resume latest"));
+    assert!(help.contains("ene --resume latest /status /diff /export notes.txt"));
 }
 
 #[test]
@@ -4295,7 +4291,7 @@ fn managed_sessions_default_to_jsonl_and_resolve_legacy_json() {
     let handle = create_managed_session_handle("session-alpha").expect("jsonl handle");
     assert!(handle.path.ends_with("session-alpha.jsonl"));
 
-    let legacy_path = workspace.join(".claw/sessions/legacy.json");
+    let legacy_path = workspace.join(".ene/sessions/legacy.json");
     std::fs::create_dir_all(
         legacy_path
             .parent()
@@ -4465,7 +4461,7 @@ fn load_session_reference_rejects_workspace_mismatch() {
     let previous = std::env::current_dir().expect("cwd");
     std::env::set_current_dir(&workspace_b).expect("switch cwd");
 
-    let session_path = workspace_a.join(".claw/sessions/legacy-cross.jsonl");
+    let session_path = workspace_a.join(".ene/sessions/legacy-cross.jsonl");
     std::fs::create_dir_all(
         session_path
             .parent()
@@ -4522,7 +4518,7 @@ fn unknown_omc_slash_command_guidance_explains_runtime_gap() {
 fn resume_usage_mentions_latest_shortcut() {
     let usage = render_resume_usage();
     assert!(usage.contains("/resume <session-path|session-id|latest>"));
-    assert!(usage.contains(".claw/sessions/<workspace-fingerprint>/<session-id>.jsonl"));
+    assert!(usage.contains(".ene/sessions/<workspace-fingerprint>/<session-id>.jsonl"));
     assert!(usage.contains("/session list"));
 }
 
@@ -4547,7 +4543,7 @@ fn temp_workspace(label: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time should be after epoch")
         .as_nanos();
-    std::env::temp_dir().join(format!("claw-cli-{label}-{nanos}"))
+    std::env::temp_dir().join(format!("ene-cli-{label}-{nanos}"))
 }
 
 #[test]
@@ -4758,7 +4754,7 @@ fn collect_session_prompt_history_extracts_user_text_blocks() {
 
 #[test]
 fn rewriting_a_file_to_change_a_few_lines_suggests_edit_file() {
-    let dir = std::env::temp_dir().join(format!("claw-rewrite-note-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ene-rewrite-note-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("main.rs");
     let path = path.to_str().expect("utf-8 path");
@@ -4871,7 +4867,7 @@ fn read_file_results_are_cut_at_lines_with_a_continue_offset() {
 }
 
 #[test]
-fn tool_calls_by_other_agents_names_reach_claws_tools() {
+fn tool_calls_by_other_agents_names_reach_enes_tools() {
     let executor =
         super::CliToolExecutor::new(None, false, super::GlobalToolRegistry::builtin(), None);
     assert_eq!(executor.resolve_tool_name("read_file"), "read_file");
@@ -4945,7 +4941,7 @@ fn model_picker_lists_each_model_once_current_first() {
 
 #[test]
 fn broken_images_in_a_reply_are_sent_back_to_the_model() {
-    let dir = std::env::temp_dir().join(format!("claw-image-check-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ene-image-check-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let good = dir.join("good.png");
     std::fs::write(&good, b"\x89PNG\r\n\x1a\nrest").unwrap();
@@ -5003,7 +4999,7 @@ fn local_models_answer_without_thinking_after_a_thinking_cut_off() {
 #[test]
 fn local_models_get_a_thinking_budget_inside_the_reply_budget() {
     let _guard = env_lock();
-    std::env::remove_var("CLAW_THINKING_BUDGET");
+    std::env::remove_var("ENE_THINKING_BUDGET");
     let model = "local/qwen36-35b-a3b";
     let reply = i64::from(super::reply_budget(model));
     let budget = super::local_thinking_extra_body(model, false)["thinking_budget_tokens"]
@@ -5014,14 +5010,14 @@ fn local_models_get_a_thinking_budget_inside_the_reply_budget() {
         "{budget} vs reply {reply}"
     );
 
-    std::env::set_var("CLAW_THINKING_BUDGET", "-1");
+    std::env::set_var("ENE_THINKING_BUDGET", "-1");
     assert!(super::local_thinking_extra_body(model, false).is_empty());
-    std::env::set_var("CLAW_THINKING_BUDGET", "999999999");
+    std::env::set_var("ENE_THINKING_BUDGET", "999999999");
     let capped = super::local_thinking_extra_body(model, false)["thinking_budget_tokens"]
         .as_i64()
         .expect("budget sent");
     assert_eq!(capped, reply - 1_024);
-    std::env::remove_var("CLAW_THINKING_BUDGET");
+    std::env::remove_var("ENE_THINKING_BUDGET");
 }
 
 #[test]
@@ -5204,16 +5200,16 @@ fn repeating_the_same_call_with_the_same_result_is_flagged() {
 #[test]
 fn tool_results_for_the_model_are_capped_when_configured() {
     let _guard = env_lock();
-    let original = std::env::var("CLAW_TOOL_RESULT_MAX_CHARS").ok();
+    let original = std::env::var("ENE_TOOL_RESULT_MAX_CHARS").ok();
     let long = "x".repeat(500);
 
-    std::env::remove_var("CLAW_TOOL_RESULT_MAX_CHARS");
+    std::env::remove_var("ENE_TOOL_RESULT_MAX_CHARS");
     assert_eq!(super::cap_tool_result_for_model(long.clone()), long);
 
-    let original_home = std::env::var("CLAW_CONFIG_HOME").ok();
-    let home = std::env::temp_dir().join(format!("claw-tool-output-{}", std::process::id()));
-    std::env::set_var("CLAW_CONFIG_HOME", &home);
-    std::env::set_var("CLAW_TOOL_RESULT_MAX_CHARS", "100");
+    let original_home = std::env::var("ENE_CONFIG_HOME").ok();
+    let home = std::env::temp_dir().join(format!("ene-tool-output-{}", std::process::id()));
+    std::env::set_var("ENE_CONFIG_HOME", &home);
+    std::env::set_var("ENE_TOOL_RESULT_MAX_CHARS", "100");
     let capped = super::cap_tool_result_for_model(long.clone());
     assert!(capped.starts_with(&"x".repeat(100)));
     assert!(!capped.starts_with(&"x".repeat(101)));
@@ -5235,12 +5231,12 @@ fn tool_results_for_the_model_are_capped_when_configured() {
 
     let _ = std::fs::remove_dir_all(&home);
     match original_home {
-        Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-        None => std::env::remove_var("CLAW_CONFIG_HOME"),
+        Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+        None => std::env::remove_var("ENE_CONFIG_HOME"),
     }
     match original {
-        Some(value) => std::env::set_var("CLAW_TOOL_RESULT_MAX_CHARS", value),
-        None => std::env::remove_var("CLAW_TOOL_RESULT_MAX_CHARS"),
+        Some(value) => std::env::set_var("ENE_TOOL_RESULT_MAX_CHARS", value),
+        None => std::env::remove_var("ENE_TOOL_RESULT_MAX_CHARS"),
     }
 }
 
@@ -5288,7 +5284,7 @@ fn session_approvals_are_scoped_to_the_risky_command() {
 
 #[test]
 fn at_mentions_attach_files_and_directories_only() {
-    let root = std::env::temp_dir().join(format!("claw-at-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ene-at-{}", std::process::id()));
     std::fs::create_dir_all(root.join("conf")).unwrap();
     std::fs::write(root.join("notes.txt"), "line one\nline two\n").unwrap();
     std::fs::write(root.join("conf").join("a.conf"), "x").unwrap();
@@ -5325,7 +5321,7 @@ fn todo_writes_render_as_a_checklist() {
     let plain = strip_ansi_for_test(&done);
     assert_eq!(
         plain,
-        "  └ [x] Find the WM\n    [>] Search portage\n    [ ] Install slock"
+        "⎿  [x] Find the WM\n   [>] Search portage\n   [ ] Install slock"
     );
 }
 
@@ -5894,7 +5890,7 @@ fn stub_commands_absent_from_resume_safe_help() {
 fn web_flag_and_subcommand_parse_their_options() {
     let args = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
     match parse_args(&args(&["--web"])).expect("--web parses") {
-        CliAction::Web { options } => assert_eq!(options, claw_web::WebOptions::default()),
+        CliAction::Web { options } => assert_eq!(options, ene_web::WebOptions::default()),
         other => panic!("expected web, got {other:?}"),
     }
     match parse_args(&args(&[
@@ -5928,7 +5924,7 @@ fn web_flag_and_subcommand_parse_their_options() {
 
 #[test]
 fn diff_roots_list_each_repository_of_a_multi_repo_folder_once() {
-    let root = std::env::temp_dir().join(format!("claw-diff-roots-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ene-diff-roots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     for name in ["api", "web"] {
         let repo = root.join(name);
@@ -5961,6 +5957,10 @@ fn completion_offers_values_from_argument_hints() {
         vec!["low", "medium", "high"]
     );
     assert!(crate::tool_display::hint_values(Some("<path>")).is_empty());
+    assert_eq!(
+        crate::tool_display::hint_values(Some("[list|show <name>|edit [user|auto]|a=b ...|model]")),
+        vec!["list", "show", "edit", "edit user", "edit auto"]
+    );
     let candidates = slash_command_completion_candidates_with_sessions("sonnet", None, Vec::new());
     for expected in [
         "/effort high",
@@ -5977,7 +5977,7 @@ fn completion_offers_values_from_argument_hints() {
 
 #[test]
 fn mcp_add_json_writes_the_server_into_the_scope_file() {
-    let dir = std::env::temp_dir().join(format!("claw-mcp-add-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ene-mcp-add-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     let message = crate::live_reports::mcp_add_json(
@@ -5993,7 +5993,7 @@ fn mcp_add_json_writes_the_server_into_the_scope_file() {
     .expect("add from stdin");
     assert!(message.contains("settings.json"));
     let local: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join(".claw/settings.local.json")).expect("local"),
+        &std::fs::read_to_string(dir.join(".ene/settings.local.json")).expect("local"),
     )
     .expect("json");
     assert_eq!(local["mcpServers"]["github"]["args"][0], "--stdio");
@@ -6019,4 +6019,10 @@ fn mcp_prompts_become_skills_with_arguments() {
         {"role": "user", "content": {"type": "text", "text": "Review PR 12"}}
     ]}));
     assert_eq!(text, "Review PR 12");
+}
+
+#[test]
+fn tool_results_without_image_lines_draw_no_images() {
+    assert!(crate::tool_display::tool_result_images("{\"ok\": true}").is_none());
+    assert!(crate::tool_display::tool_result_images("ene-image:   ").is_none());
 }

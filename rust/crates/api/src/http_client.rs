@@ -34,8 +34,8 @@ impl Default for TimeoutConfig {
 
 impl TimeoutConfig {
     /// Read timeout settings from the process environment.
-    /// - `CLAW_API_CONNECT_TIMEOUT` — connect timeout in seconds
-    /// - `CLAW_API_REQUEST_TIMEOUT` — idle read timeout in seconds
+    /// - `ENE_API_CONNECT_TIMEOUT` — connect timeout in seconds
+    /// - `ENE_API_REQUEST_TIMEOUT` — idle read timeout in seconds
     #[must_use]
     pub fn from_env() -> Self {
         Self::from_env_with_default_request(Duration::from_secs(300))
@@ -52,8 +52,8 @@ impl TimeoutConfig {
 
     fn from_env_with_default_request(default_request: Duration) -> Self {
         Self::from_values(
-            std::env::var("CLAW_API_CONNECT_TIMEOUT").ok().as_deref(),
-            std::env::var("CLAW_API_REQUEST_TIMEOUT").ok().as_deref(),
+            std::env::var("ENE_API_CONNECT_TIMEOUT").ok().as_deref(),
+            std::env::var("ENE_API_REQUEST_TIMEOUT").ok().as_deref(),
             default_request,
         )
     }
@@ -170,7 +170,7 @@ pub fn build_http_client_or_default() -> reqwest::Client {
     build_http_client_with_opts(&ProxyConfig::from_env(), &TimeoutConfig::from_env())
         .unwrap_or_else(|_| {
             reqwest::Client::builder()
-                .user_agent("clawd-rust-tools/0.1")
+                .user_agent("ene-rust-tools/0.1")
                 .build()
                 .expect("default client with user_agent should always succeed")
         })
@@ -194,7 +194,7 @@ pub fn build_http_client_with_opts(
 ) -> Result<reqwest::Client, ApiError> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
-        .user_agent("clawd-rust-tools/0.1")
+        .user_agent("ene-rust-tools/0.1")
         .connect_timeout(timeout.connect_timeout)
         // A total `.timeout()` would also cover streaming the body, aborting
         // any response that streams longer than the limit; reqwest reports

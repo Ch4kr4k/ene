@@ -182,7 +182,7 @@ pub fn all_hosted_providers() -> impl Iterator<Item = &'static HostedOpenAiProvi
         .chain(std::iter::once(()).flat_map(|()| catalog_hosted().iter()))
 }
 
-/// Model prefixes claw routes itself (the local server, OpenAI, xAI,
+/// Model prefixes ene routes itself (the local server, OpenAI, xAI,
 /// DashScope, Anthropic), which a catalog provider must not take over.
 const RESERVED_PREFIXES: &[&str] = &[
     "local",
@@ -254,15 +254,15 @@ struct Custom {
     keys: HashMap<String, String>,
 }
 
-/// The `customProviders` from `~/.claw/settings.json` and the project's
-/// `.claw/settings.json` (the project wins), read once per process.
+/// The `customProviders` from `~/.ene/settings.json` and the project's
+/// `.ene/settings.json` (the project wins), read once per process.
 fn custom() -> &'static Custom {
     static CUSTOM: OnceLock<Custom> = OnceLock::new();
     CUSTOM.get_or_init(|| {
         let mut entries = serde_json::Map::new();
         let files = [
             runtime::default_config_home().join("settings.json"),
-            std::path::PathBuf::from(".claw").join("settings.json"),
+            std::path::PathBuf::from(".ene").join("settings.json"),
         ];
         for file in files {
             let Some(found) = std::fs::read_to_string(file)

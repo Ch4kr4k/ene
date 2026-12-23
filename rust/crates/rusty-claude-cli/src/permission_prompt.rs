@@ -167,6 +167,6 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
 /// Why a call that needs approval was refused when nobody can give it.
 pub(crate) fn unattended_denial(tool_name: &str) -> String {
     format!(
-        "tool '{tool_name}' needs the user's approval, and nobody can give it: claw is running unattended (no input to answer the prompt). Do not try to reach the same result another way (a different command, a script, moving files instead of deleting them). Finish what you can without it, then tell the user exactly which command needs approval, so they can run it themselves or rerun claw with a wider --permission-mode or an allow rule."
+        "tool '{tool_name}' needs the user's approval, and nobody can give it: ene is running unattended (no input to answer the prompt). Do not try to reach the same result another way (a different command, a script, moving files instead of deleting them). Finish what you can without it, then tell the user exactly which command needs approval, so they can run it themselves or rerun ene with a wider --permission-mode or an allow rule."
     )
 }

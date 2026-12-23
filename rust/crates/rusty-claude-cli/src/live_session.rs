@@ -11,8 +11,8 @@ impl LiveCli {
         Ok(())
     }
 
-    /// For [`claw_engine::TurnControl::checkpoint`]: each step of a running
-    /// turn is written next to the session file, so killing claw (or a
+    /// For [`ene_engine::TurnControl::checkpoint`]: each step of a running
+    /// turn is written next to the session file, so killing ene (or a
     /// crash) mid-turn loses at most the step that was running.
     pub(crate) fn inflight_checkpoint(&self) -> Box<dyn FnMut(Vec<ConversationMessage>)> {
         let path = self.session.path.clone();
@@ -31,7 +31,7 @@ impl LiveCli {
         let _ = fs::remove_file(runtime::inflight_path(&self.session.path));
     }
 
-    /// Adds the steps of a turn that never finished (claw was killed or
+    /// Adds the steps of a turn that never finished (ene was killed or
     /// crashed in it) to the session, and says so.
     pub(crate) fn recover_inflight(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if !runtime::inflight_path(&self.session.path).exists() {
@@ -44,7 +44,7 @@ impl LiveCli {
             crate::learning::mark_pending();
             self.persist_session()?;
             eprintln!(
-                "recovered {recovered} message(s) of a turn that was cut off (claw stopped while it ran)"
+                "recovered {recovered} message(s) of a turn that was cut off (ene stopped while it ran)"
             );
         }
         Ok(())
@@ -121,9 +121,9 @@ impl LiveCli {
             "{}",
             format_model_switch_report(&previous, &model, message_count)
         );
-        // The model picked last is the one claw starts with next time.
+        // The model picked last is the one ene starts with next time.
         match setup_wizard::save_settings_field("model", &model) {
-            Ok(()) => println!("  Default          saved to ~/.claw/settings.json"),
+            Ok(()) => println!("  Default          saved to ~/.ene/settings.json"),
             Err(error) => eprintln!("warning: could not save the default model: {error}"),
         }
         Ok(true)
@@ -298,16 +298,9 @@ impl LiveCli {
                 used,
                 window,
             )
-            .map_or_else(
-                || {
-                    vec![
-                        self.model.clone(),
-                        context,
-                        footer_session_label(&self.session.id),
-                    ]
-                },
-                |line| vec![line],
-            ),
+            .map_or_else(|| vec![self.model.clone(), context], |line| vec![line]),
+            effort: self.reasoning_effort.clone().unwrap_or_default(),
+            effort_locked: crate::locked_effort_level().is_some(),
             // What Shift+Tab presses during a turn will switch to.
             cycle: std::iter::successors(
                 Some(next_permission_mode(self.permission_mode.as_str())),
@@ -399,6 +392,7 @@ impl LiveCli {
             return Ok(false);
         }
 
+        self.session_ended("clear");
         let previous_session = self.session.clone();
         let session_state = new_cli_session()?;
         self.session = create_managed_session_handle(&session_state.session_id)?;
@@ -420,6 +414,7 @@ impl LiveCli {
             self.session.id,
             self.session.path.display(),
         );
+        self.session_started("clear");
         Ok(true)
     }
 
@@ -450,12 +445,17 @@ impl LiveCli {
             self.allowed_tools.clone(),
             self.permission_mode,
         )?;
+        self.session_ended("resume");
         self.replace_runtime(runtime)?;
         self.session = SessionHandle {
             id: session_id,
             path: handle.path,
         };
+        self.session_started("resume");
         self.recover_inflight()?;
+        let messages = &self.runtime.session().messages;
+        prompt_images::restore(messages.iter().flat_map(|message| &message.blocks));
+        crate::live_engine::show_conversation(messages);
         println!(
             "{}",
             format_resume_report(
@@ -471,14 +471,7 @@ impl LiveCli {
         &self,
         requested_path: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let export_path = resolve_export_path(requested_path, self.runtime.session())?;
-        fs::write(&export_path, render_export_text(self.runtime.session()))?;
-        println!(
-            "Export\n  Result           wrote transcript\n  File             {}\n  Messages         {}",
-            export_path.display(),
-            self.runtime.session().messages.len(),
-        );
-        Ok(())
+        self.view().export(requested_path)
     }
 
     #[allow(clippy::too_many_lines)]

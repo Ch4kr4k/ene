@@ -86,7 +86,7 @@ impl ApiClient for AnthropicRuntimeClient {
 const LOCAL_SUMMARY_MAX_TOKENS: u32 = 6_000;
 
 /// Whether a local main model writes its own compaction summaries
-/// (`localCompactionSummary` in `~/.claw/settings.json`, default on).
+/// (`localCompactionSummary` in `~/.ene/settings.json`, default on).
 fn local_compaction_summary_enabled() -> bool {
     runtime::read_user_setting_value("localCompactionSummary")
         .and_then(|value| value.as_bool())
@@ -126,7 +126,7 @@ fn fit_transcript(transcript: &str, system: &str, window: u32, max_tokens: u32) 
 }
 
 /// The provider client for a session's turns on `model`: Anthropic with
-/// claw's base URL and a session-scoped prompt cache, the OpenAI-compatible
+/// ene's base URL and a session-scoped prompt cache, the OpenAI-compatible
 /// backends from their env; with a fallback configured, a failing provider
 /// is given up on quickly instead of retried for minutes.
 pub(crate) fn turn_client(

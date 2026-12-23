@@ -4,8 +4,8 @@
 //!
 //! Each project has a folder `projects/<project>/memory/` with one markdown
 //! file per memory and an index, `MEMORY.md`, with one line per memory, in
-//! claw's own config home (`$CLAW_CONFIG_HOME`, else `~/.claw`). The layout
-//! and format are Claude Code's, but the folder is claw's: claw no longer
+//! ene's own config home (`$ENE_CONFIG_HOME`, else `~/.ene`). The layout
+//! and format are Claude Code's, but the folder is ene's: ene no longer
 //! writes into `~/.claude`, where its memories got mixed with Claude
 //! Code's. The index and the instructions for keeping memories are added to
 //! the system prompt; the model reads a memory file when it is relevant and
@@ -13,18 +13,24 @@
 //! when the prompt is built (so the model can write to it, or read from it,
 //! without checking first); the index is created with the first memory.
 //!
+//! Next to the project folders is one shared by all projects,
+//! `~/.ene/memory/` ([`shared_memory_dir`]), in the same format: who the
+//! user is, how they like to work, and facts about this machine. Both
+//! indexes are in the system prompt, and the memories that match a prompt
+//! are added to it whole ([`crate::memory_recall`]).
+//!
 //! On by default; `"autoMemoryEnabled": false` in settings or
-//! `CLAW_AUTO_MEMORY=0` turns it off.
+//! `ENE_AUTO_MEMORY=0` turns it off.
 //!
 //! Beyond Claude Code's format, two optional additions (Claude Code ignores
 //! them, so the folder stays shared):
 //! - **Anchors**: a memory about specific code lists
 //!   `anchors: path#symbol, path` in its frontmatter (paths relative to the
-//!   project root). claw adds a fingerprint (`@hash`) of that code the first
+//!   project root). ene adds a fingerprint (`@hash`) of that code the first
 //!   time it sees an anchor; when the code changes or disappears, the
 //!   memory is marked stale in the index the model sees, and ranked last,
 //!   so outdated notes are not cited with confidence.
-//! - **Activity**: `.claw-activity.json` counts sessions in the project
+//! - **Activity**: `.ene-activity.json` counts sessions in the project
 //!   and when each memory was last read or written. Memories unused for
 //!   many sessions are shown as dormant and ranked after the active ones;
 //!   time away from the project does not age them. `MEMORY.md` itself is
@@ -54,7 +60,7 @@ const MAX_INDEX_CHARS: usize = 25_000;
 /// Whether auto memory is on for this configuration.
 #[must_use]
 pub fn memory_enabled(config: &RuntimeConfig) -> bool {
-    if let Ok(value) = std::env::var("CLAW_AUTO_MEMORY") {
+    if let Ok(value) = std::env::var("ENE_AUTO_MEMORY") {
         if matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
@@ -79,6 +85,12 @@ pub fn memory_dir(cwd: &Path) -> PathBuf {
         .join("memory")
 }
 
+/// The memory folder every project shares.
+#[must_use]
+pub fn shared_memory_dir() -> PathBuf {
+    default_config_home().join("memory")
+}
+
 fn project_root(cwd: &Path) -> PathBuf {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     cwd.ancestors()
@@ -96,7 +108,7 @@ fn project_slug(root: &Path) -> String {
 }
 
 /// Whether `path` (absolute, `~/…`, or relative to the current directory)
-/// is inside the current project's memory folder. Paths with `..` never
+/// is inside the current project's memory folder or the shared one. Paths with `..` never
 /// are, so this cannot be used to reach anything else.
 #[must_use]
 pub fn is_memory_path(path: &str) -> bool {
@@ -115,16 +127,17 @@ pub fn is_memory_path(path: &str) -> bool {
     } else {
         cwd.join(expanded)
     };
-    let dir = memory_dir(&cwd);
-    if absolute.starts_with(&dir) {
-        return true;
-    }
-    // The config home may be reached through a symlink.
-    let canonical_dir = dir
-        .parent()
-        .and_then(|parent| parent.canonicalize().ok())
-        .map(|parent| parent.join("memory"));
-    canonical_dir.is_some_and(|canonical| absolute.starts_with(canonical))
+    [memory_dir(&cwd), shared_memory_dir()].iter().any(|dir| {
+        if absolute.starts_with(dir) {
+            return true;
+        }
+        // The config home may be reached through a symlink.
+        let canonical_dir = dir
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .map(|parent| parent.join("memory"));
+        canonical_dir.is_some_and(|canonical| absolute.starts_with(canonical))
+    })
 }
 
 /// The memory section for the project containing `cwd`, with anchors
@@ -132,11 +145,60 @@ pub fn is_memory_path(path: &str) -> bool {
 #[must_use]
 pub fn render_memory_section_for(cwd: &Path) -> String {
     let dir = memory_dir(cwd);
-    // The prompt says the folder exists: make it so, or a brand-new
-    // project's first read or write of it starts with "no such file".
-    let _ = fs::create_dir_all(&dir);
+    // Not created here: every folder ene (or a test) was ever started in
+    // would leave an empty one behind. The file tools create it.
+    let shared = shared_memory_dir();
     let root = project_root(cwd);
-    render_with(&dir, Some(&root))
+    let mut section = render_with(&dir, Some(&root));
+    section.push_str(&format!(
+        "\n\n## Shared memory (all projects)\n\nA second folder, `{0}/`, has the same format and its own `{MEMORY_INDEX}`, and is loaded in every project. Save there what holds everywhere: memories of type user, feedback about how the user likes to work in general, and facts about this machine and its setup (containers, VPN, installed tools, accounts and wikis). Keep what is about this project in the project's folder. If a shared and a project memory disagree, the project one wins here.\n\n",
+        shared.display()
+    ));
+    // Anchors are paths in one project, so shared memories have none checked.
+    let index = rank_index(&visible_index(&shared), &shared, None);
+    let index = truncate_index(&index);
+    if index.trim().is_empty() {
+        section.push_str("(No shared memories saved yet.)");
+    } else {
+        section.push_str(index.trim_end());
+    }
+    section
+}
+
+/// The prompt section about the memory of a custom agent (`memory:` in its
+/// definition), kept in `dir`.
+#[must_use]
+pub fn render_agent_memory(dir: &Path) -> String {
+    let index = truncate_index(&visible_index(dir));
+    let index = index.trim();
+    format!(
+        "# Your memory\n\nYou keep notes between runs in `{}/`: what helps you do this job better next time (what you learned about the code, conventions, recurring problems, what the caller wants). One fact per Markdown file, and one line per file in its `{MEMORY_INDEX}`: `- [Title](file.md): when it matters`. write_file creates the folder. Read the files whose line fits the task before you start; before you finish, save what is new and correct what turned out wrong. Never save secrets.\n\n{}",
+        dir.display(),
+        if index.is_empty() {
+            "(No notes yet.)"
+        } else {
+            index
+        }
+    )
+}
+
+/// The index of `dir` without the memories held for review.
+fn visible_index(dir: &Path) -> String {
+    let index = fs::read_to_string(dir.join(MEMORY_INDEX)).unwrap_or_default();
+    // Memories written with untrusted content in context wait for review
+    // (see `memory_provenance`): the model does not see them meanwhile.
+    let held: Vec<String> = crate::memory_provenance::quarantined_memories(dir)
+        .into_iter()
+        .map(|memory| format!("{}.md", memory.title))
+        .collect();
+    if held.is_empty() {
+        return index;
+    }
+    index
+        .lines()
+        .filter(|line| linked_file(line).is_none_or(|file| !held.contains(&file)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The system prompt section: how to keep memories, then the index.
@@ -146,24 +208,9 @@ pub fn render_memory_section(dir: &Path) -> String {
 }
 
 fn render_with(dir: &Path, root: Option<&Path>) -> String {
-    let index = fs::read_to_string(dir.join(MEMORY_INDEX)).unwrap_or_default();
-    // Memories written with untrusted content in context wait for review
-    // (see `memory_provenance`): the model does not see them meanwhile.
-    let held: Vec<String> = crate::memory_provenance::quarantined_memories(dir)
-        .into_iter()
-        .map(|memory| format!("{}.md", memory.title))
-        .collect();
-    let index = if held.is_empty() {
-        index
-    } else {
-        index
-            .lines()
-            .filter(|line| linked_file(line).is_none_or(|file| !held.contains(&file)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let index = visible_index(dir);
     let index = match root {
-        Some(root) => rank_index(&index, dir, root),
+        Some(root) => rank_index(&index, dir, Some(root)),
         None => index,
     };
     let index = truncate_index(&index);
@@ -171,7 +218,7 @@ fn render_with(dir: &Path, root: Option<&Path>) -> String {
     let mut section = format!(
         "# Memory
 
-You have a persistent, file-based memory at `{dir_display}/`. It carries what you learn about this user and project from one session to the next. The folder already exists: write to it directly, without checking for it or creating it. Its index, `{MEMORY_INDEX}`, is shown at the end of this section, so do not read it before saving; if it does not exist yet, create it with write_file when you save the first memory.
+You have a persistent, file-based memory at `{dir_display}/`. It carries what you learn about this user and project from one session to the next. Write to it directly with write_file, which creates the folder if this is the first memory; do not check for it. Its index, `{MEMORY_INDEX}`, is shown at the end of this section, so do not read it before saving; if it does not exist yet, create it with write_file when you save the first memory.
 
 Each memory is one markdown file holding one fact, with frontmatter:
 
@@ -187,7 +234,7 @@ metadata:
 <the fact. For feedback and project memories add a **Why:** line and a **How to apply:** line.>
 ```
 
-Anchors: when a memory describes specific code (where something lives, how a function behaves, an architecture decision tied to a module), list it under `anchors:` as comma-separated `path#symbol` (path relative to the project root; just `path` for a whole file). claw adds a fingerprint (`@…`) to each; when that code changes or disappears, the memory shows as stale in the index below. A stale memory may be outdated: check the code, then rewrite the memory (anchors without the `@…` part, so claw takes a new fingerprint) or delete it. Memories marked dormant have not been used for many sessions; prefer fresher ones when they conflict.
+Anchors: when a memory describes specific code (where something lives, how a function behaves, an architecture decision tied to a module), list it under `anchors:` as comma-separated `path#symbol` (path relative to the project root; just `path` for a whole file). ene adds a fingerprint (`@…`) to each; when that code changes or disappears, the memory shows as stale in the index below. A stale memory may be outdated: check the code, then rewrite the memory (anchors without the `@…` part, so ene takes a new fingerprint) or delete it. Memories marked dormant have not been used for many sessions; prefer fresher ones when they conflict.
 
 Types:
 - user: who the user is, their role, expertise and preferences.
@@ -225,7 +272,7 @@ pub fn set_anchor_hasher(hasher: AnchorHasher) {
 }
 
 /// Hidden file in the memory folder with the activity counts.
-const ACTIVITY_FILE: &str = ".claw-activity.json";
+const ACTIVITY_FILE: &str = ".ene-activity.json";
 /// Sessions without use after which a memory counts as dormant.
 const DORMANT_AFTER: u64 = 40;
 
@@ -252,15 +299,105 @@ fn save_activity(dir: &Path, activity: &Activity) {
     }
 }
 
-/// Counts a session started in the project containing `cwd`.
+/// Counts a session started in the project containing `cwd` (and in the
+/// shared memory), and clears away the memory folders nothing was saved in.
 pub fn record_session(cwd: &Path) {
-    let dir = memory_dir(cwd);
-    if !dir.is_dir() {
-        return;
+    let project = memory_dir(cwd);
+    for dir in [&project, &shared_memory_dir()] {
+        if dir.is_dir() {
+            let mut activity = load_activity(dir);
+            activity.tick += 1;
+            save_activity(dir, &activity);
+        }
     }
-    let mut activity = load_activity(&dir);
-    activity.tick += 1;
-    save_activity(&dir, &activity);
+    remove_empty_projects(&default_config_home().join("projects"), &project);
+}
+
+/// How old an empty memory folder is before it is removed.
+const EMPTY_PROJECT_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Removes the folders under `projects` that hold no file at all: building
+/// a prompt creates one for every folder ene is run in, throwaway ones
+/// included. `keep` (this session's) stays. Only empty folders are removed.
+fn remove_empty_projects(projects: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(projects) else {
+        return;
+    };
+    for project in entries.flatten().map(|entry| entry.path()) {
+        let memory = project.join("memory");
+        let old = fs::metadata(&memory)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > EMPTY_PROJECT_AGE));
+        // `remove_dir` fails on a folder with anything in it.
+        if memory != keep && old && fs::remove_dir(&memory).is_ok() {
+            let _ = fs::remove_dir(&project);
+        }
+    }
+}
+
+/// Every project's memory folder that exists, and the shared one.
+#[must_use]
+pub fn all_memory_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(default_config_home().join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("memory"))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    dirs.sort();
+    dirs.push(shared_memory_dir());
+    dirs
+}
+
+/// Moves memory `name` of the project at `cwd` to the shared folder, with
+/// its index line. Returns its new path.
+pub fn share_memory(cwd: &Path, name: &str) -> Result<PathBuf, String> {
+    move_memory(&memory_dir(cwd), &shared_memory_dir(), name)
+}
+
+fn move_memory(from: &Path, to: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim().trim_end_matches(".md");
+    let memory = list_memories(from)
+        .into_iter()
+        .find(|memory| {
+            memory.name == name || memory.path.file_stem().is_some_and(|stem| stem == name)
+        })
+        .ok_or_else(|| format!("this project has no memory `{name}`"))?;
+    let file = memory
+        .path
+        .file_name()
+        .map(|file| file.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let target = to.join(&file);
+    if target.exists() {
+        return Err(format!("the shared memory already has `{file}`"));
+    }
+    fs::create_dir_all(to).map_err(|error| error.to_string())?;
+    let index_path = from.join(MEMORY_INDEX);
+    let index = fs::read_to_string(&index_path).unwrap_or_default();
+    let (moved, kept): (Vec<&str>, Vec<&str>) = index
+        .lines()
+        .partition(|line| linked_file(line).is_some_and(|linked| linked == file));
+    let line = moved.first().map_or_else(
+        || format!("- [{}]({file}) — {}", memory.name, memory.description),
+        ToString::to_string,
+    );
+    let shared_index = to.join(MEMORY_INDEX);
+    let mut text = fs::read_to_string(&shared_index).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    // Copied before anything is removed, so a failure loses nothing.
+    fs::copy(&memory.path, &target).map_err(|error| error.to_string())?;
+    fs::write(&shared_index, text).map_err(|error| error.to_string())?;
+    fs::remove_file(&memory.path).map_err(|error| error.to_string())?;
+    if !moved.is_empty() {
+        fs::write(&index_path, kept.join("\n") + "\n").map_err(|error| error.to_string())?;
+    }
+    Ok(target)
 }
 
 /// Notes that the memory file at `path` was read or written now.
@@ -406,8 +543,8 @@ fn check_anchors(file: &Path, root: &Path, hasher: AnchorHasher) -> Freshness {
 /// The index with each line's memory checked: active memories first (in
 /// their order), then stale ones (anchored code changed), then dormant ones
 /// (unused for many sessions), each marked for the model.
-fn rank_index(index: &str, dir: &Path, root: &Path) -> String {
-    let hasher = HASHER.get().copied();
+fn rank_index(index: &str, dir: &Path, root: Option<&Path>) -> String {
+    let hasher = HASHER.get().copied().zip(root);
     let mut activity = load_activity(dir);
     let mut seen_new = false;
     let (mut active, mut stale, mut dormant) = (Vec::new(), Vec::new(), Vec::new());
@@ -417,7 +554,8 @@ fn rank_index(index: &str, dir: &Path, root: &Path) -> String {
             continue;
         };
         let path = dir.join(&file);
-        if let Some(Freshness::Stale(why)) = hasher.map(|hasher| check_anchors(&path, root, hasher))
+        if let Some(Freshness::Stale(why)) =
+            hasher.map(|(hasher, root)| check_anchors(&path, root, hasher))
         {
             stale.push(format!(
                 "{line} ⚠ stale: {why}; verify before relying on it"
@@ -515,7 +653,7 @@ pub fn list_memories(dir: &Path) -> Vec<MemoryEntry> {
 
 /// A `key: value` line from the frontmatter (also inside a `metadata:`
 /// block, as Claude Code writes `type`).
-fn frontmatter_field(content: &str, key: &str) -> Option<String> {
+pub(crate) fn frontmatter_field(content: &str, key: &str) -> Option<String> {
     let mut lines = content.lines();
     if lines.next()?.trim() != "---" {
         return None;
@@ -543,7 +681,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time after epoch")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("claw-memory-{label}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("ene-memory-{label}-{nanos}"));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
@@ -661,7 +799,7 @@ mod tests {
         .unwrap();
         let index =
             "- [Old](old.md) — old\n- [New](new.md) — new\n- [Fresh](fresh.md) — never seen\n";
-        let ranked = rank_index(index, &dir, &root);
+        let ranked = rank_index(index, &dir, Some(&root));
         let lines: Vec<&str> = ranked.lines().collect();
         assert_eq!(lines[0], "- [New](new.md) — new");
         assert_eq!(lines[1], "- [Fresh](fresh.md) — never seen");
@@ -674,27 +812,27 @@ mod tests {
     }
 
     #[test]
-    fn memory_lives_in_claws_home_even_when_claude_code_is_installed() {
+    fn memory_lives_in_enes_home_even_when_claude_code_is_installed() {
         let _env = crate::test_env_lock();
-        let base = std::env::temp_dir().join(format!("claw-memory-home-{}", std::process::id()));
-        let claw = base.join("claw");
+        let base = std::env::temp_dir().join(format!("ene-memory-home-{}", std::process::id()));
+        let ene = base.join("ene");
         let claude = base.join("claude");
         fs::create_dir_all(&claude).expect("claude home");
-        let original = std::env::var_os("CLAW_CONFIG_HOME");
+        let original = std::env::var_os("ENE_CONFIG_HOME");
         let original_claude = std::env::var_os("CLAUDE_CONFIG_DIR");
-        std::env::set_var("CLAW_CONFIG_HOME", &claw);
+        std::env::set_var("ENE_CONFIG_HOME", &ene);
         std::env::set_var("CLAUDE_CONFIG_DIR", &claude);
         let dir = memory_dir(&std::env::current_dir().expect("cwd"));
         match original {
-            Some(value) => std::env::set_var("CLAW_CONFIG_HOME", value),
-            None => std::env::remove_var("CLAW_CONFIG_HOME"),
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
         }
         match original_claude {
             Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
             None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
         }
         fs::remove_dir_all(&base).ok();
-        assert!(dir.starts_with(claw.join("projects")), "{}", dir.display());
+        assert!(dir.starts_with(ene.join("projects")), "{}", dir.display());
         assert!(!dir.starts_with(&claude));
     }
 
@@ -708,5 +846,54 @@ mod tests {
         let escape = dir.join("..").join("..").join("x.md").display().to_string();
         assert!(!is_memory_path(&escape));
         assert!(!is_memory_path("src/lib.rs"));
+    }
+
+    #[test]
+    fn sharing_moves_a_memory_with_its_index_line() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (from, to) = (root.path().join("p"), root.path().join("shared"));
+        fs::create_dir_all(&from).unwrap();
+        fs::write(
+            from.join("kali.md"),
+            "---\nname: kali\ndescription: d\n---\n\nbody\n",
+        )
+        .unwrap();
+        fs::write(
+            from.join("MEMORY.md"),
+            "- [Kali](kali.md) — box\n- [Other](o.md) — x\n",
+        )
+        .unwrap();
+        super::move_memory(&from, &to, "kali").expect("moved");
+        assert!(to.join("kali.md").is_file() && !from.join("kali.md").exists());
+        assert_eq!(
+            fs::read_to_string(to.join("MEMORY.md")).unwrap(),
+            "- [Kali](kali.md) — box\n"
+        );
+        assert_eq!(
+            fs::read_to_string(from.join("MEMORY.md")).unwrap(),
+            "- [Other](o.md) — x\n"
+        );
+        assert!(super::move_memory(&from, &to, "kali").is_err());
+    }
+
+    #[test]
+    fn only_old_empty_project_folders_are_removed() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+        for name in ["empty", "used", "current", "fresh"] {
+            let dir = root.path().join(name).join("memory");
+            fs::create_dir_all(&dir).unwrap();
+            if name == "used" {
+                fs::write(dir.join("MEMORY.md"), "- x\n").unwrap();
+            }
+            if name != "fresh" {
+                fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+            }
+        }
+        super::remove_empty_projects(root.path(), &root.path().join("current/memory"));
+        assert!(!root.path().join("empty").exists());
+        for kept in ["used", "current", "fresh"] {
+            assert!(root.path().join(kept).join("memory").is_dir(), "{kept}");
+        }
     }
 }

@@ -804,6 +804,7 @@ pub(crate) fn run_skill(input: SkillInput) -> Result<String, String> {
         name: None,
         model: None,
         run_in_background: true,
+        isolation: None,
     })?)
 }
 
@@ -817,8 +818,17 @@ pub(crate) fn run_agent(input: AgentInput) -> Result<String, String> {
 /// Runs a sub-agent on the calling thread and returns its result, the way a
 /// foreground agent call works in Claude Code.
 pub(crate) fn execute_agent_foreground(input: AgentInput) -> Result<serde_json::Value, String> {
+    execute_agent_foreground_with(input, |_| {})
+}
+
+/// [`execute_agent_foreground`], telling `started` the agent's id first.
+pub(crate) fn execute_agent_foreground_with(
+    input: AgentInput,
+    started: impl FnOnce(&str),
+) -> Result<serde_json::Value, String> {
     let mut outcome: Option<Result<String, String>> = None;
     let manifest = execute_agent_with_spawn(input, |job| {
+        started(&job.manifest.agent_id);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)))
             .unwrap_or_else(|_| Err(String::from("sub-agent panicked")));
         if let Err(error) = &result {

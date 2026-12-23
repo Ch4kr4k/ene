@@ -1,4 +1,4 @@
-//! Tools from Claude Code's tool set that claw implements locally:
+//! Tools from Claude Code's tool set that ene implements locally:
 //! `Monitor`, `EnterWorktree`/`ExitWorktree`, `ScheduleWakeup`,
 //! `ListAgents`/`SendMessage` (sub-agents of this session),
 //! `PushNotification`, `ReportFindings`, `SendFeedback`, `SendUserFile`,
@@ -41,7 +41,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "EnterWorktree",
-            description: "Create an isolated git worktree under .claw/worktrees/ (on a new branch claw/<name>) and switch the session into it, or switch into an existing worktree of this repository by path. ExitWorktree returns to the original directory.",
+            description: "Create an isolated git worktree under .ene/worktrees/ (on a new branch ene/<name>) and switch the session into it, or switch into an existing worktree of this repository by path. ExitWorktree returns to the original directory.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -83,17 +83,17 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "ListAgents",
-            description: "List the agents you can message with SendMessage (sub-agents started in this session, with their id, name and status), plus background claw sessions and background shells for reference.",
+            description: "List the agents you can message with SendMessage (sub-agents started in this session, with their id, name and status), the user's other running ene sessions (SendMessage reaches those too), plus background sessions and shells for reference.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             required_permission: PermissionMode::ReadOnly,
         },
         ToolSpec {
             name: "SendMessage",
-            description: "Send a message to a sub-agent of this session by its id or name. A finished agent is resumed with its earlier conversation and its reply arrives as a notice; a running agent gets the message when its current run ends. Other claw sessions cannot be messaged.",
+            description: "Send a message to a sub-agent of this session by its id or name. A finished agent is resumed with its earlier conversation and its reply arrives as a notice; a running agent gets the message when its current run ends. Also reaches the user's other ene sessions running now (ListAgents shows them under `ene_sessions`), whose agent reads it at its next step.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "to": { "type": "string", "description": "Agent id or name (ListAgents shows them)." },
+                    "to": { "type": "string", "description": "Id or name of an agent or ene session (ListAgents shows them)." },
                     "message": { "type": "string" },
                     "summary": { "type": "string", "description": "5-10 word preview." }
                 },
@@ -148,7 +148,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "SendFeedback",
-            description: "Draft a feedback report about claw (a product problem, or your own behaviour in this session) and save it under ~/.claw/feedback/drafts for the user to review. Nothing is sent. details: short labelled bullets (What happened, What the user said, Repro, Evidence).",
+            description: "Draft a feedback report about ene (a product problem, or your own behaviour in this session) and save it under ~/.ene/feedback/drafts for the user to review. Nothing is sent. details: short labelled bullets (What happened, What the user said, Repro, Evidence).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -518,10 +518,109 @@ pub(crate) mod worktree {
     /// A worktree EnterWorktree made, with the branch made for it and the
     /// commit it started at: unchanged from that, it holds nothing to keep.
     #[derive(Clone)]
-    struct Created {
+    pub(crate) struct Created {
         path: PathBuf,
         branch: String,
         base: String,
+        repo: PathBuf,
+    }
+
+    impl std::fmt::Debug for Created {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{} ({})", self.path.display(), self.branch)
+        }
+    }
+
+    /// Makes worktree `name` of `repo` at its last commit, on a new branch.
+    fn create(repo: &Path, name: &str) -> Result<Created, String> {
+        let worktrees_dir = repo.join(".ene").join("worktrees");
+        let path = worktrees_dir.join(name);
+        let branch = format!("ene/{name}");
+        std::fs::create_dir_all(&worktrees_dir).map_err(|error| error.to_string())?;
+        let shown = path.display().to_string();
+        git(repo, &["worktree", "add", "-b", &branch, &shown, "HEAD"])
+            .map_err(|error| format!("git worktree add failed: {error}"))?;
+        let base = git(&path, &["rev-parse", "HEAD"])
+            .map(|out| out.trim().to_string())
+            .unwrap_or_default();
+        Ok(Created {
+            path,
+            branch,
+            base,
+            repo: repo.to_path_buf(),
+        })
+    }
+
+    /// A worktree for a sub-agent to work in.
+    pub(crate) fn for_agent(id: &str) -> Result<Created, String> {
+        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        create(&top_level(&cwd)?, id)
+    }
+
+    impl Created {
+        pub(crate) fn note(&self) -> String {
+            format!(
+                "# Your worktree\nYou work in a git worktree of your own: {} (branch {}), a checkout of the last commit of {}. It is your current directory. Change files only there, never in the original, and use paths inside it even when the task names files of the original. Changes that were not committed in the original are not in it.",
+                self.path.display(),
+                self.branch,
+                self.repo.display()
+            )
+        }
+
+        /// Makes the worktree the current directory of this thread, and of
+        /// the threads and programs it starts, but of no other thread.
+        pub(crate) fn enter(&self) -> Result<(), String> {
+            if !self.path.is_dir() {
+                // Removed after a run that changed nothing.
+                let _ = git(&self.repo, &["worktree", "prune"]);
+                let path = self.path.display().to_string();
+                git(
+                    &self.repo,
+                    &["worktree", "add", "-b", &self.branch, &path, &self.base],
+                )?;
+            }
+            own_directory()?;
+            std::env::set_current_dir(&self.path).map_err(|error| error.to_string())
+        }
+
+        /// Removes the worktree and its branch when nothing was changed in
+        /// it; otherwise says where the changes are.
+        pub(crate) fn release(&self) -> Option<String> {
+            if !self.path.is_dir() {
+                return None;
+            }
+            let status = git(&self.path, &["status", "--porcelain"]).unwrap_or_default();
+            let head = git(&self.path, &["rev-parse", "HEAD"]).unwrap_or_default();
+            if status.trim().is_empty() && head.trim() == self.base {
+                let path = self.path.display().to_string();
+                if git(&self.repo, &["worktree", "remove", &path]).is_ok() {
+                    let _ = git(&self.repo, &["branch", "-D", &self.branch]);
+                    return None;
+                }
+            }
+            Some(format!(
+                "[The changes are in the worktree {} on branch {}{}; they are not in the main checkout yet.]",
+                self.path.display(),
+                self.branch,
+                if status.trim().is_empty() {
+                    ", committed"
+                } else {
+                    ", not all committed"
+                }
+            ))
+        }
+    }
+
+    /// Gives this thread a current directory apart from the process's.
+    #[cfg(target_os = "linux")]
+    fn own_directory() -> Result<(), String> {
+        nix::sched::unshare(nix::sched::CloneFlags::CLONE_FS)
+            .map_err(|error| format!("this system does not let a thread have its own directory (unshare: {error}), which an agent in a worktree needs"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn own_directory() -> Result<(), String> {
+        Err("agents in a worktree of their own need Linux".to_string())
     }
 
     static ENTERED: Mutex<Option<Entered>> = Mutex::new(None);
@@ -569,7 +668,7 @@ pub(crate) mod worktree {
             .as_ref()
             .map_or_else(|| cwd.clone(), |e| e.original.clone());
         let repo = top_level(&original)?;
-        let worktrees_dir = repo.join(".claw").join("worktrees");
+        let worktrees_dir = repo.join(".ene").join("worktrees");
         let (worktree, created) = if let Some(path) = input.path.filter(|p| !p.trim().is_empty()) {
             let path = runtime::expand_home(path.trim());
             let path = if path.is_absolute() {
@@ -588,7 +687,7 @@ pub(crate) mod worktree {
             }
             if entered.is_some() && !path.starts_with(&worktrees_dir) {
                 return Err(
-                    "from a worktree session only worktrees under .claw/worktrees/ can be entered"
+                    "from a worktree session only worktrees under .ene/worktrees/ can be entered"
                         .to_string(),
                 );
             }
@@ -624,30 +723,7 @@ pub(crate) mod worktree {
                     path.display()
                 ));
             }
-            let branch = format!("claw/{name}");
-            std::fs::create_dir_all(&worktrees_dir).map_err(|error| error.to_string())?;
-            let added = git(
-                &repo,
-                &[
-                    "worktree",
-                    "add",
-                    "-b",
-                    &branch,
-                    &path.display().to_string(),
-                    "HEAD",
-                ],
-            )
-            .map_err(|error| format!("git worktree add failed: {error}"))?;
-            let _ = added;
-            let base = git(&path, &["rev-parse", "HEAD"])
-                .map(|out| out.trim().to_string())
-                .unwrap_or_default();
-            let created = Created {
-                path: path.clone(),
-                branch,
-                base,
-            };
-            (path, Some(created))
+            (path, Some(create(&repo, &name)?))
         };
         std::env::set_current_dir(&worktree).map_err(|error| error.to_string())?;
         let shown_branch = git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -669,7 +745,7 @@ pub(crate) mod worktree {
         }))
     }
 
-    /// When claw exits: removes the worktree this session created, and its
+    /// When ene exits: removes the worktree this session created, and its
     /// branch, if it holds nothing (no changes, no commits since it was made),
     /// so sessions that never called ExitWorktree do not leave one behind
     /// each. One with work in it, or kept with ExitWorktree, stays. Returns a
@@ -812,7 +888,7 @@ fn schedule_wakeup(input: WakeupInput) -> Result<String, String> {
 
 // ───────────────────────────── agents ─────────────────────────────
 
-/// Rows for background claw sessions, supplied by the CLI.
+/// Rows for background ene sessions, supplied by the CLI.
 type SessionRows = fn() -> Vec<Value>;
 static BACKGROUND_SESSIONS: Mutex<Option<SessionRows>> = Mutex::new(None);
 
@@ -835,11 +911,16 @@ fn list_agents() -> Result<String, String> {
         .map(|job| json!({ "id": job.id, "command": job.command, "state": job.state.to_string() }))
         .collect();
     let agents = agents::rows();
+    let running: Vec<Value> = runtime::live_sessions::others()
+        .into_iter()
+        .map(|session| json!({ "id": session.id, "name": session.name, "directory": session.cwd }))
+        .collect();
     to_pretty_json(json!({
         "agents": agents,
+        "ene_sessions": running,
         "background_sessions": sessions,
         "background_shells": shells,
-        "note": "SendMessage reaches the agents listed under `agents` (by id or name).",
+        "note": "SendMessage reaches what is listed under `agents` and `ene_sessions` (by id or name).",
     }))
 }
 
@@ -968,6 +1049,24 @@ pub(crate) mod agents {
         if input.message.trim().is_empty() {
             return Err("message must not be empty".to_string());
         }
+        let known_here = agents().iter().any(|(id, record)| {
+            id == input.to.trim() || record.job.manifest.name == input.to.trim()
+        });
+        if !known_here {
+            // Another ene session of the user's.
+            match runtime::live_sessions::send(&input.to, &input.message) {
+                Ok(session) => {
+                    return to_pretty_json(json!({
+                        "to": session.id,
+                        "directory": session.cwd,
+                        "status": "delivered",
+                        "message": "Its agent sees the message at its next step, or now if it is idle. An answer, if it sends one, arrives as a notice; do not wait for it.",
+                    }));
+                }
+                Err(error) if !runtime::live_sessions::others().is_empty() => return Err(error),
+                Err(_) => {}
+            }
+        }
         let id = {
             let mut agents = agents();
             let to = input.to.trim();
@@ -1020,7 +1119,7 @@ pub(crate) mod agents {
             )
         };
         std::thread::Builder::new()
-            .name(format!("clawd-agent-{id}-resume"))
+            .name(format!("ene-agent-{id}-resume"))
             .spawn(move || {
                 let outcome = run_agent_conversation(&job, session, message);
                 let notice = match finished(&job, outcome) {
@@ -1051,7 +1150,7 @@ struct NotificationInput {
 }
 
 fn push_notification(input: NotificationInput) -> Result<String, String> {
-    let title = input.title.unwrap_or_else(|| "claw".to_string());
+    let title = input.title.unwrap_or_else(|| "ene".to_string());
     let mut delivered = Vec::new();
     let ran = |program: &str, args: &[&str]| {
         Command::new(program)
@@ -1070,7 +1169,7 @@ fn push_notification(input: NotificationInput) -> Result<String, String> {
         if ran("osascript", &["-e", &script]) {
             delivered.push("osascript");
         }
-    } else if ran("notify-send", &["--app-name=claw", &title, &input.message]) {
+    } else if ran("notify-send", &["--app-name=ene", &title, &input.message]) {
         delivered.push("notify-send");
     }
     // Terminals that support it (kitty, WezTerm, iTerm2, foot) show OSC 9.
@@ -1260,7 +1359,7 @@ fn end_conversation(input: EndInput) -> Result<String, String> {
 
 /// Takes the reason `EndConversation` gave, if it was called; the REPL ends
 /// the session after the turn.
-/// For claw's exit: see [`worktree::release_on_exit`].
+/// For ene's exit: see [`worktree::release_on_exit`].
 pub fn release_entered_worktree() -> Option<String> {
     worktree::release_on_exit()
 }
@@ -1316,7 +1415,7 @@ mod tests {
         let _guard = crate::test_env_guard();
         let previous = std::env::current_dir().unwrap();
         let root = std::env::temp_dir().join(format!(
-            "claw-worktree-exit-{}-{}",
+            "ene-worktree-exit-{}-{}",
             std::process::id(),
             super::super::iso8601_now()
         ));
@@ -1341,8 +1440,8 @@ mod tests {
             .unwrap();
         assert!(super::release_entered_worktree().is_none());
         assert_eq!(std::env::current_dir().unwrap(), repo);
-        assert!(!repo.join(".claw/worktrees/clean").exists());
-        assert!(!git(&["branch"]).contains("claw/clean"));
+        assert!(!repo.join(".ene/worktrees/clean").exists());
+        assert!(!git(&["branch"]).contains("ene/clean"));
 
         execute("EnterWorktree", &json!({"name": "busy"}))
             .unwrap()
@@ -1350,7 +1449,7 @@ mod tests {
         std::fs::write("notes.txt", "keep me").unwrap();
         let note = super::release_entered_worktree().expect("kept");
         assert!(note.contains("busy"), "{note}");
-        assert!(repo.join(".claw/worktrees/busy/notes.txt").exists());
+        assert!(repo.join(".ene/worktrees/busy/notes.txt").exists());
         assert!(super::release_entered_worktree().is_none());
 
         std::env::set_current_dir(previous).unwrap();

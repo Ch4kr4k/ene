@@ -1,13 +1,13 @@
 # Switching Model Providers
 
-How to point `claw` at Claude (Anthropic), OpenAI, Z.ai, OpenRouter,
+How to point `ene` at Claude (Anthropic), OpenAI, Z.ai, OpenRouter,
 DeepSeek, Gemini, Groq, Mistral, xAI, DashScope or any other OpenAI-compatible service, and how to switch back to your local
-Ollama models. For everything else about using `claw`, see
+Ollama models. For everything else about using `ene`, see
 [`MANUAL.md`](./MANUAL.md).
 
-## 1. How claw chooses a provider
+## 1. How ene chooses a provider
 
-For every request, `claw` picks a provider in this order:
+For every request, `ene` picks a provider in this order:
 
 1. **`OLLAMA_HOST` is set → Ollama, for every model.** Even `claude-…` or
    `gpt-…` names go to Ollama (which then answers `model not found`).
@@ -27,43 +27,43 @@ For every request, `claw` picks a provider in this order:
 Because the model name decides, you can keep **all** your keys exported at
 once. They don't conflict.
 
-> **Your setup:** the `claw` command in `~/.local/bin` is a wrapper script that
-> points `local/` models at the `llama-gpu` server (`CLAW_LOCAL_BASE_URL`) and
+> **Your setup:** the `ene` command in `~/.local/bin` is a wrapper script that
+> points `local/` models at the `llama-gpu` server (`ENE_LOCAL_BASE_URL`) and
 > unsets `OLLAMA_HOST`, so every other model name goes to its cloud provider.
 > Inside the REPL, `/model` switches between local and API models (see
 > section 6); exporting the keys (section 2) is all a cloud model needs.
 
 ## 2. Store your API keys
 
-`claw` reads keys from environment variables first, then from the provider
-saved by `claw setup`.
+`ene` reads keys from environment variables first, then from the provider
+saved by `ene setup`.
 
-**Option A: `claw setup`** (one provider). The wizard asks for the provider,
-key, base URL and model, and saves them to `~/.claw/settings.json` (owner-only
-permissions). On every start, `claw` uses the saved key for any variable you
+**Option A: `ene setup`** (one provider). The wizard asks for the provider,
+key, base URL and model, and saves them to `~/.ene/settings.json` (owner-only
+permissions). On every start, `ene` uses the saved key for any variable you
 haven't set yourself. Only one provider can be saved this way, and the saved
-model becomes the default for plain `claw` as well. Under the Ollama wrapper
+model becomes the default for plain `ene` as well. Under the Ollama wrapper
 that's not what you want, so prefer option B there.
 
 **Option B: environment variables** (any number of providers). Keep the
 keys in one private file:
 
 ```bash
-cat > ~/.config/claw-keys.env <<'EOF'
+cat > ~/.config/ene-keys.env <<'EOF'
 export ANTHROPIC_API_KEY="sk-ant-..."
 export OPENAI_API_KEY="sk-..."
 # export XAI_API_KEY="xai-..."
 # export DASHSCOPE_API_KEY="sk-..."
 EOF
-chmod 600 ~/.config/claw-keys.env
-echo '[ -f ~/.config/claw-keys.env ] && . ~/.config/claw-keys.env' >> ~/.bashrc
+chmod 600 ~/.config/ene-keys.env
+echo '[ -f ~/.config/ene-keys.env ] && . ~/.config/ene-keys.env' >> ~/.bashrc
 . ~/.bashrc
 ```
 
 Only add the keys you have. Never commit this file or paste keys into
-`.claw.json`. The `claw` launcher also loads this file itself
-(`CLAW_KEYS_FILE` names another one), so claw started outside a shell, such
-as claw desktop or a menu entry, has the keys too; variables already set in
+`.ene.json`. The `ene` launcher also loads this file itself
+(`ENE_KEYS_FILE` names another one), so ene started outside a shell, such
+as ene desktop or a menu entry, has the keys too; variables already set in
 the environment win.
 
 Which variable to use:
@@ -87,7 +87,7 @@ Each recipe starts from a shell where `OLLAMA_HOST` is **not** set. The
 ### Claude (Anthropic)
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/claw/claw --model claude-sonnet-5-5
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model claude-sonnet-5-5
 ```
 
 | Model | Use |
@@ -102,7 +102,7 @@ models; use the full names above for the current ones.
 ### OpenAI
 
 ```bash
-env -u OLLAMA_HOST -u OPENAI_BASE_URL ~/.local/lib/claw/claw --model gpt-4.1
+env -u OLLAMA_HOST -u OPENAI_BASE_URL ~/.local/lib/ene/ene --model gpt-4.1
 ```
 
 Use any OpenAI model name that starts with `gpt-` (e.g. `gpt-4.1-mini`,
@@ -111,11 +111,11 @@ Use any OpenAI model name that starts with `gpt-` (e.g. `gpt-4.1-mini`,
 ### OpenCode
 
 Sign in with your OpenCode Console account, no key to copy: type `/login` in
-claw (or run `claw setup`), pick **OpenCode**, then **OpenCode Console account**. claw opens the approval page and shows the
+ene (or run `ene setup`), pick **OpenCode**, then **OpenCode Console account**. ene opens the approval page and shows the
 code to compare; approve it there, pick a workspace, and choose a model from
 the ones your workspace offers. Over SSH, open the printed link on any device.
 
-- The sign-in is kept in `~/.claw/credentials.json` (mode 0600), serves
+- The sign-in is kept in `~/.ene/credentials.json` (mode 0600), serves
   `opencode/<model>`, and renews itself. It is separate
   from the opencode app's own sign-in. `/logout` forgets it.
 - An API key works too: create one under **Keys** in the
@@ -130,14 +130,14 @@ the ones your workspace offers. Over SSH, open the printed link on any device.
   serves them to its own app only; the ones in the Go plan work.
 - Some Go models need a setting in the Console first (data training for the
   `-contributor` ones, the Global region for others); the error says which.
-- claw uses the Responses API for the models OpenCode lists with it (GPT, Grok,
+- ene uses the Responses API for the models OpenCode lists with it (GPT, Grok,
   Muse, SubQ) and chat completions for the rest, Claude and Gemini included.
 - The account's token is only sent to the Console's own host. With
   `OPENCODE_BASE_URL` pointing elsewhere, use a key; that URL is then used for
   every model.
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/claw/claw --model opencode/glm-5.3
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model opencode/glm-5.3
 ```
 
 ### Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA
@@ -145,7 +145,7 @@ env -u OLLAMA_HOST ~/.local/lib/claw/claw --model opencode/glm-5.3
 These are built in: each has its own key variable and a model prefix, so they
 work side by side with Anthropic and OpenAI. `/login` sets any of them up,
 lists the provider's live models (from its `/models` endpoint), and saves the
-choice in `~/.claw/settings.json`.
+choice in `~/.ene/settings.json`.
 
 | Provider | Key | Base URL variable (default) | Model |
 |---|---|---|---|
@@ -170,21 +170,21 @@ current ones. For Z.ai's GLM Coding Plan set
 providers (Fireworks, Chutes, Moonshot, Together, Deep
 Infra's compatible API, …) with their API URL and key variable. Export the key
 it names and use `<provider id>/<model>`, for example
-`FIREWORKS_API_KEY=… claw --model fireworks-ai/accounts/fireworks/models/<model>`.
+`FIREWORKS_API_KEY=… ene --model fireworks-ai/accounts/fireworks/models/<model>`.
 `<PROVIDER_ID>_BASE_URL` overrides the URL (`fireworks-ai` → `FIREWORKS_AI_BASE_URL`).
 Built-in providers and `customProviders` take precedence over a catalog entry
 with the same id. `/login` lists them all (type to filter), and `/model` lists
 the models of each one whose key is set. A provider whose key is not set is not listed.
 
-claw learns each hosted model's context window and output limit from the
+ene learns each hosted model's context window and output limit from the
 [models.dev](https://models.dev) catalog (the one opencode uses), cached in
-`~/.claw/cache/models-dev.json` and refreshed daily, else from the provider's
+`~/.ene/cache/models-dev.json` and refreshed daily, else from the provider's
 `/models` list (OpenRouter's `context_length`). The window sizes file reads and
 auto-compaction; the output limit (at most 64k) is the reply budget. Models the
 catalog doesn't know keep the provider's default budget.
 
 ```bash
-env -u OLLAMA_HOST ZAI_API_KEY=... ~/.local/lib/claw/claw --model zai/glm-4.6
+env -u OLLAMA_HOST ZAI_API_KEY=... ~/.local/lib/ene/ene --model zai/glm-4.6
 ```
 
 A model without a known output limit on these providers asks for 32K tokens
@@ -195,7 +195,7 @@ A model without a known output limit on these providers asks for 32K tokens
 Use the `xai/` prefix (bare `grok…` names are rejected with a hint):
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/claw/claw --model xai/grok-3
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model xai/grok-3
 ```
 
 (Or use Grok through OpenRouter: `--model openrouter/x-ai/grok-3`.)
@@ -205,14 +205,14 @@ env -u OLLAMA_HOST ~/.local/lib/claw/claw --model xai/grok-3
 Use the `qwen/` or `kimi/` prefix (bare `qwen-plus` is rejected):
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/claw/claw --model qwen/qwen-plus
-env -u OLLAMA_HOST ~/.local/lib/claw/claw --model kimi/kimi-k2.5
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model qwen/qwen-plus
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model kimi/kimi-k2.5
 ```
 
 ### Any other OpenAI-compatible service (Together, Fireworks, a remote vLLM, LM Studio…)
 
-Give it its own prefix in `~/.claw/settings.json` (or the project's
-`.claw/settings.json`), so it works side by side with `local/` (your
+Give it its own prefix in `~/.ene/settings.json` (or the project's
+`.ene/settings.json`), so it works side by side with `local/` (your
 llama-gpu server) and every built-in provider:
 
 ```json
@@ -223,8 +223,8 @@ llama-gpu server) and every built-in provider:
 ```
 
 ```bash
-claw --model together/meta-llama/Llama-3.3-70B-Instruct-Turbo
-claw --model gpubox/Qwen/Qwen3-32B
+ene --model together/meta-llama/Llama-3.3-70B-Instruct-Turbo
+ene --model gpubox/Qwen/Qwen3-32B
 ```
 
 - The prefix is removed before sending (`together/meta-llama/…` is sent as
@@ -239,7 +239,7 @@ claw --model gpubox/Qwen/Qwen3-32B
 - `/model gpubox/Qwen/Qwen3-32B` switches to it inside a session; `local/`
   models keep going to your local server.
 
-`local/` with `CLAW_LOCAL_BASE_URL` (and `CLAW_LOCAL_API_KEY`) still works for
+`local/` with `ENE_LOCAL_BASE_URL` (and `ENE_LOCAL_API_KEY`) still works for
 a single extra endpoint, but then `local/` no longer reaches llama-gpu.
 
 ## 4. Switch with one word
@@ -248,28 +248,28 @@ Add these to `~/.bashrc`, then run `. ~/.bashrc`:
 
 ```bash
 # Cloud providers: the real binary, without OLLAMA_HOST.
-CLAW_BIN="$HOME/.local/lib/claw/claw"
-alias claw-claude='env -u OLLAMA_HOST "$CLAW_BIN" --allow-broad-cwd --model claude-sonnet-5-5'
-alias claw-opus='env -u OLLAMA_HOST "$CLAW_BIN" --allow-broad-cwd --model claude-opus-5-5'
-alias claw-openai='env -u OLLAMA_HOST -u OPENAI_BASE_URL "$CLAW_BIN" --allow-broad-cwd --model gpt-4.1'
+ENE_BIN="$HOME/.local/lib/ene/ene"
+alias ene-claude='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-sonnet-5-5'
+alias ene-opus='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-opus-5-5'
+alias ene-openai='env -u OLLAMA_HOST -u OPENAI_BASE_URL "$ENE_BIN" --allow-broad-cwd --model gpt-4.1'
 ```
 
 Then:
 
 | Command | Runs |
 |---|---|
-| `claw` | Ollama, your default local model (unchanged) |
-| `claw-claude` | Claude Sonnet |
-| `claw-opus` | Claude Opus |
-| `claw-openai` | OpenAI GPT-4.1 |
+| `ene` | Ollama, your default local model (unchanged) |
+| `ene-claude` | Claude Sonnet |
+| `ene-opus` | Claude Opus |
+| `ene-openai` | OpenAI GPT-4.1 |
 
-The aliases take the usual flags and prompts: `claw-claude "explain main.rs"`,
-`claw-claude --resume latest`.
+The aliases take the usual flags and prompts: `ene-claude "explain main.rs"`,
+`ene-claude --resume latest`.
 
 ## 5. Switch back to Ollama
 
-Just run `claw`. The wrapper sets `OLLAMA_HOST`, so every request goes to
-Ollama again, using the `model` in `~/.claw/settings.json` (currently
+Just run `ene`. The wrapper sets `OLLAMA_HOST`, so every request goes to
+Ollama again, using the `model` in `~/.ene/settings.json` (currently
 `huihui_ai/qwen3.5-abliterated:4b-Claude`). Nothing you did with a cloud
 provider changes this.
 
@@ -277,28 +277,28 @@ If you exported `OLLAMA_HOST` yourself or use the real binary directly:
 
 ```bash
 export OLLAMA_HOST=http://127.0.0.1:11434
-~/.local/lib/claw/claw --model huihui_ai/qwen3.5-abliterated:4b-Claude
+~/.local/lib/ene/ene --model huihui_ai/qwen3.5-abliterated:4b-Claude
 ```
 
-To use a different local model for one run: `claw --model hf.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive:Q4_K_M`.
+To use a different local model for one run: `ene --model hf.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive:Q4_K_M`.
 
 ## 6. Change the default model
 
-The model is chosen in this order: `--model` flag, then the `CLAW_MODEL`
+The model is chosen in this order: `--model` flag, then the `ENE_MODEL`
 environment variable, then `"model"` in settings.
 
 ```bash
-claw --model qwen3-admin                 # this run only
-CLAW_MODEL=claude-sonnet-5-5 claw-claude # same, via environment
+ene --model qwen3-admin                 # this run only
+ENE_MODEL=claude-sonnet-5-5 ene-claude # same, via environment
 ```
 
-To change the permanent default, edit `"model"` in `~/.claw/settings.json`:
+To change the permanent default, edit `"model"` in `~/.ene/settings.json`:
 
 ```json
 { "model": "huihui_ai/qwen3.5-abliterated:4b-Claude" }
 ```
 
-Keep a **local** model there, since plain `claw` always goes to Ollama, and
+Keep a **local** model there, since plain `ene` always goes to Ollama, and
 pick cloud models with the aliases above.
 
 Short names of your own can go in settings too:
@@ -308,7 +308,7 @@ Short names of your own can go in settings too:
 ```
 
 Inside the REPL, `/model <name>` switches models, and providers, for the rest
-of the session; the history carries over. Under the `claw` wrapper:
+of the session; the history carries over. Under the `ene` wrapper:
 
 ```text
 /model local/qwen4-35b-a3b-uncensored   # llama-gpu's default model
@@ -333,7 +333,7 @@ Qwen4-35B-A3B Uncensored (Qwen4-35B-A3B with its refusals removed), Q4_K_M:
 
 The preset loads a local copy of the Q4_K_M whose hyper-connection matrices
 were requantized from BF16 to Q8_0 (see the comments in `llama-models.ini`).
-It does not refuse requests, so keep claw's sandbox and permission prompts on,
+It does not refuse requests, so keep ene's sandbox and permission prompts on,
 and check names, citations and links it gives: in a spot check it rejected
 made-up papers, APIs and flags, but invented the authors of a real paper. It
 did not loop in a loop check (2026-12-05): impossible or self-contradicting
@@ -341,11 +341,11 @@ tasks ended with an answer at `reasoning_effort` low and high (high thought up
 to ~2,400 words, about 3 minutes, on a one-line puzzle), and with tools that
 always failed it made 3 to 5 different calls, then said it could not finish.
 
-## 6b. Start and stop a model server with claw
+## 6b. Start and stop a model server with ene
 
-claw can start a provider's server when it starts and stop it when the last
-claw using it exits (terminal sessions, desktop chats, sub-agents all count).
-Configure it per provider in `~/.claw/settings.json`, keyed by the model's
+ene can start a provider's server when it starts and stop it when the last
+ene using it exits (terminal sessions, desktop chats, sub-agents all count).
+Configure it per provider in `~/.ene/settings.json`, keyed by the model's
 prefix (`local` for `local/...`, `ollama`, ...; `default` matches any
 model). Cloud APIs need no entry.
 
@@ -361,20 +361,20 @@ model). Cloud APIs need no entry.
 ```
 
 - `start` runs only when `health` does not answer (without `health`, on
-  every first use). claw waits up to 20 s for `health` to come up.
+  every first use). ene waits up to 20 s for `health` to come up.
 - The entry only applies while the provider points at that server: when
-  `local/` models are sent elsewhere (`CLAW_LOCAL_BASE_URL` set to NVIDIA,
+  `local/` models are sent elsewhere (`ENE_LOCAL_BASE_URL` set to NVIDIA,
   Together, a remote vLLM, ...), its host and port differ from `health` and
-  claw leaves `llama-gpu` alone. Cloud providers (Anthropic, OpenAI, Z.ai,
+  ene leaves `llama-gpu` alone. Cloud providers (Anthropic, OpenAI, Z.ai,
   DeepSeek, DashScope, ...) never match an entry unless you add one.
 - `stopOnExit: false` starts the server but leaves it running.
 - A launcher can override the entry for the provider in use:
-  `CLAW_SERVER_START`, `CLAW_SERVER_STOP`, `CLAW_SERVER_HEALTH`,
-  `CLAW_SERVER_STOP_ON_EXIT=0`; `CLAW_MANAGE_SERVER=0` turns it off.
-- Each claw holds a lease in `~/.claw/run/model-server/<provider>/`. A claw
+  `ENE_SERVER_START`, `ENE_SERVER_STOP`, `ENE_SERVER_HEALTH`,
+  `ENE_SERVER_STOP_ON_EXIT=0`; `ENE_MANAGE_SERVER=0` turns it off.
+- Each ene holds a lease in `~/.ene/run/model-server/<provider>/`. An ene
   that exits normally stops the server if it was the last; one that is
   killed or loses its terminal is noticed by a small watcher
-  (`claw __model-server-watch`) within about 15 s.
+  (`ene __model-server-watch`) within about 15 s.
 - With this, the `llama-gpu` service does not need to start at login
   (`systemctl --user disable llama-gpu`). Its models also unload after 15
   idle minutes (`sleep-idle-seconds = 900` in `llama-models.ini`) and load
@@ -383,9 +383,9 @@ model). Cloud APIs need no entry.
 ## 7. Check what you're connected to
 
 ```bash
-claw-claude status          # shows the model
-claw-claude doctor          # checks credentials and setup
-claw-claude prompt "reply with the word ready"
+ene-claude status          # shows the model
+ene-claude doctor          # checks credentials and setup
+ene-claude prompt "reply with the word ready"
 ```
 
 The REPL banner prints the connected model on start.
@@ -394,7 +394,7 @@ The REPL banner prints the connected model on start.
 
 | | Local (Ollama, your GTX 1650) | Cloud (Claude, OpenAI, …) |
 |---|---|---|
-| Speed | ~10 tokens/s; ~30 s to read claw's prompt | Much faster |
+| Speed | ~10 tokens/s; ~30 s to read ene's prompt | Much faster |
 | Context | 16k tokens | 128k–1M tokens |
 | Cost | Free | Paid per token; `/usage` and `/cost` show estimates |
 | Tools | Wrapper sends a core set (shell, files, search, web, todo) | All tools |
@@ -407,9 +407,9 @@ The cost shown for local models is not meaningful (it uses Claude prices).
 
 | Message | Cause | Fix |
 |---|---|---|
-| `missing Anthropic credentials` / `missing OpenAI credentials` | Key not in this shell's environment | `. ~/.config/claw-keys.env`, check `echo ${ANTHROPIC_API_KEY:0:7}` |
-| `model 'claude-…' not found` (404) | `OLLAMA_HOST` is set, so it went to Ollama | Use `claw-claude` or `env -u OLLAMA_HOST …` |
+| `missing Anthropic credentials` / `missing OpenAI credentials` | Key not in this shell's environment | `. ~/.config/ene-keys.env`, check `echo ${ANTHROPIC_API_KEY:0:7}` |
+| `model 'claude-…' not found` (404) | `OLLAMA_HOST` is set, so it went to Ollama | Use `ene-claude` or `env -u OLLAMA_HOST …` |
 | `401 Invalid bearer token` | `sk-ant-…` key placed in `ANTHROPIC_AUTH_TOKEN` | Move it to `ANTHROPIC_API_KEY` |
 | `401` / `invalid api key` from OpenAI or a gateway | Wrong key, or `OPENAI_BASE_URL` points at a different service | Check both; unset `OPENAI_BASE_URL` for OpenAI itself |
 | Request went to Anthropic instead of your gateway | Model name has no routing prefix and `ANTHROPIC_API_KEY` is set | Use `local/<model>` or `openai/<model>` |
-| `invalid model syntax` | Bare local name without `OLLAMA_HOST`, or a bare `grok…` / `qwen-…` / `kimi` name | Use the `claw` wrapper for local models; `xai/…`, `qwen/…`, `kimi/…` for cloud ones |
+| `invalid model syntax` | Bare local name without `OLLAMA_HOST`, or a bare `grok…` / `qwen-…` / `kimi` name | Use the `ene` wrapper for local models; `xai/…`, `qwen/…`, `kimi/…` for cloud ones |

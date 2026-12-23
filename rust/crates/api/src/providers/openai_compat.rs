@@ -193,23 +193,23 @@ impl OpenAiCompatClient {
         };
         Ok(client.with_base_url(base_url))
     }
-    /// A client for `local/` models. `CLAW_LOCAL_BASE_URL` (with an optional
-    /// `CLAW_LOCAL_API_KEY`) points them at a local or self-hosted server
+    /// A client for `local/` models. `ENE_LOCAL_BASE_URL` (with an optional
+    /// `ENE_LOCAL_API_KEY`) points them at a local or self-hosted server
     /// while `OPENAI_BASE_URL` / `OPENAI_API_KEY` keep serving `gpt-` models,
     /// so both work side by side. Without it, `local/` models use the OpenAI
     /// variables as before. The OpenAI key is never sent to the local server.
     pub fn from_local_env() -> Result<Self, ApiError> {
-        let Some(base_url) = read_env_non_empty("CLAW_LOCAL_BASE_URL")? else {
+        let Some(base_url) = read_env_non_empty("ENE_LOCAL_BASE_URL")? else {
             return Self::from_env(OpenAiCompatConfig::openai());
         };
         let local = is_local_openai_compatible_base_url(&base_url);
-        let api_key = match read_env_non_empty("CLAW_LOCAL_API_KEY")? {
+        let api_key = match read_env_non_empty("ENE_LOCAL_API_KEY")? {
             Some(api_key) => api_key,
             None if local => "local-dev-token".to_string(),
             None => {
                 return Err(ApiError::missing_credentials(
                     "local OpenAI-compatible server",
-                    &["CLAW_LOCAL_API_KEY"],
+                    &["ENE_LOCAL_API_KEY"],
                 ));
             }
         };

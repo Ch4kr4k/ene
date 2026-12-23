@@ -89,7 +89,7 @@ mod user_settings;
 pub use user_settings::*;
 
 /// Schema name advertised by generated settings files.
-pub const CLAW_SETTINGS_SCHEMA_NAME: &str = "SettingsSchema";
+pub const ENE_SETTINGS_SCHEMA_NAME: &str = "SettingsSchema";
 
 /// Origin of a loaded settings file in the configuration precedence chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -224,8 +224,8 @@ pub struct RuntimeFeatureConfig {
     skill_shell_disabled: bool,
 }
 
-/// Settings that a user's own `~/.claw/settings.json` turns on for every
-/// project: a project's `.claw/settings.json` cannot turn them back off.
+/// Settings that a user's own `~/.ene/settings.json` turns on for every
+/// project: a project's `.ene/settings.json` cannot turn them back off.
 const USER_WINS_FLAGS: &[&str] = &["disableAllHooks", "disableSkillShellExecution"];
 
 /// Applies [`USER_WINS_FLAGS`]: a flag set to `true` in a user-level file
@@ -252,7 +252,7 @@ pub enum RulesImportConfig {
     /// Import from all supported frameworks when files are detected.
     #[default]
     Auto,
-    /// Do not import external framework rules; keep Claw instruction files only.
+    /// Do not import external framework rules; keep Ene instruction files only.
     None,
     /// Import only the named frameworks.
     List(Vec<String>),
@@ -273,7 +273,7 @@ impl RulesImportConfig {
 
 /// Stored provider configuration from the setup wizard.
 ///
-/// Represents the `provider` section in `~/.claw/settings.json`, used as a
+/// Represents the `provider` section in `~/.ene/settings.json`, used as a
 /// fallback when environment variables are absent (3-tier resolution:
 /// env var > .env file > stored config).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -327,8 +327,19 @@ pub struct RuntimeHookConfig {
     interrupt: Vec<RuntimeHookCommand>,
     /// Run before a skill's inline `` !`command` `` runs; may deny it.
     pre_skill_shell_command: Vec<RuntimeHookCommand>,
+    /// The session events ([`SESSION_HOOK_EVENTS`]), by event name.
+    session_events: BTreeMap<&'static str, Vec<RuntimeHookCommand>>,
     invalid_hooks: Vec<RuntimeInvalidHookConfig>,
 }
+
+/// Hook events about a session as a whole rather than one tool or prompt.
+pub const SESSION_HOOK_EVENTS: [&str; 5] = [
+    "SessionStart",
+    "SessionEnd",
+    "Stop",
+    "SubagentStop",
+    "PreCompact",
+];
 
 /// What a failing hook (non-zero exit other than 2, or a crash) does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -413,7 +424,7 @@ static SESSION_MCP_SERVERS: std::sync::Mutex<BTreeMap<String, McpServerConfig>> 
     std::sync::Mutex::new(BTreeMap::new());
 
 /// MCP servers to add to every config this process loads from now on. A
-/// server of the same name in claw's own config files wins.
+/// server of the same name in ene's own config files wins.
 pub fn set_session_mcp_servers(servers: BTreeMap<String, McpServerConfig>) {
     *SESSION_MCP_SERVERS
         .lock()
@@ -535,7 +546,7 @@ pub struct McpOAuthConfig {
     pub xaa: Option<bool>,
 }
 
-/// OAuth client configuration used by the main Claw runtime.
+/// OAuth client configuration used by the main Ene runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthConfig {
     pub client_id: String,
@@ -619,10 +630,21 @@ impl ConfigLoader {
     #[must_use]
     pub fn discover(&self) -> Vec<ConfigEntry> {
         let user_legacy_path = self.config_home.parent().map_or_else(
-            || PathBuf::from(".claw.json"),
-            |parent| parent.join(".claw.json"),
+            || PathBuf::from(".ene.json"),
+            |parent| parent.join(".ene.json"),
         );
-        vec![
+        // `~/.config/ene/settings.json`, for those who keep their settings
+        // there; `~/.ene/settings.json`, which ene itself writes, wins.
+        let xdg_entry = self
+            .config_home
+            .parent()
+            .map(|parent| parent.join(".config").join("ene").join("settings.json"))
+            .filter(|path| path.is_file())
+            .map(|path| ConfigEntry {
+                source: ConfigSource::User,
+                path,
+            });
+        let mut entries = vec![
             ConfigEntry {
                 source: ConfigSource::User,
                 path: user_legacy_path,
@@ -633,21 +655,25 @@ impl ConfigLoader {
             },
             ConfigEntry {
                 source: ConfigSource::Project,
-                path: self.cwd.join(".claw.json"),
+                path: self.cwd.join(".ene.json"),
             },
             ConfigEntry {
                 source: ConfigSource::Project,
-                path: self.cwd.join(".claw").join("settings.json"),
+                path: self.cwd.join(".ene").join("settings.json"),
             },
             ConfigEntry {
                 source: ConfigSource::Local,
-                path: self.cwd.join(".claw").join("settings.local.json"),
+                path: self.cwd.join(".ene").join("settings.local.json"),
             },
-        ]
+        ];
+        if let Some(entry) = xdg_entry {
+            entries.insert(1, entry);
+        }
+        entries
     }
 
     /// Whether `entry` names the same file as one of the user's own config
-    /// files, as `.claw.json` and `.claw/settings.json` do when claw runs in
+    /// files, as `.ene.json` and `.ene/settings.json` do when ene runs in
     /// the home folder.
     fn is_user_file(&self, entry: &ConfigEntry) -> bool {
         entry.source == ConfigSource::User
@@ -713,13 +739,13 @@ impl ConfigLoader {
 
     /// Records the user's approval of `file` as it was shown to them. If the
     /// file has changed since, the new content stays untrusted. Only for an
-    /// explicit user action (`claw trust`), never a tool the model can call.
+    /// explicit user action (`ene trust`), never a tool the model can call.
     pub fn trust(&self, file: &UntrustedConfigFile) -> Result<(), ConfigError> {
         crate::project_trust::trust(&self.config_home, &file.path, &file.digest)
             .map_err(ConfigError::Io)
     }
 
-    /// Records that the user looked at `file` and keeps ignoring it: claw
+    /// Records that the user looked at `file` and keeps ignoring it: ene
     /// stops warning about it until its content changes.
     pub fn keep_ignoring(&self, file: &UntrustedConfigFile) -> Result<(), ConfigError> {
         crate::project_trust::ignore(&self.config_home, &file.path, &file.digest)
@@ -728,7 +754,7 @@ impl ConfigLoader {
 
     /// Whether every setting in `path` applies now: it is missing, trusted,
     /// or sets only presentation keys. A settings edit the user makes through
-    /// claw re-approves the file only when this held before the edit, so the
+    /// ene re-approves the file only when this held before the edit, so the
     /// edit never approves settings someone else slipped into the file.
     #[must_use]
     pub fn applies_fully(&self, path: &Path) -> bool {
@@ -742,7 +768,7 @@ impl ConfigLoader {
         }
     }
 
-    /// Re-approves `path` after the user changed it through claw (see
+    /// Re-approves `path` after the user changed it through ene (see
     /// [`Self::applies_fully`]).
     pub fn trust_user_edit(&self, path: &Path) -> Result<(), ConfigError> {
         let OptionalConfigFile::Loaded(parsed) = read_optional_json_object(path)? else {
@@ -1529,6 +1555,7 @@ impl RuntimeHookConfig {
             user_prompt_submit: Vec::new(),
             interrupt: Vec::new(),
             pre_skill_shell_command: Vec::new(),
+            session_events: BTreeMap::new(),
             invalid_hooks: Vec::new(),
         }
     }
@@ -1562,6 +1589,16 @@ impl RuntimeHookConfig {
         &self.pre_skill_shell_command
     }
 
+    /// The hooks of a session event ([`SESSION_HOOK_EVENTS`]).
+    #[must_use]
+    pub fn session_event_entries(&self, event: &str) -> &[RuntimeHookCommand] {
+        self.session_events.get(event).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn push_session_event(&mut self, event: &'static str, command: RuntimeHookCommand) {
+        self.session_events.entry(event).or_default().push(command);
+    }
+
     /// Whether any hook of any event is configured.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -1571,6 +1608,7 @@ impl RuntimeHookConfig {
             && self.user_prompt_submit.is_empty()
             && self.interrupt.is_empty()
             && self.pre_skill_shell_command.is_empty()
+            && self.session_events.values().all(Vec::is_empty)
     }
 
     /// The same config with every hook removed (`disableAllHooks`); invalid
@@ -1623,6 +1661,9 @@ impl RuntimeHookConfig {
             &mut self.pre_skill_shell_command,
             &other.pre_skill_shell_command,
         );
+        for (event, commands) in &other.session_events {
+            extend_unique_hook_commands(self.session_events.entry(event).or_default(), commands);
+        }
         self.invalid_hooks
             .extend(other.invalid_hooks.iter().cloned());
     }

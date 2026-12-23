@@ -113,76 +113,15 @@ pub(crate) fn execute_shell_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    if let Some(timeout_ms) = timeout {
-        let mut child = process.spawn()?;
-        let started = Instant::now();
-        loop {
-            if let Some(status) = child.try_wait()? {
-                let output = child.wait_with_output()?;
-                return Ok(runtime::BashCommandOutput {
-                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                    raw_output_path: None,
-                    interrupted: false,
-                    is_image: None,
-                    background_task_id: None,
-                    backgrounded_by_user: None,
-                    assistant_auto_backgrounded: None,
-                    dangerously_disable_sandbox: None,
-                    return_code_interpretation: status
-                        .code()
-                        .filter(|code| *code != 0)
-                        .map(|code| format!("exit_code:{code}")),
-                    no_output_expected: Some(output.stdout.is_empty() && output.stderr.is_empty()),
-                    structured_content: None,
-                    persisted_output_path: None,
-                    persisted_output_size: None,
-                    sandbox_status: None,
-                });
-            }
-            if started.elapsed() >= Duration::from_millis(timeout_ms) {
-                let _ = child.kill();
-                let output = child.wait_with_output()?;
-                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-                let stderr = if stderr.trim().is_empty() {
-                    format!("Command exceeded timeout of {timeout_ms} ms")
-                } else {
-                    format!(
-                        "{}
-Command exceeded timeout of {timeout_ms} ms",
-                        stderr.trim_end()
-                    )
-                };
-                let is_test = is_test_command(command);
-                let return_code_interpretation = if is_test { "test.hung" } else { "timeout" };
-                return Ok(runtime::BashCommandOutput {
-                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                    stderr,
-                    raw_output_path: None,
-                    interrupted: true,
-                    is_image: None,
-                    background_task_id: None,
-                    backgrounded_by_user: None,
-                    assistant_auto_backgrounded: None,
-                    dangerously_disable_sandbox: None,
-                    return_code_interpretation: Some(String::from(return_code_interpretation)),
-                    no_output_expected: Some(false),
-                    structured_content: Some(vec![test_timeout_provenance(
-                        command, timeout_ms, is_test,
-                    )]),
-                    persisted_output_path: None,
-                    persisted_output_size: None,
-                    sandbox_status: None,
-                });
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    let output = process.output()?;
-    Ok(runtime::BashCommandOutput {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    // Reads the output while waiting: a command that prints more than a pipe
+    // holds would otherwise never end. Esc stops it too.
+    let run = runtime::run_child(
+        runtime::own_process_group(&mut process).spawn()?,
+        timeout.map(Duration::from_millis),
+    )?;
+    let mut result = runtime::BashCommandOutput {
+        stdout: String::from_utf8_lossy(&run.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&run.stderr).into_owned(),
         raw_output_path: None,
         interrupted: false,
         is_image: None,
@@ -190,17 +129,40 @@ Command exceeded timeout of {timeout_ms} ms",
         backgrounded_by_user: None,
         assistant_auto_backgrounded: None,
         dangerously_disable_sandbox: None,
-        return_code_interpretation: output
-            .status
-            .code()
-            .filter(|code| *code != 0)
-            .map(|code| format!("exit_code:{code}")),
-        no_output_expected: Some(output.stdout.is_empty() && output.stderr.is_empty()),
+        return_code_interpretation: None,
+        no_output_expected: Some(run.stdout.is_empty() && run.stderr.is_empty()),
         structured_content: None,
         persisted_output_path: None,
         persisted_output_size: None,
         sandbox_status: None,
-    })
+    };
+    let note = match run.end {
+        runtime::ChildEnd::Exited(status) => {
+            result.return_code_interpretation = status
+                .code()
+                .filter(|code| *code != 0)
+                .map(|code| format!("exit_code:{code}"));
+            return Ok(result);
+        }
+        runtime::ChildEnd::Stopped => "Stopped by the user".to_string(),
+        runtime::ChildEnd::TimedOut => {
+            let timeout_ms = timeout.unwrap_or_default();
+            let is_test = is_test_command(command);
+            result.return_code_interpretation =
+                Some(if is_test { "test.hung" } else { "timeout" }.to_string());
+            result.structured_content =
+                Some(vec![test_timeout_provenance(command, timeout_ms, is_test)]);
+            format!("Command exceeded timeout of {timeout_ms} ms")
+        }
+    };
+    result.interrupted = true;
+    result.no_output_expected = Some(false);
+    result.stderr = if result.stderr.trim().is_empty() {
+        note
+    } else {
+        format!("{}\n{note}", result.stderr.trim_end())
+    };
+    Ok(result)
 }
 
 pub(crate) fn is_test_command(command: &str) -> bool {

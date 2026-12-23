@@ -65,7 +65,7 @@ fn age_in_words(modified_ms: u128) -> String {
     }
 }
 
-/// Sessions this recent are offered when claw starts in their folder.
+/// Sessions this recent are offered when ene starts in their folder.
 const RESUME_HINT_MAX_AGE_MS: u128 = 3 * 24 * 3_600 * 1_000;
 
 /// A line pointing at this folder's latest earlier session when a new one
@@ -258,6 +258,7 @@ pub(crate) fn delete_managed_session(path: &Path) -> Result<(), Box<dyn std::err
     // Its full transcript and a running turn's steps go with it.
     let _ = fs::remove_file(runtime::transcript_path(path));
     let _ = fs::remove_file(runtime::inflight_path(path));
+    let _ = fs::remove_dir_all(runtime::images_path(path));
     Ok(())
 }
 
@@ -343,7 +344,7 @@ pub(crate) fn run_resumed_session_command(
         }
         Some("exists") => {
             let Some(target) = target else {
-                return Err("/session exists requires a session id.\nUsage: claw --resume <session> /session exists <session-id>".into());
+                return Err("/session exists requires a session id.\nUsage: ene --resume <session> /session exists <session-id>".into());
             };
             let value = session_exists_json(target, &session.session_id)?;
             let exists = value
@@ -362,7 +363,7 @@ pub(crate) fn run_resumed_session_command(
         }
         Some("delete") => {
             let Some(target) = target else {
-                return Err("/session delete requires a session id.\nUsage: claw --resume <session> /session delete <session-id> --force".into());
+                return Err("/session delete requires a session id.\nUsage: ene --resume <session> /session delete <session-id> --force".into());
             };
             Ok(ResumeCommandOutcome {
                 session: session.clone(),
@@ -379,7 +380,7 @@ pub(crate) fn run_resumed_session_command(
         }
         Some("delete-force") => {
             let Some(target) = target else {
-                return Err("/session delete requires a session id.\nUsage: claw --resume <session> /session delete <session-id> --force".into());
+                return Err("/session delete requires a session id.\nUsage: ene --resume <session> /session delete <session-id> --force".into());
             };
             let handle = resolve_session_reference(target)?;
             if handle.id == session.session_id || handle.path == session_path {
@@ -413,7 +414,7 @@ pub(crate) fn run_resumed_session_command(
         Some(switch_or_fork @ ("switch" | "fork")) => Ok(ResumeCommandOutcome {
             session: session.clone(),
             message: Some(format!(
-                "/session {switch_or_fork} requires an interactive REPL.\nUsage: claw (then /session {switch_or_fork} <id>)"
+                "/session {switch_or_fork} requires an interactive REPL.\nUsage: ene (then /session {switch_or_fork} <id>)"
             )),
             json: Some(serde_json::json!({
                 "kind": "error",
@@ -421,7 +422,7 @@ pub(crate) fn run_resumed_session_command(
                 "status": "error",
                 "action": switch_or_fork,
                 "error": format!("/session {switch_or_fork} requires an interactive REPL"),
-                "hint": format!("Start a new claw session and use /session {switch_or_fork} <id> interactively"),
+                "hint": format!("Start a new ene session and use /session {switch_or_fork} <id> interactively"),
             })),
         }),
         Some(other) => Err(format!("unsupported_resumed_command: /session {other} is not supported in resume mode.\nSupported: list, exists, delete").into()),
@@ -471,7 +472,7 @@ pub(crate) fn render_session_list(
 }
 
 /// #449: credentials-free session list that works without API keys.
-/// `claw session list --output-format json` should work in CI/offline.
+/// `ene session list --output-format json` should work in CI/offline.
 pub(crate) fn run_session_list(
     output_format: CliOutputFormat,
 ) -> Result<(), Box<dyn std::error::Error>> {

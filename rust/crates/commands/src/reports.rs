@@ -91,7 +91,7 @@ pub(crate) fn render_agents_missing_argument_json(action: &str, argument: &str) 
         "status": "error",
         "error_kind": "missing_argument",
         "argument": argument,
-        "hint": "Usage: claw agents create <name>",
+        "hint": "Usage: ene agents create <name>",
     })
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn render_agent_create_error_json(name: &str, error: &std::io::Error)
         "error_kind": error_kind,
         "name": name,
         "message": message,
-        "hint": "Use `claw agents create <name>` with a simple alphanumeric, dash, underscore, or dot name.",
+        "hint": "Use `ene agents create <name>` with a simple alphanumeric, dash, underscore, or dot name.",
     })
 }
 
@@ -341,7 +341,7 @@ pub(crate) fn render_skill_uninstall_missing_json(
         "skills_dir": registry_root.display().to_string(),
         "available_names": available_names,
         "message": format!("skill '{requested}' not found"),
-        "hint": "Run `claw skills list` to see available skills.",
+        "hint": "Run `ene skills list` to see available skills.",
     })
 }
 
@@ -551,7 +551,7 @@ pub(crate) fn render_mcp_server_report_json(
             "server_name": server_name,
             "message": format!("server `{server_name}` is not configured"),
             // #761: hint so callers know how to enumerate configured MCP servers
-            "hint": "Run `claw mcp list` to see configured servers.",
+            "hint": "Run `ene mcp list` to see configured servers.",
             "total_configured": mcp.total_configured(),
             "valid_count": mcp.valid_count(),
             "invalid_count": mcp.invalid_count(),
@@ -578,10 +578,10 @@ pub(crate) fn render_agents_usage(unexpected: Option<&str>) -> String {
     let mut lines = vec![
         "Agents".to_string(),
         "  Usage            /agents [list|show <name>|create <name>|help]".to_string(),
-        "  Direct CLI       claw agents [list|show <name>|create <name>|help]".to_string(),
-        "  Format           TOML files (.toml); create scaffolds .claw/agents/<name>.toml"
+        "  Direct CLI       ene agents [list|show <name>|create <name>|help]".to_string(),
+        "  Format           TOML files (.toml); create scaffolds .ene/agents/<name>.toml"
             .to_string(),
-        "  Sources          .claw/agents, ~/.claw/agents, $CLAW_CONFIG_HOME/agents".to_string(),
+        "  Sources          .ene/agents, ~/.ene/agents, $ENE_CONFIG_HOME/agents".to_string(),
     ];
     if let Some(args) = unexpected {
         lines.push(format!("  Unexpected       {args}"));
@@ -597,10 +597,10 @@ pub(crate) fn render_agents_usage_json(unexpected: Option<&str>) -> Value {
         "status": if unexpected.is_some() { "error" } else { "ok" },
         "usage": {
             "slash_command": "/agents [list|show <name>|create <name>|help]",
-            "direct_cli": "claw agents [list|show <name>|create <name>|help]",
+            "direct_cli": "ene agents [list|show <name>|create <name>|help]",
             "format": "toml",
-            "create": "claw agents create <name>",
-            "sources": [".claw/agents", "~/.claw/agents", "~/.codex/agents", "$CLAW_CONFIG_HOME/agents"],
+            "create": "ene agents create <name>",
+            "sources": [".ene/agents", "~/.ene/agents", "~/.codex/agents", "$ENE_CONFIG_HOME/agents"],
         },
         "unexpected": unexpected,
     })
@@ -611,11 +611,11 @@ pub(crate) fn render_skills_usage(unexpected: Option<&str>) -> String {
         "Skills".to_string(),
         "  Usage            /skills [list|show <name>|install [--project] <path>|uninstall <name>|help|<skill> [args]]".to_string(),
         "  Alias            /skill".to_string(),
-        "  Direct CLI       claw skills [list|show <name>|install [--project] <path>|uninstall <name>|help|<skill> [args]]".to_string(),
+        "  Direct CLI       ene skills [list|show <name>|install [--project] <path>|uninstall <name>|help|<skill> [args]]".to_string(),
         "  Lifecycle        install <path>, uninstall <name>".to_string(),
         "  Invoke           /skills help overview -> $help overview".to_string(),
-        "  Install root     $CLAW_CONFIG_HOME/skills or ~/.claw/skills (use --project for .claw/skills)".to_string(),
-        "  Sources          .claw/skills, .omc/skills, .agents/skills, .codex/skills, .claude/skills, ~/.claw/skills, ~/.omc/skills, ~/.claude/skills/omc-learned, ~/.codex/skills, ~/.claude/skills, legacy /commands".to_string(),
+        "  Install root     $ENE_CONFIG_HOME/skills or ~/.ene/skills (use --project for .ene/skills)".to_string(),
+        "  Sources          .ene/skills, .omc/skills, .agents/skills, .codex/skills, .claude/skills, ~/.ene/skills, ~/.omc/skills, ~/.claude/skills/omc-learned, ~/.codex/skills, ~/.claude/skills, legacy /commands".to_string(),
     ];
     if let Some(args) = unexpected {
         lines.push(format!("  Unexpected       {args}"));
@@ -632,17 +632,17 @@ pub(crate) fn render_skills_usage_json(unexpected: Option<&str>) -> Value {
         "usage": {
             "slash_command": "/skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]",
             "aliases": ["/skill"],
-            "direct_cli": "claw skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]",
+            "direct_cli": "ene skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]",
             "lifecycle": ["install <path>", "uninstall <name>"],
             "invoke": "/skills help overview -> $help overview",
-            "install_root": "$CLAW_CONFIG_HOME/skills or ~/.claw/skills",
+            "install_root": "$ENE_CONFIG_HOME/skills or ~/.ene/skills",
             "sources": [
-                ".claw/skills",
+                ".ene/skills",
                 ".omc/skills",
                 ".agents/skills",
                 ".codex/skills",
                 ".claude/skills",
-                "~/.claw/skills",
+                "~/.ene/skills",
                 "~/.omc/skills",
                 "~/.claude/skills/omc-learned",
                 "~/.codex/skills",
@@ -659,8 +659,8 @@ pub(crate) fn render_mcp_usage(unexpected: Option<&str>) -> String {
     let mut lines = vec![
         "MCP".to_string(),
         "  Usage            /mcp [list|show <server>|help]".to_string(),
-        "  Direct CLI       claw mcp [list|show <server>|help]".to_string(),
-        "  Sources          .claw/settings.json, .claw/settings.local.json".to_string(),
+        "  Direct CLI       ene mcp [list|show <server>|help]".to_string(),
+        "  Sources          .ene/settings.json, .ene/settings.local.json".to_string(),
     ];
     if let Some(args) = unexpected {
         lines.push(format!("  Unexpected       {args}"));
@@ -670,7 +670,7 @@ pub(crate) fn render_mcp_usage(unexpected: Option<&str>) -> String {
 
 pub(crate) fn render_mcp_missing_argument_text(action: &str) -> String {
     let hint = match action {
-        "show" => "use `claw mcp show <server>` to inspect a server",
+        "show" => "use `ene mcp show <server>` to inspect a server",
         _ => "provide the required argument for this MCP action",
     };
     format!(
@@ -682,11 +682,11 @@ pub(crate) fn render_mcp_missing_argument_json(action: &str) -> Value {
     let (message, hint) = match action {
         "show" => (
             "mcp show requires a server name",
-            "Usage: claw mcp show <server>",
+            "Usage: ene mcp show <server>",
         ),
         _ => (
             "mcp action requires an argument",
-            "Usage: claw mcp [list|show <server>|help]",
+            "Usage: ene mcp [list|show <server>|help]",
         ),
     };
     json!({
@@ -699,8 +699,8 @@ pub(crate) fn render_mcp_missing_argument_json(action: &str) -> Value {
         "hint": hint,
         "usage": {
             "slash_command": "/mcp [list|show <server>|help]",
-            "direct_cli": "claw mcp [list|show <server>|help]",
-            "sources": [".claw/settings.json", ".claw/settings.local.json"],
+            "direct_cli": "ene mcp [list|show <server>|help]",
+            "sources": [".ene/settings.json", ".ene/settings.local.json"],
         },
         "unexpected": Value::Null,
     })
@@ -729,8 +729,8 @@ pub(crate) fn render_mcp_usage_json(unexpected: Option<&str>) -> Value {
         "hint": hint,
         "usage": {
             "slash_command": "/mcp [list|show <server>|help]",
-            "direct_cli": "claw mcp [list|show <server>|help]",
-            "sources": [".claw.json", ".claw/settings.json", ".claw/settings.local.json"],
+            "direct_cli": "ene mcp [list|show <server>|help]",
+            "sources": [".ene.json", ".ene/settings.json", ".ene/settings.local.json"],
         },
         "unexpected": unexpected,
     })
@@ -814,14 +814,14 @@ pub(crate) fn format_mcp_oauth(oauth: Option<&McpOAuthConfig>) -> String {
 
 pub(crate) fn definition_source_id(source: DefinitionSource) -> &'static str {
     match source {
-        DefinitionSource::ProjectClaw
+        DefinitionSource::ProjectEne
         | DefinitionSource::ProjectCodex
-        | DefinitionSource::ProjectClaude => "project_claw",
-        DefinitionSource::UserClawConfigHome | DefinitionSource::UserCodexHome => {
-            "user_claw_config_home"
+        | DefinitionSource::ProjectClaude => "project_ene",
+        DefinitionSource::UserEneConfigHome | DefinitionSource::UserCodexHome => {
+            "user_ene_config_home"
         }
-        DefinitionSource::UserClaw | DefinitionSource::UserCodex | DefinitionSource::UserClaude => {
-            "user_claw"
+        DefinitionSource::UserEne | DefinitionSource::UserCodex | DefinitionSource::UserClaude => {
+            "user_ene"
         }
     }
 }

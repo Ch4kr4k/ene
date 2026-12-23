@@ -27,6 +27,7 @@ use crate::HookAbortSignal;
 mod live;
 #[cfg(unix)]
 pub mod screen;
+pub mod side;
 #[cfg(unix)]
 mod vt;
 
@@ -83,7 +84,49 @@ pub mod screen {
         Press { row: usize, col: usize },
         Drag { row: usize, col: usize },
         Release { row: usize, col: usize },
+        Move { row: usize, col: usize },
     }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Target {
+        Link(String),
+        File(std::path::PathBuf, Option<usize>),
+        Image(u32),
+    }
+    #[derive(Debug, Clone, Default)]
+    pub struct ViewerContent {
+        pub setup: Vec<u8>,
+        pub rows: Vec<String>,
+    }
+    pub type ViewerRender = std::sync::Arc<dyn Fn(usize, usize) -> ViewerContent + Send + Sync>;
+    pub fn wheel_sideways(_: isize, _: usize, _: usize) {}
+    pub fn open_file_panel(_: &str, _: usize, _: PanelRender) {}
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct PanelButton {
+        pub label: String,
+        pub action: String,
+    }
+    pub fn open_pane(_: &str, _: Vec<PanelButton>, _: PanelRender) {}
+    pub fn update_pane(_: &str, _: Vec<PanelButton>, _: PanelRender) -> bool {
+        false
+    }
+    #[must_use]
+    pub fn pane_open(_: &str) -> bool {
+        false
+    }
+    pub(super) fn scroll_side_pane(_: Scroll) {}
+    pub fn close_file_panel() -> bool {
+        false
+    }
+    #[must_use]
+    pub fn file_panel_fits() -> bool {
+        false
+    }
+    pub fn open_viewer(_: &str, _: usize, _: ViewerRender) {}
+    pub fn close_viewer() -> bool {
+        false
+    }
+    pub fn show_notice(_: &str) {}
+    pub fn set_open_handler(_: fn(Target)) {}
     pub fn mouse(_: Mouse) {}
     pub fn set_copy_handler(_: fn(&str) -> bool) {}
     pub fn focus_write(_: &[u8]) {}
@@ -102,6 +145,9 @@ pub mod screen {
     }
     pub fn tasks_view_step(_: isize) {}
     pub fn fold_begin() {}
+    pub fn fold_begin_live() {}
+    pub fn fold_drop_live() {}
+    pub fn fold_keep() {}
     pub fn fold_full() {}
     pub fn fold_end() {}
     pub fn toggle_all_folds() {}
@@ -133,7 +179,7 @@ static TYPE_AHEAD: Mutex<TypeAhead> = Mutex::new(TypeAhead::new());
 /// typing during a turn (see [`set_command_menu`]).
 static COMMAND_MENU: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// Rows of the `/` menu shown at once.
-const MENU_ROWS: usize = 8;
+const MENU_ROWS: usize = 5;
 
 /// The commands the `/` menu offers while typing during a turn, as (name
 /// without the slash, description), in the order to list them.
@@ -172,7 +218,20 @@ fn menu_matches(text: &str, commands: &[(String, String)]) -> Vec<usize> {
     ranked.into_iter().map(|(_, index)| index).collect()
 }
 
-/// The `/` menu's rows under the input box, `width` columns wide.
+/// One row of the `/` menu, as Claude Code draws it: `❯` before the chosen
+/// command and the descriptions in one column.
+#[must_use]
+pub fn menu_row(name: &str, description: &str, chosen: bool) -> String {
+    let pointer = if chosen { "❯" } else { " " };
+    format!("  {pointer} {:<27} {description}", format!("/{name}"))
+}
+
+/// The colour of the chosen menu row, prompts and inline code.
+pub const ACCENT_SGR: &str = "\x1b[38;2;177;185;249m";
+/// The colour of secondary text.
+pub const DIM_SGR: &str = "\x1b[38;5;248m";
+
+/// The `/` menu's rows over the input box, `width` columns wide.
 fn menu_rows(width: usize) -> Vec<String> {
     let commands = COMMAND_MENU.lock().unwrap_or_else(|e| e.into_inner());
     let (matches, selected) = TYPE_AHEAD
@@ -183,37 +242,20 @@ fn menu_rows(width: usize) -> Vec<String> {
         return Vec::new();
     }
     let top = selected.saturating_sub(MENU_ROWS - 1);
-    let visible = &matches[top..(top + MENU_ROWS).min(matches.len())];
-    let name_width = visible
-        .iter()
-        .map(|&index| commands[index].0.chars().count())
-        .max()
-        .unwrap_or(0)
-        .min(22)
-        + 1;
-    let mut rows: Vec<String> = visible
+    matches[top..(top + MENU_ROWS).min(matches.len())]
         .iter()
         .enumerate()
         .map(|(offset, &index)| {
             let (name, description) = &commands[index];
             let chosen = top + offset == selected;
-            let line = format!(
-                "{} /{name:<name_width$} {description}",
-                if chosen { ">" } else { " " }
-            );
-            let line: String = line.chars().take(width).collect();
-            let style = if chosen { "\x1b[36m" } else { "\x1b[38;5;245m" };
+            let line: String = menu_row(name, description, chosen)
+                .chars()
+                .take(width)
+                .collect();
+            let style = if chosen { ACCENT_SGR } else { DIM_SGR };
             format!("{style}{line}\x1b[0m")
         })
-        .collect();
-    if matches.len() > visible.len() {
-        rows.push(format!(
-            "\x1b[38;5;245m  ({}/{}, ↑↓ for more · tab completes)\x1b[0m",
-            selected + 1,
-            matches.len()
-        ));
-    }
-    rows
+        .collect()
 }
 
 /// Esc with the `/` menu open closes it; returns whether it was open.
@@ -286,7 +328,7 @@ impl TypeAhead {
 }
 /// Prompts submitted with Enter while a turn was running, oldest first.
 static QUEUED: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Set once something other than the key watcher (claw desktop's agent)
+/// Set once something other than the key watcher (ene desktop's agent)
 /// queues prompts for the running turn.
 static EXTERNAL_QUEUE: AtomicBool = AtomicBool::new(false);
 /// Answers `/btw` typed during a turn right away (set by the CLI); without
@@ -338,7 +380,9 @@ const STREAMING_WINDOW: Duration = Duration::from_millis(1500);
 /// After this much silence mid-reply, the activity row says why it may be quiet.
 const SILENCE_NOTE_AFTER: Duration = Duration::from_secs(20);
 /// Claude Code-style spinner, played forwards then backwards.
-const SPINNER_FRAMES: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽"];
+/// None that terminals draw as an emoji (`✳`, `✴`): two cells wide and in
+/// its own colours.
+const SPINNER_FRAMES: &[&str] = &["·", "✢", "✱", "✶", "✻", "✽"];
 const SPINNER_FRAME_MS: u128 = 120;
 /// The activity row's verb, picked once per turn (Claude Code style).
 const VERBS: &[&str] = &[
@@ -369,10 +413,73 @@ pub struct FooterStatus {
     pub mode: String,
     /// SGR sequence for `mode`; empty for no colour.
     pub mode_sgr: String,
+    /// Shown at the right edge.
     pub details: Vec<String>,
+    /// The reasoning effort (`low`, `medium`, `high`); empty for the model's
+    /// own.
+    pub effort: String,
+    /// Shift+Up/Down cannot change the effort (`lockedEffortLevel`).
+    pub effort_locked: bool,
     /// The mode and its SGR after one, two, ... Shift+Tab presses, shown
     /// while presses made during a turn wait for the turn to end.
     pub cycle: Vec<(String, String)>,
+}
+
+/// Reasoning efforts, lowest first.
+pub const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+/// Shift+Up presses less Shift+Down presses that were not applied yet.
+static EFFORT_STEPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The effort `steps` above (below, when negative) `effort`; the model's own
+/// effort counts as medium.
+#[must_use]
+pub fn effort_after(effort: &str, steps: i32) -> String {
+    if steps == 0 {
+        return effort.to_string();
+    }
+    let at = EFFORTS.iter().position(|known| *known == effort);
+    let at = i32::try_from(at.unwrap_or(1)).unwrap_or(1);
+    let last = EFFORTS.len() - 1;
+    EFFORTS[usize::try_from(at.saturating_add(steps))
+        .unwrap_or(0)
+        .min(last)]
+    .to_string()
+}
+
+/// Shift+Up (`1`) or Shift+Down (`-1`): the status line shows the new effort
+/// at once; the session takes it with [`take_effort_steps`].
+pub fn note_effort_step(step: i32) {
+    let footer = FOOTER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
+    if footer.effort_locked {
+        return;
+    }
+    let steps = EFFORT_STEPS.load(Ordering::SeqCst);
+    // Presses past the last effort are not saved up.
+    if effort_after(&footer.effort, steps + step) != effort_after(&footer.effort, steps) {
+        EFFORT_STEPS.store(steps + step, Ordering::SeqCst);
+    }
+}
+
+/// The effort steps made since the last call.
+#[must_use]
+pub fn take_effort_steps() -> i32 {
+    EFFORT_STEPS.swap(0, Ordering::SeqCst)
+}
+
+/// How the status line shows an effort.
+fn effort_label(effort: &str) -> Option<String> {
+    let mark = match effort {
+        "low" => "○",
+        "medium" => "◐",
+        "high" => "●",
+        _ => return None,
+    };
+    Some(format!("{mark} {effort} · /effort"))
 }
 
 /// Child agent threads running on the asynchronous engine, shown in the
@@ -393,12 +500,24 @@ pub fn set_footer_status(status: FooterStatus) {
 /// running background shells added, cut to fit (details go first).
 #[must_use]
 pub fn footer_status_line(width: usize, colored: bool) -> String {
+    footer_line(width, colored, false)
+}
+
+fn footer_line(width: usize, colored: bool, in_turn: bool) -> String {
     let footer = FOOTER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
         .unwrap_or_default();
-    let mut details = footer.details.clone();
+    let mut details = Vec::new();
+    if in_turn {
+        details.push("esc to interrupt".to_string());
+    }
+    let mut right = footer.details.clone();
+    let effort = effort_after(&footer.effort, EFFORT_STEPS.load(Ordering::SeqCst));
+    if let Some(label) = effort_label(&effort) {
+        right.insert(0, label);
+    }
     let presses = MODE_PRESSES.load(Ordering::SeqCst) as usize;
     let (mode, mode_sgr) = if presses > 0 && !footer.cycle.is_empty() {
         let (mode, sgr) = &footer.cycle[(presses - 1) % footer.cycle.len()];
@@ -424,13 +543,14 @@ pub fn footer_status_line(width: usize, colored: bool) -> String {
             if threads == 1 { "" } else { "s" }
         ));
     }
-    compose_footer(&mode, &mode_sgr, &details, width, colored)
+    compose_footer(&mode, &mode_sgr, &details, &right, width, colored)
 }
 
 fn compose_footer(
     mode: &str,
     mode_sgr: &str,
     details: &[String],
+    right: &[String],
     width: usize,
     colored: bool,
 ) -> String {
@@ -450,6 +570,20 @@ fn compose_footer(
         used += piece.chars().count();
         rest.push_str(&piece);
     }
+    // The right side gives up its last pieces first.
+    let mut pieces = right;
+    let right = loop {
+        let text = pieces.join(" · ");
+        if text.is_empty() || used + 2 + text.chars().count() <= room {
+            break text;
+        }
+        pieces = &pieces[..pieces.len() - 1];
+    };
+    if !right.is_empty() {
+        let gap = room - used - right.chars().count();
+        rest.push_str(&" ".repeat(gap));
+        rest.push_str(&right);
+    }
     if !colored {
         return format!("  {mode}{rest}");
     }
@@ -458,7 +592,7 @@ fn compose_footer(
     } else {
         format!("{mode_sgr}{mode}\x1b[0m")
     };
-    format!("  {mode}\x1b[2m{rest}\x1b[0m")
+    format!("  {mode}{DIM_SGR}{rest}\x1b[0m")
 }
 
 /// A dim horizontal rule across the terminal.
@@ -482,12 +616,13 @@ pub const PROMPT_COLORS: &[(&str, &str)] = &[
     ("orange", "38;5;215"),
     ("pink", "38;5;211"),
     ("cyan", "38;5;80"),
+    ("gray", "38;2;136;136;136"),
 ];
 /// The input box color when none is chosen.
-pub const DEFAULT_PROMPT_COLOR: &str = "green";
+pub const DEFAULT_PROMPT_COLOR: &str = "gray";
 
 /// Index into [`PROMPT_COLORS`] of the session's input box color.
-static PROMPT_COLOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+static PROMPT_COLOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(8);
 
 /// Sets the input box color (`/color`); `false` for an unknown name.
 pub fn set_prompt_color(name: &str) -> bool {
@@ -520,6 +655,17 @@ pub fn prompt_color_sgr() -> &'static str {
     PROMPT_COLORS[PROMPT_COLOR.load(Ordering::Relaxed) % PROMPT_COLORS.len()].1
 }
 
+/// The style of the `❯`: plain with the default color, else bold in the
+/// session's.
+#[must_use]
+pub fn prompt_mark_sgr() -> String {
+    if prompt_color_name() == DEFAULT_PROMPT_COLOR {
+        "\x1b[39m".to_string()
+    } else {
+        format!("\x1b[1;{}m", prompt_color_sgr())
+    }
+}
+
 fn pick_verb(now: Instant) -> &'static str {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -536,7 +682,7 @@ struct Activity {
     verb: &'static str,
     /// Set while a tool runs (or the model is streaming a tool call):
     /// the whole activity label, e.g. `Running bash · cargo test`.
-    tool: Option<String>,
+    tool: Option<RunningTool>,
     /// Whether the current model request has produced visible text.
     request_output: bool,
     last_text: Option<Instant>,
@@ -547,7 +693,54 @@ struct Activity {
     prompt_progress: Option<(u64, u64)>,
 }
 
+/// How long a tool runs before its rows show: most finish sooner, and rows
+/// that come and go at once only flicker and push the conversation around.
+const TOOL_ROWS_AFTER: Duration = Duration::from_millis(500);
+/// How long its rows stay at least, once they show.
+const TOOL_ROWS_FOR: Duration = Duration::from_millis(700);
+
+#[derive(Debug, Clone)]
+struct RunningTool {
+    label: String,
+    /// When its rows show.
+    rows_from: Instant,
+    ended: bool,
+}
+
+impl RunningTool {
+    fn rows_visible(&self, now: Instant) -> bool {
+        now >= self.rows_from && (!self.ended || now < self.rows_from + TOOL_ROWS_FOR)
+    }
+}
+
 impl Activity {
+    fn begin_tool(&mut self, label: &str, now: Instant) {
+        // Rows on screen go straight over to the next tool.
+        let rows_from = self
+            .tool
+            .as_ref()
+            .filter(|tool| tool.rows_visible(now))
+            .map_or(now + TOOL_ROWS_AFTER, |tool| tool.rows_from);
+        self.tool = Some(RunningTool {
+            label: label.to_string(),
+            rows_from,
+            ended: false,
+        });
+    }
+
+    fn end_tool(&mut self, now: Instant) {
+        self.tool = self.tool.take().filter(|tool| tool.rows_visible(now));
+        if let Some(tool) = &mut self.tool {
+            tool.ended = true;
+        }
+    }
+
+    /// The label of the tool that runs now.
+    fn running(&self) -> Option<&str> {
+        let tool = self.tool.as_ref().filter(|tool| !tool.ended)?;
+        Some(&tool.label)
+    }
+
     fn new(now: Instant) -> Self {
         Self {
             turn_started: now,
@@ -563,8 +756,8 @@ impl Activity {
 
     /// The label and an optional note, e.g. `("Working", Some("silent 45s …"))`.
     fn label(&self, now: Instant) -> (String, Option<String>) {
-        if let Some(tool) = &self.tool {
-            return (tool.clone(), None);
+        if let Some(tool) = self.running() {
+            return (tool.to_string(), None);
         }
         let recent = |at: Option<Instant>| at.is_some_and(|at| now - at < STREAMING_WINDOW);
         if recent(self.last_text) {
@@ -589,10 +782,9 @@ impl Activity {
         ("Working".to_string(), note)
     }
 
-    /// The whole activity row, without colours: the turn's verb (or the
-    /// running tool), then elapsed time, tokens received, what the model is
-    /// doing and how to stop it, e.g. `Spelunking…` /
-    /// `36s · ↓ 2.5k tokens · thinking · esc to interrupt`.
+    /// The activity row, without colours: the turn's verb, then elapsed
+    /// time, tokens received and what the model is doing, e.g. `Spelunking…`
+    /// and `36s · ↓ 2.5k tokens · thinking`.
     fn render(&self, now: Instant) -> (String, String) {
         let (label, note) = self.label(now);
         let mut details = vec![format_duration(now - self.turn_started)];
@@ -600,17 +792,44 @@ impl Activity {
         if tokens > 0 {
             details.push(format!("↓ {} tokens", format_count(tokens)));
         }
-        let headline = if self.tool.is_some() {
-            label
-        } else {
+        if self.running().is_none() && (label == "Thinking" || label.starts_with("Reading")) {
             details.push(label.to_lowercase());
-            self.verb.to_string()
-        };
+        }
         if let Some(note) = note {
             details.push(note);
         }
-        details.push("esc to interrupt".to_string());
-        (format!("{headline}…"), details.join(" · "))
+        (format!("{}…", self.verb), details.join(" · "))
+    }
+
+    /// The running tool, over the activity row: what it does and, marked
+    /// with `⎿`, its command, file or pattern.
+    fn tool_rows(&self, width: usize, now: Instant) -> Vec<String> {
+        let Some(tool) = self.tool.as_ref().filter(|tool| tool.rows_visible(now)) else {
+            return Vec::new();
+        };
+        let cut = |text: &str, room: usize| -> String {
+            if text.chars().count() <= room {
+                return text.to_string();
+            }
+            let mut cut: String = text.chars().take(room.saturating_sub(1)).collect();
+            cut.push('…');
+            cut
+        };
+        let mut lines = tool.label.lines();
+        let headline = lines.next().unwrap_or_default();
+        let mut rows = vec![if let Some(call) = headline.strip_prefix("● ") {
+            format!("{DIM_SGR}●\x1b[0m {}", cut(call, width.saturating_sub(2)))
+        } else {
+            format!("  {}", cut(headline, width.saturating_sub(2)))
+        }];
+        if let Some(detail) = lines.next() {
+            rows.push(format!(
+                "{DIM_SGR}  ⎿  {}\x1b[0m",
+                cut(detail, width.saturating_sub(5))
+            ));
+        }
+        rows.push(String::new());
+        rows
     }
 }
 
@@ -711,7 +930,7 @@ pub fn begin_model_request() {
     // passed before this request, which is not cut off for them.
     clear_send_now();
     with_activity(|activity| {
-        activity.tool = None;
+        activity.end_tool(Instant::now());
         activity.request_output = false;
         activity.last_text = None;
         activity.last_reasoning = None;
@@ -744,13 +963,13 @@ pub fn note_reasoning(chars: usize) {
 
 /// Shows `label` (e.g. `Running bash · cargo test`) until [`end_tool`].
 pub fn begin_tool(label: &str) {
-    with_activity(|activity| activity.tool = Some(label.to_string()));
+    with_activity(|activity| activity.begin_tool(label, Instant::now()));
     draw_status_line();
 }
 
 /// The tool finished; the model is next.
 pub fn end_tool() {
-    with_activity(|activity| activity.tool = None);
+    with_activity(|activity| activity.end_tool(Instant::now()));
 }
 
 /// Sets how the footer reads the terminal size, so it can follow resizes.
@@ -799,6 +1018,25 @@ pub fn take_queued() -> Option<String> {
     (!queued.is_empty()).then(|| queued.remove(0))
 }
 
+/// Sends `text` as if it was typed and Enter pressed (a pane's button):
+/// at the idle prompt it runs next, during a turn it goes to the model, or
+/// runs when it is a slash command.
+pub fn submit(text: &str) {
+    let line = text.trim().to_string();
+    if ACTIVE.load(Ordering::SeqCst) && COMMAND_HANDLER.get().is_some() && is_slash_command(&line) {
+        TYPED_COMMANDS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(line);
+        run_typed_commands();
+        return;
+    }
+    QUEUED.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+    if ACTIVE.load(Ordering::SeqCst) {
+        draw_status_line();
+    }
+}
+
 /// How many prompts are waiting to run.
 #[must_use]
 pub fn queued_count() -> usize {
@@ -819,11 +1057,11 @@ pub fn take_queued_for_running_turn() -> Vec<String> {
     }
     let mut all = QUEUED.lock().unwrap_or_else(|e| e.into_inner());
     // A `/btw` side question is not for the running task: it stays queued
-    // and is answered on its own when the turn ends.
-    let (side, queued): (Vec<String>, Vec<String>) =
-        std::mem::take(&mut *all).into_iter().partition(|line| {
-            is_btw(line) || (COMMAND_HANDLER.get().is_some() && is_slash_command(line))
-        });
+    // and is answered on its own when the turn ends. So does a message with
+    // an image.
+    let (side, queued): (Vec<String>, Vec<String>) = std::mem::take(&mut *all)
+        .into_iter()
+        .partition(|line| waits_for_turn_end(line));
     *all = side;
     drop(all);
     if !queued.is_empty() {
@@ -832,7 +1070,7 @@ pub fn take_queued_for_running_turn() -> Vec<String> {
     queued
 }
 
-/// Queues `text` for the running turn from outside the terminal (claw
+/// Queues `text` for the running turn from outside the terminal (ene
 /// desktop): it reaches the model before its next step, like a line typed
 /// with Enter during a REPL turn.
 pub fn queue_for_running_turn(text: &str) {
@@ -859,12 +1097,91 @@ pub fn set_command_handler(handler: fn(&str) -> bool) {
     let _ = COMMAND_HANDLER.set(handler);
 }
 
+/// How the token for an image pasted into the prompt starts (`[Image #1]`).
+pub const IMAGE_TOKEN_START: &str = "[Image #";
+
+static IMAGE_PASTE_HANDLER: OnceLock<fn() -> Option<String>> = OnceLock::new();
+
+/// Lets Ctrl+V during a turn attach the clipboard's image: `handler` keeps it
+/// and returns its token, or `None` when the clipboard holds no image. A
+/// message with an image waits for the turn to end, because the running turn
+/// takes only text.
+pub fn set_image_paste_handler(handler: fn() -> Option<String>) {
+    let _ = IMAGE_PASTE_HANDLER.set(handler);
+}
+
+/// The popup for what is typed, the cursor's position in it (in chars) and
+/// the window's width.
+type PromptPopupHandler = fn(&str, usize, usize) -> Option<screen::Popup>;
+
+static PROMPT_POPUP_HANDLER: OnceLock<PromptPopupHandler> = OnceLock::new();
+
+/// Shows a popup over the input box during a turn, as the prompt does: the
+/// image whose token the cursor is on.
+pub fn set_prompt_popup_handler(handler: PromptPopupHandler) {
+    let _ = PROMPT_POPUP_HANDLER.set(handler);
+}
+
+/// Shows the popup for what is typed now, or none.
+fn update_prompt_popup() {
+    let Some(handler) = PROMPT_POPUP_HANDLER.get().filter(|_| screen::active()) else {
+        return;
+    };
+    let popup = {
+        let type_ahead = TYPE_AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+        type_ahead
+            .text
+            .contains(IMAGE_TOKEN_START)
+            .then(|| (type_ahead.text.clone(), type_ahead.cursor))
+    };
+    screen::set_popup(popup.and_then(|(text, cursor)| handler(&text, cursor, terminal_cols())));
+}
+
+/// Whether a queued line is not for the running turn.
+fn waits_for_turn_end(line: &str) -> bool {
+    is_btw(line)
+        || line.contains(IMAGE_TOKEN_START)
+        || (COMMAND_HANDLER.get().is_some() && is_slash_command(line))
+}
+
+/// `bytes` with each Ctrl+V replaced by the token `paste` returns.
+fn paste_images(bytes: &[u8], paste: impl Fn() -> Option<String>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for &byte in bytes {
+        if byte == CTRL_V {
+            if let Some(token) = paste() {
+                out.extend_from_slice(token.as_bytes());
+                out.push(b' ');
+            }
+        } else {
+            out.push(byte);
+        }
+    }
+    out
+}
+
 /// Whether `line` is a slash command (`/name …`), not a path or a message.
 fn is_slash_command(line: &str) -> bool {
     let name = line.split_whitespace().next().unwrap_or_default();
     name.strip_prefix('/').is_some_and(|name| {
         name.starts_with(|ch: char| ch.is_ascii_alphabetic()) && !name.contains('/')
     })
+}
+
+/// Shows a slash command run during a turn in the conversation, or `note`
+/// about it.
+fn echo_command(command: &str, note: &str) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = if note.is_empty() {
+        writeln!(
+            stdout,
+            "\n\n{}❯\x1b[0m {COMMAND_SGR}{command}\x1b[0m",
+            prompt_mark_sgr()
+        )
+    } else {
+        writeln!(stdout, "  \x1b[2m⎿ {note}\x1b[0m\n")
+    };
+    let _ = stdout.flush();
 }
 
 /// Runs the slash commands typed since the last call (see
@@ -875,14 +1192,17 @@ fn run_typed_commands() {
         return;
     };
     for command in commands {
+        if side::enabled() && is_btw(&command) {
+            match btw_question(&command) {
+                Some(question) => side::ask(question),
+                None => side::toggle(),
+            }
+            continue;
+        }
+        // The command, then what it prints: not onto a line of the reply.
+        echo_command(&command, "");
         if !handler(&command) {
-            let mut stdout = std::io::stdout().lock();
-            let _ = write!(
-                stdout,
-                "\n\x1b[1;36m> \x1b[0m{command}  \x1b[2m(runs when the reply ends)\x1b[0m\n"
-            );
-            let _ = stdout.flush();
-            drop(stdout);
+            echo_command("", "(runs when the reply ends)");
             QUEUED
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -893,7 +1213,7 @@ fn run_typed_commands() {
 }
 
 /// Hands over the answer to a `/btw` asked during the turn. It is printed
-/// as soon as it arrives while a turn runs or claw draws the window;
+/// as soon as it arrives while a turn runs or ene draws the window;
 /// otherwise at the next prompt ([`print_side_answers`]).
 pub fn push_side_answer(question: String, answer: String) {
     SIDE_ANSWERS
@@ -1028,7 +1348,7 @@ fn block_rows(cols: usize) -> Vec<String> {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let colored = !color.is_empty();
-    let activity_line = ACTIVITY
+    let activity_rows = ACTIVITY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
@@ -1037,13 +1357,15 @@ fn block_rows(cols: usize) -> Vec<String> {
             let (label, details) = activity.render(now);
             let frame = spinner_frame(now - activity.turn_started);
             let (label, details) = fit_activity(&label, &details, width);
-            if details.is_empty() {
+            let mut rows = activity.tool_rows(width, now);
+            rows.push(if details.is_empty() {
                 format!("{color}{frame} {label}\x1b[0m")
             } else {
-                format!("{color}{frame} {label}\x1b[0m \x1b[2m({details})\x1b[0m")
-            }
+                format!("{color}{frame} {label}\x1b[0m {DIM_SGR}({details})\x1b[0m")
+            });
+            rows
         })
-        .unwrap_or_default();
+        .unwrap_or_else(|| vec![String::new()]);
     let (typed, cursor) = {
         let type_ahead = TYPE_AHEAD.lock().unwrap_or_else(|e| e.into_inner());
         (type_ahead.text.clone(), type_ahead.cursor)
@@ -1059,15 +1381,17 @@ fn block_rows(cols: usize) -> Vec<String> {
         1 => queued_note.push_str("  [answering /btw…]"),
         n => queued_note.push_str(&format!("  [answering {n} /btw…]")),
     }
+    // The cursor is where typing goes.
+    let cursor_sgr = if side::focused() { "" } else { "\x1b[7m" };
     let input_line = if typed.is_empty() {
         format!(
-            "\x1b[1;{}m❯\x1b[0m \x1b[7m \x1b[0m\x1b[2mtype to queue a message for the agent{queued_note}\x1b[0m",
-            prompt_color_sgr()
+            "{}❯\x1b[0m {cursor_sgr} \x1b[0m{DIM_SGR}{queued_note}\x1b[0m",
+            prompt_mark_sgr()
         )
     } else {
         format!(
-            "\x1b[1;{}m❯\x1b[0m {}\x1b[2m{queued_note}\x1b[0m",
-            prompt_color_sgr(),
+            "{}❯\x1b[0m {}{DIM_SGR}{queued_note}\x1b[0m",
+            prompt_mark_sgr(),
             type_ahead_field(
                 &typed,
                 cursor,
@@ -1075,17 +1399,38 @@ fn block_rows(cols: usize) -> Vec<String> {
             )
         )
     };
-    let rule = rule_line(width, colored);
-    let mut rows = vec![String::new(), activity_line, rule.clone(), input_line, rule];
-    // The `/` menu while one is being typed, otherwise the status line,
-    // as at the prompt.
-    let menu = menu_rows(width);
-    if menu.is_empty() {
-        rows.push(footer_status_line(width, colored));
-    } else {
-        rows.extend(menu);
-    }
+    let rule = rule_line(cols, colored);
+    let mut rows = vec![String::new()];
+    rows.extend(activity_rows);
+    rows.push(String::new());
+    // The `/` menu, while one is being typed, is over the box as at the
+    // prompt.
+    rows.extend(side::box_rows(cols));
+    rows.extend(menu_rows(width));
+    rows.extend([rule.clone(), input_line, rule]);
+    rows.push(footer_line(cols, colored, true));
     rows
+}
+
+/// The colour of a slash command in what is typed and sent.
+pub const COMMAND_SGR: &str = "\x1b[0;1;36m";
+
+/// How many characters of `text` are the slash command it starts with (0 for
+/// a path or a message).
+#[must_use]
+pub fn command_len(text: &[char]) -> usize {
+    if text.first() != Some(&'/') {
+        return 0;
+    }
+    let end = text
+        .iter()
+        .position(|ch| ch.is_whitespace())
+        .unwrap_or(text.len());
+    if text[1..end].contains(&'/') {
+        0
+    } else {
+        end
+    }
 }
 
 /// `typed` in a field `room` cells wide, with the cursor drawn in reverse
@@ -1103,9 +1448,12 @@ fn type_ahead_field(typed: &str, cursor: usize, room: usize) -> String {
     let start = (chars.len() + 1).saturating_sub(room).min(cursor);
     let end = (start + room).min(chars.len() + usize::from(cursor == chars.len()));
     let mut field = String::new();
+    let command = command_len(&chars);
     for (pos, ch) in (start..end).map(|pos| (pos, chars.get(pos).copied().unwrap_or(' '))) {
         if pos == cursor {
             field.push_str(&format!("\x1b[7m{ch}\x1b[0m"));
+        } else if pos < command {
+            field.push_str(&format!("{COMMAND_SGR}{ch}\x1b[0m"));
         } else {
             field.push(ch);
         }
@@ -1120,11 +1468,16 @@ struct Keys {
     text: Vec<u8>,
     /// Shift+Tab presses (`ESC [ Z`).
     back_tabs: u32,
+    /// Shift+Up presses less Shift+Down presses.
+    effort_steps: i32,
     /// PgUp/PgDn, Ctrl+Home/Ctrl+End.
     scrolls: Vec<Scroll>,
     /// Mouse wheel turns, with the (row, col) of the pointer.
     wheels: Vec<(Scroll, usize, usize)>,
-    /// Left-button presses, drags and releases (text selection).
+    /// Sideways wheel turns: columns to the right, and the pointer's cell.
+    sideways: Vec<(isize, usize, usize)>,
+    /// Left-button presses, drags and releases (text selection), and
+    /// movement (what the pointer is on).
     mice: Vec<screen::Mouse>,
     /// Ctrl+O presses: expand or collapse every fold.
     fold_toggles: u32,
@@ -1267,6 +1620,8 @@ fn split_keys(bytes: &[u8]) -> Keys {
                 } else if csi {
                     match (params, bytes.get(end)) {
                         (b"", Some(b'Z')) => keys.back_tabs += 1,
+                        (b"1;2", Some(b'A')) => keys.effort_steps += 1,
+                        (b"1;2", Some(b'B')) => keys.effort_steps -= 1,
                         (b"5", Some(b'~')) => keys.scrolls.push(Scroll::PageUp),
                         (b"6", Some(b'~')) => keys.scrolls.push(Scroll::PageDown),
                         (b"1;5", Some(b'H')) => keys.scrolls.push(Scroll::Top),
@@ -1279,7 +1634,10 @@ fn split_keys(bytes: &[u8]) -> Keys {
                                     SgrMouse::Wheel(scroll, row, col) => {
                                         keys.wheels.push((scroll, row, col));
                                     }
-                                    SgrMouse::Left(mouse) => keys.mice.push(mouse),
+                                    SgrMouse::Sideways(cols, row, col) => {
+                                        keys.sideways.push((cols, row, col));
+                                    }
+                                    SgrMouse::Pointer(mouse) => keys.mice.push(mouse),
                                 }
                             }
                         }
@@ -1298,11 +1656,17 @@ fn split_keys(bytes: &[u8]) -> Keys {
 enum SgrMouse {
     /// A wheel turn and the pointer's (row, col).
     Wheel(Scroll, usize, usize),
-    Left(screen::Mouse),
+    /// A sideways turn: columns to the right, and the pointer's (row, col).
+    Sideways(isize, usize, usize),
+    Pointer(screen::Mouse),
 }
 
-/// Reads the `button;x;y` of an SGR mouse report (1-based cells). Events
-/// with Shift, Alt or Ctrl held are left to the terminal.
+/// Columns one sideways wheel turn scrolls.
+pub const SIDEWAYS_COLS: isize = 6;
+
+/// Reads the `button;x;y` of an SGR mouse report (1-based cells). Shift
+/// turns the wheel sideways; other events with Shift, Alt or Ctrl held are
+/// left to the terminal.
 fn parse_sgr_mouse(params: &[u8], release: bool) -> Option<SgrMouse> {
     let text = std::str::from_utf8(params).ok()?;
     let mut fields = text.split(';').map(str::parse::<usize>);
@@ -1311,16 +1675,22 @@ fn parse_sgr_mouse(params: &[u8], release: bool) -> Option<SgrMouse> {
         fields.next()?.ok()?,
         fields.next()?.ok()?,
     );
+    let (row, col) = (row.saturating_sub(1), col.saturating_sub(1));
+    match (button, release) {
+        (66 | 68, false) => return Some(SgrMouse::Sideways(-SIDEWAYS_COLS, row, col)),
+        (67 | 69, false) => return Some(SgrMouse::Sideways(SIDEWAYS_COLS, row, col)),
+        _ => {}
+    }
     if button & 0b1_1100 != 0 {
         return None;
     }
-    let (row, col) = (row.saturating_sub(1), col.saturating_sub(1));
     Some(match (button, release) {
         (64, false) => SgrMouse::Wheel(Scroll::Up(wheel_rows()), row, col),
         (65, false) => SgrMouse::Wheel(Scroll::Down(wheel_rows()), row, col),
-        (0, false) => SgrMouse::Left(screen::Mouse::Press { row, col }),
-        (32, false) => SgrMouse::Left(screen::Mouse::Drag { row, col }),
-        (0, true) => SgrMouse::Left(screen::Mouse::Release { row, col }),
+        (0, false) => SgrMouse::Pointer(screen::Mouse::Press { row, col }),
+        (32, false) => SgrMouse::Pointer(screen::Mouse::Drag { row, col }),
+        (0, true) => SgrMouse::Pointer(screen::Mouse::Release { row, col }),
+        (35, _) => SgrMouse::Pointer(screen::Mouse::Move { row, col }),
         _ => return None,
     })
 }
@@ -1352,7 +1722,7 @@ impl TurnKeyWatcher {
                 PAUSED.store(false, Ordering::SeqCst);
                 let thread_stop = Arc::clone(&stop);
                 let handle = thread::Builder::new()
-                    .name("claw-turn-keys".to_string())
+                    .name("ene-turn-keys".to_string())
                     .spawn(move || imp::watch(&thread_stop, &abort))
                     .ok();
                 return Self {
@@ -1431,6 +1801,7 @@ impl Drop for PauseGuard {
                 imp::TerminalModes::apply_watch();
                 live::resume();
                 screen::resume_turn();
+                update_prompt_popup();
             }
             PAUSED.store(false, Ordering::SeqCst);
         }
@@ -1452,6 +1823,8 @@ const CTRL_P: u8 = 0x10;
 /// Down (as Ctrl+N): the next row of the `/` menu.
 const CTRL_N: u8 = 0x0e;
 const CTRL_U: u8 = 0x15;
+/// Attaches the clipboard's image (see [`set_image_paste_handler`]).
+const CTRL_V: u8 = 0x16;
 /// Ctrl+Enter, as [`split_keys`] passes it on from the kitty keyboard
 /// protocol's `ESC [ 13 ; 5 u` (the legacy encoding is a plain Enter).
 const CTRL_ENTER: u8 = 0x1e;
@@ -1504,9 +1877,24 @@ fn pull_queued_into(type_ahead: &mut TypeAhead) -> bool {
 /// (Ctrl+A/E/B/F, Ctrl+D deletes forward, Ctrl+U/K delete to the start/end)
 /// edit it like the prompt.
 fn record_type_ahead(bytes: &[u8]) {
+    record_typed(bytes);
+    update_prompt_popup();
+}
+
+fn record_typed(bytes: &[u8]) {
+    // Before the locks: reading the clipboard takes a moment.
+    let bytes = &paste_images(bytes, || {
+        IMAGE_PASTE_HANDLER.get().and_then(|handler| handler())
+    });
+    // What is typed in the `/btw` chat; it calls into the screen, which must
+    // not wait for these locks.
+    let typed: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|ch| !side::key(*ch))
+        .collect();
     let commands = COMMAND_MENU.lock().unwrap_or_else(|e| e.into_inner());
     let mut type_ahead = TYPE_AHEAD.lock().unwrap_or_else(|e| e.into_inner());
-    for ch in String::from_utf8_lossy(bytes).chars() {
+    for ch in typed.chars() {
         let control = u8::try_from(u32::from(ch)).ok();
         // The `/` menu takes ↑/↓, Tab and Enter while it is open.
         let enter = matches!(ch, '\r' | '\n') || control == Some(CTRL_ENTER);
@@ -1573,7 +1961,12 @@ fn record_type_ahead(bytes: &[u8]) {
             }
             _ if enter => {
                 let line = type_ahead.take();
-                if let (Some(question), Some(handler)) =
+                if side::enabled() && is_btw(&line) {
+                    TYPED_COMMANDS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(line.trim().to_string());
+                } else if let (Some(question), Some(handler)) =
                     (btw_question(&line), SIDE_QUESTION_HANDLER.get())
                 {
                     SIDE_PENDING.fetch_add(1, Ordering::SeqCst);
@@ -1591,7 +1984,11 @@ fn record_type_ahead(bytes: &[u8]) {
                 }
                 // Ctrl+Enter: what is queued goes to the agent now; the
                 // reply it is writing is cut off for it.
-                if control == Some(CTRL_ENTER) && queued_count() > 0 {
+                let for_this_turn = || {
+                    let queued = QUEUED.lock().unwrap_or_else(|e| e.into_inner());
+                    queued.iter().any(|line| !waits_for_turn_end(line))
+                };
+                if control == Some(CTRL_ENTER) && for_this_turn() {
                     SEND_NOW.store(true, Ordering::SeqCst);
                 }
             }
@@ -1626,7 +2023,7 @@ mod imp {
 
     use super::{
         close_command_menu, draw_status_line, live, record_type_ahead, run_typed_commands, screen,
-        split_keys, Activity, ACTIVITY, CTRL_B, CTRL_F, MODE_PRESSES, PARKED, PAUSED,
+        side, split_keys, Activity, ACTIVITY, CTRL_B, CTRL_F, MODE_PRESSES, PARKED, PAUSED,
     };
     use crate::HookAbortSignal;
 
@@ -1783,7 +2180,10 @@ mod imp {
             // ESC followed by more bytes in the same read. With the
             // background-task view open it closes the view instead.
             // The same for an open `/` menu.
-            if screen::tasks_view_open() {
+            if screen::close_viewer() || side::escape() {
+                // Esc closed the enlarged image or file, or left the
+                // `/btw` chat, not the turn.
+            } else if screen::tasks_view_open() {
                 screen::close_tasks_view();
             } else if !close_command_menu() {
                 abort.abort();
@@ -1795,7 +2195,10 @@ mod imp {
             abort.abort();
         }
         for _ in 0..keys.escapes {
-            if screen::tasks_view_open() {
+            if screen::close_viewer() || side::escape() {
+                // Esc closed the enlarged image or file, or left the
+                // `/btw` chat, not the turn.
+            } else if screen::tasks_view_open() {
                 screen::close_tasks_view();
             } else if !close_command_menu() {
                 abort.abort();
@@ -1814,11 +2217,17 @@ mod imp {
         if keys.back_tabs > 0 {
             MODE_PRESSES.fetch_add(keys.back_tabs, Ordering::SeqCst);
         }
+        for _ in 0..keys.effort_steps.unsigned_abs() {
+            super::note_effort_step(keys.effort_steps.signum());
+        }
         for scroll in keys.scrolls {
             screen::scroll(scroll);
         }
         for (scroll, row, col) in keys.wheels {
             screen::wheel(scroll, row, col);
+        }
+        for (cols, row, col) in keys.sideways {
+            screen::wheel_sideways(cols, row, col);
         }
         for mouse in keys.mice {
             screen::mouse(mouse);
@@ -1842,6 +2251,16 @@ pub fn note_tool_input(chars: usize) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_command_is_told_from_a_path_or_a_message() {
+        let len = |text: &str| super::command_len(&text.chars().collect::<Vec<_>>());
+        assert_eq!(len("/usage"), 6);
+        assert_eq!(len("/btw what is it"), 4);
+        assert_eq!(len("/etc/passwd says"), 0);
+        assert_eq!(len("see /usage"), 0);
+        assert_eq!(len(""), 0);
+    }
 
     #[test]
     fn keys_from_kitty_with_num_lock_or_caps_lock_on_still_work() {
@@ -1945,7 +2364,7 @@ mod tests {
         let (_, note) = activity.label(start + Duration::from_secs(60));
         assert!(note.is_some_and(|note| note.contains("may be writing a file")));
 
-        activity.tool = Some("Running bash · cargo test".to_string());
+        activity.begin_tool("Running bash · cargo test", start);
         assert_eq!(
             activity.label(start + Duration::from_secs(60)).0,
             "Running bash · cargo test"
@@ -1959,15 +2378,51 @@ mod tests {
         activity.chars = 9_200;
         let (label, details) = activity.render(start + Duration::from_secs(75));
         assert_eq!(label, format!("{}…", activity.verb));
-        assert_eq!(
-            details,
-            "1m 15s · ↓ 2.3k tokens · thinking · esc to interrupt"
-        );
-        activity.tool = Some("Running bash · ls".to_string());
-        let (label, details) = activity.render(start + Duration::from_secs(5));
-        assert_eq!(label, "Running bash · ls…");
-        assert_eq!(details, "5s · ↓ 2.3k tokens · esc to interrupt");
+        assert_eq!(details, "1m 15s · ↓ 2.3k tokens · thinking");
+        activity.begin_tool("Running 1 shell command…\n$ ls", start);
+        let (_, details) = activity.render(start + Duration::from_secs(5));
+        assert_eq!(details, "5s · ↓ 2.3k tokens");
+        let rows = activity.tool_rows(60, start + Duration::from_secs(5));
+        assert_eq!(rows[0], "  Running 1 shell command…");
+        assert!(rows[1].contains("⎿  $ ls"));
         assert_eq!(format_duration(Duration::from_secs(9)), "9s");
+    }
+
+    #[test]
+    fn rows_of_a_quick_tool_never_flash() {
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        let mut activity = Activity::new(start);
+        let rows = |activity: &Activity, millis| activity.tool_rows(60, at(millis)).len();
+
+        // Over in 80 ms: nothing shows, then or later.
+        activity.begin_tool("quick", at(0));
+        assert_eq!(rows(&activity, 50), 0);
+        activity.end_tool(at(80));
+        assert_eq!(rows(&activity, 600), 0);
+
+        // One that ends just after its rows came up keeps them a moment.
+        activity.begin_tool("slower", at(1000));
+        assert!(rows(&activity, 1500) > 0);
+        activity.end_tool(at(1510));
+        assert_eq!(activity.running(), None);
+        assert!(rows(&activity, 1600) > 0);
+        // The next tool takes them over without a gap.
+        activity.begin_tool("next", at(1700));
+        assert!(activity.tool_rows(60, at(1700))[0].contains("next"));
+        activity.end_tool(at(3000));
+        assert_eq!(rows(&activity, 3000), 0);
+    }
+
+    #[test]
+    fn shift_up_and_down_step_the_effort_and_stop_at_the_ends() {
+        let keys = super::split_keys(b"a\x1b[1;2A\x1b[1;2A\x1b[1;2Bb");
+        assert_eq!((keys.effort_steps, keys.text), (1, b"ab".to_vec()));
+        assert_eq!(super::effort_after("", 0), "");
+        assert_eq!(super::effort_after("", 1), "high");
+        assert_eq!(super::effort_after("medium", -1), "low");
+        assert_eq!(super::effort_after("low", -5), "low");
+        assert_eq!(super::effort_after("high", 3), "high");
     }
 
     #[test]
@@ -2003,6 +2458,16 @@ mod tests {
         assert_eq!(keys.interrupts, 1);
         assert_eq!(keys.back_tabs, 1);
         assert_eq!(keys.fold_toggles, 1);
+    }
+
+    #[test]
+    fn ctrl_v_becomes_an_image_token_and_its_message_waits() {
+        let keys = super::split_keys(b"see \x1b[118;5u!");
+        let pasted = super::paste_images(&keys.text, || Some("[Image #1]".to_string()));
+        assert_eq!(pasted, b"see [Image #1] !");
+        assert_eq!(super::paste_images(b"a\x16b", || None), b"ab");
+        assert!(super::waits_for_turn_end("see [Image #1]"));
+        assert!(!super::waits_for_turn_end("just text"));
     }
 
     #[test]
@@ -2108,17 +2573,18 @@ mod tests {
 
     #[test]
     fn footer_keeps_the_mode_and_drops_details_that_do_not_fit() {
-        let details = vec![
+        let hints = vec!["esc to interrupt".to_string()];
+        let right = vec![
             "local/qwen3.6".to_string(),
             "ctx 6.3k/16k (39%)".to_string(),
         ];
-        let line = super::compose_footer("⏵⏵ auto mode on", "", &details, 80, false);
-        assert_eq!(
-            line,
-            "  ⏵⏵ auto mode on · local/qwen3.6 · ctx 6.3k/16k (39%)"
-        );
-        let line = super::compose_footer("⏵⏵ auto mode on", "", &details, 40, false);
-        assert_eq!(line, "  ⏵⏵ auto mode on · local/qwen3.6");
+        let line = super::compose_footer("⏵⏵ auto mode on", "", &hints, &right, 80, false);
+        assert!(line.starts_with("  ⏵⏵ auto mode on · esc to interrupt  "));
+        assert!(line.ends_with("  local/qwen3.6 · ctx 6.3k/16k (39%)"));
+        assert_eq!(line.chars().count(), 79);
+        let line = super::compose_footer("⏵⏵ auto mode on", "", &[], &right, 40, false);
+        assert!(line.starts_with("  ⏵⏵ auto mode on  "));
+        assert!(line.ends_with("  local/qwen3.6"));
     }
 
     /// The buffers are process-wide, so the steps run in one test.

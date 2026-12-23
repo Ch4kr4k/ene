@@ -1,18 +1,18 @@
-//! `claw acp serve`: the desktop agent speaking the Agent Client Protocol
+//! `ene acp serve`: the desktop agent speaking the Agent Client Protocol
 //! (<https://agentclientprotocol.com>, version 1), so an editor such as Zed
-//! can run claw as its agent.
+//! can run ene as its agent.
 //!
 //! JSON-RPC 2.0, one message per line on stdin and stdout. The desktop
 //! agent runs unchanged: its JSON-lines events are translated here
 //! ([`translate`]) into `session/update` notifications and
 //! `session/request_permission` requests, and the editor's requests into its
 //! commands ([`spawn_reader`]). One session per process: the editor starts
-//! one `claw acp serve` per agent thread.
+//! one `ene acp serve` per agent thread.
 //!
-//! Supported: `initialize`, `session/new` (its `cwd`; claw's own MCP
+//! Supported: `initialize`, `session/new` (its `cwd`; ene's own MCP
 //! servers, not the editor's), `session/prompt` (text, resource links and
 //! embedded text resources), `session/cancel`, permission requests, and
-//! claw's slash commands typed as a prompt. Not supported: `session/load`,
+//! ene's slash commands typed as a prompt. Not supported: `session/load`,
 //! modes, images in prompts, the editor's file system and terminals.
 
 use std::collections::VecDeque;
@@ -26,14 +26,14 @@ use serde_json::{json, Value};
 
 use super::{Command, Reply, CURRENT_ABORT, TURN_RUNNING};
 
-/// The ACP version claw speaks.
+/// The ACP version ene speaks.
 pub(super) const PROTOCOL_VERSION: u64 = 1;
 
 /// What the model should know about the client it is talking through.
 pub(super) const ACP_PROMPT: &str = "# Editor\nThe user is talking to you through their editor (an Agent Client Protocol client such as Zed), which renders your replies as Markdown and shows your tool calls. The editor asks the user before risky commands. It cannot show questions: decide yourself and say what you chose.";
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The real stdout: protocol messages only. Everything else claw prints
+/// The real stdout: protocol messages only. Everything else ene prints
 /// goes to stderr (see [`take_stdout`]).
 static OUT: Mutex<Option<File>> = Mutex::new(None);
 static SESSION_ID: Mutex<String> = Mutex::new(String::new());
@@ -57,7 +57,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Keeps the real stdout for protocol messages and points fd 1 at stderr,
-/// so nothing else claw prints (notices, a hook's output) can corrupt the
+/// so nothing else ene prints (notices, a hook's output) can corrupt the
 /// stream.
 #[cfg(unix)]
 pub(super) fn take_stdout() -> io::Result<()> {
@@ -72,7 +72,7 @@ pub(super) fn take_stdout() -> io::Result<()> {
 
 #[cfg(not(unix))]
 pub(super) fn take_stdout() -> io::Result<()> {
-    Err(io::Error::other("claw acp serve needs a Unix system"))
+    Err(io::Error::other("ene acp serve needs a Unix system"))
 }
 
 /// Writes one protocol message.
@@ -111,15 +111,15 @@ fn initialize_result(requested: Option<u64>) -> Value {
             "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
             "mcpCapabilities": {"http": true, "sse": false},
         },
-        "agentInfo": {"name": "claw", "title": "claw", "version": crate::VERSION},
+        "agentInfo": {"name": "ene", "title": "ene", "version": crate::VERSION},
         "authMethods": [],
     })
 }
 
-/// What the editor asked for before claw starts: a new session or an
+/// What the editor asked for before ene starts: a new session or an
 /// earlier one to load, in `cwd`.
 pub(super) struct Opening {
-    /// The `session/new` or `session/load` request, answered once claw is
+    /// The `session/new` or `session/load` request, answered once ene is
     /// ready.
     pub request: Value,
     pub cwd: PathBuf,
@@ -128,7 +128,7 @@ pub(super) struct Opening {
 }
 
 /// Answers `initialize` and waits for `session/new` or `session/load`. The
-/// editor's MCP servers are handed to claw's config here, before it is
+/// editor's MCP servers are handed to ene's config here, before it is
 /// read. `None` when stdin closes first.
 pub(super) fn handshake() -> Option<Opening> {
     for line in io::stdin().lock().lines() {
@@ -190,8 +190,8 @@ pub(super) fn handshake() -> Option<Opening> {
     None
 }
 
-/// The editor's MCP servers as claw's config has them: stdio ones and,
-/// since claw advertises `mcpCapabilities.http`, HTTP ones. Others are
+/// The editor's MCP servers as ene's config has them: stdio ones and,
+/// since ene advertises `mcpCapabilities.http`, HTTP ones. Others are
 /// skipped.
 fn mcp_servers(servers: &[Value]) -> std::collections::BTreeMap<String, runtime::McpServerConfig> {
     let pairs = |value: Option<&Value>| -> std::collections::BTreeMap<String, String> {
@@ -254,7 +254,7 @@ fn mcp_servers(servers: &[Value]) -> std::collections::BTreeMap<String, runtime:
     out
 }
 
-/// Answers `session/new` once claw's session exists.
+/// Answers `session/new` once ene's session exists.
 pub(super) fn session_created(request: &Value, session_id: &str) {
     session_id.clone_into(&mut lock(&SESSION_ID));
     respond(request, json!({"sessionId": session_id}));
@@ -326,7 +326,7 @@ fn replay(message: &runtime::ConversationMessage) -> Vec<Value> {
     updates
 }
 
-/// The prompt's content as the text claw sends the model: text as it is,
+/// The prompt's content as the text ene sends the model: text as it is,
 /// files the editor attached by reference or with their text.
 fn prompt_text(blocks: &[Value]) -> String {
     let mut parts = Vec::new();
@@ -365,7 +365,7 @@ fn prompt_text(blocks: &[Value]) -> String {
 /// Where this process keeps the pictures the editor sent; removed when it
 /// exits (see [`remove_images`]).
 fn image_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("claw-acp-images-{}", std::process::id()))
+    std::env::temp_dir().join(format!("ene-acp-images-{}", std::process::id()))
 }
 
 fn save_image(data: &str, mime_type: &str) -> Result<PathBuf, String> {
@@ -463,7 +463,7 @@ fn handle(
             == Some(lock(&SESSION_ID).as_str())
     };
     match (method, id) {
-        // The answer to a permission request claw sent.
+        // The answer to a permission request ene sent.
         (None, Some(id)) => {
             let Some(id) = id.as_u64() else { return true };
             let outcome = message.pointer("/result/outcome");
@@ -531,7 +531,7 @@ fn handle(
             respond_error(
                 &id,
                 -32601,
-                "claw serves one session per process: start another `claw acp serve`",
+                "ene serves one session per process: start another `ene acp serve`",
             );
             true
         }
@@ -543,7 +543,7 @@ fn handle(
     }
 }
 
-/// Answers the `session/prompt` being worked on once claw is done with it.
+/// Answers the `session/prompt` being worked on once ene is done with it.
 pub(super) fn finish_prompt() {
     let Some(id) = lock(&PROMPT_REQUEST).take() else {
         return;
@@ -560,7 +560,7 @@ pub(super) fn finish_prompt() {
     respond(&id, json!({"stopReason": reason}));
 }
 
-/// ACP's tool kind for one of claw's tools.
+/// ACP's tool kind for one of ene's tools.
 fn tool_kind(name: &str) -> &'static str {
     match name {
         "read_file" | "Read" | "NotebookRead" | "ReadDocument" => "read",
@@ -697,7 +697,7 @@ pub(super) fn translate(event: &Value) {
                 },
             }));
         }
-        // What claw says besides the reply: a slash command's output, a
+        // What ene says besides the reply: a slash command's output, a
         // child thread's report, an error.
         "notice" | "info" => update(json!({
             "sessionUpdate": "agent_message_chunk",
@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn editor_mcp_servers_become_claws() {
+    fn editor_mcp_servers_become_enes() {
         let servers = super::mcp_servers(&[
             json!({"name": "fs", "command": "/bin/mcp-fs", "args": ["--root", "/w"], "env": [{"name": "A", "value": "1"}]}),
             json!({"type": "http", "name": "web", "url": "https://x/mcp", "headers": []}),

@@ -1,11 +1,11 @@
 target/
 .omx/
-.clawd-agents/
-# Claw Code local artifacts
-.claw/settings.local.json
-.claw/sessions/
+.ene-agents/
+# Ene local artifacts
+.ene/settings.local.json
+.ene/sessions/
 .clawhip/
 .sandbox-home/
 .sandbox-tmp/
 .claude/sessions/
-.claw-rag/
+.ene-rag/

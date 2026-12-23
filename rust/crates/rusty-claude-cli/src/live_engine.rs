@@ -1,16 +1,18 @@
-//! Turns on the Infinity engine (the default; `CLAW_ENGINE=legacy` opts out).
+//! Turns on the Infinity engine (the default; `ENE_ENGINE=legacy` opts out).
 //!
-//! The session stays claw's: each turn seeds the engine's root thread with
+//! The session stays ene's: each turn seeds the engine's root thread with
 //! the session's messages and appends what the turn added, so checkpoints,
 //! `/undo`, `--resume`, compaction and learning work as with the classic
 //! loop. Within the turn the engine runs slow tools in the background, lets
 //! the model fan work out to child threads, sends prompts typed meanwhile
 //! straight to the running thread, and stops on Esc / Ctrl+C.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use claw_engine::{AgentEvent, Engine, EngineConfig, EngineEvent, ToolActivity, TurnControl};
+use ene_engine::{AgentEvent, Engine, EngineConfig, EngineEvent, ToolActivity, TurnControl};
 
 use runtime::turn_guards::COMPACTED_CONTINUE_PROMPT;
 
@@ -76,7 +78,7 @@ pub(crate) struct RunOn {
     pub(crate) compaction: Option<runtime::AutoCompactionEvent>,
 }
 
-/// The engine's thread tools: they have no claw tool activity, so their
+/// The engine's thread tools: they have no ene tool activity, so their
 /// calls are shown when the model makes them.
 pub(crate) const ENGINE_TOOLS: &[&str] = &[
     "spawn_thread",
@@ -142,6 +144,7 @@ impl LiveCli {
         let result = Engine::new(config)
             .run_turn_blocking(&history, input, control, |event| view.show(event));
         view.flush();
+        view.group.finish();
         runtime::turn_keys::set_live_threads(0);
         drop(key_watcher);
         render::stop_thinking();
@@ -180,6 +183,7 @@ impl LiveCli {
             );
         }
         if let Some(next) = self.run_on(input, request, &outcome, recovery) {
+            self.drop_kept_attachments();
             if let Some(event) = next.compaction {
                 println!("\n{}", auto_compaction_notice(&event));
                 spinner.finish(
@@ -203,14 +207,6 @@ impl LiveCli {
         } else {
             String::new()
         };
-        let label = if outcome.interrupted {
-            format!(
-                "stopped after {:.1}s{threads}",
-                started.elapsed().as_secs_f64()
-            )
-        } else {
-            format!("done in {:.1}s{threads}", started.elapsed().as_secs_f64())
-        };
         self.turn_failure.clone_from(&outcome.failed);
         if outcome.failed.is_some() {
             // The error itself is above.
@@ -220,7 +216,11 @@ impl LiveCli {
                 &mut stdout,
             )?;
         } else {
-            spinner.finish(&label, TerminalRenderer::new().color_theme(), &mut stdout)?;
+            writeln!(
+                stdout,
+                "\n{}",
+                turn_end_line(started.elapsed(), outcome.interrupted, &threads)
+            )?;
         }
         println!();
         if let Some(event) = compaction {
@@ -236,6 +236,17 @@ impl LiveCli {
         (!recovery.no_pause).then(|| u64::from(effective_auto_compaction_threshold(&self.model)))
     }
 
+    /// Leaves out the attachments the session already holds, before a turn
+    /// goes on after compaction.
+    fn drop_kept_attachments(&mut self) {
+        let messages = &self.runtime.session().messages;
+        self.pending_attachments.retain(|block| {
+            !messages
+                .iter()
+                .any(|message| message.blocks.contains(block))
+        });
+    }
+
     /// After a run whose messages are in the session: when it stopped for a
     /// full context, not because it was done, the session is compacted and
     /// what to send to go on comes back. `sent` is what the run was sent,
@@ -244,7 +255,7 @@ impl LiveCli {
         &mut self,
         sent: &str,
         request: &str,
-        outcome: &claw_engine::TurnOutcome,
+        outcome: &ene_engine::TurnOutcome,
         recovery: &mut TurnRecovery,
     ) -> Option<RunOn> {
         if outcome.context_overflow && !recovery.overflowed {
@@ -278,8 +289,10 @@ impl LiveCli {
         &mut self,
         input: &str,
         request: &str,
-        outcome: &claw_engine::TurnOutcome,
+        outcome: &ene_engine::TurnOutcome,
     ) -> Option<(runtime::AutoCompactionEvent, String)> {
+        // Told of it, but not asked: without it the turn cannot go on.
+        self.announce_forced_compaction();
         let event = self
             .runtime
             .runtime
@@ -306,8 +319,11 @@ impl LiveCli {
     pub(crate) fn after_engine_turn(
         &mut self,
         input: &str,
-        outcome: &claw_engine::TurnOutcome,
+        outcome: &ene_engine::TurnOutcome,
     ) -> Option<runtime::AutoCompactionEvent> {
+        let context = u32::try_from(outcome.summary.last_context_tokens).unwrap_or(u32::MAX);
+        let compacts =
+            context < effective_auto_compaction_threshold(&self.model) || self.may_compact("auto");
         let rt = self.runtime.runtime.as_mut()?;
         if let Some(usage) = outcome
             .messages
@@ -317,7 +333,9 @@ impl LiveCli {
         {
             rt.record_usage(usage);
         }
-        let context = u32::try_from(outcome.summary.last_context_tokens).unwrap_or(u32::MAX);
+        if !compacts {
+            return None;
+        }
         rt.auto_compact(input, context)
     }
 
@@ -333,20 +351,34 @@ impl LiveCli {
         let mut sent = input.to_string();
         let mut recovery = TurnRecovery::default();
         // What the runs before a compaction did, for the turn's totals.
-        let mut earlier: Vec<claw_engine::TurnOutcome> = Vec::new();
+        let mut earlier: Vec<ene_engine::TurnOutcome> = Vec::new();
         let mut compactions: Vec<runtime::AutoCompactionEvent> = Vec::new();
+        let stream = crate::stream_json::requested();
         let outcome = loop {
             let mut config = self.engine_config()?;
             config.compact_at = self.compact_at(&recovery);
             let history = self.runtime.session().messages.clone();
+            let live = Rc::new(RefCell::new(crate::stream_json::Messages::new(
+                &self.session.id,
+            )));
+            let mut checkpoint = self.inflight_checkpoint();
+            let shown = Rc::clone(&live);
             let control = TurnControl {
                 attachments: self.pending_attachments.clone(),
                 thread_id: Some(self.session.id.clone()),
-                checkpoint: Some(self.inflight_checkpoint()),
+                checkpoint: Some(Box::new(move |messages| {
+                    if stream {
+                        shown.borrow_mut().update(&messages);
+                    }
+                    checkpoint(messages);
+                })),
                 ..TurnControl::default()
             };
             let outcome =
                 Engine::new(config).run_turn_blocking(&history, &sent, control, |_| {})?;
+            if stream {
+                live.borrow_mut().update(&outcome.messages);
+            }
             for message in outcome.messages.iter().cloned() {
                 self.runtime.session_mut().push_message(message)?;
             }
@@ -358,6 +390,7 @@ impl LiveCli {
             let Some(next) = self.run_on(&sent, input, &outcome, &mut recovery) else {
                 break outcome;
             };
+            self.drop_kept_attachments();
             // Not on stdout: that is the JSON the caller reads.
             if let Some(event) = next.compaction {
                 eprintln!("{}", auto_compaction_notice(&event));
@@ -481,15 +514,14 @@ impl LiveCli {
         // As the classic loop had them: a turn that edited code is reminded
         // to check it, a directory's AGENTS.md comes as the model first works
         // there, and finished background jobs reach the model between steps.
-        config.guards = claw_engine::GuardConfig {
+        config.guards = ene_engine::GuardConfig {
             verify_on_stop: verify_on_stop_enabled(),
             context_hints: Some(session_context_hints()),
             job_notices: true,
         };
         // Sub-agents without an explicit model use this session's model.
         tools::set_default_agent_model(&self.model);
-        config.hooks =
-            Some(runtime::HookRunner::from_feature_config(&feature_config).with_model(&self.model));
+        config.hooks = Some(self.hook_runner(&feature_config));
         config.runtime_tools = mcp_configured;
         config.tool_list = Some(tool_list);
         let resolver = Arc::clone(&cli_executor);
@@ -522,16 +554,16 @@ impl LiveCli {
     }
 }
 
-/// The engine's provider for `model`, set up as claw's turns use it: the
+/// The engine's provider for `model`, set up as ene's turns use it: the
 /// session's client (prompt cache, retry policy), the reply budget, image
 /// support, a local server's thinking budget, and the fallback models.
 pub(crate) fn engine_provider(
     model: &str,
     session_id: &str,
-) -> Result<claw_engine::ClawModelProvider, Box<dyn std::error::Error>> {
+) -> Result<ene_engine::EneModelProvider, Box<dyn std::error::Error>> {
     let client = provider_client::turn_client(model, session_id)?;
     let words_for = session_id.to_string();
-    let mut provider = claw_engine::ClawModelProvider::new(client, model)
+    let mut provider = ene_engine::EneModelProvider::new(client, model)
         .with_error_text(Arc::new(move |error: &api::ApiError| {
             format_user_visible_api_error(&words_for, error)
         }))
@@ -548,7 +580,7 @@ pub(crate) fn engine_provider(
     if !fallback_models_for(&api::resolve_model_alias(model)).is_empty() {
         let primary = model.to_string();
         let active_primary = primary.clone();
-        provider = provider.with_fallbacks(claw_engine::Fallbacks {
+        provider = provider.with_fallbacks(ene_engine::Fallbacks {
             active: Arc::new(move || active_fallback(&active_primary, true)),
             next: Arc::new(move |error: &str, failed: &[String]| {
                 switch_to_fallback(&primary, error, failed, true)
@@ -561,7 +593,7 @@ pub(crate) fn engine_provider(
 
 /// An engine turn as the classic loop reports one: the replies, the tool
 /// results, completions as iterations, and the usage of the turn.
-pub(crate) fn turn_summary(outcome: &claw_engine::TurnOutcome) -> runtime::TurnSummary {
+pub(crate) fn turn_summary(outcome: &ene_engine::TurnOutcome) -> runtime::TurnSummary {
     let of_role = |role: MessageRole| {
         outcome
             .messages
@@ -607,19 +639,167 @@ pub(crate) fn engine_tool_list(
     registry: &GlobalToolRegistry,
     model: &str,
     allowed_tools: Option<AllowedToolSet>,
-) -> claw_engine::ToolList {
+) -> ene_engine::ToolList {
     let registry = registry.clone();
     let model = model.to_string();
     Arc::new(move || {
         sent_tool_definitions(&registry, &model, allowed_tools.as_ref())
             .into_iter()
-            .map(|tool| claw_engine::ToolDefinition {
+            .map(|tool| ene_engine::ToolDefinition {
                 name: tool.name,
                 description: tool.description.unwrap_or_default(),
                 parameters: tool.input_schema,
             })
             .collect()
     })
+}
+
+/// The line a turn ends with: `✻ Baked for 1m 4s · done 10:42 PM`.
+fn turn_end_line(took: std::time::Duration, interrupted: bool, threads: &str) -> String {
+    const VERBS: [&str; 8] = [
+        "Baked",
+        "Brewed",
+        "Churned",
+        "Cogitated",
+        "Cooked",
+        "Crunched",
+        "Sautéed",
+        "Worked",
+    ];
+    if interrupted {
+        return format!(
+            "{TOOL_DIM_STYLE}  ⎿  {STYLE_RESET}{TOOL_ERROR_STYLE}Interrupted{STYLE_RESET}\
+             {TOOL_DIM_STYLE} · What should ene do instead?{STYLE_RESET}"
+        );
+    }
+    let secs = took.as_secs().max(1);
+    let time = match (secs / 3600, secs / 60 % 60, secs % 60) {
+        (0, 0, secs) => format!("{secs}s"),
+        (0, mins, secs) => format!("{mins}m {secs}s"),
+        (hours, mins, secs) => format!("{hours}h {mins}m {secs}s"),
+    };
+    let verb = VERBS[took.subsec_nanos() as usize % VERBS.len()];
+    let now = chrono::Local::now().format("%-I:%M %p");
+    format!("{TOOL_DIM_STYLE}✻ {verb} for {time}{threads} · done {now}{STYLE_RESET}")
+}
+
+/// The `●` in the margin of a reply.
+fn reply_bullet() -> String {
+    match render::current_theme() {
+        render::ThemeName::None => "● ".to_string(),
+        render::ThemeName::Light | render::ThemeName::SolarizedLight => {
+            "\x1b[38;2;0;0;0m●\x1b[39m ".to_string()
+        }
+        _ => "\x1b[38;2;255;255;255m●\x1b[39m ".to_string(),
+    }
+}
+
+/// Prints a tool call at the window's edge, as [`print_foldable`] does.
+fn print_call(render: impl Fn() -> String) {
+    let (mut brief, full) = foldable(render);
+    // A path written out in full is not worth a hint.
+    if full.as_deref().is_some_and(|full| !full.contains('\n')) && !brief.contains('…') {
+        if let Some(plain) = brief.find(EXPAND_HINT).and_then(|at| brief.get(..at)) {
+            brief = plain
+                .trim_end_matches(TOOL_DIM_STYLE)
+                .trim_end()
+                .to_string();
+        }
+    }
+    let mut out = io::stdout();
+    let _ = writeln!(out).and_then(|()| write_folded(&mut out, &brief, full.as_deref()));
+}
+
+/// Prints a resumed session's conversation as it looked when it was held.
+pub(crate) fn show_conversation(messages: &[runtime::ConversationMessage]) {
+    use runtime::{ContentBlock, MessageRole};
+    /// More would only be scrolled past, and takes a while to colour.
+    const MOST: usize = 200;
+    let hidden = messages.len().saturating_sub(MOST);
+    if hidden > 0 {
+        println!("{TOOL_DIM_STYLE}  … {hidden} earlier messages{STYLE_RESET}");
+    }
+    let colored = render::current_theme() != render::ThemeName::None;
+    let width = render::output_cols().unwrap_or(80);
+    let renderer = TerminalRenderer::new();
+    let mut view = TurnView::default();
+    let mut calls: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    for (index, message) in messages.iter().enumerate() {
+        let shown = index >= hidden;
+        if message.role == MessageRole::User && shown {
+            let text: Vec<&str> = message
+                .blocks
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let text = typed_text(&text.join("\n"));
+            if !text.is_empty() {
+                view.group.finish();
+                println!("\n{}", input::submitted_rows("❯ ", &text, width, colored));
+            }
+            continue;
+        }
+        for block in &message.blocks {
+            match block {
+                ContentBlock::Text { text } if shown && message.role == MessageRole::Assistant => {
+                    if let Some(rendered) = view.markdown.push(&renderer, text) {
+                        view.write(&rendered);
+                    }
+                    view.flush();
+                }
+                ContentBlock::ToolUse { id, name, input } => {
+                    calls.insert(id, (name, input));
+                }
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    tool_name,
+                    output,
+                    is_error,
+                } if shown => {
+                    let (name, input) = calls
+                        .get(tool_use_id.as_str())
+                        .copied()
+                        .unwrap_or((tool_name, "{}"));
+                    view.show_tool(None, name, input, output, output, *is_error);
+                }
+                _ => {}
+            }
+        }
+    }
+    view.group.finish();
+    println!();
+}
+
+/// What the user typed of a message: without the reminders and attached
+/// files ene added for the model.
+fn typed_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("<system-reminder>") {
+        out.push_str(before);
+        rest = after
+            .split_once("</system-reminder>")
+            .map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    let kept: Vec<&str> = out
+        .lines()
+        .take_while(|line| !line.ends_with(" (attached with @):"))
+        .collect();
+    kept.join("\n").trim().to_string()
+}
+
+#[cfg(test)]
+mod typed_text_tests {
+    #[test]
+    fn only_what_was_typed_is_left() {
+        let sent = "<system-reminder>date</system-reminder>\nread @a.txt\nplease\n\na.txt (attached with @):\n```\nsecret\n```";
+        assert_eq!(super::typed_text(sent), "read @a.txt\nplease");
+        assert_eq!(super::typed_text("<system-reminder>only"), "");
+    }
 }
 
 /// Draws a turn's events: the root thread's reply streamed as markdown, one
@@ -642,12 +822,29 @@ struct TurnView {
     /// the column and the unfinished word: a new one per chunk put the left
     /// margin before every chunk (gaps between words) and wrapped mid-word.
     out: Option<render::MarginWriter<StopThinkingOnWrite<io::Stdout>>>,
+    /// The reads, searches and commands shown as one line.
+    group: tool_groups::ToolGroup,
 }
 
 impl TurnView {
+    /// Writes a reply's text: a blank line and a `●` before its start.
     fn write(&mut self, text: &str) {
+        let mut text = text;
+        if self.out.is_none() {
+            // The reply starts at its first word, not at blank lines.
+            let rest = text.trim_start_matches(['\r', '\n']);
+            let rest = rest.strip_prefix("\x1b[2K").unwrap_or(rest);
+            text = rest.trim_start_matches('\n');
+            if text.is_empty() {
+                return;
+            }
+            self.group.finish();
+            render::stop_thinking();
+            println!();
+        }
         let out = self.out.get_or_insert_with(|| {
             render::MarginWriter::for_stdout(StopThinkingOnWrite(io::stdout()))
+                .with_bullet(reply_bullet())
         });
         // A failed write to the terminal only loses display, not the turn.
         let _ = write!(out, "{text}").and_then(|()| out.flush());
@@ -700,22 +897,10 @@ impl TurnView {
             }) => {
                 self.flush();
                 let child = self.labels.get(thread).cloned();
-                let (brief, full) = foldable(|| {
-                    let call = format_tool_call_start(name, input);
-                    match &child {
-                        Some(label) => format!("{TOOL_DIM_STYLE}[{label}]{STYLE_RESET} {call}"),
-                        None => call,
-                    }
-                });
-                let mut out = io::stdout();
-                let _ =
-                    writeln!(out).and_then(|()| write_folded(&mut out, &brief, full.as_deref()));
-                if *is_error || !matches!(name.as_str(), "read_file" | "Read") {
-                    let shown = take_raw_result(name, input)
-                        .filter(|_| !*is_error)
-                        .unwrap_or_else(|| output.clone());
-                    print_foldable(|| format_tool_result(name, &shown, *is_error));
-                }
+                let shown = take_raw_result(name, input)
+                    .filter(|_| !*is_error)
+                    .unwrap_or_else(|| output.clone());
+                self.show_tool(child.as_deref(), name, input, output, &shown, *is_error);
                 if matches!(
                     name.as_str(),
                     "write_file" | "Write" | "edit_file" | "Edit" | "NotebookEdit"
@@ -726,6 +911,41 @@ impl TurnView {
                 runtime::turn_keys::print_side_answers();
                 render::start_thinking("thinking");
             }
+        }
+    }
+
+    /// A finished call: part of a group, or its call and result.
+    fn show_tool(
+        &mut self,
+        child: Option<&str>,
+        name: &str,
+        input: &str,
+        output: &str,
+        shown: &str,
+        is_error: bool,
+    ) {
+        // A background job's row stays its own: a click opens it.
+        let kind = tool_groups::kind_of(name)
+            .filter(|_| child.is_none() && !shown.contains("\"backgroundTaskId\":\""));
+        if let Some(kind) = kind {
+            self.group.add(kind, name, input, shown, is_error);
+        } else {
+            self.group.finish();
+            print_call(|| {
+                let call = format_tool_call_start(name, input);
+                let call = tool_groups::with_outcome(&call, is_error);
+                match child {
+                    Some(label) => format!("{TOOL_DIM_STYLE}[{label}]{STYLE_RESET} {call}"),
+                    None => call,
+                }
+            });
+            if is_error || !matches!(name, "read_file" | "Read") {
+                print_foldable(|| format_tool_result(name, shown, is_error));
+            }
+        }
+        if let Some(images) = tool_result_images(output).filter(|_| !is_error) {
+            self.group.finish();
+            render::print_with_margins(&images);
         }
     }
 
@@ -756,21 +976,21 @@ impl TurnView {
                 self.flush();
                 let usage = usage.unwrap_or_default();
                 let clamp = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
-                step_stats::end_step(
-                    &self.model,
-                    runtime::TokenUsage {
-                        input_tokens: clamp(
-                            usage.input_tokens.saturating_sub(usage.cached_input_tokens),
-                        ),
-                        output_tokens: clamp(usage.output_tokens),
-                        cache_creation_input_tokens: 0,
-                        cache_read_input_tokens: clamp(usage.cached_input_tokens),
-                    },
-                );
+                let usage = runtime::TokenUsage {
+                    input_tokens: clamp(
+                        usage.input_tokens.saturating_sub(usage.cached_input_tokens),
+                    ),
+                    output_tokens: clamp(usage.output_tokens),
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: clamp(usage.cached_input_tokens),
+                };
+                step_stats::end_step(&self.model, usage);
+                session_view::add_call(usage);
             }
             AgentEvent::ToolCall { name, args, .. } if ENGINE_TOOLS.contains(&name.as_str()) => {
                 self.flush();
-                print_foldable(|| format_tool_call_start(name, &args.to_string()));
+                self.group.finish();
+                print_call(|| format_tool_call_start(name, &args.to_string()));
             }
             AgentEvent::SubscriptionEvent { name, text } => {
                 self.flush();
@@ -799,8 +1019,9 @@ impl TurnView {
                 let text = self.child_text.remove(thread).unwrap_or_default();
                 if !text.trim().is_empty() {
                     self.flush();
+                    self.group.finish();
                     let rendered = TerminalRenderer::new().markdown_to_ansi(text.trim());
-                    println!("{TOOL_DIM_STYLE}[{label}]{STYLE_RESET}");
+                    println!("\n{TOOL_DIM_STYLE}[{label}]{STYLE_RESET}");
                     self.write(&rendered);
                     self.out = None;
                     println!();
@@ -808,7 +1029,8 @@ impl TurnView {
             }
             AgentEvent::ToolCall { name, args, .. } if ENGINE_TOOLS.contains(&name.as_str()) => {
                 self.flush();
-                print_foldable(|| {
+                self.group.finish();
+                print_call(|| {
                     format!(
                         "{TOOL_DIM_STYLE}[{label}]{STYLE_RESET} {}",
                         format_tool_call_start(name, &args.to_string())

@@ -2,15 +2,15 @@
 
 ## OVERVIEW
 
-Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compose the `claw` CLI and supporting services.
+Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compose the `ene` CLI and supporting services.
 
 ## STRUCTURE
 
 | Crate | Kind | Purpose |
 |---|---|---|
-| `rusty-claude-cli` | bin (`claw`) | Main CLI binary. Package name ≠ binary name. |
-| `claw-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
-| `claw-rag-service` | bin | RAG service. Only crate with `[features]` (`qdrant-index`). |
+| `rusty-claude-cli` | bin (`ene`) | Main CLI binary. Package name ≠ binary name. |
+| `ene-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
+| `ene-rag-service` | bin | RAG service. Only crate with `[features]` (`qdrant-index`). |
 | `mock-anthropic-service` | lib+bin | Mock Anthropic Messages API. Prints `MOCK_ANTHROPIC_BASE_URL`. Dev-dep for CLI and analog tests. |
 | `runtime` | lib | Core: sessions, permissions, MCP, conversation loop, snapshots, background jobs, turn key watcher. 50 modules. |
 | `api` | lib | Provider clients: Anthropic, OpenAI-compat (xAI, OpenAI, DashScope, Ollama). |
@@ -20,8 +20,8 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compos
 | `plugins` | lib | Plugin manifest and lifecycle. |
 | `telemetry` | lib | Request identity + analytics sinks. |
 | `compat-harness` | lib | Extracts upstream TS claude-code manifest/commands/tools for parity comparison. |
-| `claw-web` | lib | `claw --web`: the chat app served to a browser (axum + SSE, server-side Markdown/syntect/mermaid, token-cookie access). Linked into `claw`. |
-| `claw-desktop` | lib (+ bin behind feature `gui`) | Chat-app core shared with `claw-web` (agents, sessions, store, Settings, scheduled tasks); the iced window builds only with `--features gui`. |
+| `ene-web` | lib | `ene --web`: the chat app served to a browser (axum + SSE, server-side Markdown/syntect/mermaid, token-cookie access). Linked into `ene`. |
+| `ene-desktop` | lib (+ bin behind feature `gui`) | Chat-app core shared with `ene-web` (agents, sessions, store, Settings, scheduled tasks); the iced window builds only with `--features gui`. |
 
 Dependency direction: `rusty-claude-cli` → tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
 
@@ -29,9 +29,9 @@ Dependency direction: `rusty-claude-cli` → tools/commands/runtime/api/plugins.
 
 - **Parity testing**: `mock_parity_scenarios.json` at workspace root, loaded via `CARGO_MANIFEST_DIR/../../mock_parity_scenarios.json`. Scripts in `scripts/` (`run_mock_parity_harness.sh`, `run_mock_parity_diff.py`).
 - **CI**: `.github/workflows/rust-ci.yml` (fmt, clippy, test, docs, Windows smoke) and `release.yml` (v* tag builds for linux-x64/macos-arm64/windows-x64).
-- **Committed test fixtures**: `.clawd-agents/`, `.omc/`, `.sandbox-home/` are checked-in harness dotdirs.
+- **Committed test fixtures**: `.ene-agents/`, `.omc/`, `.sandbox-home/` are checked-in harness dotdirs.
 - **Docs**: `PARITY.md`, `TUI-ENHANCEMENT-PLAN.md` (historical), `README.md` alongside this file; `../ARCHITECTURE.md` and `../MANUAL.md` at the repo root.
-- **Install**: `../scripts/install-local.sh` builds release and installs `claw` to `~/.local/bin`.
+- **Install**: `../scripts/install-local.sh` builds release and installs `ene` to `~/.local/bin`.
 
 ## CONVENTIONS
 
@@ -43,7 +43,7 @@ No `rustfmt.toml` or `clippy.toml`. Stock defaults only.
 
 TUI rule: formatting fns take `&mut impl Write` where practical. The REPL editor (`input.rs`), streaming renderer (`render.rs`) and turn status line (`runtime/src/turn_keys.rs`) do write ANSI sequences directly; keep new terminal code within those modules.
 
-Library crates don't carry the `claw-` prefix. Binary crates do (except legacy `rusty-claude-cli`).
+Library crates don't carry the `ene-` prefix. Binary crates do (except legacy `rusty-claude-cli`).
 
 Workspace version is `0.1.3`, `publish = false`, MIT license.
 
@@ -55,7 +55,7 @@ No rust-toolchain file, no MSRV. CI pins `dtolnay/rust-toolchain@stable`.
 - Don't add `unsafe` code. The lint is set to `forbid`, not `deny`. You can't `#[allow]` it.
 - Don't create dependencies from `commands` → `tools`. The arrow goes `tools` → `commands`.
 - Don't scatter terminal escape handling outside `input.rs`, `render.rs` and `turn_keys.rs`.
-- Don't add features to crates other than `claw-rag-service` without good reason; the workspace is feature-lean by design.
+- Don't add features to crates other than `ene-rag-service` without good reason; the workspace is feature-lean by design.
 
 ## COMMANDS
 
@@ -76,8 +76,8 @@ cargo test --workspace
 
 # Build specific binary
 cargo build -p rusty-claude-cli
-cargo build -p claw-analog
-cargo build -p claw-rag-service
+cargo build -p ene-analog
+cargo build -p ene-rag-service
 cargo build -p mock-anthropic-service
 ```
 

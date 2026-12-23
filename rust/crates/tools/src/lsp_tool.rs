@@ -292,7 +292,7 @@ fn start_server(spec: &ServerSpec, root: &Path) -> Result<Arc<Server>, String> {
     });
     let reader_server = Arc::downgrade(&server);
     std::thread::Builder::new()
-        .name(format!("claw-lsp-{}", spec.language))
+        .name(format!("ene-lsp-{}", spec.language))
         .spawn(move || read_messages(stdout, &pending, &diagnostics, &reader_server))
         .map_err(|error| error.to_string())?;
 
@@ -317,7 +317,7 @@ fn start_server(spec: &ServerSpec, root: &Path) -> Result<Arc<Server>, String> {
                 },
                 "workspace": { "symbol": {}, "workspaceFolders": true, "configuration": true }
             },
-            "clientInfo": { "name": "claw" }
+            "clientInfo": { "name": "ene" }
         }),
         Duration::from_secs(60),
     )?;
@@ -526,7 +526,7 @@ fn server_for_file(path: &Path) -> Result<Arc<Server>, String> {
 fn server_alive(server: &Arc<Server>) -> bool {
     // A dead server's stdin write fails; checking the child needs &mut.
     server
-        .send(&json!({ "jsonrpc": "2.0", "method": "$/claw/ping", "params": {} }))
+        .send(&json!({ "jsonrpc": "2.0", "method": "$/ene/ping", "params": {} }))
         .is_ok()
 }
 
@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn project_root_finds_the_marker() {
-        let dir = std::env::temp_dir().join(format!("claw-lsp-root-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-lsp-root-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("go.mod"), "module x\n").unwrap();
         assert_eq!(project_root(&dir.join("src/main.go")), dir);
@@ -879,7 +879,7 @@ mod tests {
         if !super::on_path("clangd") {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("claw-lsp-c-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ene-lsp-c-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("main.c");
         std::fs::write(

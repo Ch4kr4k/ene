@@ -13,7 +13,7 @@ pub(crate) fn render_repl_help() -> String {
         "  Tab                  Complete commands, modes, and recent sessions".to_string(),
         "  Ctrl-C               Clear input (or exit on empty prompt)".to_string(),
         "  Shift+Enter/Ctrl+J   Insert a newline".to_string(),
-        "  Auto-save            .claw/sessions/<workspace-fingerprint>/<session-id>.jsonl"
+        "  Auto-save            .ene/sessions/<workspace-fingerprint>/<session-id>.jsonl"
             .to_string(),
         "  Resume latest        /resume latest".to_string(),
         "  Browse sessions      /session list".to_string(),
@@ -111,13 +111,13 @@ pub(crate) fn status_json_value(
     allowed_tools: Option<&AllowedToolSet>,
     format_selection: Option<&OutputFormatSelection>,
 ) -> serde_json::Value {
-    // #143: top-level `status` marker so claws can distinguish
+    // #143: top-level `status` marker so agents can distinguish
     // a clean run from a degraded run (config parse failed but other fields
     // are still populated). `config_load_error` carries the parse-error string
     // when present; it's a string rather than a typed object in Phase 1 and
     // will join the typed-error taxonomy in Phase 2 (ROADMAP §4.44).
     // `config_load_error_kind` is the machine-readable kind token derived from
-    // `classify_error_kind` so downstream claws can switch on it directly.
+    // `classify_error_kind` so downstream agents can switch on it directly.
     let degraded = context.config_load_error.is_some();
     let model_source = provenance.map(|p| p.source.as_str());
     let model_raw = provenance.and_then(|p| p.raw.clone());
@@ -208,7 +208,7 @@ pub(crate) fn status_json_value(
             "session": context.session_path.as_ref().map_or_else(|| "live-repl".to_string(), |path| path.display().to_string()),
             "session_id": context.session_path.as_ref().and_then(|path| {
                 // Session files are named <session-id>.jsonl directly under
-                // .claw/sessions/. Extract the stem (drop the .jsonl extension).
+                // .ene/sessions/. Extract the stem (drop the .jsonl extension).
                 path.file_stem().map(|n| n.to_string_lossy().into_owned())
             }),
             "session_lifecycle": context.session_lifecycle.json_value(),
@@ -263,7 +263,7 @@ pub(crate) fn status_context(
     // #456: count only paths that exist on disk, matching check_config_health behavior.
     let discovered_config_files = loader.discover().iter().filter(|e| e.path.exists()).count();
     // #143: degrade gracefully on config parse failure rather than hard-fail.
-    // `claw doctor` already does this; `claw status` now matches that contract
+    // `ene doctor` already does this; `ene status` now matches that contract
     // so that one malformed `mcpServers.*` entry doesn't take down the whole
     // health surface (workspace, git, model, permission, sandbox can still be
     // reported independently).
@@ -281,7 +281,7 @@ pub(crate) fn status_context(
                 let err_kind = classify_error_kind(&err_string);
                 (
                     0,
-                    // Fall back to defaults for sandbox resolution so claws still see
+                    // Fall back to defaults for sandbox resolution so agents still see
                     // a populated sandbox section instead of a missing field. Defaults
                     // produce the same output as a runtime config with no sandbox
                     // overrides, which is the right degraded-mode shape: we cannot
@@ -373,7 +373,7 @@ pub(crate) fn format_status_report(
     let mut blocks: Vec<String> = Vec::new();
     if let Some(err) = context.config_load_error.as_deref() {
         blocks.push(format!(
-            "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial status\n  Details          {err}\n  Hint             `claw doctor` classifies config parse errors; fix the listed field and rerun"
+            "Config load error\n  Status           fail\n  Summary          runtime config failed to load; reporting partial status\n  Details          {err}\n  Hint             `ene doctor` classifies config parse errors; fix the listed field and rerun"
         ));
     }
     // #148: render Model source line after Model, showing where the string

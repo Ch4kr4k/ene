@@ -187,12 +187,12 @@ pub(crate) fn memory_scope_path(path: &Path) -> PathBuf {
         return PathBuf::from(".");
     };
     let parent_name = parent.file_name().and_then(|name| name.to_str());
-    if matches!(parent_name, Some(".claw" | ".claude")) {
+    if matches!(parent_name, Some(".ene" | ".claude")) {
         return parent.parent().unwrap_or(parent).to_path_buf();
     }
     if matches!(parent_name, Some("rules" | "rules.local")) {
         if let Some(grandparent) = parent.parent() {
-            if grandparent.file_name().and_then(|name| name.to_str()) == Some(".claw") {
+            if grandparent.file_name().and_then(|name| name.to_str()) == Some(".ene") {
                 return grandparent.parent().unwrap_or(grandparent).to_path_buf();
             }
         }
@@ -245,7 +245,7 @@ pub(crate) fn unloaded_memory_candidates(
     let mut missing = Vec::new();
     let mut cursor = Some(cwd);
     while let Some(dir) = cursor {
-        for name in ["CLAW.md", "AGENTS.md"] {
+        for name in ["ENE.md", "AGENTS.md"] {
             let candidate = dir.join(name);
             if candidate.is_file() && !loaded.iter().any(|path| path == &candidate) {
                 missing.push(candidate.display().to_string());
@@ -278,16 +278,16 @@ pub(crate) struct StatusContext {
     pub(crate) boot_preflight: BootPreflightSnapshot,
     pub(crate) sandbox_status: runtime::SandboxStatus,
     pub(crate) binary_provenance: BinaryProvenance,
-    /// #143: when `.claw.json` (or another loaded config file) fails to parse,
+    /// #143: when `.ene.json` (or another loaded config file) fails to parse,
     /// we capture the parse error here and still populate every field that
     /// doesn't depend on runtime config (workspace, git, sandbox defaults,
     /// discovery counts). Top-level JSON output then reports
-    /// `status: "degraded"` so claws can distinguish "status ran but config
+    /// `status: "degraded"` so agents can distinguish "status ran but config
     /// is broken" from "status ran cleanly".
     pub(crate) config_load_error: Option<String>,
     /// #143: machine-readable kind for the config load error, derived from
     /// `classify_error_kind`. Included in JSON output alongside the human
-    /// readable string so downstream claws can switch on the kind token
+    /// readable string so downstream agents can switch on the kind token
     /// instead of regex-scraping the prose.
     pub(crate) config_load_error_kind: Option<&'static str>,
     pub(crate) mcp_validation: McpValidationSummary,

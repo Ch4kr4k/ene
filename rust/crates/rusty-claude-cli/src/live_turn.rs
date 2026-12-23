@@ -19,6 +19,18 @@ impl LiveCli {
     /// Runs one request, wrapped in a checkpoint (REPL only) and prefixed
     /// with notices about background jobs that exited since the last turn.
     pub(crate) fn run_turn(&mut self, input: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let prompt = self.with_context(input);
+        self.run_prepared_turn(input, &prompt, true)
+    }
+
+    /// [`Self::run_turn`] for `prompt`, which is `input` with its context.
+    /// `stop_hooks`: whether the user's `Stop` hooks have a say in its end.
+    fn run_prepared_turn(
+        &mut self,
+        input: &str,
+        prompt: &str,
+        stop_hooks: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // A learning review still running would hold a one-slot local
         // server; the user's turn comes first.
         learning::cancel();
@@ -29,25 +41,29 @@ impl LiveCli {
             self.runtime.session().clone(),
             self.effective_system_prompt(),
         );
-        let prompt = Self::with_job_notices(input);
+        session_view::turn_starts(self.view());
         self.begin_checkpoint(input);
         let _ = tools::leangate::take_edited_files();
-        let mut result = self.run_turn_inner(&prompt);
+        let mut result = self.run_turn_inner(prompt);
         if result.is_ok() {
             result = self.lean_gate_rounds();
         }
         if result.is_ok() && !self.last_turn_was_stopped() {
             if let Some(report) = image_check(self.runtime.session()) {
                 println!(
-                    "  {TOOL_DIM_STYLE}⎿ Some images in the reply do not load; claw asks for working ones{STYLE_RESET}"
+                    "  {TOOL_DIM_STYLE}⎿ Some images in the reply do not load; ene asks for working ones{STYLE_RESET}"
                 );
                 result = self.run_turn_inner(&report);
             }
+        }
+        if result.is_ok() && stop_hooks {
+            result = self.stop_hook_rounds();
         }
         self.finish_checkpoint();
         // Shell commands and sub-agents change files too.
         diff_panel::refresh();
         // Shift+Tab pressed while the turn ran: switch modes now it is over.
+        self.step_reasoning_effort(runtime::turn_keys::take_effort_steps());
         if let Err(error) = self.cycle_permission_mode_by(runtime::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
@@ -68,7 +84,7 @@ impl LiveCli {
                 break;
             };
             println!(
-                "  {TOOL_DIM_STYLE}⎿ LeanGate: the edited files have type errors; claw fixes them before finishing{STYLE_RESET}"
+                "  {TOOL_DIM_STYLE}⎿ LeanGate: the edited files have type errors; ene fixes them before finishing{STYLE_RESET}"
             );
             self.run_turn_inner(&report)?;
         }
@@ -78,11 +94,11 @@ impl LiveCli {
 
     /// On the way out of a substantial session, one turn that saves what it
     /// learned (decisions, facts, mistakes, preferences) to auto memory.
-    /// Esc skips it; `"memoryReflectOnExit": false` or `CLAW_MEMORY_REFLECT=0`
+    /// Esc skips it; `"memoryReflectOnExit": false` or `ENE_MEMORY_REFLECT=0`
     /// turns it off.
     pub(crate) fn reflect_before_exit(&mut self) {
         if self.runtime.usage().turns() < REFLECT_MIN_TURNS
-            || std::env::var("CLAW_MEMORY_REFLECT")
+            || std::env::var("ENE_MEMORY_REFLECT")
                 .is_ok_and(|v| matches!(v.as_str(), "0" | "false" | "off"))
         {
             return;
@@ -104,7 +120,7 @@ impl LiveCli {
         println!(
             "  {TOOL_DIM_STYLE}⎿ Saving what this session learned to memory (Esc skips)…{STYLE_RESET}"
         );
-        if let Err(error) = self.run_turn(&prompt) {
+        if let Err(error) = self.run_prepared_turn(&prompt, &prompt, false) {
             eprintln!("reflection skipped: {error}");
         }
     }
@@ -144,7 +160,8 @@ impl LiveCli {
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let summary = self.run_engine_turn_quiet(input)?;
+        let prompt = self.with_context(input);
+        let summary = self.run_quiet_turn_to_stop(&prompt)?;
         let final_text = final_assistant_text(&summary);
         println!("{final_text}");
         Ok(())
@@ -154,7 +171,8 @@ impl LiveCli {
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let summary = self.run_engine_turn_quiet(input)?;
+        let prompt = self.with_context(input);
+        let summary = self.run_quiet_turn_to_stop(&prompt)?;
         println!(
             "{}",
             json!({
@@ -176,7 +194,19 @@ impl LiveCli {
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut summary = self.run_engine_turn_quiet(input)?;
+        let prompt = self.with_context(input);
+        let stream = crate::stream_json::requested();
+        if stream {
+            crate::stream_json::emit(&json!({
+                "type": "system",
+                "subtype": "init",
+                "session_id": self.session.id,
+                "cwd": env::current_dir()?.display().to_string(),
+                "model": self.model,
+                "permission_mode": self.permission_mode.as_str(),
+            }));
+        }
+        let mut summary = self.run_quiet_turn_to_stop(&prompt)?;
         // Background work the turn started (shell jobs, sub-agents) reports
         // back with a notice; each one starts another turn, as in the REPL.
         // The answers of the turns before the last are `earlier_results`.
@@ -184,35 +214,43 @@ impl LiveCli {
         let deadline = std::time::Instant::now() + background_wait_limit();
         while let Some(notices) = wait_for_background_notices(deadline) {
             earlier_results.push(final_assistant_text(&summary));
-            summary = self.run_engine_turn_quiet(&Self::with_job_notices(&notices))?;
+            summary = self.run_quiet_turn_to_stop(&Self::with_job_notices(&notices))?;
         }
-        println!(
-            "{}",
-            json!({
-                "message": final_assistant_text(&summary),
-                "earlier_results": earlier_results,
-                "model": self.model,
-                "iterations": summary.iterations,
-                "auto_compaction": summary.auto_compaction.map(|event| json!({
-                    "removed_messages": event.removed_message_count,
-                    "notice": auto_compaction_notice(&event),
-                })),
-                "tool_uses": collect_tool_uses(&summary),
-                "tool_results": collect_tool_results(&summary),
-                "prompt_cache_events": collect_prompt_cache_events(&summary),
-                "usage": {
-                    "input_tokens": summary.usage.input_tokens,
-                    "output_tokens": summary.usage.output_tokens,
-                    "cache_creation_input_tokens": summary.usage.cache_creation_input_tokens,
-                    "cache_read_input_tokens": summary.usage.cache_read_input_tokens,
-                },
-                "estimated_cost": cost::Price::of(&self.model).dollars(summary.usage).map(format_usd),
-            })
-        );
+        let mut report = json!({
+            "message": final_assistant_text(&summary),
+            "earlier_results": earlier_results,
+            "model": self.model,
+            "iterations": summary.iterations,
+            "auto_compaction": summary.auto_compaction.map(|event| json!({
+                "removed_messages": event.removed_message_count,
+                "notice": auto_compaction_notice(&event),
+            })),
+            "tool_uses": collect_tool_uses(&summary),
+            "tool_results": collect_tool_results(&summary),
+            "prompt_cache_events": collect_prompt_cache_events(&summary),
+            "usage": {
+                "input_tokens": summary.usage.input_tokens,
+                "output_tokens": summary.usage.output_tokens,
+                "cache_creation_input_tokens": summary.usage.cache_creation_input_tokens,
+                "cache_read_input_tokens": summary.usage.cache_read_input_tokens,
+            },
+            "estimated_cost": cost::Price::of(&self.model).dollars(summary.usage).map(format_usd),
+        });
+        if stream {
+            report["type"] = json!("result");
+            report["subtype"] = json!("success");
+            report["is_error"] = json!(self.turn_failure.is_some());
+            report["result"] = report["message"].clone();
+            report["session_id"] = json!(self.session.id);
+        }
+        println!("{report}");
         Ok(())
     }
 
     pub(crate) fn compact(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.may_compact("manual") {
+            return Ok(());
+        }
         let result = self
             .runtime
             .compact_with_model_summary(CompactionConfig::default());
@@ -260,7 +298,7 @@ impl LiveCli {
 
     /// `/ultraplan <task>`: Claude Code drafted plans in the cloud; here a
     /// read-only planning turn researches with parallel explorers and
-    /// writes the plan to `.claw/plans/`, without changing code.
+    /// writes the plan to `.ene/plans/`, without changing code.
     pub(crate) fn run_ultraplan(
         &mut self,
         task: Option<&str>,
@@ -330,10 +368,10 @@ impl LiveCli {
 }
 
 /// How long `-p` waits for background work to report back:
-/// `CLAW_PRINT_BACKGROUND_WAIT_SECS` (default 600; 0 never waits).
+/// `ENE_PRINT_BACKGROUND_WAIT_SECS` (default 600; 0 never waits).
 fn background_wait_limit() -> Duration {
     Duration::from_secs(
-        env::var("CLAW_PRINT_BACKGROUND_WAIT_SECS")
+        env::var("ENE_PRINT_BACKGROUND_WAIT_SECS")
             .ok()
             .and_then(|value| value.trim().parse().ok())
             .unwrap_or(600),
@@ -352,7 +390,7 @@ fn wait_for_background_notices(deadline: std::time::Instant) -> Option<String> {
         let agents_running = tools::list_agents()
             .iter()
             .any(|(_, _, status)| status == "running");
-        if (jobs.running_ids().is_empty() && !agents_running)
+        if (jobs.running_ids().is_empty() && !agents_running && !tools::workflow::any_running())
             || std::time::Instant::now() >= deadline
         {
             return None;

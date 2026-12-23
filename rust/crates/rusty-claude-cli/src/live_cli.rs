@@ -3,6 +3,36 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// Commands that take the name of a theme, an output style, a skill or an
+/// agent, with each name. The files are read once a minute at most.
+fn named_arguments(cwd: &Path) -> Vec<String> {
+    type Cached = (std::time::Instant, PathBuf, Vec<String>);
+    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, dir, names)) = cache.as_ref() {
+        if dir == cwd && at.elapsed() < std::time::Duration::from_secs(60) {
+            return names.clone();
+        }
+    }
+    let mut names: Vec<String> = render::ThemeName::ALL
+        .iter()
+        .map(|theme| format!("/theme {}", theme.as_str()))
+        .collect();
+    for style in crate::claude_commands::output_style_names(cwd) {
+        names.push(format!("/output-style {style}"));
+    }
+    for (skill, _, _) in commands::skill_inventory(cwd).unwrap_or_default() {
+        names.push(format!("/skills show {skill}"));
+    }
+    for agent in commands::custom_agents(cwd) {
+        names.push(format!("/agents show {}", agent.name));
+    }
+    *cache = Some((std::time::Instant::now(), cwd.to_path_buf(), names.clone()));
+    names
+}
+
 impl LiveCli {
     pub(crate) fn new(
         model: String,
@@ -65,49 +95,37 @@ impl LiveCli {
         self.reasoning_effort = effort;
     }
 
+    /// Shift+Up/Down presses: `steps` efforts up, or down when negative.
+    pub(crate) fn step_reasoning_effort(&mut self, steps: i32) {
+        if steps == 0 {
+            return;
+        }
+        let now = self.reasoning_effort.clone().unwrap_or_default();
+        self.set_reasoning_effort(Some(runtime::turn_keys::effort_after(&now, steps)));
+        self.refresh_footer_status();
+    }
+
     pub(crate) fn startup_banner(&self) -> String {
         let cwd = env::current_dir().map_or_else(
             |_| "<unknown>".to_string(),
             |path| path.display().to_string(),
         );
-        let status = status_context(None).ok();
-        let git_branch = status
-            .as_ref()
-            .and_then(|context| context.git_branch.as_deref())
-            .unwrap_or("unknown");
-        let workspace = status.as_ref().map_or_else(
-            || "unknown".to_string(),
-            |context| context.git_summary.headline(),
-        );
-        let session_path = self.session.path.strip_prefix(Path::new(&cwd)).map_or_else(
-            |_| self.session.path.display().to_string(),
-            |path| path.display().to_string(),
-        );
-        format!(
-            "\x1b[38;5;196m\
- ██████╗██╗      █████╗ ██╗    ██╗\n\
-██╔════╝██║     ██╔══██╗██║    ██║\n\
-██║     ██║     ███████║██║ █╗ ██║\n\
-██║     ██║     ██╔══██║██║███╗██║\n\
-╚██████╗███████╗██║  ██║╚███╔███╔╝\n\
- ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝\x1b[0m \x1b[38;5;208mCode\x1b[0m\n\n\
-  \x1b[2mModel\x1b[0m            {}\n\
-  \x1b[2mPermissions\x1b[0m      {}\n\
-  \x1b[2mBranch\x1b[0m           {}\n\
-  \x1b[2mWorkspace\x1b[0m        {}\n\
-  \x1b[2mDirectory\x1b[0m        {}\n\
-  \x1b[2mSession\x1b[0m          {}\n\
-  \x1b[2mAuto-save\x1b[0m        {}\n\n\
-  Type \x1b[1m/help\x1b[0m for commands · \x1b[1m/status\x1b[0m for live context · \x1b[2m/resume latest\x1b[0m jumps back to the newest session · \x1b[1m/diff\x1b[0m then \x1b[1m/commit\x1b[0m to ship · \x1b[2mTab\x1b[0m for workflow completions · \x1b[2mShift+Enter\x1b[0m for newline\n\
-  \x1b[1m!\x1b[0mcmd runs a shell command · \x1b[1m#\x1b[0m note saves to AGENTS.md · \x1b[1m@\x1b[0mpath attaches a file · \x1b[2mShift+Tab\x1b[0m permission mode · \x1b[2mCtrl+R\x1b[0m search history",
-            self.model,
-            permission_mode_title(self.permission_mode.as_str(), risky_commands_always_ask()),
-            git_branch,
-            workspace,
-            cwd,
-            self.session.id,
-            session_path,
-        )
+        let provider = provider_label(detect_provider_kind(&self.model));
+        let dim = runtime::turn_keys::DIM_SGR;
+        // The mascot, and beside it the name and version, then what it
+        // runs with.
+        let beside = [
+            format!(
+                "\x1b[1mEne\x1b[0m {dim}v{}\x1b[0m",
+                env!("CARGO_PKG_VERSION")
+            ),
+            format!("{dim}{} · {provider}\x1b[0m", self.model),
+            format!("{dim}{cwd}\x1b[0m"),
+            format!(
+                "{dim}Type \x1b[0m/help{dim} for commands · Tab for workflow completions\x1b[0m"
+            ),
+        ];
+        crate::mascot::still(&beside)
     }
 
     /// The prompt of `/server:name args` when `server` is a connected MCP
@@ -153,7 +171,7 @@ impl LiveCli {
         // and model names once /model has fetched them.
         if let Ok(config) = ConfigLoader::default_for(env::current_dir()?).load() {
             for name in config.mcp().servers().keys() {
-                for action in ["show", "enable", "disable", "reconnect"] {
+                for action in ["show", "enable", "disable", "reconnect", "login", "logout"] {
                     candidates.push(format!("/mcp {action} {name}"));
                 }
             }
@@ -198,6 +216,7 @@ impl LiveCli {
                 candidates.push(format!("/advisor {model}"));
             }
         }
+        candidates.extend(named_arguments(&env::current_dir()?));
         candidates.sort();
         candidates.dedup();
         Ok(candidates)
@@ -257,6 +276,18 @@ impl LiveCli {
             SlashCommand::DiffPanel { mode } => Self::run_diff_panel(mode.as_deref())?,
             SlashCommand::Background { prompt } => self.run_background(prompt.as_deref())?,
             SlashCommand::ListAgents => Self::run_list_agents()?,
+            SlashCommand::Workflows { args } => {
+                panes::run_workflows(args.as_deref());
+                false
+            }
+            SlashCommand::Pane { args } => {
+                panes::run_command(args.as_deref());
+                false
+            }
+            SlashCommand::Voice { mode } => {
+                voice::run_command(mode.as_deref())?;
+                false
+            }
             SlashCommand::Stop { id } => Self::run_stop(id.as_deref())?,
             SlashCommand::ReloadPlugins => self.run_reload_plugins()?,
             SlashCommand::SkillDoctor => Self::run_skill_doctor()?,
@@ -372,12 +403,7 @@ impl LiveCli {
                 false
             }
             SlashCommand::Stats => {
-                let usage = UsageTracker::from_session(self.runtime.session()).cumulative_usage();
-                println!(
-                    "{}\n\n{}",
-                    format_cost_report(Some(&self.model), usage),
-                    step_stats::report()
-                );
+                self.view().stats();
                 false
             }
             SlashCommand::Exit => false,

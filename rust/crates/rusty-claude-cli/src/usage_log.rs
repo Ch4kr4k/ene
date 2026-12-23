@@ -1,4 +1,4 @@
-//! The usage log, `~/.claw/usage.jsonl`: a line per model call with its time,
+//! The usage log, `~/.ene/usage.jsonl`: a line per model call with its time,
 //! model, folder and token counts, and nothing of what was said. It also has
 //! the calls a session forgets (compaction, `/clear`, rewind), and those of
 //! sub-agents and summaries.
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use runtime::TokenUsage;
 use serde_json::{json, Value};
 
-/// Past this size the log loses its older half when claw starts.
+/// Past this size the log loses its older half when ene starts.
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ fn append(path: &std::path::Path, model: &str, usage: TokenUsage) -> std::io::Re
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    // One write, so lines of several claws do not mix.
+    // One write, so lines of several agents do not mix.
     options.open(path)?.write_all(line.as_bytes())
 }
 
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn calls_are_kept_and_the_oldest_go_first() {
-        let folder = std::env::temp_dir().join(format!("claw-usage-log-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("ene-usage-log-{}", std::process::id()));
         let path = folder.join("usage.jsonl");
         assert_eq!(read_from(&path), []);
         let usage = |input_tokens| TokenUsage {

@@ -1,4 +1,4 @@
-//! Slash commands run against a resumed session (claw --resume ... /cmd).
+//! Slash commands run against a resumed session (ene --resume ... /cmd).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -85,7 +85,7 @@ pub(crate) fn run_resume_command(
             Ok(ResumeCommandOutcome {
                 session: cleared,
                 message: Some(format!(
-                    "Session cleared\n  Mode             resumed session reset\n  Previous session {previous_session_id}\n  Backup           {}\n  Resume previous  claw --resume {}\n  Session file     {}",
+                    "Session cleared\n  Mode             resumed session reset\n  Previous session {previous_session_id}\n  Backup           {}\n  Resume previous  ene --resume {}\n  Session file     {}",
                     backup_path.display(),
                     backup_path.display(),
                     session_path.display()
@@ -281,7 +281,7 @@ report
                 // error_kind:interactive_only + non-null hint instead of unknown+null.
                 let skill_name = args.as_deref().unwrap_or("<skill>");
                 return Err(format!(
-                    "interactive_only: /skills {skill_name} invocation requires a live session.\nStart `claw` and run `/skills {skill_name}` inside the REPL, or use `claw -p <prompt>` with skill context."
+                    "interactive_only: /skills {skill_name} invocation requires a live session.\nStart `ene` and run `/skills {skill_name}` inside the REPL, or use `ene -p <prompt>` with skill context."
                 ).into());
             }
             let cwd = env::current_dir()?;
@@ -298,7 +298,7 @@ report
                 // emits error_kind:interactive_only + non-null hint instead of unknown+null.
                 // Orchestrators can now detect this and switch to a live REPL instead of retrying.
                 return Err(format!(
-                    "interactive_only: /plugins {action} requires a live session to reload the plugin runtime.\nStart `claw` and run `/plugins {action}` inside the REPL, or use `claw plugins {action}` as a direct CLI command."
+                    "interactive_only: /plugins {action} requires a live session to reload the plugin runtime.\nStart `ene` and run `/plugins {action}` inside the REPL, or use `ene plugins {action}` as a direct CLI command."
                 ).into());
             }
             let cwd = env::current_dir()?;
@@ -463,6 +463,9 @@ report
         | SlashCommand::DiffPanel { .. }
         | SlashCommand::Background { .. }
         | SlashCommand::ListAgents
+        | SlashCommand::Workflows { .. }
+        | SlashCommand::Pane { .. }
+        | SlashCommand::Voice { .. }
         | SlashCommand::Stop { .. }
         | SlashCommand::SkillDoctor
         | SlashCommand::TerminalSetup
@@ -502,7 +505,7 @@ report
         | SlashCommand::Rewind { .. }
         | SlashCommand::AddDir { .. }
         | SlashCommand::Setup => Err(
-            "interactive_only: this slash command works only in a live session.\nOpen the session with `claw --resume <session>` (no command after it) and run it there."
+            "interactive_only: this slash command works only in a live session.\nOpen the session with `ene --resume <session>` (no command after it) and run it there."
                 .into(),
         ),
     }

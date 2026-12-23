@@ -4,8 +4,8 @@
 //! greps the rest when it needs it. Before this, bash kept only the first
 //! 16 KiB, so a long build log lost exactly the errors at its end.
 //!
-//! Files go to `~/.claw/tool-output/` (outside the project, so nothing is
-//! left in the repository); claw's file tools read there without asking.
+//! Files go to `~/.ene/tool-output/` (outside the project, so nothing is
+//! left in the repository); ene's file tools read there without asking.
 //! Files older than a week are removed when a new one is saved.
 
 use std::fs;
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn long_output_keeps_its_start_and_end_and_is_saved_whole() {
-        let home = std::env::temp_dir().join(format!("claw-spill-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("ene-spill-{}", std::process::id()));
         let text = format!("START\n{}\nerror: the end", "x".repeat(50_000));
         let cut = spill_long_in(&home, &text, 3_000, "bash");
         assert!(cut.len() < 3_400, "{}", cut.len());

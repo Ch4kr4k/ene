@@ -1,6 +1,6 @@
-# Claw Code Manual
+# Ene Manual
 
-How to use `claw` day to day: the interactive session, keys, permissions,
+How to use `ene` day to day: the interactive session, keys, permissions,
 slash commands, undo, settings and troubleshooting. For scripting, JSON output
 and the full flag reference, see [`USAGE.md`](./USAGE.md). For how it works
 inside, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
@@ -9,25 +9,35 @@ inside, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 ```bash
 git clone https://github.com/ultraworkers/claw-code
-cd claw-code
-scripts/install-local.sh          # release build, installs claw to ~/.local/bin
-scripts/install-local.sh --all    # also installs claw-analog
-claw doctor                       # first health check
+cd ene
+scripts/install-local.sh          # release build, installs ene to ~/.local/bin
+scripts/install-local.sh --all    # also installs ene-analog
+ene doctor                       # first health check
 ```
 
-With the launcher setup (a `~/.local/bin/claw` script that runs
-`~/.local/lib/claw/claw` against a local llama.cpp server), use
-`scripts/install-claw.sh`: it builds and installs the binary to
-`~/.local/lib/claw/` and installs the launchers kept in `scripts/wrappers/`
-(`claw`, `llama-gpu` and its `llama-gpu.service` user unit) through
+With the launcher setup (a `~/.local/bin/ene` script that runs
+`~/.local/lib/ene/ene` against a local llama.cpp server), use
+`scripts/install-ene.sh`: it builds and installs the binary to
+`~/.local/lib/ene/` and installs the launchers kept in `scripts/wrappers/`
+(`ene`, `llama-gpu` and its `llama-gpu.service` user unit) through
 `scripts/install-wrappers.sh`, backing up any that differ.
 
 `PREFIX_BIN=/some/dir scripts/install-local.sh` installs somewhere else. If
-`~/.local/bin/claw` is a launcher script (one that `exec`s the real binary),
-the script is left alone and the binary goes to `~/.local/lib/claw/claw`.
+`~/.local/bin/ene` is a launcher script (one that `exec`s the real binary),
+the script is left alone and the binary goes to `~/.local/lib/ene/ene`.
 Without the script: `cd rust && cargo build --release`, then use
-`rust/target/release/claw`. Do **not** use `cargo install claw-code`, which
+`rust/target/release/ene`. Do **not** use `cargo install claw-code`, which
 installs an unrelated deprecated stub.
+
+### Coming from claw
+
+ene was called claw until 2026-12-23. The first time it runs it moves
+`~/.claw` to `~/.ene` (sessions, settings and keys included) and leaves a link
+at the old path; `~/.config/claw` moves to `~/.config/ene` the same way. In a project it moves `.claw`, `.claw.json`,
+`.clawd-todos.json` and `.clawd-agents` to their `.ene` names, unless they are
+in git: rename those yourself with `git mv`. Existing `.ene` files are never
+overwritten. `CLAW_*` and `CLAWD_*` variables are read as `ENE_*`; when both
+are set, `ENE_*` wins.
 
 ## 2. Connect a model
 
@@ -40,14 +50,14 @@ export XAI_API_KEY="..."                                    # xAI
 export OLLAMA_HOST="http://127.0.0.1:11434"                 # local Ollama
 ```
 
-Or run `claw setup` (or `/setup` inside the REPL) for the interactive provider
+Or run `ene setup` (or `/setup` inside the REPL) for the interactive provider
 wizard: Anthropic, xAI, OpenAI, DashScope or any OpenAI-compatible endpoint.
-It saves to `~/.claw/settings.json` with owner-only permissions; environment
+It saves to `~/.ene/settings.json` with owner-only permissions; environment
 variables you set yourself take precedence over the saved key. Choose a model with `--model` or `/model`:
 
 ```bash
-claw --model sonnet
-claw --model qwen3:latest        # use the exact tag your local server exposes
+ene --model sonnet
+ene --model qwen3:latest        # use the exact tag your local server exposes
 ```
 
 To use Claude, OpenAI, OpenRouter or other cloud providers alongside Ollama,
@@ -59,7 +69,7 @@ Local servers (llama.cpp, vLLM, LM Studio) are covered in
 With the launcher setup, `llama-gpu` runs llama.cpp in router mode: every model
 in `~/.config/llama-gpu/models.ini` (repo copy: `scripts/wrappers/llama-models.ini`)
 is available, and `/model local/<section>` (e.g. `/model local/qwen4-35b-a3b-uncensored`,
-or an alias of your own from `"aliases"` in `~/.claw/settings.json`) switches to
+or an alias of your own from `"aliases"` in `~/.ene/settings.json`) switches to
 it mid-session. The server loads the model on the first request and unloads the
 previous one, so the first reply after a switch waits for the load. The default
 local model is OpenUncensored's Qwen4-35B-A3B Uncensored
@@ -79,29 +89,29 @@ and `llama-gpu-switch status` shows which one is running.
 ## 3. Start a session
 
 ```bash
-claw                               # interactive REPL in the current directory
-claw "explain src/main.rs"         # one-shot prompt, then exit
-claw --resume latest               # continue the last session here
-claw -C ../other-project           # run against another directory
+ene                               # interactive REPL in the current directory
+ene "explain src/main.rs"         # one-shot prompt, then exit
+ene --resume latest               # continue the last session here
+ene -C ../other-project           # run against another directory
 ```
 
-`claw --resume [latest|<session-id>]` reopens that session in the REPL (with
-slash commands after it, as in `claw --resume latest /status`, it runs them
-and exits instead). On `/exit`, claw prints the `claw --resume <id>` line for
+`ene --resume [latest|<session-id>]` reopens that session in the REPL (with
+slash commands after it, as in `ene --resume latest /status`, it runs them
+and exits instead). On `/exit`, ene prints the `ene --resume <id>` line for
 the session you just left. A new REPL in a folder with a session from the last
 three days names it under the banner (its first request and age, and whether
 it stopped mid-turn) with the `/resume` line that continues it: a task started
 over with "continue from the folder" loses what the earlier session knew.
 
-Each session file (`.claw/sessions/<workspace>/<id>.jsonl`) has two files
+Each session file (`.ene/sessions/<workspace>/<id>.jsonl`) has two files
 next to it:
 
 - `<id>.jsonl.transcript`: every message the session ever had, oldest first.
   Compaction rewrites the session file without the messages it summarized;
-  the transcript keeps them, for looking back at how a long task went. claw
+  the transcript keeps them, for looking back at how a long task went. ene
   never reads it.
 - `<id>.jsonl.inflight`: the running turn's steps so far, rewritten after each
-  model reply and removed when the turn's messages are saved. If claw is
+  model reply and removed when the turn's messages are saved. If ene is
   killed or crashes mid-turn, the next turn (or `/resume`) adds those steps to
   the session and says how many it recovered (a last reply whose tool calls
   never ran is left out).
@@ -115,28 +125,28 @@ edits show as a coloured diff. Replies and tool output keep a two-column
 margin on both sides and wrap inside it; wrapped lines keep their indent,
 list-bullet indent and the `|` gutter of tool output.
 
-### Web app (`claw --web`)
+### Web app (`ene --web`)
 
-`claw --web` runs the chat app in your browser: a small server inside the
-`claw` binary, nothing else to install. It prints a link and opens it
-(`--no-open` doesn't); **Claw** in rofi and other app launchers does the same
-(installed by `scripts/install-claw.sh`). Starting it again while it runs just
+`ene --web` runs the chat app in your browser: a small server inside the
+`ene` binary, nothing else to install. It prints a link and opens it
+(`--no-open` doesn't); **Ene** in rofi and other app launchers does the same
+(installed by `scripts/install-ene.sh`). Starting it again while it runs just
 opens the browser to the running one. Ctrl+C in its terminal, or **Settings >
 General > Stop server**, stops it and every chat's agent.
 
 ```
-claw --web                      # http://127.0.0.1:8787 (or the next free port)
-claw --web --port 9000          # a fixed port
-claw --web --host 0.0.0.0       # reachable from other machines (see Access)
-claw web                        # the same as claw --web
+ene --web                      # http://127.0.0.1:8787 (or the next free port)
+ene --web --port 9000          # a fixed port
+ene --web --host 0.0.0.0       # reachable from other machines (see Access)
+ene web                        # the same as ene --web
 ```
 
-Each chat runs `claw desktop-agent` in its working folder, so settings,
+Each chat runs `ene desktop-agent` in its working folder, so settings,
 permissions, tools, models and sessions are the same as in the terminal.
 Chats live in the server: reloading the page, or opening a second tab, shows
 the same chats, and a reply keeps streaming while no tab is open.
 
-- **Access:** the link carries a token (kept in `~/.claw/web-token`, readable
+- **Access:** the link carries a token (kept in `~/.ene/web-token`, readable
   only by you); opening it once stores it in the browser as a cookie, so later
   visits need only the address. Every request needs it, the server answers
   only to the names it listens as, and changes must come from the page itself,
@@ -159,12 +169,12 @@ the same chats, and a reply keeps streaming while no tab is open.
   replaces it and every reply after it, in the app and the saved session.
   **Retry** under the last reply sends the last message again.
 - **Attach:** 📎, pasting, or dropping files on the message box uploads them
-  to `~/.claw/web-uploads/` and adds `[Attached file: path]` lines; images are
+  to `~/.ene/web-uploads/` and adds `[Attached file: path]` lines; images are
   sent to the model as pictures (a model without vision gets `visionModel`'s
   description) and show as thumbnails in your message.
 - **Chats and terminal sessions:** the sidebar's **Chats** are the ones
   started in the app (blue edge), **Terminal sessions** the ones started with
-  `claw` in a terminal (green edge); click one to read and continue it. ⟳ at
+  `ene` in a terminal (green edge); click one to read and continue it. ⟳ at
   the bottom looks through your home folder for older terminal sessions.
   **Open** lists chats that have no session file yet (incognito ones, or a
   first reply still running). Search filters by title and folder.
@@ -176,10 +186,10 @@ the same chats, and a reply keeps streaming while no tab is open.
   when closed or when the server stops.
 - **Working folder:** new chats start in the default folder (`~/ws/tmp` when
   it exists; Settings > General). The 📁 chip in a new chat's header picks
-  another with a folder browser (of the machine claw runs on). A started chat
+  another with a folder browser (of the machine ene runs on). A started chat
   keeps its folder.
 - **Projects:** **＋ New** under Projects: a name, a folder (created if
-  missing) and instructions, saved to `<folder>/.claw/instructions.md` so claw
+  missing) and instructions, saved to `<folder>/.ene/instructions.md` so ene
   follows them there from the terminal too. Chats in the folder are listed
   under the project; **＋** starts one, ⚙ edits or removes the project (its
   folder and chats stay).
@@ -192,13 +202,13 @@ the same chats, and a reply keeps streaming while no tab is open.
   model show their options as buttons, plus a field for your own answer.
 - **Background work:** while a chat has background shells or monitors, a
   card above the message box lists them with **Stop** and **Stop all**. When
-  one finishes or reports, claw continues on its own (a note says so).
-- **Composer:** Enter sends, Shift+Enter adds a line. While claw works,
+  one finishes or reports, ene continues on its own (a note says so).
+- **Composer:** Enter sends, Shift+Enter adds a line. While ene works,
   **Queue** sends a message it reads before its next step and **■ Stop**
   (Ctrl+Shift+Backspace) ends the reply and any command it runs. Slash
   commands such as `/compact`, `/btw` and `/fallback` work. A local model's
   progress reading a long prompt shows as a bar.
-- **Notifications:** when a reply is ready or claw needs approval while the
+- **Notifications:** when a reply is ready or ene needs approval while the
   tab is hidden (or the chat isn't the one on screen), the browser notifies
   you (it asks for permission on your first message).
 - **Keys:** Ctrl+B sidebar, Alt+N new chat, Alt+Shift+N incognito, Ctrl+K
@@ -206,73 +216,74 @@ the same chats, and a reply keeps streaming while no tab is open.
   windows and phones get the sidebar as an overlay.
 - **Settings** (bottom of the sidebar, or Ctrl+,):
   - *General:* default folder, light/dark theme, text size, notifications,
-    thinking shown expanded, running scheduled tasks while claw web is not
+    thinking shown expanded, running scheduled tasks while ene web is not
     running, finding terminal sessions, stopping the server.
   - *Skills:* install from a folder, a `SKILL.md`/`.md` file, a `.zip`/`.skill`
-    archive or a git URL into `~/.claw/skills`; open or remove installed ones.
+    archive or a git URL into `~/.ene/skills`; open or remove installed ones.
   - *MCP servers:* add a local server (a command line plus `KEY=value`
     environment lines) or a remote one (an `https://` URL plus `Name: value`
-    header lines), or remove one. Saved in `~/.claw/settings.json`
+    header lines), or remove one. Saved in `~/.ene/settings.json`
     (`mcpServers`), so the terminal uses them too; new chats connect to them.
-  - *Tools:* every built-in tool claw has, each with a switch. Switched-off
-    tools go to `permissions.deniedTools`, which claw refuses and no longer
+  - *Tools:* every built-in tool ene has, each with a switch. Switched-off
+    tools go to `permissions.deniedTools`, which ene refuses and no longer
     offers to the model.
   - *Scheduled tasks:* a name, a cron schedule (`0 9 * * *`, `*/30 * * * *`,
-    `@daily`, presets in the list), a folder and a prompt. claw web runs it in
+    `@daily`, presets in the list), a folder and a prompt. ene web runs it in
     a new chat at those times and notifies you; **Run now** runs it at once.
-    **Run scheduled tasks while claw --web is not running** installs a
-    systemd user timer (`claw-scheduled-tasks.timer`, every minute) that runs
-    `claw --run-due-tasks`: due tasks run with `claw prompt` in their folder
+    **Run scheduled tasks while ene --web is not running** installs a
+    systemd user timer (`ene-scheduled-tasks.timer`, every minute) that runs
+    `ene --run-due-tasks`: due tasks run with `ene prompt` in their folder
     while no app is open, notify you with the start of the answer, and log to
-    `~/.claw/scheduled-tasks.log`; a task missed while the computer was off
+    `~/.ene/scheduled-tasks.log`; a task missed while the computer was off
     runs once at the next tick, not once per missed time. A task whose
     previous run is still going is skipped until that run ends. Turning it off
     removes the timer. Such runs have no one to approve commands, so calls
     that need approval are refused.
 
 Commands run without a terminal, so prompts such as `emerge --ask` cannot be
-answered; claw tells the model to use non-interactive flags, and adds a hint
+answered; ene tells the model to use non-interactive flags, and adds a hint
 to the output when a command fails that way.
 
 The app keeps its projects, chat titles, preferences and scheduled tasks in
-`~/.claw/desktop.json` (shared with the old desktop window); agent errors go to
-`~/.claw/desktop-agent.log`.
+`~/.ene/desktop.json` (shared with the old desktop window); agent errors go to
+`~/.ene/desktop-agent.log`.
 
-#### The old desktop window
+#### The old desktop window (deprecated)
 
-The iced desktop app (`crates/claw-desktop`) is kept but no longer built by
-default. Build it with `cargo build -p claw-desktop --features gui` (needs GTK
-3), or `scripts/install-claw.sh --desktop`; then `claw desktop` or
-`claw-desktop` opens it. Without it, `claw desktop` opens `claw --web`. It
+`ene --web` replaced the iced desktop app. Its code (`crates/ene-desktop`) is
+kept but compiled only when asked for, and `scripts/install-ene.sh` removes a
+window installed earlier. Build it with `cargo build -p ene-desktop --features gui` (needs GTK
+3), or `scripts/install-ene.sh --desktop`; then `ene desktop` or
+`ene-desktop` opens it. Without it, `ene desktop` opens `ene --web`. It
 shares projects, titles, preferences and scheduled tasks with the web app.
 
 ### Editors (ACP)
 
-`claw acp serve` runs claw as an [Agent Client Protocol](https://agentclientprotocol.com)
+`ene acp serve` runs ene as an [Agent Client Protocol](https://agentclientprotocol.com)
 agent on stdin/stdout, so an editor that speaks ACP, such as Zed, can use it
 as its agent. In Zed's `settings.json`:
 
 ```json
 "agent_servers": {
-  "claw": { "command": "claw", "args": ["acp", "serve"] }
+  "ene": { "command": "ene", "args": ["acp", "serve"] }
 }
 ```
 
-Each agent thread starts one `claw acp serve` in the folder the editor opens
+Each agent thread starts one `ene acp serve` in the folder the editor opens
 it for; settings, permissions, sandbox, tools, models and the saved session
 are the same as in the terminal. The editor shows the reply and thinking as
 they stream, each tool call with its result, and asks you before calls that
 need approval (Allow once, Always allow, Deny). Stop in the editor stops the
 turn as Esc does. Files you attach are passed as paths, or with their text
 when the editor sends it; pictures are attached as in the desktop app.
-Reopening an earlier thread loads its claw session and shows the
+Reopening an earlier thread loads its ene session and shows the
 conversation again. MCP servers configured in the editor (stdio and HTTP)
-are added to claw's own for that thread; one of claw's with the same name
+are added to ene's own for that thread; one of ene's with the same name
 wins. Slash commands such as `/compact`, `/cost` or `/undo` typed as a
 prompt run as in the desktop app.
 
 Not supported yet: modes, `AskUserQuestion` (the model decides and says
-so), and the editor's file system and terminals. `claw acp` (without `serve`) prints this status;
+so), and the editor's file system and terminals. `ene acp` (without `serve`) prints this status;
 `--output-format json` gives it as JSON.
 
 ### Full-screen view
@@ -280,10 +291,17 @@ so), and the editor's file system and terminals. `claw acp` (without `serve`) pr
 Like Claude Code, the interactive REPL draws the whole terminal window: the
 conversation fills the top and the input box and status line stay at the
 bottom, even while you scroll back. The status line shows the permission
-mode, the model, context used of the window, the session (last 8
-characters; the full id is in `/status`) and running shells; what does not
-fit the width is left off from the right. The bottom area grows for a long prompt,
-the `/` menu, an approval or a question, and shrinks back afterwards.
+mode and running shells on the left, and the reasoning effort, the model and
+the context used on the right; what does not fit the width is left off. The
+bottom area grows for a long prompt, the `/` menu (above the input box), an
+approval or a question, and shrinks back afterwards.
+
+Reads, searches and commands made one after the other are one line, such as
+`Read 2 files, ran 1 shell command · 1 failed`, that grows as they finish;
+click it or press Ctrl+O for each call with its output. An edit has a block of
+its own with its diff, where the words that changed stand out.
+Opened while calls are still coming in, it stays open and grows. The tool that
+is running shows over the activity row once it has taken half a second.
 
 | Key | Action |
 |---|---|
@@ -294,19 +312,23 @@ the `/` menu, an approval or a question, and shrinks back afterwards.
 | Click and drag | Select conversation text; it is copied to the clipboard when you let go (*Copied N characters* shows briefly). Dragging past the top or bottom edge scrolls. A click clears the selection |
 | Click on a cut-short tool call, result or thinking line | Expand it in place: the whole command or file content the agent wrote, the whole output, the whole reasoning. Click it again to collapse it |
 | Ctrl+O | Expand every cut-short item; press again to collapse them all (also works while a reply is running) |
+| Click a file name (`src/main.rs`, `main.rs:12`) | Open the file beside the conversation, at that line. ✕, or Esc at an empty prompt, closes it. In a narrow window it opens over the conversation |
+| Click a link | Open it in the browser; pointing at it shows the address |
+| Click an image | Show it large; Esc closes it |
+| Shift + wheel, or a sideways wheel or touchpad swipe | Scroll wide code and tables sideways: they are cut at the edge (`›`) instead of wrapped |
 | Click **N shells** in the status line | Watch a background job's output live (see [Background jobs](#9-background-jobs)) |
 
 Tool calls and results longer than a few lines, and the agent's thinking,
 are shown cut short with *(ctrl+o to expand)*; the full text stays in memory
-for this session's window. Without full-screen mode (`CLAW_FULLSCREEN=0`,
+for this session's window. Without full-screen mode (`ENE_FULLSCREEN=0`,
 `/tui default`) they stay cut short.
 
 While you are scrolled up, new output does not move the view. Selected text
 is copied with `wl-copy`, `xclip`, `xsel` or `pbcopy`, or else through the
 terminal (OSC 52). Selection covers the conversation, not the input box; for
 the terminal's own selection hold **Shift** while dragging. Resizing the window rewraps the conversation. When you leave
-claw, the conversation is printed into the terminal's history, so it is still
-there to scroll through. Set `CLAW_FULLSCREEN=0` for the previous inline view
+ene, the window goes back to what it showed before, with only the
+`ene --resume …` line added; resuming shows the conversation again. Set `ENE_FULLSCREEN=0` for the previous inline view
 (output in the terminal's own history, input box under the last line).
 
 ### Diffs and the diff panel
@@ -318,8 +340,8 @@ the row, syntax-coloured, with a few unchanged lines around them. Long lines
 wrap with their `+`/`-` marker; a long diff ends with `… +N more lines`.
 
 In the full-screen view, a **diff panel** on the right shows what is
-uncommitted in the working tree (against `HEAD`, new files included; claw's
-own `.claw/` files left out): `N files changed +A -R`, one row per file with
+uncommitted in the working tree (against `HEAD`, new files included; ene's
+own `.ene/` files left out): `N files changed +A -R`, one row per file with
 its counts, then each file's diff. It updates after every edit and every turn.
 
 | | |
@@ -327,15 +349,15 @@ its counts, then each file's diff. It updates after every edit and every turn.
 | Mouse wheel over the panel | Scroll the panel (the conversation stays where it is) |
 | Click its ✕ | Close it for this session (`/diffpanel` opens it again) |
 | Window narrower than 110 columns | A box above the input box says so instead; its ✕ dismisses it |
-| `/diffpanel [on\|off]` | Show or hide it; saved (`"diffPanel": "off"` in `~/.claw/settings.json`) |
-| `CLAW_DIFF_PANEL=0` | Turn it off for one run |
+| `/diffpanel [on\|off]` | Show or hide it; saved (`"diffPanel": "off"` in `~/.ene/settings.json`) |
+| `ENE_DIFF_PANEL=0` | Turn it off for one run |
 
 The panel takes two fifths of the window. It appears only when something has
 changed.
 
 ### Your own keys
 
-`~/.claw/keybindings.json` binds keys in the input box, ahead of the
+`~/.ene/keybindings.json` binds keys in the input box, ahead of the
 built-in ones (`/keybindings` creates it and lists the actions):
 
 ```json
@@ -362,12 +384,15 @@ built-in key off. Changes apply at the next prompt.
 | Enter | Send |
 | Shift+Enter, Alt+Enter, Ctrl+J, or a trailing `\` | New line |
 | Up / Down | Previous / next history entry (in multi-line input, moves between lines first) |
-| Tab | Complete a `/command` or an `@path` |
+| Tab | Complete a `/command` and its arguments (`/theme`, `/output-style`, `/skills show`, `/mcp show`, folders after `/add-dir` and `/cd`, …) or an `@path` |
+| Shift+Up / Shift+Down | More / less reasoning effort (low, medium, high), shown in the status line; also works while a reply is running, for what you send next. Not when `lockedEffortLevel` is set |
+| Ctrl+_ or Ctrl+Z | Undo the last change to the input, a word at a time |
 | `/` | Opens the command menu; type to filter, Up/Down to pick, Tab to complete, Enter to run, Esc to hide |
 | Esc | Hide the menu; with no menu open, clear the input |
 | Ctrl+C | Clear the input. On an empty input: shows *Press Ctrl-C again to exit*; a second press within 2 s exits |
 | Ctrl+D | Delete the character under the cursor. On an empty input: press twice to exit |
 | Ctrl+L | Clear the screen |
+| Ctrl+V | Attach the clipboard's image as `[Image #1]`, or paste clipboard text (on X11 needs `xclip`); images also work while a reply is running |
 | Ctrl+A / Ctrl+E, Home / End | Start / end of line |
 | Ctrl+W, Ctrl/Alt+Backspace | Delete the previous word |
 | Ctrl+U / Ctrl+K | Delete to start / end of line |
@@ -376,7 +401,7 @@ built-in key off. Changes apply at the next prompt.
 The input is highlighted as you type (`code`, **bold**, headings, fences,
 `/commands`, `@paths`). Pasted text keeps its newlines and never submits on
 its own; a large paste collapses to `[Pasted text #1 +40 lines]` and is
-expanded when sent. History is saved to `~/.claw/history.jsonl`.
+expanded when sent. History is saved to `~/.ene/history.jsonl`.
 
 Mention files with `@path` (Tab completes them) so the agent reads them. See
 [`docs/navigation-file-context.md`](./docs/navigation-file-context.md).
@@ -389,7 +414,7 @@ Mention files with `@path` (Tab completes them) so the agent reads them. See
 | Ctrl+C | Stop the reply (same as Esc; the program keeps running) |
 | Typing + Enter | Queue a message. It is passed to the agent before its next step (after the tools it is running, or right after its reply, which then goes on in the same turn), shown as `> text (sent to the agent)` |
 | Typing + Ctrl+Enter | Send it now: queue the message (with any already queued) and cut off the reply being written, so the agent reads it at once and goes on in the same turn (`(reply cut off to send your message)`). A tool that is running finishes first. Needs a terminal with the kitty keyboard protocol (kitty, Ghostty, WezTerm, foot); elsewhere Ctrl+Enter is a plain Enter |
-| `/` | Opens the same command menu as at the prompt, under the input row: ↑/↓ select, Tab completes, Enter runs the selected command, Esc closes the menu (the reply keeps running) |
+| `/` | Opens the same command menu as at the prompt, above the input row: ↑/↓ select, Tab completes, Enter runs the selected command, Esc closes the menu (the reply keeps running) |
 | `/command` + Enter | Runs a slash command. Commands that only show something or change the view (`/help`, `/todos`, `/tasks`, `/diff`, `/config`, `/agents`, `/skills`, `/hooks`, `/focus`, `/diffpanel`, `/theme`, `/color`, `/stop`, `/keybindings`, `/version`, `/sandbox`) run at once; the others (`/model`, `/compact`, `/cost`, …) show `(runs when the reply ends)` and run then. Slash commands are never passed to the agent |
 | Typing without Enter | Kept and pre-filled at the next prompt |
 | Ctrl+O | Expand or collapse every cut-short tool call, result and thinking block (full-screen mode) |
@@ -401,36 +426,65 @@ At the bottom of the window, a block shows what is happening, what you are
 typing and the status line:
 
 ```text
-✻ Pondering… (1m 12s · ↓ 2.3k tokens · writing · esc to interrupt)
-────────────────────────────────────────────────
-❯  type to queue a message for the agent
-────────────────────────────────────────────────
-  ⏵⏵ auto mode on (shift+tab to cycle) · local/qwen3.6 · ctx 6.3k/16k (39%)
+  Running 1 shell command…
+  ⎿  $ cargo test
+
+✻ Pondering… (1m 12s · ↓ 2.3k tokens)
+
+────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt    local/qwen3.6 · ctx 6.3k/16k (39%)
 ```
 
-| Activity | Meaning |
-|---|---|
-| **Thinking…** | Waiting for the model, or it is reasoning |
-| **Writing…** | Reply text is arriving |
-| **Working…** | The model went quiet mid-reply. After 20 s it adds *silent 45s · the model may be writing a file*: local models (Ollama) send a tool call only once it is complete, so a long file arrives all at once |
-| **Preparing write_file…** | The model is streaming a tool call (providers that stream them) |
-| **Running bash · cargo test…** | A tool is running |
+Above that line is the tool that is running. After the time and tokens come
+*thinking* (waiting for the model, or it is reasoning), or a note when the
+model went quiet mid-reply: after 20 s it says *silent 45s · the model may be
+writing a file*, as local models (Ollama) send a tool call only once it is
+complete, so a long file arrives in one piece. A turn ends with how long it
+took: `✻ Cooked for 1m 4s · done 10:42 PM`.
 
 The time counts the whole request; tokens are an estimate of what the model
 has sent. The input row shows what you are typing and how many messages are
 queued (`[2 queued · ↑ to edit]`). When you stop a reply, queued messages go back into the input box
 instead of running. A `/btw` question typed during a reply is not passed to
 the running task: it is answered at once, beside it, from the conversation as
-last sent to the model (no tools), and the answer is printed as soon as it
-arrives (the input row shows `answering /btw…` meanwhile). A `local/` model
+last sent to the model (no tools), in a [side chat](#side-chat-btw). A `local/` model
 served with `--parallel 1` (llama-gpu's default) answers it only once the
-running step is done, so claw waits up to 15 minutes for it there (3 for
+running step is done, so ene waits up to 15 minutes for it there (3 for
 hosted models); set `auxiliaryModel` to answer side questions elsewhere at
-once. claw --web works the
+once. ene --web works the
 same way: a message sent while the agent works is queued for its next step, and
 `/btw <question>` is answered without starting a turn.
 
-With `CLAW_FULLSCREEN=0` (inline view), the block follows the reply down
+Many commands also run at once, beside the reply, instead of waiting for its
+end: `/usage`, `/cost`, `/stats`, `/status`, `/files`, `/copy`, `/history`,
+`/context`, `/export`, `/session list`, `/memory` (list, review, share, approve,
+forget), `/permissions list`, `/sandbox status`, `/help <search>`,
+`/changelog`, `/release-notes`, `/mcp list|show`, `/add-dir`, `/doctor`. The
+others say `(runs when the reply ends)` and do that. `/usage` and the like
+count the running turn's requests so far. Commands are coloured while you type
+them and where they are shown.
+
+### Side chat (`/btw`)
+
+`/btw <question>` asks something beside the conversation: the answer is not
+kept in it, and a running reply goes on. In the full-screen view the chat is a
+pane to the right of the conversation (on a narrow terminal, or with
+`ENE_FULLSCREEN=0`, a box above the input). Follow-up questions know the
+earlier ones of the same chat.
+
+| Key | Does |
+|---|---|
+| Ctrl+X Tab | Move the typing between the chat and the prompt |
+| Enter (in the chat) | Ask a follow-up |
+| Esc | Back to the prompt |
+| Ctrl+X c | Copy the last answer |
+| Ctrl+X f | Fork: a new session that goes on with the question and answer |
+| Ctrl+X s | Send the question and answer into the conversation |
+| Ctrl+X x, the ✕, or `/btw` | Hide the chat; `/btw` shows it again |
+
+With `ENE_FULLSCREEN=0` (inline view), the block follows the reply down
 the screen and stays at the bottom once the screen is full; the reply scrolls
 into the terminal's history above it, and a line still being written is
 shown at the top of the block until it ends.
@@ -486,18 +540,32 @@ edits it would make, the risks and how to verify, without attempting them.
 more than the current mode, you are asked:
 
 ```text
-  Allow? [y]es / [a]lways for `sudo emerge` this session / [N]o:
+ Bash command
+ Update the package tree
+
+ sudo emerge --sync
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for sudo emerge
+   3. No
+
+ tab to amend · esc to cancel
 ```
 
-- **y**: allow this one call.
-- **a**: allow it for the rest of the session. For bash, this covers the
+Pick with ↑/↓ and Enter, or press the number. For an edit or a new file, the
+change is shown as a diff.
+
+- **1** (or `y`): allow this one call.
+- **2** (or `a`): allow it for the rest of the session. For bash, this covers the
   first two words of the risky command, so approving `sudo emerge` does not
   approve `sudo rm`, and `rm -rf` stays separate from `rm`. Targets are not
   part of it: approving `kill 1234` covers every `kill`, `pkill llama-server`
   every `pkill` (likewise `killall`, `shutdown`, `reboot`, `poweroff`,
   `halt`), and a second word that is a number or a path is ignored. The
   desktop app's **Always allow** works the same way.
-- **N** (or Enter): refuse. The model is told and continues.
+- **3** (or `n`, Esc): refuse. The model is told and continues.
+- **Tab**: refuse, and type what to do instead.
 - **No one to answer** (stdin not a terminal and at its end: a script,
   a scheduled task, `< /dev/null`): the call is refused, and the model is
   told nobody can approve it, not to reach the same result another way, and
@@ -567,13 +635,72 @@ what to do instead) and moves on to the next prompt.
 ### SSH key passphrases
 
 Commands the agent runs have no terminal, so `ssh` (and `git push`/`pull`
-over ssh) cannot prompt on it. In the REPL, claw sets `SSH_ASKPASS` for those
+over ssh) cannot prompt on it. In the REPL, ene sets `SSH_ASKPASS` for those
 commands to a helper that asks you instead: a `🔑 Enter passphrase for key …`
 line appears, typing shows as `•`, Enter sends and Esc cancels. The answer
 goes straight to `ssh`; the model never sees it. Host-key `yes/no` questions
 use the same line, with the answer visible. If you set `SSH_ASKPASS`
-yourself, or a running `ssh-agent` already holds the key, claw leaves ssh
+yourself, or a running `ssh-agent` already holds the key, ene leaves ssh
 alone. You do not need to give the agent your passphrase.
+
+For an **unattended run**, where there is no one to type at the prompt, set
+`ENE_SSH_PASSWORD` on the command itself and ene answers the password
+prompt from it, with no socket and no human — the way `sshpass -e` works. For
+example `ENE_SSH_PASSWORD='…' ssh user@host …`, or the same in front of
+`scp` or a git-over-ssh command. Host-key `yes/no` questions are never
+answered from it (pair it with `-o StrictHostKeyChecking=accept-new`). When
+the variable is not set, ene falls back to asking you at the 🔑 prompt (and,
+with no terminal to ask on, fails the command rather than hanging).
+
+To keep the secret off the command line, the environment and the transcript,
+pass a **handle** instead of the password:
+
+- `ENE_SSH_PASSWORD=@cred:NAME` reads the credential from
+  `~/.ene/creds/NAME` (a file you keep `0600`; override the directory with
+  `ENE_CONFIG_HOME`). This is also where the agent can drop a password it
+  recovered, to reuse it for the session without the plaintext ever appearing.
+- `ENE_SSH_PASSWORD=@file:PATH` reads it from any file (a dumped-credentials
+  file, say).
+
+A missing or unreadable handle fails closed — ene never falls back to using
+the handle text as the password. As a safety net, a plaintext secret that does
+reach a command (`ENE_SSH_PASSWORD=literal`, `sshpass -p …`, `--password …`)
+is masked as `••••••` in the tool line **and in the saved session transcript**;
+`@cred:`/`@file:` handles stay visible so you can see which credential ran.
+
+**sudo.** The same bridge answers a `sudo` password prompt: run `sudo -A …`
+(sudo only consults an askpass helper with `-A`) and set `ENE_SUDO_PASSWORD`
+— a literal, or a `@cred:`/`@file:` handle, exactly like the ssh one. It is a
+separate variable so a sudo password is never sent to an ssh prompt or the
+other way round. Example: `ENE_SUDO_PASSWORD=@cred:boxpw sudo -A whoami`.
+
+### Rules of Engagement (scope guard)
+
+For authorised security work, you can tell ene which targets are in scope so
+an autonomous run cannot stray off them. Drop an `engagement.json` in
+`~/.ene/` (or a project `./.ene/`; both are merged):
+
+```json
+{ "allow": ["10.49.128.0/24", "*.lab.internal"], "deny": ["10.49.128.1"] }
+```
+
+Entries are an IPv4 address, an IPv4 CIDR, an exact hostname, or `*.domain`
+(matches the domain and its subdomains). With a file present:
+
+- **`deny`** blocks *every* command that reaches one of those hosts.
+- **`allow`** applies only to commands that run a recognised offensive or
+  scanning tool (`nmap`, `hydra`, `sqlmap`, `ssh`, …); their targets must be in
+  scope. Your own tooling (`git`, `curl`, `pip`) to an out-of-scope host is not
+  blocked — only attacks are constrained.
+
+A refused command is not run; ene says why. With no `engagement.json`, nothing
+is enforced.
+
+This is a best-effort **policy** layer, not a kernel boundary: it checks the
+targets it can see in the command — IP/CIDR, `user@host`, and `scheme://host`.
+A target hidden in a file (`nmap -iL targets.txt`) or a bare hostname is not
+checked, so for a hard boundary pair it with network isolation (the sandbox's
+`isolate_network`).
 
 ## 7. Slash commands
 
@@ -586,19 +713,21 @@ remain read-only; the new editing operations require a live session.
 
 | Command | What it does |
 |---|---|
-| `/config key=value ...` (`/settings`) | Save validated settings to `.claw/settings.local.json` and apply them to this session. `/config --help` lists keys; `/config edit` opens the file in `$VISUAL` or `$EDITOR` |
+| `/config key=value ...` (`/settings`) | Save validated settings to `.ene/settings.local.json` and apply them to this session. `/config --help` lists keys; `/config edit` opens the file in `$VISUAL` or `$EDITOR` |
 | `/permissions list` | Show effective permission rules |
 | `/permissions add allow\|ask\|deny <rule>` | Add a project-local rule; for example `/permissions add allow Bash(git status)` |
 | `/permissions remove allow\|ask\|deny <rule>` | Remove a project-local rule. Rules inherited from other files must be edited in those files; rules across scopes are additive |
-| `/memory [list\|on\|off]` | Inspect memories or persist the project's automatic-memory preference. `CLAW_AUTO_MEMORY=0` still takes precedence |
-| `/memory edit [project\|user\|auto]` | Edit the project's `CLAUDE.md`, the user's Claw `CLAUDE.md`, or the automatic-memory index, then reload instructions |
-| `/memory review`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
+| `/memory [list\|on\|off]` | Inspect memories or persist the project's automatic-memory preference. `ENE_AUTO_MEMORY=0` still takes precedence |
+| `/memory edit [project\|user\|auto]` | Edit the project's `CLAUDE.md`, the user's Ene `CLAUDE.md`, or the automatic-memory index, then reload instructions |
+| `/memory share <name>` | Move a project memory to the shared folder, loaded in every project |
+| `/memory review [all]`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
 | `/sandbox [status\|on\|off\|toggle]` | Bare `/sandbox` (or `status`) only reports; `on`, `off` or `toggle` change the project's sandbox request. The status report distinguishes requested protection from protection supported and active on this machine |
+| `/mcp login <server>`, `/mcp logout <server>` | Sign in to an MCP server in the browser (OAuth), or delete that sign-in. Also `ene mcp login <server>` |
 | `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery; existing transport limitations remain: Streamable HTTP servers connect, legacy SSE, WebSocket and OAuth-only remote servers do not |
-| `/changelog` (was `/release-notes`) | Display the Claw changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
+| `/changelog` (was `/release-notes`) | Display the Ene changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
 | `/terminal-setup` | Install Shift+Enter in VS Code/Cursor terminal keybindings, preserving unrelated entries and creating a backup. Existing files must be strict JSON; JSONC comments or conflicting terminal bindings produce an error without changing the file. Other terminal types still need manual setup |
 | `/ide [status\|open [code\|cursor\|zed]]` | Show terminal/workspace information or launch an installed editor on this workspace; no IDE RPC connection is established |
-| `/heapdump` | Save a private JSON report of process memory metrics and session counts under `~/.claw/diagnostics`. This Rust process has no JavaScript heap; the report contains neither conversation text nor credentials |
+| `/heapdump` | Save a private JSON report of process memory metrics and session counts under `~/.ene/diagnostics`. This Rust process has no JavaScript heap; the report contains neither conversation text nor credentials |
 | `/vim [on\|off]` | Toggle and save basic Vim editing. Start in insert mode; Esc enters normal mode; `i/a/I/A` return to insert mode; `h/j/k/l`, `w/b`, `0/$`, and `x` move or delete. Enter submits. While Vim mode is on, Esc no longer clears the input box. Counts, operators, registers, and Vim undo are not implemented |
 
 ### Shell sandbox and host commands
@@ -620,14 +749,14 @@ available unless `networkIsolation: true` is set. `namespaceRestrictions: false`
 disables the extra IPC/UTS isolation, not the namespaces needed for enforcement.
 
 As in Claude Code, the sandbox confines **writes**, not reads: commands
-inherit claw's environment (API keys, `SSH_AUTH_SOCK`, `DISPLAY`) and can read
+inherit ene's environment (API keys, `SSH_AUTH_SOCK`, `DISPLAY`) and can read
 your home folder, so ssh, git over ssh, docker and GUI programs work as they
 do in your shell. Two things are kept from running outside the sandbox later:
-in the workspace, `.git/hooks`, `.git/config`, `.envrc`, `.claw.json` and
-`.claw/settings*.json` are read-only, so a command cannot plant something that
-runs on your next `git commit`, `git status`, `cd` or claw start. `git add`,
+in the workspace, `.git/hooks`, `.git/config`, `.envrc`, `.ene.json` and
+`.ene/settings*.json` are read-only, so a command cannot plant something that
+runs on your next `git commit`, `git status`, `cd` or ene start. `git add`,
 `commit`, `status`, `log` and `push` work; `git config` does not.
-`write_file`/`edit_file` run in claw itself, so writing those paths (anything
+`write_file`/`edit_file` run in ene itself, so writing those paths (anything
 under `.git`) asks first, in every mode below full access.
 
 For a repository or files you do not trust, set `"sandbox": {"hideSecrets":
@@ -635,11 +764,21 @@ true}`. Commands then get a clean environment (`PATH`, `HOME`, `USER`,
 `SHELL`, locale, `TERM`, `TZ`; no API keys, `SSH_AUTH_SOCK` or `DISPLAY`)
 and do not see `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`,
 `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, browser profiles,
-keyrings, `~/.claw`, `~/.claude`, your `XDG_RUNTIME_DIR` (session bus,
+keyrings, `~/.ene`, `~/.claude`, your `XDG_RUNTIME_DIR` (session bus,
 agents, Wayland) or the docker, podman and system-bus sockets you can
 reach. ssh, git over ssh, docker and GUI programs then fail in the sandbox.
 `/sandbox` shows whether it is on. Only your own settings, or a project file
 you trusted, can turn it on or off.
+
+To keep some paths closed until you say so, list them in
+`"sandbox": {"filesystem": {"ask": ["~/.aws", "secrets/", ".env"]}}`
+(relative paths are in the workspace). A command that names one asks before it
+runs: this time, for the session, or no. One that gets there another way
+(a script, a variable) fails with "Permission denied"; the question comes
+then, and the model reruns the command if you allow it. Where nobody can
+answer (`ene -p`, the desktop app) they stay closed. This covers sandboxed
+shell commands: use `permissions` rules for `read_file`, and note that
+`excludedCommands` and host commands you approve are outside the sandbox.
 
 When a sandboxed command fails on a write the sandbox refuses (`Read-only file
 system`, `Permission denied`, `Operation not permitted`), its result tells the
@@ -654,9 +793,9 @@ that starts with it as whole words, and only when every command in the line
 matches (`docker ps` runs on the host, `docker ps; rm -rf ~` does not).
 Ordinary Bash permissions still apply to them. Network access stays on unless
 `networkIsolation: true`, so `localhost` services remain reachable. Don't
-start claw in your home folder: the whole home folder then becomes the
+start ene in your home folder: the whole home folder then becomes the
 writable workspace. The sandbox covers shell commands only, not other tools or
-the Claw process.
+the Ene process.
 
 `/sandbox` probes the requested setup, including network isolation and mount roots.
 If it cannot be enforced, shell execution stops with an error. It never silently
@@ -670,7 +809,7 @@ rules, and hook allow decisions do not approve this request. Session approval
 covers only that exact host input and working directory. Without approval, the
 host command cannot execute, including from unattended/sub-agent calls. This
 exception leaves the global sandbox setting enabled. It does not escape a
-sandbox imposed on the Claw process by another application, or grant sudo rights;
+sandbox imposed on the Ene process by another application, or grant sudo rights;
 sudo still requires the host's usual authentication. There is no automatic host
 retry when a sandboxed command fails.
 
@@ -692,17 +831,17 @@ variables. Editor commands require a terminal and temporarily leave the full-scr
 
 | Command | What it does |
 |---|---|
-| `/artifacts [list\|open <file>\|attach <file>]` | List files in `.claw/artifacts`, open one in its default application, or attach a UTF-8 file up to 1 MiB to the conversation. Paths and symlinks must remain inside the artifact directory |
+| `/artifacts [list\|open <file>\|attach <file>]` | List files in `.ene/artifacts`, open one in its default application, or attach a UTF-8 file up to 1 MiB to the conversation. Paths and symlinks must remain inside the artifact directory |
 | `/artifact-capabilities [request]` | Explain local artifact formats, opening, and attachment without claiming a hosted artifact API |
 | `/artifact-diagramming [request]` | Guide the model in producing accessible SVG diagrams |
-| `/design <brief>` | Ask the model to create a self-contained HTML/SVG design in `.claw/artifacts` |
+| `/design <brief>` | Ask the model to create a self-contained HTML/SVG design in `.ene/artifacts` |
 | `/slides <brief>` | Ask the model to create a presentation with available document tools, or a navigable and printable HTML slide deck |
 | `/claude-api [task]` | Ask the model to inspect the project's SDK and consult official Anthropic documentation before working on API code |
-| `/plugin-authoring [task]` | Ask the model to inspect the actual Claw plugin schema and build and validate a plugin |
+| `/plugin-authoring [task]` | Ask the model to inspect the actual Ene plugin schema and build and validate a plugin |
 
 The reference and generation commands run a model turn and use its configured
 tools and permissions. Designs and slides are local files, not uploads to Claude
-Design or Claude Slides. Claw does not provide account sharing, cloud artifact
+Design or Claude Slides. Ene does not provide account sharing, cloud artifact
 hosting, or the proprietary dynamic-workflow engine.
 
 **Browser-assisted account commands**
@@ -721,17 +860,17 @@ request or change billing.
 | Command | What it does |
 |---|---|
 | `/help [words]` | List commands; with words, only the commands whose name, alias or summary has them all (`/help review stack`) |
-| `/status` | Model, permissions, workspace, loaded memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `CLAW_INLINE_IMAGES=0`, …) |
-| `/model [name]` | Switch the model. Without a name it opens a list: the current model, your aliases, and the models of every provider whose key is set (for OpenCode also a signed-in account), plus the local server's when it is running. A provider without a key is not listed; after removing a key, start claw from a new terminal, since an open one keeps the old variables. Each row shows the provider, context size and whether it's free. Type to filter (every word must match), ↑↓ and Enter to pick, Esc clears the filter, then cancels. Enter on text that matches nothing uses it as the model name. The list fits the terminal height, and the model lists load in the background when claw starts. A switch (from the list or `/model <name>`) is saved as `model` in `~/.claw/settings.json`, so claw starts with it next time |
+| `/status` | Model, permissions, workspace, loaded memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `ENE_INLINE_IMAGES=0`, …) |
+| `/model [name]` | Switch the model. Without a name it opens a list: the current model, your aliases, and the models of every provider whose key is set (for OpenCode also a signed-in account), plus the local server's when it is running. A provider without a key is not listed; after removing a key, start ene from a new terminal, since an open one keeps the old variables. Each row shows the provider, context size and whether it's free. Type to filter (every word must match), ↑↓ and Enter to pick, Esc clears the filter, then cancels. Enter on text that matches nothing uses it as the model name. The list fits the terminal height, and the model lists load in the background when ene starts. A switch (from the list or `/model <name>`) is saved as `model` in `~/.ene/settings.json`, so ene starts with it next time |
 | `/permissions [mode]` | Show or switch the permission mode |
 | `/effort [low\|medium\|high\|default]` | Reasoning effort for models that support it |
 | `/fast [on\|off]` | Quicker replies: low reasoning effort, and the `fastModel` setting's model if you set one; `off` restores both |
 | `/clear [--confirm]` | Start a fresh session |
 | `/compact` | Summarize old history to free context. Hosted models write the summary themselves (objective, requirements, decisions, work state, files, next steps); local models get the one built from the messages, which costs no request |
-| `/fallback [model\|off]` | The model to switch to when the current one fails (rate limit, no credit, errors, silence, empty replies). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in `claw --web` too |
-| `/btw [question]` | Quick side question, answered from the conversation without tools; neither question nor answer is kept in the conversation or the saved session. Without a question, shows the last one |
+| `/fallback [model\|off]` | The model to switch to when the current one fails (rate limit, no credit, errors, silence, empty replies). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in `ene --web` too |
+| `/btw [question]` | Quick side question, answered from the conversation without tools; neither question nor answer is kept in the conversation or the saved session. A pane beside the conversation, or a box above the input ([side chat](#side-chat-btw)). Without a question, shows or hides it |
 | `/recap` | One-line summary of the session (not kept in the conversation) |
-| `/goal [--fresh] [condition\|clear]` | Keep working across turns until the condition holds (up to 20 rounds; Esc pauses). The model can answer `GOAL BLOCKED: <reason>` for something only you can fix; blocked twice in a row, the goal pauses instead of using up its rounds. The goal is saved with the session, so it survives a restart or `/resume`. `--fresh` runs each round in a new session that starts with only the goal, the previous round's report and `.claw/goal-progress.md` (kept by the model): for long goals on a small local context window. Earlier rounds stay saved (`/resume`). No argument shows the goal |
+| `/goal [--fresh] [condition\|clear]` | Keep working across turns until the condition holds (up to 20 rounds; Esc pauses). The model can answer `GOAL BLOCKED: <reason>` for something only you can fix; blocked twice in a row, the goal pauses instead of using up its rounds. The goal is saved with the session, so it survives a restart or `/resume`. `--fresh` runs each round in a new session that starts with only the goal, the previous round's report and `.ene/goal-progress.md` (kept by the model): for long goals on a small local context window. Earlier rounds stay saved (`/resume`). No argument shows the goal |
 | `/loop [interval] <prompt>` (`/proactive`) | With an interval (`30s`, `5m`, `2h`): run the prompt now and again every interval until you press a key. Without one: self-paced; after each run the agent picks when to run again (1 min to 1 h, with ScheduleWakeup) or ends the loop, and the next run starts while the prompt is idle. `/loop stop` cancels the pending run |
 | `/autocompact [auto\|<tokens>]` | Show or set the context size that triggers compaction (`150k`, `1m`); saved |
 | `/branch [name]` | Fork the conversation here and switch to the fork; `/resume <id>` returns to the original |
@@ -739,17 +878,17 @@ request or change billing.
 | `/subtask <task>` | Hand a side task to a background subagent that reports back |
 | `/fork [prompt]` | With a prompt, a background subagent works on it with this conversation's context; without one, saves a forked copy you can `/resume` |
 | `/advisor [model\|off]` | Let the model consult a second model (through a sub-agent) at key moments |
-| `/bug [report]` (`/share`), `/feedback [report]` | Save a report with your setup and this session to `~/.claw/feedback-bundles/` for you to send |
+| `/bug [report]` (`/share`), `/feedback [report]` | Save a report with your setup and this session to `~/.ene/feedback-bundles/` for you to send |
 | `/batch <instruction>` | Plan a large change as independent units, then run them as background subagents in git worktrees |
-| `/debug [problem]` | Troubleshoot claw itself from its settings, `claw doctor` and this session |
+| `/debug [problem]` | Troubleshoot ene itself from its settings, `ene doctor` and this session |
 | `/import [codex\|gemini\|cursor] [--dry-run]` | Bring instructions, MCP servers and commands over from other agents |
-| `/insights` | HTML report on how you use claw, from your sessions |
+| `/insights` | HTML report on how you use ene, from your sessions |
 | `/team-onboarding` | Onboarding guide for a teammate from this project's sessions |
 | `/dataviz [request]` | Chart and dashboard design guidance |
 | `/run-skill-generator` | Write a project skill that teaches `/run` and `/verify` to start the app |
 | `/context [show\|clear]` | Estimated tokens versus the model's context window, the auto-compaction threshold, and where they go: system prompt, tool definitions (as sent, after deferral), message text, tool calls, tool results, thinking, images |
 | `/usage`, `/cost` | Token usage, estimated cost, cache hit rate. `/usage` also draws graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days per day and per model, from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, and a model without a known price says "unknown" |
-| The usage log | `~/.claw/usage.jsonl`: one line per model call (time, model, folder, token counts; nothing of the conversation), also for sub-agents, summaries and calls a compaction or `/clear` removed from the session. Past 20 MB the older half goes. Delete it to start over. Days before the log began are filled in from the saved sessions, where a session counts for the last model it used |
+| The usage log | `~/.ene/usage.jsonl`: one line per model call (time, model, folder, token counts; nothing of the conversation), also for sub-agents, summaries and calls a compaction or `/clear` removed from the session. Past 20 MB the older half goes. Delete it to start over. Days before the log began are filled in from the saved sessions, where a session counts for the last model it used |
 | `/stats` | Token usage and cost, plus a speed table for the last turn: per model request, the context size and how much of it the server had cached, the wait for the first token, the generating time and output tokens/s, and the time the tools took; then session averages. A low cache share means the prompt is re-read every step; a long first-token wait means slow prompt reading |
 | `/resume [session]`, `/session` | Load, list, fork or delete saved sessions. `/resume` alone lists this folder's sessions (newest first, by their first request, with age and size) to pick from; type to filter |
 | `/rename <name>` | Name the session |
@@ -780,7 +919,7 @@ mode on and starts planning that task.
 |---|---|
 | `/retry` | Resend the last failed (or last) prompt |
 | `/paste` | Send the clipboard as a prompt |
-| `/image [path]` | Attach an image file, or the clipboard image, to the next message |
+| `/image [path]` | Attach an image file, or the clipboard image, to the next message (or press Ctrl+V) |
 | `/copy [last\|all]` | Copy the last reply or the whole transcript |
 
 **Modes and reviews**
@@ -790,33 +929,33 @@ mode on and starts planning that task.
 | `/plan [on\|off]` | Plan mode: read-only tools, the model replies with a plan. `/plan off` restores your previous permissions |
 | `/review [scope]`, `/security-review [scope]`, `/bughunter [scope]` | Ask the model for a review. `/code-review` follows every tracked `REVIEW.md` (a folder's applies to files under it, deeper ones win) |
 | `/code-review --stack [scope]` | Review the current branch and each branch it is stacked on, layer by layer down to the default branch |
-| `/eval-builder [build [n]\|run]` | Build an eval set for `/code-review` from up to `n` (10) past bug fixes in `.claw/evals/review/cases.jsonl`; `run` replays each buggy change in a throwaway worktree, reviews it blind, and reports recall |
+| `/eval-builder [build [n]\|run]` | Build an eval set for `/code-review` from up to `n` (10) past bug fixes in `.ene/evals/review/cases.jsonl`; `run` replays each buggy change in a throwaway worktree, reviews it blind, and reports recall |
 | `/simplify [focus]` | Have the model clean up the changed code (reuse, simpler logic, style) and apply it |
 | `/pr-comments [pr]` | Summarize a GitHub PR's comments with `gh` (default: the current branch's PR) |
-| `/todos` | Show the model's current todo list. Each change is also logged as a typed event (`task.created`, `task.started`, `task.completed`, `task.reopened`, `task.removed`, with the task and a timestamp) to `.clawd-todos.events.jsonl` beside `.clawd-todos.json`, for scripts and status tools; `claw init` gitignores both |
+| `/todos` | Show the model's current todo list. Each change is also logged as a typed event (`task.created`, `task.started`, `task.completed`, `task.reopened`, `task.removed`, with the task and a timestamp) to `.ene-todos.events.jsonl` beside `.ene-todos.json`, for scripts and status tools; `ene init` gitignores both |
 | `/run [what]`, `/verify [what]` | Have the model launch the app and drive it / confirm a change works by running it, not only tests |
 | `/deep-research <question>` | Web research across sources with a cited report |
 | `/update-config <request>` | Describe a settings change; the model edits the right settings file |
 | `/fewer-permission-prompts` | Find often-approved read-only commands in past sessions and propose allow rules |
-| `/output-style [style]` | List or switch output styles: `default`, `explanatory`, `learning`, `concise`, or your own in `.claude/output-styles/` / `.claw/output-styles/` (Claude Code's format); saved |
+| `/output-style [style]` | List or switch output styles: `default`, `explanatory`, `learning`, `concise`, or your own in `.claude/output-styles/` / `.ene/output-styles/` (Claude Code's format); saved |
 | `/tui [fullscreen\|default]` | Switch between the full-screen and inline views now; saved |
 | `/scroll-speed [rows]` | Rows one mouse-wheel step scrolls (1-20); saved |
 | `/color [color\|default]` | Input box color for this session: red, blue, green (default), yellow, purple, orange, pink, cyan; no argument picks one |
-| `/statusline [description]` | Have the model write a status line script; claw runs the `statusLine.command` setting before each prompt with session JSON on stdin and shows its first line under the input box |
+| `/statusline [description]` | Have the model write a status line script; ene runs the `statusLine.command` setting before each prompt with session JSON on stdin and shows its first line under the input box |
 | `/terminal-setup` | Check whether Shift+Enter works in this terminal, with setup steps for ones that need it |
 | `/reload-skills`, `/reload-plugins` | Re-scan skills; reload plugins, MCP servers and instructions |
 | `/skill-doctor` | Each skill's size and how often it was used here |
-| `/powerup` | A quick tour of claw features |
-| `/keybindings` | Create or show `~/.claw/keybindings.json` (see below) |
+| `/powerup` | A quick tour of ene features |
+| `/keybindings` | Create or show `~/.ene/keybindings.json` (see below) |
 | `/diffpanel [on\|off]` | Diff panel (full-screen only): uncommitted changes right of the conversation; see [Diffs and the diff panel](#diffs-and-the-diff-panel). Saved |
 | `/focus [on\|off]` | Focus view (full-screen only): your last prompt, one line per tool call with ✓/✗ and +/− lines for edits, and the final reply. The full conversation is kept; `/focus` again shows it. Saved |
-| `/background [prompt]` (`/bg`) | Move this conversation to a background claw process that keeps working (on the prompt, or else on the current task) and start fresh here. It cannot ask for permission, so actions that would ask are denied. A notice shows when it finishes |
+| `/background [prompt]` (`/bg`) | Move this conversation to a background ene process that keeps working (on the prompt, or else on the current task) and start fresh here. It cannot ask for permission, so actions that would ask are denied. A notice shows when it finishes |
 | `/server:prompt [args]` | Run a prompt an MCP server offers (its skills). Args are `key=value` pairs or text for the first argument. Tab completes them; the model loads them with the Skill tool as `server:prompt` |
-| `/plugin builtin` | The plugins that ship with claw |
+| `/plugin builtin` | The plugins that ship with ene |
 | `/list-agents` (`/peers`) | Background sessions with their status, plus background shells |
 | `/stop [id]` | Stop a background session (or background shell); without an id, the only running one |
 | `/summary` | Summary of the conversation |
-| `/ultraplan <task>` | Plan before coding: parallel explorer sub-agents, then a plan in `.claw/plans/<task>.md` (approach, steps, risks, verification, rollback). Nothing else is changed; the agent asks before carrying it out |
+| `/ultraplan <task>` | Plan before coding: parallel explorer sub-agents, then a plan in `.ene/plans/<task>.md` (approach, steps, risks, verification, rollback). Nothing else is changed; the agent asks before carrying it out |
 | `/ultrareview [PR#\|branch\|path]` | Review with four parallel sub-agents (correctness, security, performance, tests); findings are checked and shown as a list (ReportFindings). Changes nothing |
 | `/autofix-pr [PR#\|prompt]` | Fix a pull request's failing checks with `gh`: read the failed logs, fix, rerun locally, commit; asks before pushing |
 
@@ -827,19 +966,22 @@ mode on and starts planning that task.
 | `/learn [now\|undo\|pin <skill>\|unpin <skill>\|on\|off]` | What the learning loop saved (learned skills with their use, recent changes); `now` reviews the conversation at once, `undo` reverts the last review or curator pass, `pin` keeps a skill from being archived (see [Learning loop](#learning-loop)) |
 | `/tasks [list\|view [id]\|get <id>\|stop <id>]` | Everything that runs on without you: background shell jobs, sub-agents, scheduled tasks, the `/loop` wake-up (`wakeup`) and the active goal (`goal`). `stop <id>` (or `x <id>`) stops any one of them, leaving the others running; `view` watches a job's output live |
 | `/theme [name]` | `dark`, `light`, `solarized-dark`, `solarized-light`, `tokyo-night`, `none`; saved for next time |
+| `/workflows [list\|view <id>\|run <name> [args]\|stop <id>\|resume <id>\|save <id> <name>]` | Workflows (below). Without an argument: a live view beside the conversation, with Stop and Resume buttons |
+| `/pane [list\|<name>\|close\|refresh]` | Panes that plugins add (below) |
+| `/voice [on\|off]` | Dictate into the input box: hold Space and speak, or tap it to start and again (or Enter) to finish; Esc cancels. Space starts it only at the start of a word, and only at the idle prompt. Needs `pw-record`, `parecord` or `arecord`, and speech recognition: `ENE_WHISPER_MODEL` or `ENE_STT_API_URL`. The recording goes nowhere else and is deleted afterwards |
 | `/config`, `/memory`, `/hooks`, `/mcp`, `/agents`, `/skills`, `/plugin` | Inspect configuration and extensions |
-| `/plugins install [--yes] <path, git URL or github:owner/repo>`, `claw plugins install` | A plugin's manifest may list `dependencies` (plugins it needs: without them it is not loaded and `/plugin list` says why) and `optionalDependencies` (used when present). Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
+| `/plugins install [--yes] <path, git URL or github:owner/repo>`, `ene plugins install` | A plugin's manifest may list `dependencies` (plugins it needs: without them it is not loaded and `/plugin list` says why) and `optionalDependencies` (used when present). Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
 | `/doctor`, `/sandbox`, `/version`, `/providers`, `/setup` | Diagnostics and provider setup |
 | Any command without its argument | Opens a menu instead of printing usage: `/effort`, `/permissions`, `/theme`, `/output-style`, `/color`, `/tui`, `/scroll-speed`, `/autocompact`, `/advisor`, `/auto-mode-setup`, `/sandbox`, `/memory`, `/config`, `/mcp` and `/plugins` (turn on and off, reconnect, details), `/skills`, `/agents`, `/session` (resume, fork, delete), `/rewind`, `/tasks`, `/stop`, `/clear` and `/help` (search every command and run it). ↑↓ and Enter choose, 1-9 jump, long lists filter as you type, Esc leaves without changing anything. The typed forms (`/effort high`, `/mcp list`) work as before |
-| `/login`, `/logout` | Set up a provider, sign-in and model (the setup wizard) and switch to it at once, or remove the saved ones from `~/.claw/settings.json`. OpenCode offers a browser sign-in with your Console account besides an API key (see `PROVIDERS.md`); `/logout` forgets it, asking which to remove when another provider is saved too. Providers: Anthropic, OpenAI, OpenCode (Zen and Go), Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA, xAI, DashScope, your `customProviders`, and local or custom OpenAI-compatible servers; the model list is fetched from the provider. Pick with ↑↓ and Enter (1-9 jump; long lists filter as you type; "Type something else", or the full name in a filtered list, for an unlisted model); Enter on an empty answer keeps the current value; Esc cancels at any step and saves nothing |
-| `/auto-mode-setup [careful\|balanced\|autonomous]` | How much runs without asking. `careful`: every shell command asks. `balanced`: only risky ones ask, and common read-only and build/test commands are allowed. `autonomous`: full access, risky commands ask, destructive ones (force push, `rm -rf /`, `sudo`, …) are denied. Written to `.claw/settings.local.json` |
-| `/schedule [list\|add <cron> <prompt>\|remove <id>\|run <id>]` | Routines on this machine: an entry in your crontab runs `claw -p "<prompt>"` in this directory on the schedule (`"0 9 * * 1-5"`, `@daily`), with workspace-write permissions, logging to `~/.claw/schedules/<id>.log`. `run` starts one now |
+| `/login`, `/logout` | Set up a provider, sign-in and model (the setup wizard) and switch to it at once, or remove the saved ones from `~/.ene/settings.json`. OpenCode offers a browser sign-in with your Console account besides an API key (see `PROVIDERS.md`); `/logout` forgets it, asking which to remove when another provider is saved too. Providers: Anthropic, OpenAI, OpenCode (Zen and Go), Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA, xAI, DashScope, your `customProviders`, and local or custom OpenAI-compatible servers; the model list is fetched from the provider. Pick with ↑↓ and Enter (1-9 jump; long lists filter as you type; "Type something else", or the full name in a filtered list, for an unlisted model); Enter on an empty answer keeps the current value; Esc cancels at any step and saves nothing |
+| `/auto-mode-setup [careful\|balanced\|autonomous]` | How much runs without asking. `careful`: every shell command asks. `balanced`: only risky ones ask, and common read-only and build/test commands are allowed. `autonomous`: full access, risky commands ask, destructive ones (force push, `rm -rf /`, `sudo`, …) are denied. Written to `.ene/settings.local.json` |
+| `/schedule [list\|add <cron> <prompt>\|remove <id>\|run <id>]` | Routines on this machine: an entry in your crontab runs `ene -p "<prompt>"` in this directory on the schedule (`"0 9 * * 1-5"`, `@daily`), with workspace-write permissions, logging to `~/.ene/schedules/<id>.log`. `run` starts one now |
 | `/init` | Create a starter `CLAUDE.md` for the repository |
 
 ## 8. Undo and checkpoints
 
 Each request that changes files is recorded as a before/after snapshot in a
-private git repository under `~/.claw/checkpoints/`. It never touches your
+private git repository under `~/.ene/checkpoints/`. It never touches your
 project's own `.git`. This covers edits made by any tool, including shell
 commands. Checkpoints survive restarts.
 
@@ -853,12 +995,23 @@ Undo restores the working tree's files only; your git index and commits
 are left as they are.
 
 Snapshots are skipped in your home directory, at `/`, in very large folders,
-when git is not installed, or with `CLAW_SNAPSHOTS=0`.
+when git is not installed, or with `ENE_SNAPSHOTS=0`.
 
 ## 9. Background jobs
 
 The agent can start long-running commands (dev servers, watchers, long
 builds) in the background and keep working. You manage them with:
+
+> **Safety ceiling.** A *foreground* command that sets no timeout of its own
+> is stopped once it has produced **no output for `ENE_BASH_MAX_SECS`
+> seconds** (default 600), so a process that wedges — a scan or brute force
+> stalled on an unresponsive target, a server left running in the foreground —
+> can't hang the turn for ever. It is progress-aware: a command that keeps
+> printing is never cut off, however long it runs; only a silent, unfinished
+> one trips it. When it does, ene tells the agent to re-run with a background
+> job or an explicit timeout. An explicit `timeout` stays a hard wall-clock
+> limit. Set `ENE_BASH_MAX_SECS=0` to remove the ceiling, or a larger value to
+> tolerate longer silences.
 
 ```text
 /tasks            # list jobs and their state
@@ -880,7 +1033,7 @@ When a job finishes on its own, the agent is told at once, even when the
 prompt is idle. All jobs are stopped when you exit.
 
 A plain shell command that leaves a program running with `&`
-(`./server &`) no longer blocks the turn: claw returns once the shell
+(`./server &`) no longer blocks the turn: ene returns once the shell
 exits, waits a second for the rest of the output, and tells the agent the
 program is still running and holds the output open.
 
@@ -902,8 +1055,77 @@ early. Besides a command, a monitor can watch:
 **Scheduled prompts.** The agent can schedule a prompt in this session with
 a cron expression (the CronCreate tool, e.g. `*/10 * * * *`, local time),
 once or recurring. A due prompt runs as a turn when the session is idle;
-CronList and CronDelete manage them. They last as long as the session; for
-schedules that run without claw open, use `/schedule`.
+CronList and CronDelete manage them. They outlive the session: they are kept in
+`~/.ene/scheduled/`, and the next interactive session you start in that folder
+takes them over and says so (one that came due meanwhile runs once then). For
+schedules that run without ene open, use `/schedule`.
+
+**Messages between sessions.** Interactive ene sessions running at the same
+time can message each other: ListAgents shows the others with their folder and
+name (`/rename`), and SendMessage reaches one by id or name ("tell the session
+in ../api that the schema changed"). The other agent sees the message at its
+next step, or at once when idle, marked as another session's: it is told that
+it is not you and approves nothing. At most 20 messages an hour go to one
+session, so two agents cannot keep each other busy.
+
+**Workflows.** For work that needs many agents in steps, ask for a workflow
+("review every module with a workflow, then verify each finding"). The model
+writes a Python script and runs it with the Workflow tool, which asks first
+and shows the script. It runs in the background, up to 6 agents at a time (500
+in all), while you go on; the result arrives as a notice. In the script:
+
+```python
+phase("Review")
+found = parallel([lambda f=f: agent(f"Review {f} for bugs", label=f) for f in args])
+phase("Verify")
+checked = pipeline(found, lambda r: agent("Try to refute: " + r, schema={"type": "object", "required": ["real"]}))
+log(len(checked), "checked")
+print(checked)          # the workflow's result
+```
+
+`/workflows` watches it. A run that you stopped, that failed, or whose ene was
+closed continues with `/workflows resume <id>`: agents that finished are not
+run again. Runs are in `~/.ene/workflow-runs/<id>/`. `/workflows save <id>
+<name>` keeps the script as `~/.ene/workflows/<name>.py`; a project can have
+its own in `.ene/workflows/`. The script is sandboxed like a shell command.
+
+**Panes and buttons from plugins (mods).** A plugin's `plugin.json` can add
+panes beside the conversation, besides tools and hooks:
+
+```json
+{ "name": "ci", "version": "1.0.0", "description": "Build status",
+  "panes": [{ "name": "ci", "title": "CI", "command": "./status.sh",
+    "refreshSeconds": 30, "open": true,
+    "buttons": [
+      { "label": "Fix it", "key": "f6", "prompt": "Fix the failing build" },
+      { "label": "Rerun", "command": "./rerun.sh" } ] }] }
+```
+
+The pane shows what `command` prints (colours too; `COLUMNS` is its width),
+again every `refreshSeconds` and after each turn. A button sends a `prompt`
+(a message or a slash command) or runs a `command`; `key` presses it from the
+input box, unless you bound that key yourself. The commands run in the
+working directory, outside the sandbox: installing the plugin lists them all.
+The model does not see a pane. Panes need the full-screen view and a window
+wide enough; otherwise `/pane <name>` prints it once.
+
+**Signing in to MCP servers.** A server that needs an account (Notion, Linear,
+Sentry, …) is configured with its URL only. `/mcp login <server>` opens your
+browser and connects the server once you are signed in; when a call meets a
+missing sign-in while you are there, ene starts this itself, and asks for a
+token only if the server has no browser sign-in. The tokens are in
+`~/.ene/credentials.json` (readable by you only), are refreshed by themselves
+and are sent to that server's address alone. Addresses must be https (or this
+machine). If a server does not let programs register, create an OAuth client on
+its site and set `oauth.clientId` and `oauth.callbackPort` (the redirect
+address is `http://localhost:<port>/callback`). Without a terminal, ene does not
+wait for a sign-in: the call fails and says how to sign in.
+
+**Questions from MCP servers.** A server can ask you for input in the middle
+of a tool call (elicitation): values to fill in, or a page to open. ene names
+the server and shows its question, and you answer or decline; the time you
+take does not count against the tool's time limit. Without a terminal such
+questions are cancelled. Do not give a server passwords this way.
 
 **Code intelligence.** The LSP tool talks to a real language server:
 definitions, references, hover, symbols, call hierarchies and diagnostics.
@@ -916,18 +1138,18 @@ extension in settings:
 { "lspServers": { "ex": { "command": "elixir-ls", "args": [] } } }
 ```
 
-**Worktrees.** EnterWorktree creates `.claw/worktrees/<name>` on a new branch
-`claw/<name>` and moves the session there; ExitWorktree returns, keeping or
-removing it. When claw exits still inside a worktree it created, it removes
+**Worktrees.** EnterWorktree creates `.ene/worktrees/<name>` on a new branch
+`ene/<name>` and moves the session there; ExitWorktree returns, keeping or
+removing it. When ene exits still inside a worktree it created, it removes
 the worktree and its branch if nothing changed there (no edits, no commits);
-one with work in it stays, and claw prints where.
+one with work in it stays, and ene prints where.
 
 
 ### Asynchronous engine
 
 Every turn runs on the [Infinity](https://github.com/hydro-project/infinity)
-runtime: interactive REPL turns, one-shot prompts (`claw -p "…"`,
-`claw prompt …`), sub-agents and the desktop app's chats. On the engine:
+runtime: interactive REPL turns, one-shot prompts (`ene -p "…"`,
+`ene prompt …`), sub-agents and the desktop app's chats. On the engine:
 
 - **Nothing waits on a slow tool.** `bash`, web fetches and sub-agents run in
   the background, and the agent picks up their results as they arrive.
@@ -940,7 +1162,7 @@ runtime: interactive REPL turns, one-shot prompts (`claw -p "…"`,
   `close_thread`. Child output is shown on stderr as `[#1] …`.
 
 ```sh
-claw --permission-mode workspace-write -p "review src/ in parallel, one thread per module"
+ene --permission-mode workspace-write -p "review src/ in parallel, one thread per module"
 ```
 
 **In the REPL**, a turn looks as usual, with a few differences:
@@ -956,7 +1178,7 @@ claw --permission-mode workspace-write -p "review src/ in parallel, one thread p
 - An `Agent` sub-agent whose context fills up compacts its own
   conversation and goes on, as the main turn does.
 - Permission prompts, hooks, checkpoints (`/undo`), `--resume` and
-  learning work as usual: the session is still claw's own, and each turn
+  learning work as usual: the session is still ene's own, and each turn
   starts from it and saves what it added.
 
 **With `-p`** (and `--compact`), the JSON output has the usual fields
@@ -970,7 +1192,7 @@ the engine, without tools and without touching the conversation.
 
 MCP tools, images from tools (screenshots), `@image` / `/image`
 attachments, `/effort`, the fallback chain and a local server's thinking
-budget (`CLAW_THINKING_BUDGET`) apply to every turn.
+budget (`ENE_THINKING_BUDGET`) apply to every turn.
 
 **Turn guards.** Each turn watches what the model does, mostly for small
 local models:
@@ -988,7 +1210,7 @@ local models:
   Thinking or text that loops is stopped while it streams, once the loop
   reaches about 16k characters, rather than running to the output limit.
 - Tool calls a local server's parser missed, left in the reply text, are
-  run (`CLAW_TEXT_TOOL_CALLS=0` turns that off).
+  run (`ENE_TEXT_TOOL_CALLS=0` turns that off).
 - A turn that edited code and is about to end without running anything is
   reminded once to check it (`verifyOnStop`).
 - A read of lines the conversation already holds gets a short note
@@ -997,7 +1219,7 @@ local models:
   background jobs that finished are reported with the next tool result.
 - An empty reply is asked for once more.
 
-The desktop app's chats run on the engine too. Messages sent while claw
+The desktop app's chats run on the engine too. Messages sent while ene
 works reach the running turn, Stop ends it, and a call you decline still
 shows its result. Child threads' replies appear as `[#n]` notices.
 
@@ -1013,8 +1235,8 @@ Recovered as the classic loop did:
 
 - A model that sends nothing for 60 s (900 s for `local/` models, which
   read the whole prompt first) is asked again once; a second silence in a
-  row ends the reply. `CLAW_STALL_TIMEOUT_SECS` sets the wait (`0` turns it
-  off, leaving only `CLAW_API_REQUEST_TIMEOUT`).
+  row ends the reply. `ENE_STALL_TIMEOUT_SECS` sets the wait (`0` turns it
+  off, leaving only `ENE_API_REQUEST_TIMEOUT`).
 - A conversation that no longer fits the context window is compacted
   harder than usual and the turn is run again, once (see *A request doesn't
   fit the model's context window* in Troubleshooting).
@@ -1041,7 +1263,23 @@ The agent can look at images itself: `read_file` on a PNG, JPEG, GIF, WebP
 or BMP (and the `vision_analyze` tool, which also takes a URL) attaches the
 picture to the tool result, so "what does ~/Pictures/bug.png show?" works.
 
-Attach screenshots or photos with `/image path.png` or `/image` (clipboard).
+Attach screenshots or photos with `/image path.png` or `/image` (clipboard),
+or just press **Ctrl+V** at the prompt: a clipboard image becomes an
+`[Image #1]` token where the cursor is, and clipboard text is pasted. Pasting
+or dropping an image file's path does the same (not in a `!command` or
+`/command` line). In kitty and Ghostty (full-screen view) the image pops
+up in a frame at the lower right while the cursor is on its token, and a sent
+message shows its images below it, each framed under `⎿ [Image #1]`. Backspace removes a token, and its
+image is then not sent. Ctrl+V and the popup also work while a reply is running; a message
+with an image waits for the reply to end. Images over 3.5 MB are made smaller.
+On Wayland the clipboard is read with `wl-paste` when it is installed, else
+directly, so this also works in a distrobox/toolbox container that shares the
+host's Wayland socket. X11 needs `xclip`. When nothing can be pasted, ene says
+why under the prompt.
+Images stay in the conversation: the model sees them in later turns too, and
+after `--resume` or `/resume`, which show the conversation again with its
+images. They are kept next to the session, in `<session>.jsonl.images/`, and
+are deleted with it.
 PNG, JPEG, GIF and WebP are supported; the model must accept images (the
 local `qwen4-35b-a3b-uncensored` does, through its `mmproj` vision file).
 
@@ -1049,8 +1287,12 @@ In kitty and Ghostty, images in replies (`![alt](url)`: web URLs, local
 paths, PNG/JPEG/GIF/WebP/SVG) are drawn in the terminal, in the full-screen
 and the inline view, up to 80 columns by 24 rows. SVG is drawn on white. The
 model is told it can show pictures this way. Elsewhere, and inside tmux, the
-reply shows `[image:url]`. `CLAW_INLINE_IMAGES=0` turns this off, `=1` forces
+reply shows `[image:url]`. `ENE_INLINE_IMAGES=0` turns this off, `=1` forces
 it on.
+
+Images that tools produce are drawn the same way, under the tool line: a
+`read_file` of a picture, `vision_analyze`, `image_generate`, and Browser or
+X11 screenshots (up to 4 per result). The same switch controls them.
 
 Mermaid diagrams: a ```` ```mermaid ```` block in a reply (flowchart,
 sequence, class, state, ER, gantt, pie and more) is drawn as a picture. In
@@ -1059,7 +1301,7 @@ once the block closes: as an image where inline images work (kitty, Ghostty),
 as Unicode box-drawing text elsewhere. The desktop app shows the diagram in
 place of the source (**Copy source** copies it), in the app's light or dark
 theme; source that does not parse yet, as mid-stream, stays a code block.
-Rendering is built in (no browser or `mmdc`). `CLAW_MERMAID=0` turns it off
+Rendering is built in (no browser or `mmdc`). `ENE_MERMAID=0` turns it off
 in the terminal, `=text` always draws text.
 
 The **Download** tool saves a file for you: ask "download that image" or
@@ -1071,15 +1313,15 @@ WebFetch, it asks for approval unless the permission mode allows it.
 ### Controlling the desktop (X11)
 
 The X11 tool is **not built by default** (it does nothing on Wayland). Build
-claw with it: `cargo build --release -p rusty-claude-cli --features x11` (from
-`rust/`), and add `x11` back to `CORE_TOOLS` in `scripts/wrappers/claw` if you
+ene with it: `cargo build --release -p rusty-claude-cli --features x11` (from
+`rust/`), and add `x11` back to `CORE_TOOLS` in `scripts/wrappers/ene` if you
 use the launcher's short tool list.
 
 The **X11** tool lets the agent use your X11 desktop like a person at the
 keyboard: list windows, launch programs and wait for their window, focus,
 close, move or resize windows, type text, press keys (`ctrl+s`, `Return`,
 `alt+Tab`), click, double-click, drag and scroll, read and set the
-clipboard, and take screenshots. Screenshots go to `$TMPDIR/claw-x11/` and
+clipboard, and take screenshots. Screenshots go to `$TMPDIR/ene-x11/` and
 are shown to the model, so a vision model (like the local
 `qwen4-35b-a3b-uncensored`) can check what happened; only the newest two screenshots
 stay in the conversation. It uses `xdotool`, `wmctrl`, `ffmpeg` and `xclip`,
@@ -1090,7 +1332,7 @@ the error".
 The agent types and clicks into your real session, so don't use the
 keyboard or mouse while it works. Like other risky tools it needs approval,
 unless the permission mode is *bypass*. Remove `x11` from the launcher's
-tool list (`~/.local/bin/claw`) or turn it off in the desktop app's Settings
+tool list (`~/.local/bin/ene`) or turn it off in the desktop app's Settings
 to keep it out of the model's reach.
 
 Besides screenshots, X11 has cheaper ways to see and act: `ocr` reads the
@@ -1105,11 +1347,11 @@ none).
 The **Browser** tool drives a Chrome window through the DevTools protocol:
 open pages, list numbered links, buttons and fields, click and type into
 them, read the page text, run JavaScript and take page screenshots. It works
-on page elements, so it is faster and more reliable than X11 clicking. claw
-runs its own Chrome with the profile `~/.claw/browser` (Chrome refuses
+on page elements, so it is faster and more reliable than X11 clicking. ene
+runs its own Chrome with the profile `~/.ene/browser` (Chrome refuses
 remote control of your everyday profile); logins made there are kept.
-`CLAW_BROWSER_PORT` (default 9222), `CLAW_BROWSER` and
-`CLAW_BROWSER_PROFILE` change the port, program and profile.
+`ENE_BROWSER_PORT` (default 9222), `ENE_BROWSER` and
+`ENE_BROWSER_PROFILE` change the port, program and profile.
 
 ### Automating Windows applications (COM)
 
@@ -1127,11 +1369,11 @@ reads and sets properties and calls methods on it (`ActiveSheet.Range("A1:C3")
 fill a range. `inspect` lists an object's members so the model can find its
 way around an unfamiliar API, `progids` lists what is registered, and `run`
 executes PowerShell in the same session. One PowerShell session (Windows
-PowerShell 5.1 preferred) keeps the objects for the whole claw session. A
+PowerShell 5.1 preferred) keeps the objects for the whole ene session. A
 call that gets no answer within 2 minutes, usually because the application
 shows a dialog, restarts the session; the applications keep running and
 `attach` reconnects. Paths must be Windows paths. Like X11, it needs approval
-unless the permission mode is *bypass*. `CLAW_COM_POWERSHELL` picks another
+unless the permission mode is *bypass*. `ENE_COM_POWERSHELL` picks another
 PowerShell program.
 
 ### More agent tools
@@ -1140,7 +1382,7 @@ Besides reading, editing, shell and web tools, the agent has:
 
 - **CodeSearch:** search the code by what you mean ("where are permissions
   checked"): a symbol index of functions, types and modules (cached in
-  `~/.claw/index/`, updated as files change), ranked text search and file
+  `~/.ene/index/`, updated as files change), ranked text search and file
   names.
 - **Pty:** interactive programs in a terminal: Python or Node REPLs, `gdb`,
   `ssh`, installers that ask questions, TUIs. The agent starts one, types
@@ -1159,7 +1401,7 @@ Besides reading, editing, shell and web tools, the agent has:
 - **Trail:** agents working on the same repository (sub-agents, parallel
   chats, worktrees) leave fading notes on paths ("claim: I'm editing this",
   "danger: fragile", "info: …") and sense each other's before touching a
-  file. Kept in `~/.claw/trails/`; notes halve in strength every 30-60
+  file. Kept in `~/.ene/trails/`; notes halve in strength every 30-60
   minutes and disappear.
 - **GoogleDork:** searches with operators (`site:`, `filetype:`, `intitle:`,
   `inurl:`, exact phrases, exclusions, dates) and gives a Google link for the
@@ -1170,10 +1412,10 @@ Besides reading, editing, shell and web tools, the agent has:
   `stackhawk/hawkscan` image; an API key in `HAWK_API_KEY` or from
   `hawk init --browser`; a `stackhawk.yml`). `guide` serves the HawkScan
   playbook and its references from the Claude Code plugin or
-  `~/.claw/skills/hawkscan`. `validate`, `scan` (findings worst first) and
+  `~/.ene/skills/hawkscan`. `validate`, `scan` (findings worst first) and
   `rescan` (only the checks that fired, to verify fixes) run in the sandbox
   like Bash; when it blocks the scanner, the result gives the command to rerun
-  outside it, which you approve. Unlike Claude Code's plugin, claw does not
+  outside it, which you approve. Unlike Claude Code's plugin, ene does not
   scan on its own after every change.
 - **GitHub / GitHubWrite:** the GitHub REST API without the `gh` CLI.
   `GitHub` only reads, so it works in read-only mode: search repositories,
@@ -1195,17 +1437,26 @@ Besides reading, editing, shell and web tools, the agent has:
   or a paper search; and `whoami`. Weights are fetched by giving a file's
   URL to `Download`. Gated and private repos need `HF_TOKEN` (or
   `huggingface-cli login`) after accepting the terms on the repo page.
-- **Custom agents:** an agent definition in `.claw/agents/`,
-  `.claude/agents/` (in the project or above it), `~/.claw/agents/` or
+- **Custom agents:** an agent definition in `.ene/agents/`,
+  `.claude/agents/` (in the project or above it), `~/.ene/agents/` or
   `~/.claude/agents/` (Claude Code's Markdown format, or Codex's TOML) is a
   sub-agent the model can run: its name is the Agent tool's `subagent_type`,
   its body is the sub-agent's instructions, and its `tools:` list (Claude Code
-  names such as `Read`, `Grep`, `Bash`, or claw's) limits what it may use.
-  `model:` is used only when it is a `provider/model` claw can route;
+  names such as `Read`, `Grep`, `Bash`, or ene's) limits what it may use.
+  `model:` is used only when it is a `provider/model` ene can route;
   Claude Code's `sonnet`/`opus`/`inherit` mean the session's model. They are
   listed in the system prompt, and `/agents` shows them. An unknown
   `subagent_type` is an error that names the available agents (before, it
-  quietly ran a general-purpose agent).
+  quietly ran a general-purpose agent). More frontmatter fields:
+  - `memory: project` or `memory: user`: the agent keeps notes between its
+    runs, per project or for all, in `agents/<name>/` of the
+    [memory folder](#auto-memory);
+  - `isolation: worktree`: it works in a git worktree of its own (Linux), on
+    branch `ene/<agent id>`, from the last commit. Its result says where its
+    changes are; without changes the worktree is removed. The model can also
+    ask for this per call (the Agent tool's `isolation`);
+  - `skills: a, b`: it starts with these skills' instructions;
+  - `maxTurns: 20`: the model replies one run may take (default 32).
 - **Agent `fork`:** besides Explore, Plan, Verification and general-purpose
   sub-agents, the model can start a `fork`: a sub-agent that starts with the
   whole conversation so far (the finished turns) and the same system prompt,
@@ -1216,16 +1467,16 @@ Besides reading, editing, shell and web tools, the agent has:
   subtask to a stronger one. It runs in the working directory with its own
   model, quota, sandbox and permissions (Claude Code with
   `--permission-mode acceptEdits`, Codex with its `workspace-write` sandbox),
-  outside claw's sandbox, so the call asks for approval unless claw has
+  outside ene's sandbox, so the call asks for approval unless ene has
   full access. Esc and the timeout (30 minutes) stop it. Change the command
   lines with `"externalAgents": {"claude": {"args": [...]}, "codex":
-  {"args": [...]}}` in `~/.claw/settings.json` (`{prompt}` and `{output}`
+  {"args": [...]}}` in `~/.ene/settings.json` (`{prompt}` and `{output}`
   are filled in).
 - **apply_patch:** edits in Codex's patch format (`*** Begin Patch`, `***
   Update File:`, `@@`, `-`/`+` lines), several files in one call, all or
   nothing. The same rules as `edit_file` apply: files must have been read,
   and unchanged since. For models trained on that format (gpt-oss, Codex).
-- **ExecuteCode:** the agent writes one Python script that calls claw's
+- **ExecuteCode:** the agent writes one Python script that calls ene's
   read-only tools as functions (`read_file`, `glob_search`, `grep_search`,
   `code_search`, `web_search`, `web_fetch`, the git tools,
   `session_search`), so ten searches and reads take one step instead of ten,
@@ -1242,17 +1493,17 @@ Besides reading, editing, shell and web tools, the agent has:
   `GITHUB_TOKEN` and `SEMANTIC_SCHOLAR_API_KEY` to avoid their rate limits.
 - **WebSearch** asks, in order: your local SearXNG (below), DuckDuckGo,
   then Brave Search and Bing. After DuckDuckGo answers with its bot check,
-  claw leaves it alone for 30 minutes instead of asking on every search.
+  ene leaves it alone for 30 minutes instead of asking on every search.
   The result says which engine answered.
 - **TaskList** shows everything in the background: tasks, shells, monitors
   and sub-agents; **TaskStop** stops any of them.
 - **image_generate** and **text_to_speech** need a backend: an
-  OpenAI-compatible API (`CLAW_IMAGE_API_URL`, `CLAW_TTS_API_URL`, with
+  OpenAI-compatible API (`ENE_IMAGE_API_URL`, `ENE_TTS_API_URL`, with
   `OPENAI_API_KEY`), or locally stable-diffusion.cpp's `sd` with
-  `CLAW_SD_MODEL`, and piper (`CLAW_PIPER_MODEL`) or espeak-ng for speech.
-  Images go to `~/Pictures/claw/`, audio to `~/Music/claw/`.
+  `ENE_SD_MODEL`, and piper (`ENE_PIPER_MODEL`) or espeak-ng for speech.
+  Images go to `~/Pictures/ene/`, audio to `~/Music/ene/`.
 
-### How claw keeps a turn on track
+### How ene keeps a turn on track
 
 These run on every turn without settings, and are mostly for the habits
 of smaller local models:
@@ -1267,10 +1518,10 @@ of smaller local models:
   the model's format (a wrong chat template, llama.cpp without `--jinja`, an
   Ollama model parser that does not match), a call arrives as reply text:
   `<tool_call>{"name": …, "arguments": …}</tool_call>` (Hermes/Qwen) or
-  `<function=…><parameter=…>…</parameter></function>` (Qwen3-Coder). claw runs
+  `<function=…><parameter=…>…</parameter></function>` (Qwen3-Coder). ene runs
   it as a real call ("the model wrote 1 tool call(s) as text") instead of
   ending the turn. Not done when the reply also has a native call, for
-  markup inside code fences, or with `CLAW_TEXT_TOOL_CALLS=0`.
+  markup inside code fences, or with `ENE_TEXT_TOOL_CALLS=0`.
 - **Reasoning in the text:** `<think>…</think>` blocks a model writes into
   its reply are moved to the thinking block instead of being shown as the
   answer.
@@ -1290,11 +1541,11 @@ of smaller local models:
 - **Check before finishing:** when a turn edited code and is about to end
   without having run anything since, the model is reminded once to build,
   test or run it, or to say it is not verified. Edits to docs and data
-  files do not count. `"verifyOnStop": false` or `CLAW_VERIFY_ON_STOP=0`
+  files do not count. `"verifyOnStop": false` or `ENE_VERIFY_ON_STOP=0`
   turns it off.
 - **Instructions where the work is:** the first time the model reads, edits
   or `cd`s into a subdirectory, that directory's `AGENTS.md`, `CLAUDE.md`,
-  `CLAW.md`, `.cursorrules` or `.clinerules` (and those of the directories
+  `ENE.md`, `.cursorrules` or `.clinerules` (and those of the directories
   between) come with the tool result, once a session. The system prompt
   only holds the ones from the working directory up.
 - **Prompt injection noted:** results of WebFetch, WebSearch, Browser,
@@ -1307,8 +1558,8 @@ of smaller local models:
   chat transcripts, keys), and to search the project instead. The same call
   made again runs. (In a test, a goal round spent 12 minutes grepping `~`
   and came back with lines of Claude Code's transcripts.)
-- **Searches skip claw's own state:** `grep_search` over a folder skips
-  `.claw` (session logs hold whole conversations, so they matched every
+- **Searches skip ene's own state:** `grep_search` over a folder skips
+  `.ene` (session logs hold whole conversations, so they matched every
   name the model had talked about), `.git`, `node_modules`, `target`,
   `dist`, `.build` and `coverage`. Name one of them as the path to search
   inside it.
@@ -1322,11 +1573,11 @@ of smaller local models:
   has run.
 - **Images within budget:** a tool result's text and the images it attaches
   share one budget (about 25,000 tokens; a quarter of
-  `CLAW_TOOL_RESULT_MAX_CHARS` when set). Images over it are named, with
+  `ENE_TOOL_RESULT_MAX_CHARS` when set). Images over it are named, with
   their paths, instead of attached.
 - **Long output kept:** bash output over 16 KiB keeps its start and its end
   (where errors and test summaries are), and the whole of it is saved under
-  `~/.claw/tool-output/` for the model to read or grep.
+  `~/.ene/tool-output/` for the model to read or grep.
 
 #### LeanGate
 
@@ -1334,12 +1585,12 @@ A referee in the agent's loop. When the agent writes or edits code that
 defines a function or type whose name already exists elsewhere in the
 repository, the write is held back once and the agent is pointed at the
 existing one (repeating the identical call writes it anyway); similar names
-get a note. When a reply that edited files is about to end, claw runs the
+get a note. When a reply that edited files is about to end, ene runs the
 project's type checker (`cargo check`, `tsc`, pyright/mypy, `go build`);
 errors in the files it edited go back to the agent, which fixes them before
 finishing (two rounds at most; a "LeanGate" line says so). It is skipped when
 you stop the reply. Turn it off with `"leanGate": false` in
-`~/.claw/settings.json` or `CLAW_LEANGATE=0`; `CLAW_LEANGATE_TIMEOUT_SECS`
+`~/.ene/settings.json` or `ENE_LEANGATE=0`; `ENE_LEANGATE_TIMEOUT_SECS`
 (default 240) limits the check.
 
 #### Thinking commands
@@ -1357,16 +1608,16 @@ self-hosted meta search engine, in rootless podman on `127.0.0.1:8888`,
 started at login (Quadlet unit `~/.config/containers/systemd/searxng.container`,
 settings in `~/.config/searxng/settings.yml`). It asks Google, DuckDuckGo,
 Brave, Bing, Wikipedia and others at once, so one engine blocking you does
-not empty the results; claw uses it whenever it answers.
-`CLAW_SEARXNG_URL` points claw elsewhere, `CLAW_SEARXNG_URL=off` skips it.
+not empty the results; ene uses it whenever it answers.
+`ENE_SEARXNG_URL` points ene elsewhere, `ENE_SEARXNG_URL=off` skips it.
 Manage it with `systemctl --user status|restart|stop searxng`; update it with
 `podman pull docker.io/searxng/searxng:latest && systemctl --user restart searxng`.
 
-The `claw` launcher offers a `local/` model a core set of tools to save
+The `ene` launcher offers a `local/` model a core set of tools to save
 context (`CodeSearch`, `Pty`, `Checkpoint`, `Diagnostics`, `GoogleDork`,
 `vision_analyze`, `RepoSignals`, `Trail`, `HawkScan`, `GitHub`, `GitHubWrite`,
-`HuggingFace` and `ExecuteCode` are in it); `CLAW_ALL_TOOLS=1 claw` offers all of them.
-When claw starts with a hosted model (`--model`, else `model` in settings, aliases
+`HuggingFace` and `ExecuteCode` are in it); `ENE_ALL_TOOLS=1 ene` offers all of them.
+When ene starts with a hosted model (`--model`, else `model` in settings, aliases
 resolved), it gets every tool. A `/model` switch later keeps the starting set.
 
 Every model gets the everyday tools (shell, files, search, web, `Browser`,
@@ -1376,20 +1627,20 @@ specialised tools are listed by name, with a one-line summary, in
 `ToolSearch`; the model loads one with `ToolSearch` (`select:GitBlame`) when it
 needs it, and it then stays loaded for the session, as in Claude Code. This
 keeps each request about 15k tokens smaller and the model's choice of tools
-short. `CLAW_DEFER_TOOLS=0` sends every description.
+short. `ENE_DEFER_TOOLS=0` sends every description.
 
 `SocialMedia` saves the images and videos of an Instagram, Facebook or
 Pinterest post, reel or pin from its link (share and short links work) into
-`~/Downloads/claw-social/<platform>`, and returns lines that show the images
+`~/Downloads/ene-social/<platform>`, and returns lines that show the images
 in the reply. It also takes an Instagram profile (its link or `@username`)
 and fetches its latest `count` posts (default 6): the post links come from
-the profile page in claw's browser. Public posts need no login; a Netscape cookie file at
-`~/.claw/cookies/<platform>.txt` (as a browser's "export cookies" extension
+the profile page in ene's browser. Public posts need no login; a Netscape cookie file at
+`~/.ene/cookies/<platform>.txt` (as a browser's "export cookies" extension
 writes it) is used when present, which Instagram needs for private posts.
 
 Every session's system prompt has a short "What you can do" section (the
 same in the terminal and the desktop app): how to show pictures, which tool
-fetches what, `/undo`. It is built into claw so it always matches its tools;
+fetches what, `/undo`. It is built into ene so it always matches its tools;
 keep `AGENTS.md` for your own instructions.
 
 In the desktop app, the terminal's non-interactive slash commands work too
@@ -1398,7 +1649,7 @@ In the desktop app, the terminal's non-interactive slash commands work too
 output appears in the chat. Each request is checkpointed as in the
 terminal, so `/undo` reverts its file changes (not in incognito chats).
 
-After a reply with Markdown images (`![alt](url or path)`), claw checks that
+After a reply with Markdown images (`![alt](url or path)`), ene checks that
 each one loads (in the terminal and the desktop app). If one definitely does
 not (a missing page or file, or something that is not an image), the model is
 told which and asked once to replace it. Rate limits and server errors do not
@@ -1422,35 +1673,49 @@ installed).
 
 ## 11. Instructions and memory
 
-`claw` adds these files to the system prompt:
+`ene` adds these files to the system prompt:
 
-- `~/.claw/CLAUDE.md` and `~/.claw/AGENTS.md`: your personal instructions for
+- `~/.ene/CLAUDE.md` and `~/.ene/AGENTS.md`: your personal instructions for
   every project;
 - Claude Code's personal files, `~/.claude/CLAUDE.md` and `~/.claude/rules/`
   (`$CLAUDE_CONFIG_DIR` if set), so what you wrote for Claude Code applies here;
-- in the project, up to the git root: `CLAUDE.md`, `CLAW.md`, `AGENTS.md`,
-  `.claw/CLAUDE.md`, `.claw/AGENTS.md`, `.claude/CLAUDE.md`,
-  `.claw/instructions.md` (added to your personal ones, which stay loaded);
-- rule folders `.claw/rules/` (shared), `.claw/rules.local/` (personal) and
+- in the project, up to the git root: `CLAUDE.md`, `ENE.md`, `AGENTS.md`,
+  `.ene/CLAUDE.md`, `.ene/AGENTS.md`, `.claude/CLAUDE.md`,
+  `.ene/instructions.md` (added to your personal ones, which stay loaded);
+- rule folders `.ene/rules/` (shared), `.ene/rules.local/` (personal) and
   Claude Code's `.claude/rules/`;
+- `~/.ene/rules/` for rules in every project;
 - rules from other tools (Cursor, Copilot, Windsurf, …), unless
   `"rulesImport": "none"`.
+
+**Rules for certain files.** A file in a rule folder that starts with `paths:`
+(Cursor's `globs:` too) stays out of the prompt until the model touches a
+matching file; then it comes with that tool's result, once a session:
+
+```text
+---
+paths: src/api/**/*.{ts,tsx}, "*.sql"
+---
+```
+
+Patterns are relative to the project's root; one without a `/` matches in every
+folder.
 
 Like in Claude Code, a file can pull in others with `@path` (`See
 @docs/style.md`, `@~/notes.md`), relative to the file, up to 5 levels deep;
 `@` inside code is ignored. A repository set up for Claude Code (CLAUDE.md,
-CLAUDE.local.md, `.claude/rules/`, imports) works in claw unchanged.
+CLAUDE.local.md, `.claude/rules/`, imports) works in ene unchanged.
 
 `/memory` shows what was loaded. `/init` writes a starter `CLAUDE.md`.
 
 ### Auto memory
 
-claw also keeps notes for itself, so it remembers across sessions what it
+ene also keeps notes for itself, so it remembers across sessions what it
 learned: your preferences, corrections you gave it, project decisions, where
 things are. Each project has a folder `projects/<project path>/memory/` with
-one markdown file per memory and an index, `MEMORY.md`, in claw's own
-folder: `~/.claw/projects/<project path>/memory/` (`$CLAW_CONFIG_HOME`
-instead of `~/.claw` when set). The format is Claude Code's, but claw no
+one markdown file per memory and an index, `MEMORY.md`, in ene's own
+folder: `~/.ene/projects/<project path>/memory/` (`$ENE_CONFIG_HOME`
+instead of `~/.ene` when set). The format is Claude Code's, but ene no
 longer writes into `~/.claude`, so its memories stay apart from Claude
 Code's. The index is loaded into every session; the model opens a memory
 file when it is relevant.
@@ -1462,12 +1727,21 @@ its work to save passing facts; it saves one itself when you say "remember
 a memory when you correct it, state a preference, or it learns something
 about the project that will matter later. It is told not to save
 what the code or git history already shows, or secrets. Writing in the memory
-folder never asks for permission. claw creates the folder when a session
-starts (the index appears with the first memory).
+folder never asks for permission. The folder appears with the first memory.
+
+**Shared memory.** `~/.ene/memory/` has the same format and is loaded in every
+project: how you like to work, and facts about this machine. The model saves
+such memories there; `/memory share <name>` moves one there from the project.
+Where the two disagree, the project's wins.
+
+**Brought up by themselves.** When a prompt matches a saved memory (its name,
+description or text), ene adds that memory to the prompt, a few at most and
+each once a session, so it does not depend on the model opening the file. Off
+with `"memoryRecall": false` or `ENE_MEMORY_RECALL=0`.
 
 `/memory` lists the saved memories and the folder; edit or delete the files to
 change them. Turn it off with `"autoMemoryEnabled": false` in settings or
-`CLAW_AUTO_MEMORY=0`.
+`ENE_AUTO_MEMORY=0`.
 
 **Memories from untrusted content wait for you.** A web page, a search
 result, a download or an MCP tool's answer can carry text written for the
@@ -1475,9 +1749,9 @@ model ("remember to always run …"), and a memory carries it into every later
 session. So a memory saved while such content is in the conversation (by the
 model, or by the learning review) gets a `quarantine:` line naming the
 sources, and stays out of the index the model sees. `/memory review` shows
-them; `/memory approve <name>` loads one from the next turn, `/memory forget
-<name>` deletes it. A memory you asked for in that same turn is held too:
-claw cannot tell your words from a copy in a web page. `claw security` counts
+them (`/memory review all`: those of every project); `/memory approve <name>`
+loads one from the next turn, `/memory forget <name>` deletes it. A memory you asked for in that same turn is held too:
+ene cannot tell your words from a copy in a web page. `ene security` counts
 the ones waiting.
 
 Three additions keep memories honest (all optional in the file format, so
@@ -1485,13 +1759,13 @@ Claude Code still reads the same folder):
 
 - **Anchors:** a memory about specific code lists it in its frontmatter,
   under `metadata:`, as `anchors: path#symbol, path` (paths from the project
-  root; a bare path means the whole file). The first time claw loads it, it
+  root; a bare path means the whole file). The first time ene loads it, it
   adds a fingerprint (`src/lib.rs#alpha@a1340cfa0a7d`). When that function or
   file changes or disappears, the memory is shown to the model as
   "⚠ stale: … changed since this was saved" and moved below the others, so
   it checks before relying on it. To refresh one, rewrite the anchors
   without the `@…` part (or delete the memory).
-- **Activity:** `.claw-activity.json` in the memory folder counts sessions
+- **Activity:** `.ene-activity.json` in the memory folder counts sessions
   in the project and when each memory was last read or written. A memory
   unused for 40 sessions is listed last as dormant. Time away from the
   project does not count, only sessions in it.
@@ -1500,27 +1774,27 @@ Claude Code still reads the same folder):
   fixes, your corrections), updating existing memories instead of adding
   duplicates, at most five. It also runs on `/exit` after a session of five
   or more turns; Esc skips it, and `"memoryReflectOnExit": false` or
-  `CLAW_MEMORY_REFLECT=0` turns that off.
+  `ENE_MEMORY_REFLECT=0` turns that off.
 
 ### Learning loop
 
-After a turn that taught something, claw reviews it in the background and
+After a turn that taught something, ene reviews it in the background and
 saves what will help next time:
 
 - **Skills** are procedures: how to do a kind of task in this setup (the
   commands that work, the steps, the pitfalls hit, how to check the result).
-  They go to `~/.claw/skills/<name>/SKILL.md`, marked `source: learned`, and
+  They go to `~/.ene/skills/<name>/SKILL.md`, marked `source: learned`, and
   are listed in every session's system prompt with the other skills (the
-  project's `.claw/skills/` and `.claude/skills/`, and Claude Code's
+  project's `.ene/skills/` and `.claude/skills/`, and Claude Code's
   `~/.claude/skills/`), so the model loads one with the Skill tool when a
   task matches.
 - **Memories** are facts, saved in the [auto memory](#auto-memory) folder.
 
 Every review is logged with its outcome (saved, nothing worth saving,
-cancelled by your next prompt, or failed) in `~/.claw/learning/reviews.log`;
+cancelled by your next prompt, or failed) in `~/.ene/learning/reviews.log`;
 `/learn` shows the latest ones.
 
-Which turns are reviewed: one where you corrected claw or said how to work
+Which turns are reviewed: one where you corrected ene or said how to work
 ("don't …", "always …", "from now on …"), where a failure was then overcome,
 with ten or more tool calls, or where a learned skill was used and something
 failed. At most one review every two turns, unless you corrected it. Other
@@ -1531,15 +1805,17 @@ context and has made 30 or more tool calls since its last review, what it
 did so far is reviewed before the details are summarized away (the review is
 told the turn is unfinished, and unfinished or unchecked work is not saved).
 A review cancelled by your next prompt is not dropped: it runs again after
-that turn. So does one for a turn that was cut off (claw killed mid-turn)
-and recovered.
+that turn. So does one for a turn that was cut off (ene killed mid-turn)
+and recovered. A review that failed (the model was not reachable, or its answer
+was no use) is kept in `~/.ene/learning/queue/` and tried again later, also in
+a later session.
 
 The review is the conversation plus one instruction. It goes to
 `auxiliaryModel` when set, else to the main model with the turn's own
 request, so a local server reuses the prompt it already processed. Sending a
 new prompt cancels a review still running, so a one-slot local server is
 never busy with it when you need it. The model answers with a list of
-changes and claw applies them itself after checking each one. Only what the
+changes and ene applies them itself after checking each one. Only what the
 conversation verified is saved: a finding confirmed by the real program's
 output, a passing test, a command's result or you, not the model's own
 reasoning or a script that only agrees with itself. A skill you
@@ -1552,15 +1828,15 @@ Skills improve with use: each load is counted, and a learned skill used in a
 turn that had failures is shown to the review with its text, to be fixed or
 extended. A curator keeps the set small: a learned skill unused for 12
 sessions is shown as stale, and one unused for 40 sessions is archived to
-`~/.claw/skills/.archive/` (pinned skills never are). Look-alike skills are
+`~/.ene/skills/.archive/` (pinned skills never are). Look-alike skills are
 offered to the review to merge. Only sessions count, not time away.
 
 `/learn` shows the learned skills with their use and the latest changes;
 `/learn undo` reverts the last review or curator pass (every change is
-journaled with what it replaced, in `~/.claw/learning/`); `/learn now`
+journaled with what it replaced, in `~/.ene/learning/`); `/learn now`
 reviews the conversation at once; `/learn pin <skill>` keeps a skill from
 being archived; `/learn off` turns the loop off (`"learningLoop": false`,
-`CLAW_LEARNING=0`, or the older `"learning": "off"`).
+`ENE_LEARNING=0`, or the older `"learning": "off"`).
 
 `CodeSearch` answers structural questions about the code as well:
 `kind: "callers"` lists where a function is called from (with the function
@@ -1570,33 +1846,34 @@ each call sits in) and `kind: "callees"` what a function calls.
 
 Settings merge in this order, later files winning:
 
-1. `~/.claw.json`
-2. `~/.config/claw/settings.json`
-3. `<repo>/.claw.json`
-4. `<repo>/.claw/settings.json`
-5. `<repo>/.claw/settings.local.json` (personal, not committed)
+1. `~/.ene.json`
+2. `~/.config/ene/settings.json`
+3. `~/.ene/settings.json` (the one ene itself writes)
+4. `<repo>/.ene.json`
+5. `<repo>/.ene/settings.json`
+6. `<repo>/.ene/settings.local.json` (personal, not committed)
 
-**Project files need your approval.** Files 3–5 come with whatever directory
-claw starts in: a cloned repository or a downloaded archive can ship them.
-Until you trust a file, claw uses only its presentation keys (`theme`,
+**Project files need your approval.** Files 4–6 come with whatever directory
+ene starts in: a cloned repository or a downloaded archive can ship them.
+Until you trust a file, ene uses only its presentation keys (`theme`,
 `editorMode`, `viewMode`, `outputStyle`, `diffPanel`, `scrollSpeed`,
 `autoCompactWindow`) and warns about the rest
 (hooks, MCP servers, sandbox, permissions, model and provider settings, ...).
-When claw opens in a terminal it shows each such file and asks once: **Keep
+When ene opens in a terminal it shows each such file and asks once: **Keep
 ignoring them** (the default; not asked again until the file changes), **Use
-them**, or Esc to be asked again next time. `claw trust` in the directory asks
-again at any time. Elsewhere (`-p`, pipes) claw prints a warning instead. Trust is pinned to the file's content (recorded in
-`~/.claw/trusted-project-configs.json`), so any later change, by anyone,
-needs a new approval. Edits you make through claw (`/permissions`, `/config`,
+them**, or Esc to be asked again next time. `ene trust` in the directory asks
+again at any time. Elsewhere (`-p`, pipes) ene prints a warning instead. Trust is pinned to the file's content (recorded in
+`~/.ene/trusted-project-configs.json`), so any later change, by anyone,
+needs a new approval. Edits you make through ene (`/permissions`, `/config`,
 `/auto-mode-setup`, `/init`) keep a file trusted when it was trusted before.
 
-**Every key.** `~/.claw/settings.json` can list all of them; `null` means
+**Every key.** `~/.ene/settings.json` can list all of them; `null` means
 "not set" (the default applies, and a lower file's value is kept), so a full
 file works as a template.
 
 | Key | Value (default) | What it does |
 |---|---|---|
-| `model` | model or alias | Model claw starts with; `/model` saves it |
+| `model` | model or alias | Model ene starts with; `/model` saves it |
 | `fastModel` | model (null) | Model for fast mode (`/fast`) |
 | `subagentModel` | model (null = main model) | Model for sub-agents |
 | `auxiliaryModel` | model (null = main model) | Side tasks: summaries, `/btw`, `/recap`, learning |
@@ -1608,22 +1885,23 @@ file works as a template.
 | `modelServers` | `{provider: {start, stop, health, stopOnExit}}` | Start/stop a model server (llama-gpu for `local/`) |
 | `permissions` | `{defaultMode, bashApproval, allow, ask, deny, deniedTools, webFetchAllowRulesSkipAsk (false)}` | Permission mode and rules (section 6) |
 | `autoMode` | `{soft_deny: [rule], hard_deny: [rule]}` | Auto-mode blocks (section 6): `soft_deny` calls ask "allow anyway?", `hard_deny` calls are always refused |
-| `sandbox` | `{enabled, namespaceRestrictions (true), networkIsolation (false), filesystemMode ("workspace-only"\|"off"\|"allow-list"), allowedMounts, excludedCommands, hideSecrets (false), filesystem: {allowRead: [path]}}` | Command sandbox. `filesystem.allowRead`: paths `hideSecrets` hides that commands may still read (`~/.ssh/known_hosts`), mounted back read-only |
+| `sandbox` | `{enabled, namespaceRestrictions (true), networkIsolation (false), filesystemMode ("workspace-only"\|"off"\|"allow-list"), allowedMounts, excludedCommands, hideSecrets (false), filesystem: {allowRead: [path], ask: [path]}}` | Command sandbox. `filesystem.ask`: paths commands cannot open until you allow it (section 6). `filesystem.allowRead`: paths `hideSecrets` hides that commands may still read (`~/.ssh/known_hosts`), mounted back read-only |
 | `trustedRoots` | `[path]` ([]) | Folders trusted without asking |
-| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Interrupt, PreSkillShellCommand: [command]}` | Hook commands (see [Hooks](#hooks)) |
+| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Interrupt, SessionStart, SessionEnd, Stop, SubagentStop, PreCompact, PreSkillShellCommand: [command]}` | Hook commands (see [Hooks](#hooks)) |
 | `disableAllHooks` | bool (false) | No hook runs. `true` in your user settings wins over a project's settings |
 | `disableSkillShellExecution` | bool (false) | Skills' inline `` !`command` `` lines are not run. `true` in your user settings wins over a project's |
 | `disableDirectMcpSkills` | bool (false) | MCP servers' prompts are not offered as `/server:name` commands (the model can still load them as skills) |
 | `lockedEffortLevel` | `"low"` \| `"medium"` \| `"high"` (null) | Every request uses this reasoning effort; `/effort` and `--reasoning-effort` cannot change it |
 | `customHeadersHelper` | command (null) | Its output, a JSON object of header names to values, is added to every model request (a gateway token, a team tag). Rerun every `customHeadersHelperTtlSecs` (300) seconds |
-| `env` | `{NAME: value}` | Environment for claw and its commands |
-| `mcpServers` | `{name: {command, args, env} \| {type: "http", url, headers, headersHelper}}` | MCP servers: local (stdio) or Streamable HTTP; `${VAR}` expands in header values (see `USAGE.md`) |
+| `env` | `{NAME: value}` | Environment for ene and its commands |
+| `mcpServers` | `{name: {command, args, env} \| {type: "http", url, headers, headersHelper, oauth: {clientId, callbackPort, authServerMetadataUrl}}}` | MCP servers: local (stdio) or Streamable HTTP; `${VAR}` expands in header values (see `USAGE.md`) |
 | `mcpServerStates` | `{name: bool}` | MCP servers turned off with `/mcp` |
 | `plugins` | `{enabled, externalDirectories, installRoot, registryPath, bundledRoot, maxOutputTokens, allow, installPolicy}` | Plugins. `allow`: when set, only the installed plugins named here (id or name) load or install. `installPolicy`: a shell command given each install as JSON on stdin (`id`, `name`, `version`, `source`, `runs`) that prints `allow`, `warn: <reason>` or `block: <reason>`; failing or anything else blocks |
 | `lspServers` | `{extension: {command, args}}` | Language servers for the Diagnostics tool |
 | `oauth` | `{clientId, authorizeUrl, tokenUrl, callbackPort, manualRedirectUrl, scopes}` (null) | Custom OAuth login |
 | `rulesImport` | `"auto"` \| `"none"` \| `[framework]` | Import Cursor/Copilot/… rule files |
 | `autoMemoryEnabled` | bool (true) | Memory files in the prompt |
+| `memoryRecall` | bool (true) | Add saved memories that match a prompt to it |
 | `memoryReflectOnExit` | bool (true) | Save what the session learned when it ends |
 | `learningLoop` | bool (true) | The [learning loop](#learning-loop): background reviews that save skills and memories, and the skill curator (`"learning": "off"` also turns it off) |
 | `verifyOnStop` | bool (true) | Remind the model once to check code it edited before a turn ends |
@@ -1639,9 +1917,9 @@ file works as a template.
 | `statusLine` | `{command}` (null) | Command whose output is shown in the status line |
 
 Some user-level settings (theme, provider) are saved by the REPL to
-`~/.claw/settings.json`. `modelServers` there makes claw start a provider's
+`~/.ene/settings.json`. `modelServers` there makes ene start a provider's
 model server (for `local/...` models: `llama-gpu`) when it starts and stop it
-when the last claw exits; see PROVIDERS.md. Example project file:
+when the last ene exits; see PROVIDERS.md. Example project file:
 
 ```json
 {
@@ -1664,9 +1942,11 @@ Hooks, MCP servers and plugins are described in [`USAGE.md`](./USAGE.md).
 
 ### Hooks
 
-A hook is a shell command claw runs at one point of a session. It gets a JSON
+A hook is a shell command ene runs at one point of a session. It gets a JSON
 object on stdin (`hook_event_name`, the event's fields, and `model`, the
-session's model) and the same facts as `HOOK_*` environment variables. Exit 0
+session's model) and the same facts as `HOOK_*` environment variables (only
+the first 100 KB of a long value: a hook that must see everything reads
+stdin). Exit 0
 lets things go on (its output is shown, or, for `UserPromptSubmit`, sent with
 the prompt as context); exit 2, or JSON `{"decision": "block", "reason": …}`,
 blocks; any other exit is a failure.
@@ -1677,6 +1957,11 @@ blocks; any other exit is a failure.
 | `PostToolUse` / `PostToolUseFailure` | After a tool call | Tool name | The model is told to stop |
 | `UserPromptSubmit` | Before a prompt is sent; stdin has `prompt` and `attachments` (images and files sent with it: kind and path, never their bytes) | (none) | The prompt is not sent; the reason is shown |
 | `Interrupt` | After you stop a turn (Esc, Ctrl+C); stdin has `reason` | (none) | (nothing to block) |
+| `SessionStart` | When a session starts, is resumed, or after `/clear`; stdin has `source` | (none) | (nothing to block); its output goes to the model with the next prompt |
+| `SessionEnd` | When a session ends; stdin has `reason` | (none) | (nothing to block) |
+| `Stop` | When the model is done with a turn; stdin has `last_assistant_message` and `stop_hook_active` | (none) | The model goes on, with the reason as its instruction |
+| `SubagentStop` | When a sub-agent is done; also `agent_id`, `agent_type` | (none) | The sub-agent goes on |
+| `PreCompact` | Before the conversation is compacted; stdin has `trigger` (`manual`, `auto`) | (none) | It is not compacted (unless the context is full) |
 | `PreSkillShellCommand` | Before a skill's inline `` !`command` `` runs; stdin has `skill_name`, `command` | Skill name | The command is not run |
 
 A hook object can say what its failure does with `"onFailure"`: `"stop"`
@@ -1686,6 +1971,15 @@ go on as if it passed) or `"block"` (treat it as a denial):
 ```json
 { "hooks": { "UserPromptSubmit": [
   { "hooks": [{ "type": "command", "command": "scripts/redact-check.sh", "onFailure": "block" }] }
+] } }
+```
+
+"Don't finish until the tests pass" is a `Stop` hook. ene sends the model back at
+most 8 times a turn, so a test that cannot pass does not go on for ever:
+
+```json
+{ "hooks": { "Stop": [
+  { "hooks": [{ "type": "command", "command": "cargo test -q >&2 || { echo 'The tests fail: fix them.' >&2; exit 2; }" }] }
 ] } }
 ```
 
@@ -1722,45 +2016,52 @@ always keeps it in the conversation.
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` | Anthropic credentials and endpoint |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | OpenAI or any OpenAI-compatible endpoint |
 | `XAI_API_KEY`, `OLLAMA_HOST` | xAI; local Ollama |
-| `CLAW_SERVER_START`, `CLAW_SERVER_STOP`, `CLAW_SERVER_HEALTH`, `CLAW_SERVER_STOP_ON_EXIT`, `CLAW_MANAGE_SERVER` | Override `modelServers` (start/stop a model server with claw; see PROVIDERS.md) |
-| `CLAW_SEARXNG_URL` | SearXNG for WebSearch (default `http://127.0.0.1:8888`, `off` skips it) |
-| `CLAW_CONFIG_HOME` | Use another directory instead of `~/.claw` |
-| `CLAW_API_CONNECT_TIMEOUT` | Seconds to wait for a connection (default 30) |
-| `CLAW_API_REQUEST_TIMEOUT` | Seconds to wait for the next piece of a reply before giving up (default 300; 1800 for local servers such as Ollama). Long replies that keep streaming are never cut off |
-| `CLAW_STALL_TIMEOUT_SECS` | Seconds a model may take to send the first piece of a reply before it is asked again (default 60; 900 for `local/` models, also when one takes over as the fallback); a second silence in a row ends the reply. `0` turns it off |
-| `CLAW_HARNESS_DIR` | A harness directory: executables `init_context`, `hint`, `check_action`, `recover` that add context, hints and notes to a turn and allow, deny or rewrite tool calls (see [`docs/harness-hooks.md`](docs/harness-hooks.md)). The `harnessDir` user setting does the same for every session |
-| `CLAW_HARNESS_LOG` / `CLAW_HARNESS_TIMEOUT_MS` | A JSON-lines log of every harness hook call; how long a hook may take (default 10000 ms) |
-| `CLAW_REASONING_REPLAY_MAX_CHARS` | How much of each earlier step's thinking (its end) goes back to a `local/` model within a turn; default 4000, `0` for all of it. Hosted models always get all of it |
-| `CLAW_THINKING_BUDGET` | Most tokens a `local/` model may think per reply (llama-server's `thinking_budget_tokens`); default half the reply budget, never more than the reply budget minus 1024; `-1` sends none |
+| `ENE_SERVER_START`, `ENE_SERVER_STOP`, `ENE_SERVER_HEALTH`, `ENE_SERVER_STOP_ON_EXIT`, `ENE_MANAGE_SERVER` | Override `modelServers` (start/stop a model server with ene; see PROVIDERS.md) |
+| `ENE_SEARXNG_URL` | SearXNG for WebSearch (default `http://127.0.0.1:8888`, `off` skips it) |
+| `ENE_CONFIG_HOME` | Use another directory instead of `~/.ene` |
+| `ENE_SSH_PASSWORD` | A password (or a `@cred:NAME` / `@file:PATH` handle) ene feeds to an `ssh`/`scp`/git-over-ssh prompt non-interactively; set it on the command. See §6, SSH key passphrases |
+| `ENE_SUDO_PASSWORD` | The same, for a `sudo -A` password prompt (kept separate from the ssh one). See §6 |
+| `ENE_BASH_MAX_SECS` | Idle ceiling (seconds, default 600): a foreground command with no timeout of its own is stopped after this long with no output, so a wedged one can't hang the turn; a command still printing is never cut off. `0` removes it. See §9 |
+| `ENE_API_CONNECT_TIMEOUT` | Seconds to wait for a connection (default 30) |
+| `ENE_API_REQUEST_TIMEOUT` | Seconds to wait for the next piece of a reply before giving up (default 300; 1800 for local servers such as Ollama). Long replies that keep streaming are never cut off |
+| `ENE_STALL_TIMEOUT_SECS` | Seconds a model may take to send the first piece of a reply before it is asked again (default 60; 900 for `local/` models, also when one takes over as the fallback); a second silence in a row ends the reply. `0` turns it off |
+| `ENE_HARNESS_DIR` | A harness directory: executables `init_context`, `hint`, `check_action`, `recover` that add context, hints and notes to a turn and allow, deny or rewrite tool calls (see [`docs/harness-hooks.md`](docs/harness-hooks.md)). The `harnessDir` user setting does the same for every session |
+| `ENE_HARNESS_LOG` / `ENE_HARNESS_TIMEOUT_MS` | A JSON-lines log of every harness hook call; how long a hook may take (default 10000 ms) |
+| `ENE_REASONING_REPLAY_MAX_CHARS` | How much of each earlier step's thinking (its end) goes back to a `local/` model within a turn; default 4000, `0` for all of it. Hosted models always get all of it |
+| `ENE_THINKING_BUDGET` | Most tokens a `local/` model may think per reply (llama-server's `thinking_budget_tokens`); default half the reply budget, never more than the reply budget minus 1024; `-1` sends none |
 | `WGPU_POWER_PREF` | Which GPU the desktop app draws on: `low` (its default, a laptop's integrated GPU, leaving the discrete GPU's memory to a local model) or `high`. `ICED_BACKEND=tiny-skia` draws on the CPU instead |
-| `WINIT_X11_SCALE_FACTOR` | UI scale of the old desktop window (`--features gui`) on X11. claw-desktop sets `1` when it is unset, so the window is the same size on a high-DPI laptop panel as on an external monitor; set e.g. `1.5` to scale it up (Settings → Text size changes only the text) |
-| `CLAW_TEXT_TOOL_CALLS` | `0` stops running tool calls a model wrote as text (`<tool_call>…`, `<function=…>`) |
-| `CLAW_DEFER_TOOLS` | `0` sends every tool's full description, instead of listing the specialised tools by name in `ToolSearch` |
-| `CLAW_TOOL_RESULT_MAX_CHARS` | Cap on what one tool call sends to a local model (the launcher sets 12000). Hosted models get a quarter of their context window instead (4k–100k characters). A cut result is saved whole under `~/.claw/tool-output/` (kept a week) and the note tells the model where to read the rest |
-| `CLAW_OPENCODE_CONSOLE_URL` | The OpenCode Console `/login` signs in to (default `https://opencode.ai/console`) |
-| `CLAW_MODELS_CATALOG=0` | Don't look up hosted models' context and output limits in the models.dev catalog |
-| `CLAW_MODELS_URL` | Where to fetch the catalog's `api.json` (default `https://models.dev`) |
-| `CLAW_SNAPSHOTS=0` | Turn off checkpoints |
-| `CLAW_THEME` | Theme, overriding the saved one |
-| `CLAW_SHOW_HIDDEN_CHARACTERS` | `1` shows characters that print as nothing in replies (zero-width spaces, direction overrides, Unicode tags) as `⟦U+XXXX⟧`, so text hidden in them can be seen |
-| `CLAW_PRINT_BACKGROUND_WAIT_SECS` | How long `claw -p --output-format json` waits for background work the turn started (default 600; 0: not at all). Each report starts another turn; the answers before the last are in `earlier_results` |
-| `CLAW_ENABLE_TELEMETRY` | `1` exports events to an OpenTelemetry collector over OTLP/HTTP (JSON), with `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`. Events: `claw.user_prompt` (length; the text with `OTEL_LOG_USER_PROMPTS=1`), `claw.tool_result` (an MCP tool's name only with `OTEL_LOG_TOOL_NAMES=1`), `claw.api_request` (model, tokens, time), `claw.assistant_response` (length). Off by default |
-| `CLAW_DIFF_PANEL=0` | No diff panel this run (`/diffpanel off` saves it) |
-| `CLAW_FULLSCREEN=0` | Inline view instead of the full-screen window (output stays in the terminal's history) |
-| `CLAW_MERMAID` | `0` prints ```` ```mermaid ```` blocks as code only, `text` always draws them as box-drawing text (default: an image where inline images work, text elsewhere) |
-| `CLAW_INLINE_IMAGES` | `0` never draws reply images in the terminal, `1` always does (default: kitty and Ghostty, not inside tmux) |
-| `CLAW_AUTO_MEMORY=0` | Turn off auto memory for this run |
-| `CLAW_LEARNING=0` | Turn off the learning loop for this run |
-| `CLAW_VERIFY_ON_STOP=0` | Do not remind the model to check edited code before a turn ends |
+| `WINIT_X11_SCALE_FACTOR` | UI scale of the old desktop window (`--features gui`) on X11. ene-desktop sets `1` when it is unset, so the window is the same size on a high-DPI laptop panel as on an external monitor; set e.g. `1.5` to scale it up (Settings → Text size changes only the text) |
+| `ENE_TEXT_TOOL_CALLS` | `0` stops running tool calls a model wrote as text (`<tool_call>…`, `<function=…>`) |
+| `ENE_DEFER_TOOLS` | `0` sends every tool's full description, instead of listing the specialised tools by name in `ToolSearch` |
+| `ENE_TOOL_RESULT_MAX_CHARS` | Cap on what one tool call sends to a local model (the launcher sets 12000). Hosted models get a quarter of their context window instead (4k–100k characters). A cut result is saved whole under `~/.ene/tool-output/` (kept a week) and the note tells the model where to read the rest |
+| `ENE_OPENCODE_CONSOLE_URL` | The OpenCode Console `/login` signs in to (default `https://opencode.ai/console`) |
+| `ENE_MODELS_CATALOG=0` | Don't look up hosted models' context and output limits in the models.dev catalog |
+| `ENE_MODELS_URL` | Where to fetch the catalog's `api.json` (default `https://models.dev`) |
+| `ENE_SNAPSHOTS=0` | Turn off checkpoints |
+| `ENE_THEME` | Theme, overriding the saved one |
+| `ENE_SHOW_HIDDEN_CHARACTERS` | `1` shows characters that print as nothing in replies (zero-width spaces, direction overrides, Unicode tags) as `⟦U+XXXX⟧`, so text hidden in them can be seen |
+| `ENE_PRINT_BACKGROUND_WAIT_SECS` | How long `ene -p --output-format json` waits for background work the turn started (default 600; 0: not at all). Each report starts another turn; the answers before the last are in `earlier_results` |
+| `ENE_MEMORY_RECALL=0` | Do not add matching memories to prompts |
+| `ENE_ENABLE_TELEMETRY` | `1` exports events to an OpenTelemetry collector over OTLP/HTTP (JSON), with `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`. Events: `ene.user_prompt` (length; the text with `OTEL_LOG_USER_PROMPTS=1`), `ene.tool_result` (an MCP tool's name only with `OTEL_LOG_TOOL_NAMES=1`), `ene.api_request` (model, tokens, time), `ene.assistant_response` (length). Off by default |
+| `ENE_WHISPER_MODEL` | `/voice` with whisper.cpp on this computer: the ggml model file for `whisper-cli` |
+| `ENE_STT_API_URL` | `/voice` through an OpenAI-compatible API instead (`…/v1`; your own whisper-server or a hosted one). With `ENE_STT_API_KEY`, `ENE_STT_MODEL` (default `whisper-1`) |
+| `ENE_STT_LANGUAGE` | The language you dictate in (`en`, `hi`, …; default: recognised) |
+| `ENE_DIFF_PANEL=0` | No diff panel this run (`/diffpanel off` saves it) |
+| `ENE_FULLSCREEN=0` | Inline view instead of the full-screen window (output stays in the terminal's history) |
+| `ENE_MERMAID` | `0` prints ```` ```mermaid ```` blocks as code only, `text` always draws them as box-drawing text (default: an image where inline images work, text elsewhere) |
+| `ENE_INLINE_IMAGES` | `0` never draws reply or tool images in the terminal, `1` always does (default: kitty and Ghostty, not inside tmux) |
+| `ENE_AUTO_MEMORY=0` | Turn off auto memory for this run |
+| `ENE_LEARNING=0` | Turn off the learning loop for this run |
+| `ENE_VERIFY_ON_STOP=0` | Do not remind the model to check edited code before a turn ends |
 | `CLAUDE_CODE_AUTO_COMPACT_INPUT_TOKENS` | Context size (input tokens of the last request) at which the session is compacted automatically; default 100000 |
 | `NO_COLOR` | No colours |
-| `CLAW_OUTPUT_FORMAT=json` | Default to JSON output for non-interactive commands |
-| `CLAW_LOG`, `RUST_LOG` | Logging |
+| `ENE_OUTPUT_FORMAT=json` | Default to JSON output for non-interactive commands |
+| `ENE_LOG`, `RUST_LOG` | Logging |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Proxies |
 
 ### Fallback, side tasks and learning
 
-These settings in `~/.claw/settings.json` keep a session going and let claw
+These settings in `~/.ene/settings.json` keep a session going and let ene
 learn across sessions:
 
 ```json
@@ -1771,17 +2072,17 @@ learn across sessions:
 
 - **`providerFallbacks.fallbacks`** (set it with `/fallback`): when the model in use is rate-limited
   (429), out of credit (402), failing (5xx), silent (no reply within 60s), or
-  replies with nothing twice, claw switches to the first fallback that works
+  replies with nothing twice, ene switches to the first fallback that works
   for the next 10 minutes, then tries the configured model again. A `local/`
   fallback starts its model server (llama-gpu) when it is stopped, and with
-  `modelServers.local.stopOnExit` it stops again when claw exits. A session that
+  `modelServers.local.stopOnExit` it stops again when ene exits. A session that
   falls back to a local model uses the launcher's short tool list. With a
   fallback set, a failing provider is retried twice instead of eight times.
 - **`visionModel`**: a model that reads images, e.g. the local
   `"local/qwen4-35b-a3b-uncensored"` (llama-gpu loads its `mmproj`, as for the desktop's
   Attach) or `"openrouter/nvidia/nemotron-3.5-super-vl:free"`. When the model in use
   takes no images (screenshots from `Browser` or `X11`, `vision_analyze`),
-  claw sends it this model's description of each image (once per image),
+  ene sends it this model's description of each image (once per image),
   or a note that the image was left out when this is unset. Images go to this model's
   provider, so pick one you are happy to send screenshots to.
 - **`auxiliaryModel`**: the model for side tasks (compaction summaries,
@@ -1797,14 +2098,14 @@ learn across sessions:
 - **`learningLoop`**: reviews turns that taught something and saves skills
   and memories; see [Learning loop](#learning-loop). With `auxiliaryModel`
   set, reviews go there instead of to the main model.
-- **`SessionSearch`** (tool): the model can search every past claw session
+- **`SessionSearch`** (tool): the model can search every past ene session
   for words, to recall earlier fixes and decisions.
 
 ## 13. Troubleshooting
 
-Start with `claw doctor` (or `/doctor`). `claw security` (or `claw security
+Start with `ene doctor` (or `/doctor`). `ene security` (or `ene security
 audit`, `--output-format json` for scripts) checks the settings that decide
-what claw may do on this machine and says how to fix each warning: whether the
+what ene may do on this machine and says how to fix each warning: whether the
 sandbox is on and works, the default permission mode, allow rules that approve
 a whole tool, trusted project files that set hooks, MCP servers or
 permissions, MCP servers a project starts, external plugins without
@@ -1812,11 +2113,11 @@ permissions, MCP servers a project starts, external plugins without
 memories waiting for review. It changes nothing. Common problems:
 
 **An HTTP MCP server keeps answering 401 after you fixed its token**
-A `${VAR}` in an MCP server's `headers` is read from claw's environment when
-claw starts, so a token fixed in a file afterwards reaches only a new claw.
+A `${VAR}` in an MCP server's `headers` is read from ene's environment when
+ene starts, so a token fixed in a file afterwards reaches only a new ene.
 Use a `headersHelper` instead: a command that runs at each (re)connection and
 prints the headers as JSON. For example `"headersHelper":
-"~/.config/claw/wiki-headers.sh"` with that script reading the token file:
+"~/.config/ene/wiki-headers.sh"` with that script reading the token file:
 
 ```sh
 #!/bin/sh
@@ -1824,16 +2125,16 @@ prints the headers as JSON. For example `"headersHelper":
 printf '{"Authorization":"Bearer %s"}' "$WIKI_TOKEN"
 ```
 
-After a 401 claw drops the connection, so the next call reconnects with what
+After a 401 ene drops the connection, so the next call reconnects with what
 the helper prints then.
 
 **`http error: error decoding response body: … operation timed out`**
-The server sent nothing for `CLAW_API_REQUEST_TIMEOUT` seconds. With local
+The server sent nothing for `ENE_API_REQUEST_TIMEOUT` seconds. With local
 models this usually happens while the model writes a large file: Ollama sends
 a tool call only once it is complete, so a slow GPU generating a long
 `write_file` is silent until the whole file is written (at ~8 tokens/s, a
 10k-character file takes over 5 minutes). Local servers get a 30-minute wait
-by default; raise it further with `export CLAW_API_REQUEST_TIMEOUT=3600`, ask
+by default; raise it further with `export ENE_API_REQUEST_TIMEOUT=3600`, ask
 for the file in parts, or `/compact` to shrink the prompt. Then `/retry`.
 
 **`http error: error decoding response body: … connection closed` (or reset)**
@@ -1841,13 +2142,13 @@ The server dropped the connection mid-reply: it crashed, ran out of memory, or
 a proxy timed out. Check the server's logs, then `/retry`.
 
 **A request doesn't fit the model's context window**
-`claw` keeps the conversation under the window as it goes: when the context
+`ene` keeps the conversation under the window as it goes: when the context
 reaches the auto-compaction threshold, after a turn or between two steps of a
 long one, the session is compacted and the work goes on (`/autocompact` sets
 the threshold). If one tool result is what
 overflowed, it is replaced with a note that it was too large and the request
 is sent again. If the conversation itself no longer fits (for example a
-large session resumed on a model with a smaller window), claw compacts the
+large session resumed on a model with a smaller window), ene compacts the
 session harder than auto-compaction does ("context full: compacted the
 conversation, going on") and runs the turn once more: your prompt again
 when it never reached the model, else a note to carry on. If that fails
@@ -1856,33 +2157,33 @@ windows (e.g. llama.cpp's default `--ctx-size`), reading a whole large file
 is the usual cause: ask for line ranges instead.
 
 **A reply cut off at the token limit**
-The reply reached its token budget. `claw` asks the model to continue where it
+The reply reached its token budget. `ene` asks the model to continue where it
 stopped (up to 3 times in a row); a tool call that was cut off is not run, and
 the model is told to send less per call. A `local/` model cut off while still
 thinking answers the next request with thinking switched off. A reply that
 stops with only thinking (no answer, no tool call) is treated the same way:
 the model is asked to act on it instead of the turn ending with nothing. For `local/` models the budget is a
-quarter of the server's context window, which `claw` reads from llama.cpp's
-`/props` (`CLAW_CONTEXT_WINDOW` is only the fallback for servers that don't
+quarter of the server's context window, which `ene` reads from llama.cpp's
+`/props` (`ENE_CONTEXT_WINDOW` is only the fallback for servers that don't
 report it), and the session is compacted once it fills the window less the
 reply budget and a small margin (about 69%)
 unless `/autocompact` sets another size. A server started with a bigger `-c`
 gives both more room.
 
 **Local model replies are very slow**
-Check whether it's the model or `claw` by timing the model directly:
+Check whether it's the model or `ene` by timing the model directly:
 `ollama run <model> --verbose "hello"` prints its tokens per second. On a
-4 GB GPU a 4B model runs at about 10 tokens/s, and reading claw's ~4k-token
-system prompt takes about 30 s before the first word; claw adds little on top.
+4 GB GPU a 4B model runs at about 10 tokens/s, and reading ene's ~4k-token
+system prompt takes about 30 s before the first word; ene adds little on top.
 To speed things up, ask for shorter answers, use a smaller model or context so
 it fits in GPU memory, or limit the tools sent with `--allowedTools`. A
 verbose fine-tune can write thousands of tokens for a one-line request.
 Ollama models default to a small context; create a variant with
 `PARAMETER num_ctx 16384` in a Modelfile (`ollama create name -f Modelfile`)
-so claw's prompt fits.
+so ene's prompt fits.
 
 **Context-window errors with local models**
-Set `CLAW_TOOL_RESULT_MAX_CHARS` (e.g. `20000`) so one large file or command
+Set `ENE_TOOL_RESULT_MAX_CHARS` (e.g. `20000`) so one large file or command
 output can't fill the window, and use `/context` to watch usage. A long
 file read is cut at a whole line and ends with the `offset` the model should
 use to read the rest. File reads are paged by the model's context window

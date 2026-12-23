@@ -1,19 +1,19 @@
-//! OpenTelemetry export: claw's events as OTLP log records, sent over
+//! OpenTelemetry export: ene's events as OTLP log records, sent over
 //! OTLP/HTTP with a JSON body (`http/json`), for a collector you run.
 //!
-//! Off unless `CLAW_ENABLE_TELEMETRY=1` (or `CLAUDE_CODE_ENABLE_TELEMETRY=1`)
+//! Off unless `ENE_ENABLE_TELEMETRY=1` (or `CLAUDE_CODE_ENABLE_TELEMETRY=1`)
 //! and an endpoint are set:
 //! - `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` (used as is), or
 //!   `OTEL_EXPORTER_OTLP_ENDPOINT` (`/v1/logs` is added);
 //! - `OTEL_EXPORTER_OTLP_HEADERS` / `OTEL_EXPORTER_OTLP_LOGS_HEADERS`:
 //!   `key=value,key=value`, e.g. an `Authorization` header;
 //! - `OTEL_RESOURCE_ATTRIBUTES`: `key=value,…` added to the resource;
-//! - `OTEL_SERVICE_NAME` (default `claw`).
+//! - `OTEL_SERVICE_NAME` (default `ene`).
 //!
-//! What is sent: `claw.user_prompt` (its length; the text only with
-//! `OTEL_LOG_USER_PROMPTS=1`), `claw.tool_result` (tool, success, duration;
-//! an MCP tool's name only with `OTEL_LOG_TOOL_NAMES=1`), `claw.api_request`
-//! (model, tokens, duration) and `claw.assistant_response` (its length).
+//! What is sent: `ene.user_prompt` (its length; the text only with
+//! `OTEL_LOG_USER_PROMPTS=1`), `ene.tool_result` (tool, success, duration;
+//! an MCP tool's name only with `OTEL_LOG_TOOL_NAMES=1`), `ene.api_request`
+//! (model, tokens, duration) and `ene.assistant_response` (its length).
 //! Records are batched and sent from a background thread every few
 //! seconds; a collector that cannot be reached drops them quietly.
 
@@ -53,7 +53,7 @@ fn flag(name: &str) -> bool {
 /// The OTLP logs endpoint from the environment, if telemetry is on.
 #[must_use]
 pub fn logs_endpoint() -> Option<String> {
-    if !flag("CLAW_ENABLE_TELEMETRY") && !flag("CLAUDE_CODE_ENABLE_TELEMETRY") {
+    if !flag("ENE_ENABLE_TELEMETRY") && !flag("CLAUDE_CODE_ENABLE_TELEMETRY") {
         return None;
     }
     if let Ok(url) = std::env::var("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") {
@@ -106,7 +106,7 @@ fn start() -> Option<Exporter> {
     let resource = resource_attributes();
     let (sender, receiver) = mpsc::channel::<Value>();
     let thread = std::thread::Builder::new()
-        .name("claw-otel".to_string())
+        .name("ene-otel".to_string())
         .spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -185,7 +185,7 @@ fn resource_attributes() -> Vec<Value> {
     let mut attributes = vec![
         attribute(
             "service.name",
-            &std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| "claw".to_string()),
+            &std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| "ene".to_string()),
         ),
         attribute("service.version", env!("CARGO_PKG_VERSION")),
         attribute("os.type", std::env::consts::OS),
@@ -220,7 +220,7 @@ pub fn export_body(resource: &[Value], records: Vec<Value>) -> Value {
         "resourceLogs": [{
             "resource": { "attributes": resource },
             "scopeLogs": [{
-                "scope": { "name": "claw", "version": env!("CARGO_PKG_VERSION") },
+                "scope": { "name": "ene", "version": env!("CARGO_PKG_VERSION") },
                 "logRecords": records,
             }],
         }],
@@ -276,7 +276,7 @@ pub fn user_prompt(prompt: &str) {
     if flag("OTEL_LOG_USER_PROMPTS") {
         attributes.push(("prompt", json!(prompt)));
     }
-    emit("claw.user_prompt", &attributes);
+    emit("ene.user_prompt", &attributes);
 }
 
 /// A tool call that finished.
@@ -290,7 +290,7 @@ pub fn tool_result(tool: &str, success: bool, duration: Duration) {
         tool
     };
     emit(
-        "claw.tool_result",
+        "ene.tool_result",
         &[
             ("tool_name", json!(name)),
             ("success", json!(success)),
@@ -305,7 +305,7 @@ pub fn tool_result(tool: &str, success: bool, duration: Duration) {
 /// A model turn: the model, its tokens and how long it took.
 pub fn api_request(model: &str, input_tokens: u64, output_tokens: u64, duration: Duration) {
     emit(
-        "claw.api_request",
+        "ene.api_request",
         &[
             ("model", json!(model)),
             ("input_tokens", json!(input_tokens)),
@@ -321,7 +321,7 @@ pub fn api_request(model: &str, input_tokens: u64, output_tokens: u64, duration:
 /// The final reply of a turn (its length).
 pub fn assistant_response(model: &str, text: &str) {
     emit(
-        "claw.assistant_response",
+        "ene.assistant_response",
         &[
             ("model", json!(model)),
             ("response_length", json!(text.chars().count())),
@@ -341,14 +341,14 @@ mod tests {
         assert_eq!(pairs.len(), 2);
 
         let record = log_record(
-            "claw.tool_result",
+            "ene.tool_result",
             &[("success", json!(true)), ("n", json!(3))],
         );
         let attributes = record["attributes"].as_array().expect("attributes");
-        assert_eq!(attributes[0]["value"]["stringValue"], "claw.tool_result");
+        assert_eq!(attributes[0]["value"]["stringValue"], "ene.tool_result");
         assert_eq!(attributes[1]["value"]["boolValue"], true);
         assert_eq!(attributes[2]["value"]["intValue"], "3");
-        let body = export_body(&[attribute("service.name", "claw")], vec![record]);
+        let body = export_body(&[attribute("service.name", "ene")], vec![record]);
         assert_eq!(
             body["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
                 .as_array()

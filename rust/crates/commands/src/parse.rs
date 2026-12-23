@@ -54,6 +54,9 @@ impl SlashCommand {
             Self::DiffPanel { .. } => "/diffpanel",
             Self::Background { .. } => "/background",
             Self::ListAgents => "/list-agents",
+            Self::Workflows { .. } => "/workflows",
+            Self::Pane { .. } => "/pane",
+            Self::Voice { .. } => "/voice",
             Self::Stop { .. } => "/stop",
             Self::ReloadPlugins => "/reload-plugins",
             Self::SkillDoctor => "/skill-doctor",
@@ -274,7 +277,12 @@ pub fn validate_slash_command_input(
             name: "/sandbox",
             args: remainder,
         },
-        "mcp" if matches!(args.first(), Some(&"enable" | &"disable" | &"reconnect")) => {
+        "mcp"
+            if matches!(
+                args.first(),
+                Some(&"enable" | &"disable" | &"reconnect" | &"login" | &"logout")
+            ) =>
+        {
             SlashCommand::LocalAction {
                 name: "/mcp",
                 args: remainder,
@@ -342,6 +350,9 @@ pub fn validate_slash_command_input(
             validate_no_args(command, &args)?;
             SlashCommand::ListAgents
         }
+        "workflows" | "workflow" => SlashCommand::Workflows { args: remainder },
+        "pane" | "panes" | "mods" => SlashCommand::Pane { args: remainder },
+        "voice" => SlashCommand::Voice { mode: remainder },
         "stop" => SlashCommand::Stop { id: remainder },
         "reload-plugins" => {
             validate_no_args(command, &args)?;
@@ -801,7 +812,7 @@ pub(crate) fn parse_mcp_command(args: &[&str]) -> Result<SlashCommand, SlashComm
                 "Unknown /mcp action '{action}'. Use list, show <server>, enable, disable, reconnect, or help."
             ),
             "mcp",
-            "/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|help]",
+            "/mcp [list|show <server>|enable|disable|reconnect [<server>|all]|login|logout <server>|help]",
         )),
     }
 }

@@ -1,11 +1,10 @@
-//! Permission prompt for a tool call, like Claude Code's: a rounded box with
-//! what the tool will do, then a menu picked with the arrow keys or a number:
-//! allow once, allow for the rest of the session, or refuse and tell the
-//! model what to do instead.
+//! Permission prompt for a tool call, like Claude Code's: under a rule, what
+//! the tool will do, then a menu picked with the arrow keys or a number:
+//! allow once, allow for the rest of the session, or refuse. Tab says what
+//! the model should do instead.
 //!
 //! Key handling ([`Prompt::handle_key`]) is separate from drawing so it can
-//! be tested without a terminal. Glyphs are limited to ones the user's font
-//! (FiraCode Nerd Font) has: box drawing, `❯` and `▏`.
+//! be tested without a terminal.
 
 use std::io::{self, Write};
 
@@ -14,10 +13,13 @@ use crossterm::terminal;
 use runtime::turn_keys::screen;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::render::{current_theme, ThemeName, OUTPUT_MARGIN};
+use crate::diff_view;
+use crate::render::{current_theme, ThemeName};
 
 /// Lines of the command or input shown before the rest is elided.
 const MAX_SUBJECT_LINES: usize = 16;
+/// Rows of an edit shown before the rest is elided.
+const MAX_DIFF_ROWS: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
@@ -38,18 +40,24 @@ enum KeyOutcome {
 pub struct Request {
     /// e.g. "Bash command", "Edit file".
     pub title: String,
+    /// What it is for, or the file, shown dimmed under the title.
+    pub description: Option<String>,
     /// The command, path or input summary, one entry per line.
     pub subject: Vec<String>,
     /// Lines shown dimmed under the subject (why approval is needed).
     pub note: Option<String>,
-    /// What "don't ask again" covers, e.g. "sudo emerge" or "web_search".
-    pub session_scope: String,
+    /// The change to a file, and its path (for the colours).
+    pub diff: Option<(diff_view::Hunk, String)>,
+    /// The question, and the name in bold that ends it.
+    pub question: (String, String),
+    /// The second choice, and what it covers in bold, e.g. "sudo emerge".
+    pub always: (String, String),
 }
 
 struct Prompt {
     request: Request,
     cursor: usize,
-    /// `Some` while the user types what to do instead (option 3).
+    /// `Some` while the user types what to do instead (Tab).
     feedback: Option<String>,
     /// Ctrl+X was pressed: the next key completes a chord (`d`: deny).
     chord: bool,
@@ -105,8 +113,10 @@ impl Prompt {
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.cursor = (self.cursor + ROWS - 1) % ROWS,
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
-                self.cursor = (self.cursor + 1) % ROWS;
+            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1) % ROWS,
+            KeyCode::Tab => {
+                self.cursor = 2;
+                self.feedback = Some(String::new());
             }
             KeyCode::Char(digit @ '1'..='3') => {
                 self.cursor = digit as usize - '1' as usize;
@@ -115,10 +125,7 @@ impl Prompt {
             // The old prompt's letters still work.
             KeyCode::Char('y') => return KeyOutcome::Done(Decision::Allow),
             KeyCode::Char('a') => return KeyOutcome::Done(Decision::AllowForSession),
-            KeyCode::Char('n') => {
-                self.cursor = 2;
-                return self.select();
-            }
+            KeyCode::Char('n') => return KeyOutcome::Done(Decision::Deny(None)),
             KeyCode::Enter => return self.select(),
             KeyCode::Esc => return KeyOutcome::Done(Decision::Deny(None)),
             _ => {}
@@ -130,103 +137,105 @@ impl Prompt {
         match self.cursor {
             0 => KeyOutcome::Done(Decision::Allow),
             1 => KeyOutcome::Done(Decision::AllowForSession),
-            _ => {
-                self.feedback = Some(String::new());
-                KeyOutcome::Continue
-            }
+            _ => KeyOutcome::Done(Decision::Deny(None)),
         }
     }
 
-    /// The box's screen lines (without the left margin), `width` columns wide.
+    /// The prompt's screen lines, `width` columns wide.
     fn lines(&self, width: usize, colored: bool) -> Vec<String> {
+        const BOLD: &str = "\x1b[1m";
+        const ACCENT: &str = runtime::turn_keys::ACCENT_SGR;
+        const DIM: &str = runtime::turn_keys::DIM_SGR;
         let paint = |style: &str, text: &str| {
-            if colored && !style.is_empty() {
+            if colored && !style.is_empty() && !text.is_empty() {
                 format!("{style}{text}\x1b[0m")
             } else {
                 text.to_string()
             }
         };
-        let border = "\x1b[38;5;214m";
-        let inner = width.saturating_sub(4).max(10);
-        // One boxed row: `│ text<pad> │`, `text` already styled.
-        let row = |styled: &str, plain_width: usize| {
-            format!(
-                "{} {styled}{} {}",
-                paint(border, "│"),
-                " ".repeat(inner.saturating_sub(plain_width)),
-                paint(border, "│")
-            )
-        };
-        let mut lines = Vec::new();
-
-        // `╭─ title ` + dashes + `╮` is title + 5 columns plus the dashes.
-        let title = fit(&self.request.title, inner.saturating_sub(2));
-        lines.push(paint(
-            border,
-            &format!(
-                "╭─ {title} {}╮",
-                "─".repeat(width.saturating_sub(title.width() + 5))
+        let inner = width.saturating_sub(2).max(10);
+        let dashes = paint("\x1b[38;2;80;80;80m", &"╌".repeat(width));
+        let mut lines = vec![
+            paint(ACCENT, &"─".repeat(width)),
+            paint(
+                &format!("{ACCENT}{BOLD}"),
+                &format!(" {}", fit(&self.request.title, inner)),
             ),
-        ));
-        lines.push(row("", 0));
-
-        let mut subject = Vec::new();
-        for line in &self.request.subject {
-            subject.extend(wrap_width(line, inner.saturating_sub(2)));
-        }
-        let hidden = subject.len().saturating_sub(MAX_SUBJECT_LINES);
-        subject.truncate(MAX_SUBJECT_LINES);
-        for line in &subject {
-            lines.push(row(
-                &format!("  {}", paint("\x1b[1m", line)),
-                line.width() + 2,
-            ));
-        }
-        if hidden > 0 {
-            let more = format!("  … +{hidden} more lines");
-            lines.push(row(&paint("\x1b[2m", &more), more.width()));
-        }
-        if let Some(note) = &self.request.note {
-            for line in wrap_width(note, inner.saturating_sub(2)) {
-                let text = format!("  {line}");
-                lines.push(row(&paint("\x1b[2m", &text), text.width()));
+        ];
+        if let Some(description) = &self.request.description {
+            for line in wrap_width(description, inner) {
+                lines.push(paint(DIM, &format!(" {line}")));
             }
         }
-        lines.push(row("", 0));
+        lines.push(String::new());
 
-        let ask = "Do you want to proceed?";
-        lines.push(row(ask, ask.width()));
-        let scope = fit(&self.request.session_scope, inner.saturating_sub(40).max(8));
-        let labels = [
-            "Yes".to_string(),
-            format!("Yes, and don't ask again for `{scope}` this session"),
-            "No, and tell the model what to do differently (esc)".to_string(),
-        ];
-        for (index, label) in labels.iter().enumerate() {
-            let selected = index == self.cursor;
-            let pointer = if selected { "❯ " } else { "  " };
-            let text = fit(&format!("{pointer}{}. {label}", index + 1), inner);
-            let style = if selected { "\x1b[36m" } else { "" };
-            lines.push(row(&paint(style, &text), text.width()));
-        }
-        if let Some(text) = &self.feedback {
-            let shown = format!("  > {text}▏");
-            let shown = fit_tail(&shown, inner);
-            lines.push(row(&paint("\x1b[36m", &shown), shown.width()));
-        }
-        lines.push(paint(
-            border,
-            &format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
-        ));
-        let hint = if self.feedback.is_some() {
-            "type what to do instead · Enter send · Esc back"
+        if let Some((hunk, path)) = &self.request.diff {
+            lines.push(dashes.clone());
+            lines.extend(diff_view::render(
+                std::slice::from_ref(hunk),
+                diff_view::Layout {
+                    width,
+                    indent: 1,
+                    path,
+                    max_rows: Some(MAX_DIFF_ROWS),
+                },
+            ));
+            lines.push(dashes);
         } else {
-            "↑↓ move · Enter select · 1-3 pick · Esc refuse · Ctrl+X D deny"
-        };
-        lines.push(paint(
-            "\x1b[2m",
-            &format!(" {}", fit(hint, width.saturating_sub(1))),
+            let mut subject = Vec::new();
+            for line in &self.request.subject {
+                subject.extend(wrap_width(line, inner));
+            }
+            let hidden = subject.len().saturating_sub(MAX_SUBJECT_LINES);
+            subject.truncate(MAX_SUBJECT_LINES);
+            lines.push(dashes.clone());
+            lines.extend(subject.iter().map(|line| format!(" {line}")));
+            if hidden > 0 {
+                lines.push(paint(DIM, &format!(" … +{hidden} more lines")));
+            }
+            lines.push(dashes);
+        }
+        if let Some(note) = &self.request.note {
+            for line in wrap_width(note, inner) {
+                lines.push(paint(DIM, &format!(" {line}")));
+            }
+        }
+        lines.push(String::new());
+
+        let (question, name) = &self.request.question;
+        lines.push(format!(
+            " {question}{}?",
+            paint(BOLD, &fit(name, inner.saturating_sub(question.width() + 1)))
         ));
+        let (always, scope) = &self.request.always;
+        // `❯ 2. ` and the words before the scope.
+        let scope = fit(scope, inner.saturating_sub(always.width() + 6).max(8));
+        let labels = [("Yes", ""), (always.as_str(), scope.as_str()), ("No", "")];
+        for (index, (label, bold)) in labels.iter().enumerate() {
+            let selected = index == self.cursor;
+            let style = if selected { ACCENT } else { "" };
+            let pointer = paint(style, if selected { "❯" } else { " " });
+            let number = paint(DIM, &format!("{}.", index + 1));
+            let mut row = format!(" {pointer} {number} {}", paint(style, label));
+            row.push_str(&paint(&format!("{style}{BOLD}"), bold));
+            if let (2, Some(text)) = (index, &self.feedback) {
+                row.push_str(", ");
+                if text.is_empty() {
+                    row.push_str(&paint("\x1b[7m", "a"));
+                    row.push_str(&paint(DIM, "nd tell ene what to do differently"));
+                } else {
+                    row.push_str(&fit_tail(&format!("{text}▏"), inner.saturating_sub(9)));
+                }
+            }
+            lines.push(row);
+        }
+        lines.push(String::new());
+        let hint = if self.feedback.is_some() {
+            "enter to send · esc to go back"
+        } else {
+            "tab to amend · esc to cancel"
+        };
+        lines.push(paint(DIM, &format!(" {}", fit(hint, inner))));
         lines
     }
 }
@@ -296,13 +305,15 @@ pub fn ask(request: Request) -> io::Result<Decision> {
     let colored = current_theme() != ThemeName::None;
     let mut prompt = Prompt::new(request);
     let mut stdout = io::stdout();
-    writeln!(stdout)?;
+    if !screen::active() {
+        writeln!(stdout)?;
+    }
     terminal::enable_raw_mode()?;
     let result: io::Result<(Decision, usize)> = (|| {
         let mut drawn = 0_usize;
         loop {
             let cols = terminal::size().map_or(80, |(cols, _)| usize::from(cols));
-            let width = cols.saturating_sub(2 * OUTPUT_MARGIN).max(30);
+            let width = cols.max(30);
             let lines = prompt.lines(width, colored);
             let mut frame = String::new();
             if drawn > 0 {
@@ -310,7 +321,7 @@ pub fn ask(request: Request) -> io::Result<Decision> {
             }
             frame.push('\r');
             for line in &lines {
-                frame.push_str(&format!("\x1b[2K{}{line}\r\n", " ".repeat(OUTPUT_MARGIN)));
+                frame.push_str(&format!("\x1b[2K{line}\r\n"));
             }
             for _ in lines.len()..drawn {
                 frame.push_str("\x1b[2K\r\n");
@@ -335,37 +346,18 @@ pub fn ask(request: Request) -> io::Result<Decision> {
     terminal::disable_raw_mode()?;
     let (decision, drawn) = result?;
 
-    // Replace the box with one line saying what was decided.
-    let (style, summary) = match &decision {
-        Decision::Allow => ("\x1b[38;5;245m", "Allowed".to_string()),
-        Decision::AllowForSession => (
-            "\x1b[38;5;245m",
-            format!(
-                "Allowed, and won't ask again for `{}` this session",
-                prompt.request.session_scope
-            ),
-        ),
-        Decision::Deny(None) => ("\x1b[38;5;203m", "Refused".to_string()),
-        Decision::Deny(Some(text)) => ("\x1b[38;5;203m", format!("Refused: {text}")),
-    };
-    let summary = if colored {
-        format!("{style}{summary}\x1b[0m")
-    } else {
-        summary
-    };
-    let mut frame = String::new();
+    // The prompt goes away: the call and its result say what happened.
     if screen::active() {
         screen::clear_pane();
     } else {
-        frame.push_str(&format!("\x1b[{drawn}A\r"));
+        let mut frame = format!("\x1b[{drawn}A\r");
         for _ in 0..drawn {
             frame.push_str("\x1b[2K\n");
         }
         frame.push_str(&format!("\x1b[{drawn}A\r"));
+        stdout.write_all(frame.as_bytes())?;
+        stdout.flush()?;
     }
-    frame.push_str(&format!("{}  └ {summary}\n", " ".repeat(OUTPUT_MARGIN)));
-    stdout.write_all(frame.as_bytes())?;
-    stdout.flush()?;
     Ok(decision)
 }
 
@@ -379,9 +371,15 @@ mod tests {
     fn prompt() -> Prompt {
         Prompt::new(Request {
             title: "Bash command".to_string(),
+            description: Some("Install slock".to_string()),
             subject: vec!["sudo emerge -av x11-misc/slock".to_string()],
             note: Some("needs danger-full-access".to_string()),
-            session_scope: "sudo emerge".to_string(),
+            diff: None,
+            question: ("Do you want to proceed".to_string(), String::new()),
+            always: (
+                "Yes, and don't ask again for ".to_string(),
+                "sudo emerge".to_string(),
+            ),
         })
     }
 
@@ -418,7 +416,7 @@ mod tests {
     #[test]
     fn refusing_can_carry_instructions_for_the_model() {
         let mut p = prompt();
-        assert_eq!(press(&mut p, KeyCode::Char('3')), KeyOutcome::Continue);
+        assert_eq!(press(&mut p, KeyCode::Tab), KeyOutcome::Continue);
         for ch in "use qsearch".chars() {
             press(&mut p, KeyCode::Char(ch));
         }
@@ -428,17 +426,23 @@ mod tests {
         );
 
         let mut p = prompt();
-        press(&mut p, KeyCode::Char('3'));
+        press(&mut p, KeyCode::Tab);
         assert_eq!(
             press(&mut p, KeyCode::Enter),
             KeyOutcome::Done(Decision::Deny(None))
+        );
+        let mut p = prompt();
+        assert_eq!(
+            press(&mut p, KeyCode::Char('3')),
+            KeyOutcome::Done(Decision::Deny(None)),
+            "a plain No"
         );
     }
 
     #[test]
     fn esc_refuses_and_esc_while_typing_goes_back() {
         let mut p = prompt();
-        press(&mut p, KeyCode::Char('3'));
+        press(&mut p, KeyCode::Tab);
         assert_eq!(press(&mut p, KeyCode::Esc), KeyOutcome::Continue);
         assert!(p.feedback.is_none());
         assert_eq!(
@@ -451,7 +455,7 @@ mod tests {
     fn ctrl_x_d_denies_from_any_state() {
         let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
         let mut p = prompt();
-        press(&mut p, KeyCode::Char('3'));
+        press(&mut p, KeyCode::Tab);
         press(&mut p, KeyCode::Char('h'));
         assert_eq!(p.handle_key(ctrl_x), KeyOutcome::Continue);
         assert_eq!(
@@ -483,19 +487,45 @@ mod tests {
     }
 
     #[test]
-    fn box_lines_are_all_the_same_width() {
+    fn the_prompt_reads_like_claude_codes_and_fits_the_window() {
         let mut p = prompt();
         p.request.subject.push("x".repeat(200));
-        press(&mut p, KeyCode::Char('3'));
         let lines = p.lines(60, false);
-        assert!(lines[0].starts_with("╭─ Bash command "));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("❯ 3. No, and tell the model")));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("sudo emerge -av x11-misc/slock")));
-        let boxed = &lines[..lines.len() - 1];
-        assert!(boxed.iter().all(|l| l.width() == 60), "{boxed:#?}");
+        assert_eq!(lines[0], "─".repeat(60));
+        assert_eq!(lines[1], " Bash command");
+        assert_eq!(lines[2], " Install slock");
+        let row = |text: &str| lines.iter().position(|line| line == text);
+        let question = row(" Do you want to proceed?").expect("the question");
+        assert_eq!(lines[question + 1], " ❯ 1. Yes");
+        assert_eq!(
+            lines[question + 2],
+            "   2. Yes, and don't ask again for sudo emerge"
+        );
+        assert_eq!(lines[question + 3], "   3. No");
+        assert!(row(" sudo emerge -av x11-misc/slock").is_some());
+        assert!(lines.iter().all(|line| line.width() <= 60), "{lines:#?}");
+        press(&mut p, KeyCode::Tab);
+        press(&mut p, KeyCode::Char('h'));
+        assert!(p.lines(60, false).contains(&" ❯ 3. No, h▏".to_string()));
+    }
+
+    #[test]
+    fn an_edit_shows_its_diff_and_asks_about_the_file() {
+        let mut p = prompt();
+        p.request.diff = Some((
+            crate::diff_view::Hunk {
+                old_start: 3,
+                new_start: 3,
+                lines: vec!["-x = 1".to_string(), "+x = 2".to_string()],
+            },
+            "main.py".to_string(),
+        ));
+        p.request.question = (
+            "Do you want to make this edit to ".to_string(),
+            "main.py".to_string(),
+        );
+        let lines = p.lines(60, false);
+        assert!(lines.iter().any(|line| line.contains("3 ")));
+        assert!(lines.contains(&" Do you want to make this edit to main.py?".to_string()));
     }
 }

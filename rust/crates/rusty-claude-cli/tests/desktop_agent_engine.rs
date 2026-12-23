@@ -1,4 +1,4 @@
-//! `claw desktop-agent` against the mock Anthropic service: the app's event
+//! `ene desktop-agent` against the mock Anthropic service: the app's event
 //! stream for text, a two-call batch, and bash approved and denied.
 
 use std::fs;
@@ -31,12 +31,12 @@ impl Agent {
             r#"{"permissions":{"bashApproval":"always"}}"#,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_claw"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ene"))
             .current_dir(root)
             .env_clear()
             .env("ANTHROPIC_API_KEY", "test-desktop-key")
             .env("ANTHROPIC_BASE_URL", base_url)
-            .env("CLAW_CONFIG_HOME", &config_home)
+            .env("ENE_CONFIG_HOME", &config_home)
             .env("HOME", &home)
             .env("NO_COLOR", "1")
             .env("PATH", "/usr/bin:/bin")
@@ -53,14 +53,14 @@ impl Agent {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("claw desktop-agent should launch");
+            .expect("ene desktop-agent should launch");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, events) = mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                // Lines that are not JSON events are claw's own notices.
+                // Lines that are not JSON events are ene's own notices.
                 if let Ok(value) = serde_json::from_str::<Value>(&line) {
                     if value.get("ev").is_some() && tx.send(value).is_err() {
                         break;
@@ -150,7 +150,7 @@ fn temp_dir(label: &str) -> PathBuf {
         .unwrap()
         .as_nanos();
     let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("claw-desktop-{label}-{nanos}-{n}"));
+    let dir = std::env::temp_dir().join(format!("ene-desktop-{label}-{nanos}-{n}"));
     fs::create_dir_all(&dir).unwrap();
     dir
 }

@@ -517,7 +517,9 @@ pub fn coerce_tool_input(name: &str, input: &Value) -> Value {
 
 #[cfg(unix)]
 fn code_exec_specs() -> Vec<ToolSpec> {
-    code_exec::specs()
+    let mut specs = code_exec::specs();
+    specs.extend(workflow::specs());
+    specs
 }
 
 #[cfg(not(unix))]
@@ -527,7 +529,7 @@ fn code_exec_specs() -> Vec<ToolSpec> {
 
 #[cfg(unix)]
 fn code_exec_execute(name: &str, input: &Value) -> Option<Result<String, String>> {
-    code_exec::execute(name, input)
+    code_exec::execute(name, input).or_else(|| workflow::execute(name, input))
 }
 
 #[cfg(not(unix))]
@@ -977,6 +979,9 @@ struct AgentInput {
     /// finishes; otherwise wait for it and return its result.
     #[serde(default)]
     run_in_background: bool,
+    /// `worktree`: work in a git worktree of its own.
+    #[serde(default)]
+    isolation: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1165,7 +1170,7 @@ struct TeamDeleteInput {
 
 #[derive(Debug, Deserialize)]
 struct CronCreateInput {
-    /// Claude Code calls it `cron`; claw's older name was `schedule`.
+    /// Claude Code calls it `cron`; ene's older name was `schedule`.
     #[serde(alias = "cron")]
     schedule: String,
     prompt: String,
@@ -1384,6 +1389,10 @@ struct AgentJob {
     allowed_tools: BTreeSet<String>,
     /// For a fork: the parent's finished conversation it starts from.
     seed: Option<Session>,
+    /// Model replies one run may take.
+    max_iterations: usize,
+    /// The git worktree it works in, when it has its own.
+    worktree: Option<local_tools::worktree::Created>,
 }
 
 /// The main conversation as of the start of the current turn, with its
@@ -1536,6 +1545,8 @@ struct SearchHit {
 }
 
 mod web;
+#[cfg(unix)]
+pub mod workflow;
 #[allow(unused_imports)]
 pub use web::*;
 
@@ -1630,6 +1641,7 @@ pub mod leangate;
 pub mod local_tools;
 mod lsp_tool;
 mod media;
+pub use media::{speech_backend, transcribe};
 pub mod pdf_extract;
 mod pty_tool;
 mod search_fallback;
@@ -1651,7 +1663,7 @@ pub fn memory_anchor_hash(
 }
 
 /// One lock for every test in this crate that changes the environment
-/// (`CLAW_CONFIG_HOME`, `HOME`, …), so they cannot interleave.
+/// (`ENE_CONFIG_HOME`, `HOME`, …), so they cannot interleave.
 #[cfg(test)]
 pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

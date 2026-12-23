@@ -117,6 +117,18 @@ pub enum SlashCommand {
         prompt: Option<String>,
     },
     ListAgents,
+    /// `/workflows`: scripted groups of sub-agents.
+    Workflows {
+        args: Option<String>,
+    },
+    /// `/pane`: panes plugins add.
+    Pane {
+        args: Option<String>,
+    },
+    /// `/voice`: dictation.
+    Voice {
+        mode: Option<String>,
+    },
     Stop {
         id: Option<String>,
     },
@@ -309,12 +321,12 @@ pub struct PluginsCommandResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum DefinitionSource {
-    ProjectClaw,
+    ProjectEne,
     ProjectCodex,
     ProjectClaude,
-    UserClawConfigHome,
+    UserEneConfigHome,
     UserCodexHome,
-    UserClaw,
+    UserEne,
     UserCodex,
     UserClaude,
 }
@@ -339,11 +351,9 @@ impl DefinitionScope {
 impl DefinitionSource {
     fn report_scope(self) -> DefinitionScope {
         match self {
-            Self::ProjectClaw | Self::ProjectCodex | Self::ProjectClaude => {
-                DefinitionScope::Project
-            }
-            Self::UserClawConfigHome | Self::UserCodexHome => DefinitionScope::UserConfigHome,
-            Self::UserClaw | Self::UserCodex | Self::UserClaude => DefinitionScope::UserHome,
+            Self::ProjectEne | Self::ProjectCodex | Self::ProjectClaude => DefinitionScope::Project,
+            Self::UserEneConfigHome | Self::UserCodexHome => DefinitionScope::UserConfigHome,
+            Self::UserEne | Self::UserCodex | Self::UserClaude => DefinitionScope::UserHome,
         }
     }
 
@@ -541,6 +551,9 @@ pub fn handle_slash_command(
         | SlashCommand::DiffPanel { .. }
         | SlashCommand::Background { .. }
         | SlashCommand::ListAgents
+        | SlashCommand::Workflows { .. }
+        | SlashCommand::Pane { .. }
+        | SlashCommand::Voice { .. }
         | SlashCommand::Stop { .. }
         | SlashCommand::SkillDoctor
         | SlashCommand::TerminalSetup

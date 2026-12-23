@@ -12,8 +12,8 @@ pub(crate) fn discover_definition_roots(
     for ancestor in cwd.ancestors() {
         push_unique_root(
             &mut roots,
-            DefinitionSource::ProjectClaw,
-            ancestor.join(".claw").join(leaf),
+            DefinitionSource::ProjectEne,
+            ancestor.join(".ene").join(leaf),
         );
         push_unique_root(
             &mut roots,
@@ -27,11 +27,11 @@ pub(crate) fn discover_definition_roots(
         );
     }
 
-    if let Ok(claw_config_home) = env::var("CLAW_CONFIG_HOME") {
+    if let Ok(ene_config_home) = env::var("ENE_CONFIG_HOME") {
         push_unique_root(
             &mut roots,
-            DefinitionSource::UserClawConfigHome,
-            PathBuf::from(claw_config_home).join(leaf),
+            DefinitionSource::UserEneConfigHome,
+            PathBuf::from(ene_config_home).join(leaf),
         );
     }
 
@@ -55,8 +55,8 @@ pub(crate) fn discover_definition_roots(
         let home = PathBuf::from(home);
         push_unique_root(
             &mut roots,
-            DefinitionSource::UserClaw,
-            home.join(".claw").join(leaf),
+            DefinitionSource::UserEne,
+            home.join(".ene").join(leaf),
         );
         push_unique_root(
             &mut roots,
@@ -80,19 +80,19 @@ pub(crate) fn discover_skill_roots(cwd: &Path) -> Vec<SkillRoot> {
     for ancestor in cwd.ancestors() {
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::ProjectClaw,
-            ancestor.join(".claw").join("skills"),
+            DefinitionSource::ProjectEne,
+            ancestor.join(".ene").join("skills"),
             SkillOrigin::SkillsDir,
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::ProjectClaw,
+            DefinitionSource::ProjectEne,
             ancestor.join(".omc").join("skills"),
             SkillOrigin::SkillsDir,
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::ProjectClaw,
+            DefinitionSource::ProjectEne,
             ancestor.join(".agents").join("skills"),
             SkillOrigin::SkillsDir,
         );
@@ -110,8 +110,8 @@ pub(crate) fn discover_skill_roots(cwd: &Path) -> Vec<SkillRoot> {
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::ProjectClaw,
-            ancestor.join(".claw").join("commands"),
+            DefinitionSource::ProjectEne,
+            ancestor.join(".ene").join("commands"),
             SkillOrigin::LegacyCommandsDir,
         );
         push_unique_skill_root(
@@ -128,18 +128,18 @@ pub(crate) fn discover_skill_roots(cwd: &Path) -> Vec<SkillRoot> {
         );
     }
 
-    if let Ok(claw_config_home) = env::var("CLAW_CONFIG_HOME") {
-        let claw_config_home = PathBuf::from(claw_config_home);
+    if let Ok(ene_config_home) = env::var("ENE_CONFIG_HOME") {
+        let ene_config_home = PathBuf::from(ene_config_home);
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::UserClawConfigHome,
-            claw_config_home.join("skills"),
+            DefinitionSource::UserEneConfigHome,
+            ene_config_home.join("skills"),
             SkillOrigin::SkillsDir,
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::UserClawConfigHome,
-            claw_config_home.join("commands"),
+            DefinitionSource::UserEneConfigHome,
+            ene_config_home.join("commands"),
             SkillOrigin::LegacyCommandsDir,
         );
     }
@@ -164,20 +164,20 @@ pub(crate) fn discover_skill_roots(cwd: &Path) -> Vec<SkillRoot> {
         let home = PathBuf::from(home);
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::UserClaw,
-            home.join(".claw").join("skills"),
+            DefinitionSource::UserEne,
+            home.join(".ene").join("skills"),
             SkillOrigin::SkillsDir,
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::UserClaw,
+            DefinitionSource::UserEne,
             home.join(".omc").join("skills"),
             SkillOrigin::SkillsDir,
         );
         push_unique_skill_root(
             &mut roots,
-            DefinitionSource::UserClaw,
-            home.join(".claw").join("commands"),
+            DefinitionSource::UserEne,
+            home.join(".ene").join("commands"),
             SkillOrigin::LegacyCommandsDir,
         );
         push_unique_skill_root(
@@ -362,7 +362,7 @@ pub(crate) fn create_agent(name: &str, cwd: &Path) -> std::io::Result<CreatedAge
             "invalid_agent_name: agent name must contain at least one alphanumeric character",
         ));
     };
-    let root = cwd.join(".claw").join("agents");
+    let root = cwd.join(".ene").join("agents");
     let path = root.join(format!("{name}.toml"));
     if path.exists() {
         return Err(std::io::Error::new(
@@ -386,18 +386,18 @@ pub(crate) fn create_agent(name: &str, cwd: &Path) -> std::io::Result<CreatedAge
 }
 
 pub(crate) fn default_skill_install_root() -> std::io::Result<PathBuf> {
-    if let Ok(claw_config_home) = env::var("CLAW_CONFIG_HOME") {
-        return Ok(PathBuf::from(claw_config_home).join("skills"));
+    if let Ok(ene_config_home) = env::var("ENE_CONFIG_HOME") {
+        return Ok(PathBuf::from(ene_config_home).join("skills"));
     }
     if let Ok(codex_home) = env::var("CODEX_HOME") {
         return Ok(PathBuf::from(codex_home).join("skills"));
     }
     if let Some(home) = env::var_os("HOME") {
-        return Ok(PathBuf::from(home).join(".claw").join("skills"));
+        return Ok(PathBuf::from(home).join(".ene").join("skills"));
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,
-        "unable to resolve a skills install root; set CLAW_CONFIG_HOME or HOME",
+        "unable to resolve a skills install root; set ENE_CONFIG_HOME or HOME",
     ))
 }
 
@@ -883,7 +883,7 @@ pub(crate) fn parse_agent_frontmatter(
     (name, description, model, reasoning_effort)
 }
 
-/// Agent, skill and command files claw finds but cannot use, with why:
+/// Agent, skill and command files ene finds but cannot use, with why:
 /// `/status` lists them so a typo does not silently drop a definition.
 #[must_use]
 pub fn broken_definition_files(cwd: &Path) -> Vec<(PathBuf, String)> {

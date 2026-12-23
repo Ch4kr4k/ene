@@ -227,12 +227,12 @@ impl FailureGuard {
         let streak = *streak;
         if exact >= EXACT_FAILURE_WARN {
             Some(format!(
-                "[claw: this exact call has now failed {exact} times. Do not repeat it unchanged: \
+                "[ene: this exact call has now failed {exact} times. Do not repeat it unchanged: \
                  read the error above and change the input, or try another way.]"
             ))
         } else if streak >= TOOL_FAILURE_WARN {
             Some(format!(
-                "[claw: {tool} has failed {streak} times in a row. {}]",
+                "[ene: {tool} has failed {streak} times in a row. {}]",
                 failure_hint(tool)
             ))
         } else {
@@ -572,7 +572,7 @@ pub const COMPACTED_CONTINUE_PROMPT: &str =
      Continue with the user's request from where you were.\n</system-reminder>";
 
 /// What the user wrote in `text`, the text of a user message: without the
-/// reminders claw puts in front of it. `None` when all of it is claw's own
+/// reminders ene puts in front of it. `None` when all of it is ene's own
 /// (a reminder, a note about a cut-off reply).
 #[must_use]
 pub fn user_words(text: &str) -> Option<&str> {
@@ -773,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn claw_notes_are_told_from_what_the_user_wrote() {
+    fn ene_notes_are_told_from_what_the_user_wrote() {
         for note in [
             CUT_OFF_TOOL_CALL_RESULT,
             CUT_OFF_CONTINUE_PROMPT,
