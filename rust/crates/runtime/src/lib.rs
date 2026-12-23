@@ -39,6 +39,7 @@ mod mcp_http;
 pub mod mcp_lifecycle_hardened;
 pub mod mcp_oauth;
 pub mod mcp_server;
+mod mcp_sse;
 mod mcp_stdio;
 pub mod mcp_tool_bridge;
 mod memory;
@@ -153,7 +154,7 @@ pub use file_ops::{
 pub use git_context::{GitCommitEntry, GitContext};
 pub use hooks::{
     HookAbortSignal, HookEvent, HookProgressEvent, HookProgressReporter, HookRunResult, HookRunner,
-    MAX_STOP_HOOK_ROUNDS,
+    PermissionAnswer, MAX_STOP_HOOK_ROUNDS,
 };
 pub use lane_events::{
     compute_event_fingerprint, dedupe_superseded_commit_events, dedupe_terminal_events,

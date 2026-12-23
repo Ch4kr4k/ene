@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `Notification` hooks run when ene waits for you, and `PermissionRequest` hooks can answer an approval for you.
+- Custom agents take `permissionMode` (a read-only reviewer, for example) and `effort`.
+- MCP servers with the older SSE transport work (`"type": "sse"`).
+- A message from another ene session is shown, with its sender; `/usage` during a reply estimates the call that is running.
 - Slash commands typed without their argument open a menu (`/effort`, `/permissions`, `/mcp`, `/plugins`, `/skills`, `/rewind`, `/session`, `/config`, `/help`, …) instead of printing usage.
 - A slash command that fails no longer ends the session.
 - `/login` can sign in to an OpenCode Console account in the browser, filters long model lists as you type, and switches to the chosen model at once; `/logout` forgets the account.

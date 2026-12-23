@@ -68,6 +68,16 @@ where
         .map(slugify_agent_name)
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| slugify_agent_name(&input.description));
+    let permission_mode = custom
+        .as_ref()
+        .and_then(|agent| agent.permission_mode.as_deref())
+        .map_or(Ok(PermissionMode::DangerFullAccess), agent_permission_mode)?;
+    let effort = custom
+        .as_ref()
+        .and_then(|agent| agent.effort.as_deref())
+        .map(agent_effort)
+        .transpose()?
+        .flatten();
     let worktree = match input.isolation.as_deref() {
         Some("worktree") => true,
         Some(other) => return Err(format!("unknown isolation `{other}`: use worktree")),
@@ -175,6 +185,8 @@ where
         seed,
         max_iterations,
         worktree,
+        permission_mode,
+        effort,
     };
     if let Err(error) = spawn_fn(job) {
         let error = format!("failed to spawn sub-agent: {error}");
@@ -246,6 +258,10 @@ pub struct SubagentTurn {
     pub allowed_tools: BTreeSet<String>,
     /// Model replies the turn may take before it is stopped.
     pub max_iterations: usize,
+    /// What the agent's calls may do at most.
+    pub permission_mode: PermissionMode,
+    /// Reasoning effort (`low`, `medium`, `high`), when it has its own.
+    pub effort: Option<String>,
     /// The agent's conversation so far (empty for a new agent).
     pub session: Session,
     pub prompt: String,
@@ -269,25 +285,142 @@ pub fn set_subagent_runner(runner: Option<SubagentRunner>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = runner;
 }
 
-/// The permission policy sub-agents run under: full access, with each
-/// tool's own requirement.
+/// The permission policy a sub-agent limited to `mode` runs under, with
+/// each tool's own requirement. Shell commands are judged one by one in
+/// [`run_subagent_tool`], so that a read-only agent can look around with
+/// `ls` and `git log`.
 #[must_use]
-pub fn subagent_permission_policy() -> PermissionPolicy {
-    agent_permission_policy()
+pub fn subagent_permission_policy(mode: PermissionMode) -> PermissionPolicy {
+    agent_permission_policy(mode).with_tool_requirement("bash", PermissionMode::ReadOnly)
 }
 
-/// Runs one tool call of a sub-agent limited to `allowed_tools`, as the
-/// built-in loop does.
+/// What a `permissionMode:` lets an agent do. Claude Code's names are
+/// understood; one ene does not know is an error, not full access.
+pub(crate) fn agent_permission_mode(written: &str) -> Result<PermissionMode, String> {
+    match written {
+        "plan" | "read-only" => Ok(PermissionMode::ReadOnly),
+        "acceptEdits" | "dontAsk" | "workspace-write" => Ok(PermissionMode::WorkspaceWrite),
+        // As an agent without the field.
+        "default" | "auto" | "bypassPermissions" | "danger-full-access" => {
+            Ok(PermissionMode::DangerFullAccess)
+        }
+        other => Err(format!(
+            "the agent's permissionMode `{other}` is unknown: use read-only (plan), workspace-write (acceptEdits) or danger-full-access"
+        )),
+    }
+}
+
+/// An agent's `effort:`; `None` for the model's default.
+pub(crate) fn agent_effort(written: &str) -> Result<Option<String>, String> {
+    match written.to_ascii_lowercase().as_str() {
+        level @ ("low" | "medium" | "high") => Ok(Some(level.to_string())),
+        // Claude Code's levels above the highest one ene sends.
+        "xhigh" | "max" => Ok(Some("high".to_string())),
+        "default" | "inherit" => Ok(None),
+        other => Err(format!(
+            "the agent's effort `{other}` is unknown: use low, medium or high"
+        )),
+    }
+}
+
+/// Runs one tool call of a sub-agent limited to `allowed_tools` and `mode`,
+/// as the built-in loop does.
 pub fn run_subagent_tool(
     allowed_tools: &BTreeSet<String>,
+    mode: PermissionMode,
     name: &str,
     input: &Value,
 ) -> Result<String, String> {
     if !allowed_tools.contains(&canonical_allowed_tool_name(name)) {
         return Err(format!("tool `{name}` is not enabled for this sub-agent"));
     }
-    let enforcer = PermissionEnforcer::new(agent_permission_policy());
+    if name == "bash" && mode < PermissionMode::DangerFullAccess {
+        let command = input.get("command").and_then(Value::as_str);
+        if !command.is_some_and(only_looks) {
+            return Err(format!(
+                "this agent is limited to {}: it runs only simple commands that change nothing (ls, cat, grep, rg, find, sed -n, git log/diff/show/status, joined by | ; or &&), without redirections or substitutions. Use the file tools, or report what is left to do",
+                mode.as_str()
+            ));
+        }
+        return execute_tool_with_enforcer(None, name, input);
+    }
+    let enforcer = PermissionEnforcer::new(agent_permission_policy(mode));
     execute_tool_with_enforcer(Some(&enforcer), name, input)
+}
+
+/// Whether a shell command certainly changes nothing. Nobody is asked about
+/// an agent's calls, so what cannot be told is refused.
+pub(crate) fn only_looks(command: &str) -> bool {
+    // Commands no option of which writes or starts another program.
+    const LOOKS: &[&str] = &[
+        "basename", "cat", "cd", "cmp", "comm", "cut", "df", "diff", "dirname", "du", "echo",
+        "grep", "head", "id", "ls", "nl", "printf", "pwd", "readlink", "realpath", "stat", "tail",
+        "tr", "uname", "wc", "which", "whoami",
+    ];
+    const GIT_LOOKS: &[&str] = &[
+        "blame",
+        "cat-file",
+        "describe",
+        "diff",
+        "log",
+        "ls-files",
+        "ls-tree",
+        "rev-parse",
+        "shortlog",
+        "show",
+        "status",
+    ];
+    // Quotes and backslashes could hide an option from the checks below.
+    // Without them there are only more words and commands to refuse.
+    let plain: String = command
+        .chars()
+        .filter(|ch| !matches!(ch, '\'' | '"' | '\\'))
+        .collect();
+    let plain = plain
+        .replace('\n', " ; ")
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "2>/dev/null" | "2>&1"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if plain.contains(['$', '`', '<', '>', '(', ')', '{', '}']) {
+        return false;
+    }
+    let mut commands = plain
+        .split([';', '|', '&'])
+        .map(|part| part.split_whitespace().collect::<Vec<_>>())
+        .filter(|words| !words.is_empty())
+        .peekable();
+    commands.peek().is_some()
+        && commands.all(|words| {
+            let none = |refused: &dyn Fn(&str) -> bool| !words.iter().any(|word| refused(word));
+            match words[0] {
+                "find" => none(&|word| {
+                    ["-exec", "-ok", "-delete", "-fprint", "-fls"]
+                        .iter()
+                        .any(|action| word.starts_with(action))
+                }),
+                "sort" => none(&|word| word.starts_with('-') && word.contains('o')),
+                "rg" => {
+                    none(&|word| word.starts_with("--pre") || word.starts_with("--hostname-bin"))
+                }
+                // `sed -n 10,20p file`: other scripts can write and run.
+                "sed" => {
+                    words.get(1) == Some(&"-n")
+                        && words.get(2).is_some_and(|script| {
+                            script.strip_suffix('p').is_some_and(|lines| {
+                                lines.chars().all(|ch| ch.is_ascii_digit() || ch == ',')
+                            })
+                        })
+                        && words[3..].iter().all(|word| !word.starts_with('-'))
+                }
+                "git" => {
+                    let at = 1 + usize::from(words.get(1) == Some(&"--no-pager"));
+                    words.get(at).is_some_and(|sub| GIT_LOOKS.contains(sub))
+                        && none(&|word| word == "--o" || word.starts_with("--ou"))
+                }
+                other => LOOKS.contains(&other),
+            }
+        })
 }
 
 /// The instructions of a custom agent, with the skills it starts with and
@@ -427,6 +560,8 @@ fn run_once(
         system_prompt: job.system_prompt.clone(),
         allowed_tools: job.allowed_tools.clone(),
         max_iterations: job.max_iterations,
+        permission_mode: job.permission_mode,
+        effort: job.effort.clone(),
         session,
         prompt,
         abort: Some(abort),
@@ -643,11 +778,12 @@ pub(crate) fn custom_agent_tools(tools: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-pub(crate) fn agent_permission_policy() -> PermissionPolicy {
-    mvp_tool_specs().into_iter().fold(
-        PermissionPolicy::new(PermissionMode::DangerFullAccess),
-        |policy, spec| policy.with_tool_requirement(spec.name, spec.required_permission),
-    )
+pub(crate) fn agent_permission_policy(mode: PermissionMode) -> PermissionPolicy {
+    mvp_tool_specs()
+        .into_iter()
+        .fold(PermissionPolicy::new(mode), |policy, spec| {
+            policy.with_tool_requirement(spec.name, spec.required_permission)
+        })
 }
 
 pub(crate) fn write_agent_manifest(manifest: &AgentOutput) -> Result<(), String> {

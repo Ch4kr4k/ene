@@ -521,7 +521,8 @@ impl LiveCli {
         };
         // Sub-agents without an explicit model use this session's model.
         tools::set_default_agent_model(&self.model);
-        config.hooks = Some(self.hook_runner(&feature_config));
+        let hooks = self.hook_runner(&feature_config);
+        config.hooks = Some(hooks.clone());
         config.runtime_tools = mcp_configured;
         config.tool_list = Some(tool_list);
         let resolver = Arc::clone(&cli_executor);
@@ -533,8 +534,13 @@ impl LiveCli {
         } else {
             Box::new(CliPermissionPrompter::new(self.permission_mode))
         };
-        config.prompter = Some(Arc::new(Mutex::new(prompter)));
+        let prompter = session_hooks::HookedPrompter::new(prompter, hooks.clone());
+        config.prompter = Some(Arc::new(Mutex::new(Box::new(prompter))));
         config.executor = Some(Arc::new(move |name: &str, input: &serde_json::Value| {
+            if name == "AskUserQuestion" && session_hooks::someone_is_here() {
+                let question = input.get("question").and_then(serde_json::Value::as_str);
+                session_hooks::notify(&hooks, "question", question.unwrap_or("ene has a question"));
+            }
             // In the desktop app the CLI executor asks through the app.
             if name == "AskUserQuestion" && !desktop_agent::is_active() {
                 runtime::turn_keys::begin_tool("Waiting for your answer");
@@ -956,13 +962,16 @@ impl TurnView {
                 runtime::turn_keys::begin_model_request();
                 render::start_thinking("thinking");
                 self.streaming = false;
+                session_view::note_writing(0);
             }
             AgentEvent::ThinkingChunk { text } => {
                 step_stats::mark_first_token();
+                session_view::note_writing(text.chars().count());
                 runtime::turn_keys::note_reasoning(text.chars().count());
             }
             AgentEvent::TextChunk { text } => {
                 step_stats::mark_first_token();
+                session_view::note_writing(text.chars().count());
                 runtime::turn_keys::note_text(text.chars().count());
                 if !self.streaming {
                     self.streaming = true;
@@ -986,6 +995,7 @@ impl TurnView {
                 };
                 step_stats::end_step(&self.model, usage);
                 session_view::add_call(usage);
+                session_hooks::show_messages();
             }
             AgentEvent::ToolCall { name, args, .. } if ENGINE_TOOLS.contains(&name.as_str()) => {
                 self.flush();

@@ -25,6 +25,8 @@ pub(crate) struct SessionView {
     prompt_history: Vec<PromptHistoryEntry>,
     /// Usage of the calls since the copy was made.
     since: Vec<TokenUsage>,
+    /// Characters received of the reply being written now.
+    writing: Option<usize>,
 }
 
 /// The session at the start of the running turn.
@@ -45,6 +47,14 @@ pub(crate) fn turn_starts(view: SessionView) {
 pub(crate) fn add_call(usage: TokenUsage) {
     if let Some(view) = in_turn().as_mut() {
         view.since.push(usage);
+        view.writing = None;
+    }
+}
+
+/// `chars` more of the running turn's reply came; 0 as its call starts.
+pub(crate) fn note_writing(chars: usize) {
+    if let Some(view) = in_turn().as_mut() {
+        *view.writing.get_or_insert(0) += chars;
     }
 }
 
@@ -65,6 +75,7 @@ impl LiveCli {
             allowed_tools: self.allowed_tools.clone(),
             prompt_history: self.prompt_history.clone(),
             since: Vec::new(),
+            writing: None,
         }
     }
 }
@@ -77,6 +88,38 @@ impl SessionView {
             .filter_map(|message| message.usage)
             .chain(self.since.iter().copied())
             .collect()
+    }
+
+    /// What the call running now has used so far, estimated: what goes in
+    /// and what came out. Its real numbers come when it ends.
+    fn running_call(&self) -> Option<(usize, usize)> {
+        let out = self.writing? / 4;
+        let sent = match self.since.last() {
+            // The last call's context, with its reply.
+            Some(last) => [
+                last.input_tokens,
+                last.cache_creation_input_tokens,
+                last.cache_read_input_tokens,
+                last.output_tokens,
+            ]
+            .iter()
+            .map(|tokens| *tokens as usize)
+            .sum(),
+            None => context_breakdown(&self.system_prompt, &self.tools(), &self.session)
+                .iter()
+                .map(|(_, tokens, _)| *tokens)
+                .sum(),
+        };
+        Some((sent, out))
+    }
+
+    /// The tool definitions sent with each request.
+    fn tools(&self) -> Vec<ToolDefinition> {
+        crate::current_tool_registry()
+            .map(|registry| {
+                crate::sent_tool_definitions(&registry, &self.model, self.allowed_tools.as_ref())
+            })
+            .unwrap_or_default()
     }
 
     fn tracker(&self) -> UsageTracker {
@@ -140,13 +183,7 @@ impl SessionView {
         if let Some(threshold) = crate::window_auto_compaction_threshold(&self.model) {
             println!("  Auto-compact at  ~{threshold} tokens");
         }
-        let system_prompt = &self.system_prompt;
-        let tools = crate::current_tool_registry()
-            .map(|registry| {
-                crate::sent_tool_definitions(&registry, &self.model, self.allowed_tools.as_ref())
-            })
-            .unwrap_or_default();
-        let breakdown = context_breakdown(system_prompt, &tools, session);
+        let breakdown = context_breakdown(&self.system_prompt, &self.tools(), session);
         println!("Where it goes (estimated, ~4 characters a token)");
         for (label, tokens, detail) in &breakdown {
             println!("  {label:<16} ~{tokens:<7} {detail}");
@@ -181,6 +218,9 @@ impl SessionView {
             "  Last call        {} in / {} out",
             last.input_tokens, last.output_tokens
         );
+        if let Some((sent, out)) = self.running_call() {
+            println!("  Running call     ~{sent} in / ~{out} out so far (estimated)");
+        }
         println!(
             "  Estimated cost   {}",
             crate::cost::describe(Some(&self.model), total)

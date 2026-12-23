@@ -400,6 +400,14 @@ const HOOKS_FIELDS: &[FieldSpec] = &[
         name: "PreCompact",
         expected: FieldType::HookArray,
     },
+    FieldSpec {
+        name: "Notification",
+        expected: FieldType::HookArray,
+    },
+    FieldSpec {
+        name: "PermissionRequest",
+        expected: FieldType::HookArray,
+    },
 ];
 
 const PERMISSIONS_FIELDS: &[FieldSpec] = &[

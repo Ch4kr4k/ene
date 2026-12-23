@@ -944,6 +944,7 @@ fn a_subagent_tool_outside_its_set_is_refused() {
     let allowed = BTreeSet::from([String::from("read_file")]);
     let error = run_subagent_tool(
         &allowed,
+        PermissionMode::DangerFullAccess,
         "write_file",
         &json!({ "path": "blocked.txt", "content": "blocked" }),
     )
@@ -4278,6 +4279,118 @@ fn file_tools_work_inside_added_workspace_roots() {
 }
 
 #[test]
+fn an_agents_permission_mode_limits_its_calls() {
+    let _guard = env_guard();
+    let root = temp_path("agent-mode");
+    fs::create_dir_all(&root).unwrap();
+    let original_dir = std::env::current_dir().expect("cwd");
+    std::env::set_current_dir(&root).expect("set cwd");
+    fs::write("a.txt", "hello\n").unwrap();
+    let allowed = ["bash", "read_file", "write_file"].map(String::from).into();
+    let run = |mode, name: &str, input: serde_json::Value| {
+        run_subagent_tool(&allowed, mode, name, &input)
+    };
+    let write = json!({ "path": "new.txt", "content": "x" });
+    let looks = [
+        run(
+            PermissionMode::ReadOnly,
+            "read_file",
+            json!({ "path": "a.txt" }),
+        ),
+        run(
+            PermissionMode::ReadOnly,
+            "bash",
+            json!({ "command": "cat a.txt" }),
+        ),
+    ];
+    let changes = [
+        run(PermissionMode::ReadOnly, "write_file", write.clone()),
+        run(
+            PermissionMode::ReadOnly,
+            "bash",
+            json!({ "command": "touch new.txt" }),
+        ),
+        run(
+            PermissionMode::ReadOnly,
+            "bash",
+            json!({ "command": "cat a.txt > new.txt" }),
+        ),
+    ];
+    let left_alone = !root.join("new.txt").exists();
+    let wider = run(PermissionMode::WorkspaceWrite, "write_file", write);
+    std::env::set_current_dir(&original_dir).expect("restore cwd");
+    for look in looks {
+        assert!(look.expect("reading is allowed").contains("hello"));
+    }
+    for change in changes {
+        assert!(change.is_err(), "{change:?}");
+    }
+    assert!(left_alone);
+    wider.expect("writing in the project");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn only_commands_that_change_nothing_count_as_looking() {
+    use crate::agent::only_looks;
+    for command in [
+        "ls -la",
+        "grep -rn 'fn main' src | head -5",
+        "cd src && cat lib.rs",
+        "git log --oneline -5",
+        "git --no-pager diff HEAD~1 2>/dev/null",
+        "find . -name '*.rs'",
+        "sed -n '10,20p' a.rs",
+        "sort a.txt",
+    ] {
+        assert!(only_looks(command), "{command}");
+    }
+    for command in [
+        "",
+        "rm a",
+        "ls; rm a",
+        "ls & rm a",
+        "ls\nrm a",
+        "cat a > b",
+        "echo $(rm a)",
+        "echo `rm a`",
+        "env rm a",
+        "A=1 rm a",
+        "sort -o a b",
+        "sort -\"o\" a b",
+        "sort \\-ro a b",
+        "find . -delete",
+        "find . '-exec' rm x",
+        "rg --pre ./x y",
+        "sed -i s/a/b/ f",
+        "sed -n 'w out' f",
+        "sed -n 1p f -i",
+        "git branch new",
+        "git -c core.pager=x log",
+        "git diff --output=f",
+        "git diff --outp f",
+        "awk 1 f",
+        "bash x.sh",
+    ] {
+        assert!(!only_looks(command), "{command}");
+    }
+}
+
+#[test]
+fn an_agents_mode_and_effort_are_read_and_checked() {
+    use crate::agent::{agent_effort, agent_permission_mode};
+    assert_eq!(agent_permission_mode("plan"), Ok(PermissionMode::ReadOnly));
+    assert_eq!(
+        agent_permission_mode("acceptEdits"),
+        Ok(PermissionMode::WorkspaceWrite)
+    );
+    assert!(agent_permission_mode("readonly").is_err());
+    assert_eq!(agent_effort("Low"), Ok(Some("low".to_string())));
+    assert_eq!(agent_effort("max"), Ok(Some("high".to_string())));
+    assert!(agent_effort("lots").is_err());
+}
+
+#[test]
 fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
     let _guard = env_guard();
     let root = temp_path("agent-fields");
@@ -4292,7 +4405,7 @@ fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
     .unwrap();
     fs::write(
         agents.join("fixer.md"),
-        "---\nname: fixer\ndescription: Fixes\ntools: Grep\nmemory: project\nisolation: worktree\nskills: house-style\nmaxTurns: 7\n---\nFix it.\n",
+        "---\nname: fixer\ndescription: Fixes\ntools: Grep\nmemory: project\nisolation: worktree\nskills: house-style\nmaxTurns: 7\npermissionMode: plan\neffort: low\n---\nFix it.\n",
     )
     .unwrap();
     run_git(&root, &["init", "--quiet"]);
@@ -4326,6 +4439,8 @@ fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
             turn.system_prompt.join("\n"),
             turn.allowed_tools,
         ));
+        assert_eq!(turn.permission_mode, PermissionMode::ReadOnly);
+        assert_eq!(turn.effort.as_deref(), Some("low"));
         (Ok("done".to_string()), turn.session)
     })));
     let run = || {

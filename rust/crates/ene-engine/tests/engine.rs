@@ -752,6 +752,8 @@ fn subagent_turn(allowed: &[&str], max_iterations: usize) -> tools::SubagentTurn
         system_prompt: vec!["sub-agent prompt".to_string()],
         allowed_tools: allowed.iter().map(ToString::to_string).collect(),
         max_iterations,
+        permission_mode: runtime::PermissionMode::DangerFullAccess,
+        effort: None,
         session: runtime::Session::new(),
         prompt: "go".to_string(),
         abort: None,

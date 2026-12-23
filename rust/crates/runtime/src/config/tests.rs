@@ -1315,7 +1315,7 @@ fn collects_all_invalid_hook_siblings_instead_of_halting_at_first_441() {
 
 #[test]
 fn unknown_hook_events_recorded_with_correct_kind_441() {
-    // ROADMAP #441 finding (a): unknown event names like Pause/Notification
+    // ROADMAP #441 finding (a): unknown event names like Pause/Elsewhere
     // should not reject entire hooks config; they are recorded as invalid.
     let root = temp_dir();
     let cwd = root.join("project");
@@ -1324,7 +1324,7 @@ fn unknown_hook_events_recorded_with_correct_kind_441() {
     fs::create_dir_all(&cwd).expect("project dir");
     fs::write(
         home.join("settings.json"),
-        r#"{"hooks":{"PreToolUse":["valid-cmd"],"Pause":"not-an-array","Notification":[{}]}}"#,
+        r#"{"hooks":{"PreToolUse":["valid-cmd"],"Pause":"not-an-array","Elsewhere":[{}]}}"#,
     )
     .expect("write settings");
 
@@ -1334,8 +1334,8 @@ fn unknown_hook_events_recorded_with_correct_kind_441() {
 
     // Valid PreToolUse hook should load
     assert_eq!(loaded.hooks().pre_tool_use(), &["valid-cmd".to_string()]);
-    // Pause and Notification are unknown events; each gets one invalid entry
-    // Notification:[{}] also has an empty-object entry issue but since we
+    // Pause and Elsewhere are unknown events; each gets one invalid entry
+    // Elsewhere:[{}] also has an empty-object entry issue but since we
     // don't parse unknown events, only the unknown-event invalid is recorded
     let invalid = loaded.hooks().invalid_hooks();
     assert!(
@@ -1354,8 +1354,8 @@ fn unknown_hook_events_recorded_with_correct_kind_441() {
 
     let notif = invalid
         .iter()
-        .find(|h| h.event == "Notification")
-        .expect("Notification invalid hook");
+        .find(|h| h.event == "Elsewhere")
+        .expect("Elsewhere invalid hook");
     assert_eq!(notif.kind, "unknown_hook_event");
 
     fs::remove_dir_all(root).expect("cleanup temp dir");
@@ -1397,7 +1397,7 @@ fn session_hook_events_load_with_their_commands() {
         home.join("settings.json"),
         r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cargo test"}]}],
             "SessionStart":["date"],"SessionEnd":["true"],"PreCompact":["true"],
-            "SubagentStop":["true"]}}"#,
+            "SubagentStop":["true"],"Notification":["true"],"PermissionRequest":["true"]}}"#,
     )
     .expect("write settings");
 

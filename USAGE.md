@@ -629,8 +629,10 @@ and no `type`):
   configured `Authorization` header) and the call is tried once more. Network errors and timeouts mark the server
   failed, as for a stdio server; the rest of the session keeps working.
 - Tool calls time out after 60 seconds.
-- `"type": "sse"` (the older HTTP+SSE transport) and `"type": "ws"` are not
-  supported yet and are reported as such.
+- `"type": "sse"` is the older HTTP+SSE transport, for servers that do not
+  speak the newer one; headers and sign-in work the same. Its requests must
+  go to the host of the configured URL.
+- `"type": "ws"` is not supported and is reported as such.
 
 Add a server from its JSON without editing files:
 

@@ -1130,13 +1130,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     apply_saved_provider_credentials();
     // `Agent` sub-agents run on the engine, with this session's provider
     // setup (thinking budget, fallbacks).
-    tools::set_subagent_runner(Some(ene_engine::subagent::runner(
+    let runner = ene_engine::subagent::runner(
         Arc::new(|model: &str, agent_id: &str| {
             live_engine::engine_provider(model, agent_id).map_err(|error| error.to_string())
         }),
         // A sub-agent compacts its session where the main turn does.
         Arc::new(|model: &str| Some(u64::from(effective_auto_compaction_threshold(model)))),
-    )));
+    );
+    tools::set_subagent_runner(Some(Arc::new(move |mut turn: tools::SubagentTurn| {
+        // `lockedEffortLevel` holds for agents with an effort of their own.
+        if let (Some(_), Some(locked)) = (&turn.effort, locked_effort_level()) {
+            turn.effort = Some(locked);
+        }
+        runner(turn)
+    })));
     let parsed = parse_args(&args);
     let opens_repl = terminal && matches!(parsed, Ok(CliAction::Repl { .. }));
     runtime::release_untrusted_warnings(!opens_repl);

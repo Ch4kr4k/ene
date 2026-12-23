@@ -41,13 +41,17 @@ pub fn runner(provider: ProviderFactory, compact_at: CompactAt) -> SubagentRunne
         let system_prompt = turn.system_prompt.join("\n\n");
         let model = turn.model.clone();
         let agent_id = turn.agent_id.clone();
+        let (mode, effort) = (turn.permission_mode, turn.effort.clone());
         let mut make = || {
-            let provider = provider(&model, &agent_id)?;
+            let mut provider = provider(&model, &agent_id)?;
+            if effort.is_some() {
+                provider = provider.with_reasoning_effort(effort.clone());
+            }
             Ok(EngineConfig::for_provider(
                 provider,
                 system_prompt.clone(),
                 GlobalToolRegistry::builtin(),
-                tools::subagent_permission_policy(),
+                tools::subagent_permission_policy(mode),
             ))
         };
         run_turn_with(&mut make, threshold, turn)
@@ -78,6 +82,7 @@ pub fn run_turn_with(
         agent_id,
         allowed_tools,
         max_iterations,
+        permission_mode,
         session,
         prompt,
         abort: own_abort,
@@ -107,6 +112,7 @@ pub fn run_turn_with(
                 agent_id,
                 allowed_tools,
                 max_iterations,
+                permission_mode,
                 session,
                 prompt,
                 Some(own),
@@ -120,6 +126,7 @@ pub fn run_turn_with(
         agent_id,
         allowed_tools,
         max_iterations,
+        permission_mode,
         session,
         prompt,
         abort,
@@ -142,6 +149,7 @@ fn run_turn_inner(
     agent_id: String,
     allowed_tools: std::collections::BTreeSet<String>,
     max_iterations: usize,
+    mode: runtime::PermissionMode,
     mut session: Session,
     prompt: String,
     abort: Option<runtime::HookAbortSignal>,
@@ -158,7 +166,7 @@ fn run_turn_inner(
         if config.executor.is_none() {
             let allowed = allowed_tools.clone();
             config.executor = Some(Arc::new(move |name: &str, input: &serde_json::Value| {
-                tools::run_subagent_tool(&allowed, name, input)
+                tools::run_subagent_tool(&allowed, mode, name, input)
             }));
         }
         config.max_completions = Some(replies_left);

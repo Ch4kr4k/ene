@@ -109,7 +109,7 @@ fn initialize_result(requested: Option<u64>) -> Value {
         "agentCapabilities": {
             "loadSession": true,
             "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
-            "mcpCapabilities": {"http": true, "sse": false},
+            "mcpCapabilities": {"http": true, "sse": true},
         },
         "agentInfo": {"name": "ene", "title": "ene", "version": crate::VERSION},
         "authMethods": [],
@@ -236,16 +236,21 @@ fn mcp_servers(servers: &[Value]) -> std::collections::BTreeMap<String, runtime:
                     tool_call_timeout_ms: None,
                 })
             }
-            Some("http") => {
+            Some(kind @ ("http" | "sse")) => {
                 let Some(url) = server.get("url").and_then(Value::as_str) else {
                     continue;
                 };
-                runtime::McpServerConfig::Http(runtime::McpRemoteServerConfig {
+                let remote = runtime::McpRemoteServerConfig {
                     url: url.to_string(),
                     headers: pairs(server.get("headers")),
                     headers_helper: None,
                     oauth: None,
-                })
+                };
+                if kind == "sse" {
+                    runtime::McpServerConfig::Sse(remote)
+                } else {
+                    runtime::McpServerConfig::Http(remote)
+                }
             }
             Some(_) => continue,
         };
@@ -762,7 +767,8 @@ mod tests {
             json!({"type": "sse", "name": "old", "url": "https://y"}),
             json!({"name": "broken"}),
         ]);
-        assert_eq!(servers.keys().collect::<Vec<_>>(), ["fs", "web"]);
+        assert_eq!(servers.keys().collect::<Vec<_>>(), ["fs", "old", "web"]);
+        assert!(matches!(servers["old"], runtime::McpServerConfig::Sse(_)));
         match &servers["fs"] {
             runtime::McpServerConfig::Stdio(stdio) => {
                 assert_eq!(stdio.args, ["--root", "/w"]);

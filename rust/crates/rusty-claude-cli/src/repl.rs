@@ -110,6 +110,8 @@ pub(crate) fn run_repl(
             eprintln!("the MCP servers could not be connected again: {error}");
         }
         cli.refresh_side_context();
+        session_hooks::show_messages();
+        cli.watch_for_idleness();
         // Prompts queued with Enter while the last reply ran go first.
         let outcome = match runtime::turn_keys::take_queued() {
             Some(queued) => {
@@ -249,7 +251,11 @@ pub(crate) fn run_repl(
                 // A background shell, agent or monitor reported while the
                 // prompt was idle: resume the agent with it, like Claude Code.
                 if due.is_empty() || runtime::global_background_jobs().has_notices() {
-                    println!("  {TOOL_DIM_STYLE}⎿ background task reported, resuming{STYLE_RESET}");
+                    if !session_hooks::show_messages() {
+                        println!(
+                            "  {TOOL_DIM_STYLE}⎿ background task reported, resuming{STYLE_RESET}"
+                        );
+                    }
                     report_repl_turn_error(cli.run_turn(BACKGROUND_WAKE_PROMPT));
                 }
             }
@@ -399,6 +405,7 @@ pub(crate) fn expand_at_mentions(prompt: &str, cwd: &Path) -> String {
 /// A failed request must not end the REPL; report it and keep the prompt
 /// available for `/retry`.
 pub(crate) fn report_repl_turn_error(result: Result<(), Box<dyn std::error::Error>>) {
+    session_hooks::turn_ended();
     if let Err(error) = result {
         eprintln!("error: {error}");
         if let Some(hint) = timeout_hint(&error.to_string()) {

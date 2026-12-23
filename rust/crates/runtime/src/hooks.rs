@@ -17,6 +17,8 @@ use crate::permissions::PermissionOverride;
 const HOOK_PREVIEW_CHAR_LIMIT: usize = 160;
 /// How long `SessionEnd` hooks may keep ene from closing.
 const SESSION_END_LIMIT: Duration = Duration::from_secs(30);
+/// How long a `Notification` hook may run.
+const NOTIFICATION_LIMIT: Duration = Duration::from_secs(30);
 /// Times in a row a `Stop` or `SubagentStop` hook may send the agent back to
 /// work before it is allowed to finish, so a check that can never pass does
 /// not run forever.
@@ -42,6 +44,21 @@ pub enum HookEvent {
     SubagentStop,
     /// The conversation is about to be compacted.
     PreCompact,
+    /// ene waits for the user.
+    Notification,
+    /// The user is about to be asked to approve a tool call.
+    PermissionRequest,
+}
+
+/// What `PermissionRequest` hooks decided about a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermissionAnswer {
+    /// Nothing: the user is asked.
+    Ask,
+    Allow,
+    Deny(String),
+    /// A hook failed, with what it said; the user is asked.
+    Failed(String),
 }
 
 impl HookEvent {
@@ -59,6 +76,8 @@ impl HookEvent {
             Self::Stop => "Stop",
             Self::SubagentStop => "SubagentStop",
             Self::PreCompact => "PreCompact",
+            Self::Notification => "Notification",
+            Self::PermissionRequest => "PermissionRequest",
         }
     }
 }
@@ -246,7 +265,9 @@ impl HookRunner {
             | HookEvent::SessionEnd
             | HookEvent::Stop
             | HookEvent::SubagentStop
-            | HookEvent::PreCompact => self.config.session_event_entries(event.as_str()),
+            | HookEvent::PreCompact
+            | HookEvent::Notification
+            | HookEvent::PermissionRequest => self.config.session_event_entries(event.as_str()),
         }
     }
 
@@ -346,12 +367,7 @@ impl HookRunner {
         if !self.has(HookEvent::SessionEnd) {
             return HookRunResult::allow(Vec::new());
         }
-        let limit = HookAbortSignal::new();
-        let expired = limit.clone();
-        thread::spawn(move || {
-            thread::sleep(SESSION_END_LIMIT);
-            expired.abort();
-        });
+        let limit = abort_after(SESSION_END_LIMIT);
         self.run_session_event(
             HookEvent::SessionEnd,
             reason,
@@ -415,6 +431,74 @@ impl HookRunner {
             json!({ "trigger": trigger }),
             None,
         )
+    }
+
+    /// Runs the `Notification` hooks: ene waits for the user. `kind` is
+    /// `permission_prompt`, `question` or `idle_prompt`; matchers are
+    /// tested against it. A hook still running after
+    /// [`NOTIFICATION_LIMIT`] is stopped.
+    #[must_use]
+    pub fn run_notification(&self, kind: &str, message: &str) -> HookRunResult {
+        if !self.has(HookEvent::Notification) {
+            return HookRunResult::allow(Vec::new());
+        }
+        self.run_session_event(
+            HookEvent::Notification,
+            kind,
+            json!({
+                "notification_type": kind,
+                "title": "ene",
+                "message": message,
+            }),
+            Some(&abort_after(NOTIFICATION_LIMIT)),
+        )
+    }
+
+    /// Asks the `PermissionRequest` hooks about a call the user would be
+    /// asked to approve; matchers are tested against the tool's name.
+    /// `host`: the command runs outside the sandbox. A hook may refuse such
+    /// a command but not approve it: only the user can.
+    #[must_use]
+    pub fn run_permission_request(
+        &self,
+        tool_name: &str,
+        tool_input: &str,
+        reason: Option<&str>,
+        host: bool,
+        abort: Option<&HookAbortSignal>,
+    ) -> PermissionAnswer {
+        if !self.has(HookEvent::PermissionRequest) {
+            return PermissionAnswer::Ask;
+        }
+        let input = serde_json::from_str::<Value>(tool_input).unwrap_or_else(|_| json!(tool_input));
+        let result = self.run_session_event(
+            HookEvent::PermissionRequest,
+            tool_name,
+            json!({
+                "tool_name": tool_name,
+                "tool_input": input,
+                "reason": reason,
+                "outside_sandbox": host,
+            }),
+            abort,
+        );
+        let said = || {
+            result
+                .permission_reason()
+                .map_or_else(|| result.messages().join("; "), str::to_string)
+        };
+        if result.is_denied() || result.permission_override() == Some(PermissionOverride::Deny) {
+            PermissionAnswer::Deny(said())
+        } else if result.is_failed() {
+            PermissionAnswer::Failed(said())
+        } else if result.permission_override() == Some(PermissionOverride::Allow)
+            && !host
+            && !result.is_cancelled()
+        {
+            PermissionAnswer::Allow
+        } else {
+            PermissionAnswer::Ask
+        }
     }
 
     /// Runs the hooks of a session event; `fields` are its own.
@@ -825,6 +909,17 @@ impl HookRunner {
     }
 }
 
+/// A signal that stops a hook after `limit`.
+fn abort_after(limit: Duration) -> HookAbortSignal {
+    let signal = HookAbortSignal::new();
+    let expired = signal.clone();
+    thread::spawn(move || {
+        thread::sleep(limit);
+        expired.abort();
+    });
+    signal
+}
+
 enum HookCommandOutcome {
     Allow { parsed: ParsedHookOutput },
     Deny { parsed: ParsedHookOutput },
@@ -856,10 +951,17 @@ impl ParsedHookOutput {
 
 fn merge_parsed_hook_output(target: &mut HookRunResult, parsed: ParsedHookOutput) {
     target.messages.extend(parsed.messages);
-    if parsed.permission_override.is_some() {
+    // One hook's refusal is not undone by the next one's approval.
+    if parsed.permission_override.is_some()
+        && target.permission_override != Some(PermissionOverride::Deny)
+    {
+        target.permission_reason = None;
         target.permission_override = parsed.permission_override;
     }
-    if parsed.permission_reason.is_some() {
+    if parsed.permission_reason.is_some()
+        && (target.permission_reason.is_none()
+            || target.permission_override != Some(PermissionOverride::Deny))
+    {
         target.permission_reason = parsed.permission_reason;
     }
     if parsed.updated_input.is_some() {
@@ -948,6 +1050,17 @@ fn parse_hook_output(
             .and_then(Value::as_str)
         {
             parsed.permission_reason = Some(reason.to_string());
+        }
+        // `PermissionRequest` hooks answer in this form.
+        if let Some(decision) = specific.get("decision") {
+            parsed.permission_override = match decision.get("behavior").and_then(Value::as_str) {
+                Some("allow") => Some(PermissionOverride::Allow),
+                Some("deny") => Some(PermissionOverride::Deny),
+                _ => parsed.permission_override,
+            };
+            if let Some(message) = decision.get("message").and_then(Value::as_str) {
+                parsed.permission_reason = Some(message.to_string());
+            }
         }
         if let Some(updated_input) = specific.get("updatedInput") {
             parsed.updated_input = serde_json::to_string(updated_input).ok();
@@ -1665,5 +1778,54 @@ mod tests {
         let runner = session_runner("PreCompact", "exit 2", Some("manual"));
         assert!(runner.run_pre_compact("manual").is_denied());
         assert!(!runner.run_pre_compact("auto").is_denied());
+    }
+
+    fn permission_answer(commands: &[&str], host: bool) -> super::PermissionAnswer {
+        let hooks: Vec<String> = commands
+            .iter()
+            .map(|command| (*command).to_string())
+            .collect();
+        let config = serde_json::json!({ "hooks": { "PermissionRequest": hooks } });
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("settings.json"), config.to_string()).expect("write");
+        let loaded = crate::ConfigLoader::new(dir.path().join("none"), dir.path())
+            .load()
+            .expect("config");
+        HookRunner::from_feature_config(loaded.feature_config()).run_permission_request(
+            "bash",
+            r#"{"command":"rm x"}"#,
+            None,
+            host,
+            None,
+        )
+    }
+
+    #[test]
+    fn permission_request_hooks_answer_for_the_user() {
+        use super::PermissionAnswer::{Allow, Ask, Deny, Failed};
+        let allow = r#"echo '{"hookSpecificOutput":{"decision":{"behavior":"allow"}}}'"#;
+        let deny = r#"echo '{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"not today"}}}'"#;
+        assert_eq!(permission_answer(&[], false), Ask);
+        assert_eq!(permission_answer(&["true"], false), Ask);
+        assert_eq!(permission_answer(&[allow], false), Allow);
+        assert_eq!(permission_answer(&[deny], false), Deny("not today".into()));
+        // No hook undoes another's refusal.
+        assert_eq!(
+            permission_answer(&[deny, allow], false),
+            Deny("not today".into())
+        );
+        assert_eq!(
+            permission_answer(&["echo no >&2; exit 2"], false),
+            Deny("no".into())
+        );
+        assert!(matches!(permission_answer(&["exit 1"], false), Failed(_)));
+        // Leaving the sandbox stays the user's decision.
+        assert_eq!(permission_answer(&[allow], true), Ask);
+        assert_eq!(permission_answer(&[deny], true), Deny("not today".into()));
+        // It sees the call.
+        assert_eq!(
+            permission_answer(&["grep -q '\"command\":\"rm x\"' && exit 2"], false),
+            Deny("PermissionRequest hook denied tool `bash`".into())
+        );
     }
 }

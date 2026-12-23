@@ -35,15 +35,187 @@ fn say(text: &str) {
     }
 }
 
+/// Messages from other sessions the user has not been shown yet.
+static ARRIVED: Mutex<Vec<runtime::live_sessions::Received>> = Mutex::new(Vec::new());
+/// How much of a message is shown; the agent gets all of it.
+const MESSAGE_LINES: usize = 8;
+
+/// Shows the messages that arrived from other sessions; false when there
+/// are none.
+pub(crate) fn show_messages() -> bool {
+    let arrived = std::mem::take(
+        &mut *ARRIVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for message in &arrived {
+        let mut lines = message_lines(message).into_iter();
+        let head = lines.next().unwrap_or_default();
+        println!("  {TOOL_DIM_STYLE}⎿{STYLE_RESET} {head}");
+        for line in lines {
+            println!("    {TOOL_DIM_STYLE}{line}{STYLE_RESET}");
+        }
+    }
+    !arrived.is_empty()
+}
+
+/// `message` as shown, its first line saying whose it is. Another agent
+/// wrote it, so nothing in it may reach the terminal as a control sequence.
+fn message_lines(message: &runtime::live_sessions::Received) -> Vec<String> {
+    let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
+    let mut lines = vec![format!(
+        "message from {} ({})",
+        clean(message.sender()),
+        clean(&message.from.cwd)
+    )];
+    let text: Vec<&str> = message.text.trim().lines().collect();
+    lines.extend(text.iter().take(MESSAGE_LINES).map(|line| clean(line)));
+    if text.len() > MESSAGE_LINES {
+        lines.push(format!("… {} more lines", text.len() - MESSAGE_LINES));
+    }
+    lines
+}
+
+/// Whether there is a user to answer: a terminal, or the app.
+pub(crate) fn someone_is_here() -> bool {
+    desktop_agent::is_active()
+        || (io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal())
+}
+
+/// Runs the `Notification` hooks, without waiting for them.
+pub(crate) fn notify(hooks: &runtime::HookRunner, kind: &'static str, message: &str) {
+    if !hooks.has(runtime::HookEvent::Notification) {
+        return;
+    }
+    let (hooks, message) = (hooks.clone(), message.to_string());
+    let _ = thread::Builder::new()
+        .name("ene-notify".to_string())
+        .spawn(move || {
+            let result = hooks.run_notification(kind, &message);
+            if result.is_failed() || result.is_cancelled() {
+                debug!("Notification hook failed: {}", result.messages().join("; "));
+            }
+        });
+}
+
+/// How long ene waits at the prompt after a turn before it says so.
+const IDLE_AFTER: Duration = Duration::from_secs(60);
+/// A turn ended since the last look.
+static TURN_ENDED: AtomicBool = AtomicBool::new(false);
+/// The hooks to run when the user does not come back.
+static WAITING: Mutex<Option<runtime::HookRunner>> = Mutex::new(None);
+
+fn waiting() -> std::sync::MutexGuard<'static, Option<runtime::HookRunner>> {
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn turn_ended() {
+    TURN_ENDED.store(true, Ordering::Relaxed);
+}
+
+/// A key was pressed at the prompt.
+pub(crate) fn user_is_back() {
+    waiting().take();
+}
+
+/// The prompt has been waiting for `time`.
+pub(crate) fn waited(time: Duration) {
+    if time < IDLE_AFTER {
+        return;
+    }
+    if let Some(hooks) = waiting().take() {
+        notify(&hooks, "idle_prompt", "ene is waiting for your input");
+    }
+}
+
+/// Lets the user's `PermissionRequest` hooks answer before the user is
+/// asked, and tells the `Notification` hooks when it comes to that.
+pub(crate) struct HookedPrompter {
+    inner: Box<dyn runtime::PermissionPrompter + Send>,
+    hooks: runtime::HookRunner,
+}
+
+impl HookedPrompter {
+    pub(crate) fn new(
+        inner: Box<dyn runtime::PermissionPrompter + Send>,
+        hooks: runtime::HookRunner,
+    ) -> Self {
+        Self { inner, hooks }
+    }
+}
+
+impl runtime::PermissionPrompter for HookedPrompter {
+    fn decide(
+        &mut self,
+        request: &runtime::PermissionRequest,
+    ) -> runtime::PermissionPromptDecision {
+        let command = serde_json::from_str::<Value>(&request.input)
+            .ok()
+            .and_then(|input| Some(input.get("command")?.as_str()?.to_string()));
+        let approved = SESSION_APPROVALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&permission_request_approval_key(
+                request,
+                command.as_deref(),
+            ));
+        if approved {
+            return self.inner.decide(request);
+        }
+        let answer = self.hooks.run_permission_request(
+            &request.tool_name,
+            &request.input,
+            request.reason.as_deref(),
+            runtime::is_host_execution_request(&request.tool_name, &request.input),
+            runtime::current_turn_abort().as_ref(),
+        );
+        match answer {
+            runtime::PermissionAnswer::Allow => return runtime::PermissionPromptDecision::Allow,
+            runtime::PermissionAnswer::Deny(reason) => {
+                return runtime::PermissionPromptDecision::Deny {
+                    reason: format!(
+                        "tool '{}' denied by the user's PermissionRequest hook: {reason}",
+                        request.tool_name
+                    ),
+                }
+            }
+            runtime::PermissionAnswer::Failed(error) => {
+                say(&format!("PermissionRequest hook failed: {error}"));
+            }
+            runtime::PermissionAnswer::Ask => {}
+        }
+        if someone_is_here() {
+            notify(
+                &self.hooks,
+                "permission_prompt",
+                &format!("ene needs your approval for {}", request.tool_name),
+            );
+        }
+        self.inner.decide(request)
+    }
+}
+
 /// Passes messages from other ene sessions on to the agent, as notices: it
-/// sees them at its next step, or at once when idle.
+/// sees them at its next step, or at once when idle. The user is shown them
+/// too ([`show_messages`]).
 pub(crate) fn watch_messages() {
     let _ = thread::Builder::new()
         .name("ene-messages".to_string())
         .spawn(|| loop {
             thread::sleep(Duration::from_secs(1));
             for message in runtime::live_sessions::take_messages() {
-                runtime::global_background_jobs().push_notice(message);
+                let notice = message.notice();
+                if desktop_agent::is_active() {
+                    desktop_agent::notice(&message_lines(&message).join("\n"));
+                } else {
+                    ARRIVED
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(message);
+                }
+                runtime::global_background_jobs().push_notice(notice);
             }
         });
 }
@@ -58,6 +230,14 @@ impl LiveCli {
         };
         if let Err(error) = runtime::live_sessions::announce(session) {
             debug!("not listed among the running sessions: {error}");
+        }
+    }
+
+    /// After a turn: the `Notification` hooks run when the user does not
+    /// come back to the prompt for a minute.
+    pub(crate) fn watch_for_idleness(&self) {
+        if TURN_ENDED.swap(false, Ordering::Relaxed) {
+            *waiting() = self.hooks_for(runtime::HookEvent::Notification);
         }
     }
 
@@ -281,4 +461,26 @@ fn last_answer(session: &runtime::Session) -> String {
                 .join("\n")
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use runtime::live_sessions::{LiveSession, Received};
+
+    #[test]
+    fn a_message_is_shown_short_and_without_control_sequences() {
+        let message = Received {
+            from: LiveSession {
+                id: "session-1".to_string(),
+                cwd: "/work/api".to_string(),
+                name: Some("api\x1b[2J".to_string()),
+            },
+            text: format!("done\x1b]0;x\x07\n{}", "more\n".repeat(20)),
+        };
+        let lines = super::message_lines(&message);
+        assert_eq!(lines[0], "message from api[2J (/work/api)");
+        assert_eq!(lines[1], "done]0;x");
+        assert_eq!(lines.len(), 1 + super::MESSAGE_LINES + 1);
+        assert_eq!(lines.last().unwrap(), "… 13 more lines");
+    }
 }

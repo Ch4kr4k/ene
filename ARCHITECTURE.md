@@ -572,7 +572,9 @@ context with the prompt's attachments) and `Interrupt` by
 (`rusty-claude-cli/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
 `PreCompact`, and `Stop`, which starts another engine turn with the hook's
 reason (the engine itself knows nothing of it); `SubagentStop` does the same
-in `tools/src/agent.rs`. Each hook command carries its `onFailure`.
+in `tools/src/agent.rs`. `HookedPrompter` there wraps the terminal's or app's
+permission prompter: `PermissionRequest` hooks may answer first, then
+`Notification` hooks hear that the user is asked. Each hook command carries its `onFailure`.
 `disableAllHooks` and `disableSkillShellExecution` are `USER_WINS_FLAGS` in
 `runtime/src/config.rs`: a user-level `true` survives the merge.
 
@@ -843,11 +845,13 @@ plugins, and MCP discovery. MCP enablement uses the boolean map `mcpServerStates
 project-local `true` can override inherited `false`, unlike additive array settings.
 Disabled servers are filtered before transport construction and tool discovery.
 `McpServerManager` (`runtime/src/mcp_stdio.rs`) holds each enabled server as an
-`McpConnection`: a spawned stdio process, or an `McpHttpClient`
+`McpConnection`: a spawned stdio process, an `McpHttpClient`
 (`runtime/src/mcp_http.rs`, Streamable HTTP: one POST per JSON-RPC message,
 JSON or SSE answers, `Mcp-Session-Id` echoed, headers expanded at connect time
-and marked sensitive). Discovery, the tool index and `tools/call` are shared;
-legacy SSE, WebSocket and SDK servers are listed as unsupported. MCP tools are
+and marked sensitive), or an `McpSseClient` (`mcp_sse.rs`, the older HTTP+SSE:
+one GET stream carries all answers, and is looked at before each call so that a
+closed one is reopened before anything is sent). Discovery, the tool index and `tools/call` are shared;
+WebSocket and SDK servers are listed as unsupported. MCP tools are
 deferred behind `ToolSearch`, which the engine always registers, even when
 `--allowedTools` does not name it.
 

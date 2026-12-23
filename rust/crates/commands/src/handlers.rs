@@ -879,6 +879,10 @@ pub struct CustomAgent {
     pub skills: Vec<String>,
     /// `maxTurns:` the model replies one run may take.
     pub max_turns: Option<usize>,
+    /// `permissionMode:` as written.
+    pub permission_mode: Option<String>,
+    /// `effort:` as written.
+    pub effort: Option<String>,
 }
 
 /// Which runs share an agent's memory.
@@ -931,6 +935,8 @@ pub fn custom_agents(cwd: &Path) -> Vec<CustomAgent> {
                 max_turns: field("maxTurns")
                     .and_then(|turns| turns.parse().ok())
                     .filter(|turns| *turns > 0),
+                permission_mode: field("permissionMode"),
+                effort: field("effort"),
                 name: agent.name,
                 description: agent.description,
                 model: agent.model,

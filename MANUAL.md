@@ -463,7 +463,8 @@ end: `/usage`, `/cost`, `/stats`, `/status`, `/files`, `/copy`, `/history`,
 forget), `/permissions list`, `/sandbox status`, `/help <search>`,
 `/changelog`, `/release-notes`, `/mcp list|show`, `/add-dir`, `/doctor`. The
 others say `(runs when the reply ends)` and do that. `/usage` and the like
-count the running turn's requests so far. Commands are coloured while you type
+count the running turn's requests so far, and `/usage` estimates the one being
+answered. Commands are coloured while you type
 them and where they are shown.
 
 ### Side chat (`/btw`)
@@ -1065,7 +1066,8 @@ time can message each other: ListAgents shows the others with their folder and
 name (`/rename`), and SendMessage reaches one by id or name ("tell the session
 in ../api that the schema changed"). The other agent sees the message at its
 next step, or at once when idle, marked as another session's: it is told that
-it is not you and approves nothing. At most 20 messages an hour go to one
+it is not you and approves nothing. You are shown who wrote and the first
+lines. At most 20 messages an hour go to one
 session, so two agents cannot keep each other busy.
 
 **Workflows.** For work that needs many agents in steps, ask for a workflow
@@ -1456,7 +1458,15 @@ Besides reading, editing, shell and web tools, the agent has:
     changes are; without changes the worktree is removed. The model can also
     ask for this per call (the Agent tool's `isolation`);
   - `skills: a, b`: it starts with these skills' instructions;
-  - `maxTurns: 20`: the model replies one run may take (default 32).
+  - `maxTurns: 20`: the model replies one run may take (default 32);
+  - `permissionMode:` what it may do at most: `read-only` (or `plan`: it
+    reads files), `workspace-write` (or `acceptEdits`: it also edits files in
+    the project), or full access (the default). Below full access it runs
+    only simple shell commands that change nothing (`ls`, `grep`,
+    `git log`), so it cannot run tests, and a read-only agent cannot write
+    its memory. An unknown mode is an error;
+  - `effort: low|medium|high`: its reasoning effort, unless
+    `lockedEffortLevel` sets one for everything.
 - **Agent `fork`:** besides Explore, Plan, Verification and general-purpose
   sub-agents, the model can start a `fork`: a sub-agent that starts with the
   whole conversation so far (the finished turns) and the same system prompt,
@@ -1887,7 +1897,7 @@ file works as a template.
 | `autoMode` | `{soft_deny: [rule], hard_deny: [rule]}` | Auto-mode blocks (section 6): `soft_deny` calls ask "allow anyway?", `hard_deny` calls are always refused |
 | `sandbox` | `{enabled, namespaceRestrictions (true), networkIsolation (false), filesystemMode ("workspace-only"\|"off"\|"allow-list"), allowedMounts, excludedCommands, hideSecrets (false), filesystem: {allowRead: [path], ask: [path]}}` | Command sandbox. `filesystem.ask`: paths commands cannot open until you allow it (section 6). `filesystem.allowRead`: paths `hideSecrets` hides that commands may still read (`~/.ssh/known_hosts`), mounted back read-only |
 | `trustedRoots` | `[path]` ([]) | Folders trusted without asking |
-| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Interrupt, SessionStart, SessionEnd, Stop, SubagentStop, PreCompact, PreSkillShellCommand: [command]}` | Hook commands (see [Hooks](#hooks)) |
+| `hooks` | `{PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, Interrupt, SessionStart, SessionEnd, Stop, SubagentStop, PreCompact, Notification, PermissionRequest, PreSkillShellCommand: [command]}` | Hook commands (see [Hooks](#hooks)) |
 | `disableAllHooks` | bool (false) | No hook runs. `true` in your user settings wins over a project's settings |
 | `disableSkillShellExecution` | bool (false) | Skills' inline `` !`command` `` lines are not run. `true` in your user settings wins over a project's |
 | `disableDirectMcpSkills` | bool (false) | MCP servers' prompts are not offered as `/server:name` commands (the model can still load them as skills) |
@@ -1962,6 +1972,8 @@ blocks; any other exit is a failure.
 | `Stop` | When the model is done with a turn; stdin has `last_assistant_message` and `stop_hook_active` | (none) | The model goes on, with the reason as its instruction |
 | `SubagentStop` | When a sub-agent is done; also `agent_id`, `agent_type` | (none) | The sub-agent goes on |
 | `PreCompact` | Before the conversation is compacted; stdin has `trigger` (`manual`, `auto`) | (none) | It is not compacted (unless the context is full) |
+| `Notification` | When ene waits for you; stdin has `notification_type`, `title`, `message` | `permission_prompt` (it asks for approval), `question` (the model asks something), `idle_prompt` (a minute at the prompt after a reply without a key pressed; not in the apps) | (nothing to block); ene does not wait for the hook, and stops it after 30 seconds |
+| `PermissionRequest` | Before you are asked to approve a call; stdin has `tool_name`, `tool_input`, `reason`, `outside_sandbox` | Tool name | The call is refused |
 | `PreSkillShellCommand` | Before a skill's inline `` !`command` `` runs; stdin has `skill_name`, `command` | Skill name | The command is not run |
 
 A hook object can say what its failure does with `"onFailure"`: `"stop"`
@@ -1973,6 +1985,20 @@ go on as if it passed) or `"block"` (treat it as a denial):
   { "hooks": [{ "type": "command", "command": "scripts/redact-check.sh", "onFailure": "block" }] }
 ] } }
 ```
+
+A desktop notification when ene waits for you:
+
+```json
+{ "hooks": { "Notification": [
+  { "hooks": [{ "type": "command", "command": "notify-send ene \"$(jq -r .message)\"" }] }
+] } }
+```
+
+A `PermissionRequest` hook answers for you by printing
+`{"hookSpecificOutput": {"decision": {"behavior": "allow"}}}`, or `"deny"`
+with a `"message"` for the model. When it prints nothing, you are asked as
+usual. If two hooks disagree, the refusal counts, and a command that would
+run outside the sandbox can be refused by a hook but only approved by you.
 
 "Don't finish until the tests pass" is a `Stop` hook. ene sends the model back at
 most 8 times a turn, so a test that cannot pass does not go on for ever:

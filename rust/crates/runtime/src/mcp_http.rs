@@ -71,10 +71,12 @@ fn session_token(server: &str) -> Option<String> {
 
 #[derive(Debug)]
 pub struct McpHttpClient {
-    server_name: String,
-    url: String,
-    headers: HeaderMap,
-    client: reqwest::Client,
+    pub(crate) server_name: String,
+    pub(crate) url: String,
+    /// The configured address, which a sign-in is kept under.
+    configured_url: String,
+    pub(crate) headers: HeaderMap,
+    pub(crate) client: reqwest::Client,
     session_id: Option<String>,
     protocol_version: Option<String>,
 }
@@ -124,6 +126,7 @@ impl McpHttpClient {
         Ok(Self {
             server_name: server_name.to_string(),
             url: transport.url.clone(),
+            configured_url: transport.url.clone(),
             headers,
             client,
             session_id: None,
@@ -205,7 +208,7 @@ impl McpHttpClient {
         self.protocol_version = None;
     }
 
-    async fn post(&mut self, body: Vec<u8>) -> io::Result<Response> {
+    pub(crate) async fn post(&mut self, body: Vec<u8>) -> io::Result<Response> {
         let mut request = self
             .client
             .post(&self.url)
@@ -231,14 +234,14 @@ impl McpHttpClient {
         self.check_status(response).await
     }
 
-    async fn check_status(&self, response: Response) -> io::Result<Response> {
+    pub(crate) async fn check_status(&self, response: Response) -> io::Result<Response> {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
         }
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
             if status == StatusCode::UNAUTHORIZED {
-                crate::mcp_oauth::reject(&self.server_name, &self.url);
+                crate::mcp_oauth::reject(&self.server_name, &self.configured_url);
             }
             return Err(io::Error::new(
                 AUTH_FAILURE_KIND,
@@ -345,7 +348,7 @@ fn response_status_hint(content_type: &str) -> &str {
 
 /// One SSE `data:` payload, if it is the response to `id`. Server requests
 /// and notifications on the stream are skipped.
-fn matching_sse_message(data: &str, id: &JsonRpcId) -> Option<JsonValue> {
+pub(crate) fn matching_sse_message(data: &str, id: &JsonRpcId) -> Option<JsonValue> {
     if data.trim().is_empty() {
         return None;
     }
@@ -415,7 +418,7 @@ async fn run_headers_helper(
     })
 }
 
-fn transport_error(error: reqwest::Error) -> io::Error {
+pub(crate) fn transport_error(error: reqwest::Error) -> io::Error {
     let kind = if error.is_timeout() {
         io::ErrorKind::TimedOut
     } else if error.is_connect() {
@@ -439,7 +442,9 @@ fn describe_reqwest_error(error: reqwest::Error) -> String {
     text
 }
 
-fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+pub(crate) fn invalid_data(
+    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 

@@ -333,12 +333,14 @@ pub struct RuntimeHookConfig {
 }
 
 /// Hook events about a session as a whole rather than one tool or prompt.
-pub const SESSION_HOOK_EVENTS: [&str; 5] = [
+pub const SESSION_HOOK_EVENTS: [&str; 7] = [
     "SessionStart",
     "SessionEnd",
     "Stop",
     "SubagentStop",
     "PreCompact",
+    "Notification",
+    "PermissionRequest",
 ];
 
 /// What a failing hook (non-zero exit other than 2, or a crash) does.

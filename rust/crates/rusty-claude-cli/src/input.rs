@@ -229,6 +229,7 @@ impl LineEditor {
 
         let _terminal = TerminalModeGuard::enter()?;
         self.refresh()?;
+        let waiting_since = Instant::now();
         let mut chat_shown = side::version();
         loop {
             // An answer to a `/btw` question came: its box is drawn here.
@@ -253,6 +254,7 @@ impl LineEditor {
             // Poll instead of blocking, so a finished background job can wake
             // the agent while nothing is being typed.
             if !event::poll(WAKE_POLL)? {
+                crate::session_hooks::waited(waiting_since.elapsed());
                 // A pane's button sent something: it runs next, and what is
                 // typed comes back after it.
                 if runtime::turn_keys::queued_count() > 0 && self.state.search.is_none() {
@@ -280,6 +282,7 @@ impl LineEditor {
                 }
                 continue;
             }
+            crate::session_hooks::user_is_back();
             let before = (self.state.buf.clone(), self.state.pos);
             let action = self.handle_event(event)?;
             self.state.record_undo(before);

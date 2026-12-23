@@ -1393,6 +1393,10 @@ struct AgentJob {
     max_iterations: usize,
     /// The git worktree it works in, when it has its own.
     worktree: Option<local_tools::worktree::Created>,
+    /// What its calls may do at most.
+    permission_mode: PermissionMode,
+    /// Reasoning effort, when it has its own.
+    effort: Option<String>,
 }
 
 /// The main conversation as of the start of the current turn, with its

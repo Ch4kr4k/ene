@@ -197,6 +197,14 @@ struct Store {
     cwd: String,
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a program being started at this
+        // moment holds a copy of it, and with it the lock.
+        let _ = self.file.unlock();
+    }
+}
+
 /// A prompt that is due now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuePrompt {
