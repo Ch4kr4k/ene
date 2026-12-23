@@ -260,6 +260,8 @@ impl Scheduler {
                 fs::remove_file(&path)?;
                 left.extend(kept.tasks);
             }
+            // As in Store's drop: closing it would not always free it.
+            let _ = file.unlock();
         }
         let stamp = Local::now().timestamp_nanos_opt().unwrap_or_default();
         let path = dir.join(format!("{}-{stamp}.json", std::process::id()));

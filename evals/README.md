@@ -87,7 +87,7 @@ scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
    sample inputs: several per hook, a turn's first request (no calls yet)
    among them.
 4. The suite runs with the candidate. It becomes the best when it passes
-   more runs (or as many in under 90% of the time) and no fewer runs of
+   more runs (or as many for under 90% of the cost: time, tool calls and tokens) and no fewer runs of
    the `--holdout` tasks, whose failures the engineer never sees.
 
 Output in `evals/optimize/<time>/` (git-ignored): `baseline.json`,

@@ -57,6 +57,7 @@ pub(crate) fn after_turn(conversation: &[ConversationMessage], turn: &[Conversat
         return;
     }
     let signals = TurnSignals::from_messages(turn, learning::take_skills_used());
+    learning::record_turn(&signals);
     let owed = PENDING.load(Ordering::SeqCst);
     let due = owed
         || (learning::should_review(&signals)
@@ -238,6 +239,7 @@ fn review(
         Ok(Some(reply)) => match readable(&reply) {
             Ok(review) => {
                 let (notice, logged) = report(&job.cwd, &review, asked, &job.untrusted);
+                learning::record_verdicts(&review, &job.signals, &job.untrusted);
                 learning::record_review(&format!("({why}) {logged}"));
                 if let Some(claim) = claim {
                     claim.done();
@@ -350,6 +352,9 @@ fn signals_summary(signals: &TurnSignals) -> String {
     }
     if signals.recovered {
         parts.push("recovered from a failure".to_string());
+    }
+    if signals.stuck {
+        parts.push("ended in failures".to_string());
     }
     if !signals.skills_used.is_empty() {
         parts.push(format!("used {}", signals.skills_used.join(", ")));

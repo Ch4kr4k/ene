@@ -105,6 +105,19 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertIn('csv-answer', report['rounds'][0]['reason'])
         self.assertIsNone(report['best_harness'])
 
+    def test_with_equal_passes_the_cheaper_harness_wins(self) -> None:
+        def run(calls, tokens, passed=True, seconds=10):
+            return [{'task': 't', 'passed': passed, 'seconds': seconds, 'tool_calls': calls,
+                     'input_tokens': tokens, 'output_tokens': 0}]
+
+        def better(candidate, best):
+            return self.optimizer.better(self.optimizer.score(candidate, []), self.optimizer.score(best, []))
+
+        self.assertTrue(better(run(8, 700), run(12, 1000)))
+        self.assertFalse(better(run(12, 990), run(12, 1000)))
+        self.assertFalse(better(run(2, 100, passed=False), run(12, 1000)))
+        self.assertTrue(better(run(30, 5000), run(12, 1000, passed=False)))
+
     def test_a_hook_printing_non_json_is_rejected(self) -> None:
         report = self.optimize('broken')
         self.assertEqual(report['rounds'][0]['verdict'], 'rejected')

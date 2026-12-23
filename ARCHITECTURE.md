@@ -631,7 +631,9 @@ applying it with validation and a strict-scope `threats::scan`
 (`apply_review`), the journal behind `/learn undo` and the ledger of skill
 use and sessions behind the curator (`record_session_start` archives learned
 skills unused for 40 sessions; `record_skill_use` is called by the Skill
-tool). `rusty-claude-cli/src/learning.rs` runs the review in a background
+tool). The ledger also holds the reviews' verdicts on the memories and learned
+skills a turn had (`Worth`, `record_verdicts`): `memory_recall.rs` ranks by
+them and leaves out what misled, and the curator archives such skills. `rusty-claude-cli/src/learning.rs` runs the review in a background
 thread after `run_turn` (`after_turn`): it takes the last request from
 `SIDE_CONTEXT` (its model, tools and system prompt, so a local server's
 prompt cache is reused), sets its messages to the whole conversation plus the

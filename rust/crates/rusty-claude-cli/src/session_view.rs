@@ -201,6 +201,10 @@ impl SessionView {
         let tracker = self.tracker();
         let total = tracker.cumulative_usage();
         let last = tracker.current_turn_usage();
+        let running = self.running_call();
+        let graphs = crate::usage_graph::report(&self.calls());
+        // A reply may be streaming: its words wait until all of this is out.
+        let _whole = io::stdout().lock();
         println!("Usage");
         println!("  Model            {}", self.model);
         println!("  API calls        {}", tracker.turns());
@@ -218,14 +222,13 @@ impl SessionView {
             "  Last call        {} in / {} out",
             last.input_tokens, last.output_tokens
         );
-        if let Some((sent, out)) = self.running_call() {
+        if let Some((sent, out)) = running {
             println!("  Running call     ~{sent} in / ~{out} out so far (estimated)");
         }
         println!(
             "  Estimated cost   {}",
             crate::cost::describe(Some(&self.model), total)
         );
-        let graphs = crate::usage_graph::report(&self.calls());
         if !graphs.is_empty() {
             println!("\n{graphs}");
         }

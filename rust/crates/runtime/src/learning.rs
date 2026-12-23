@@ -47,6 +47,11 @@ use crate::session::{ContentBlock, ConversationMessage, MessageRole};
 const STALE_AFTER_SESSIONS: u64 = 12;
 /// ...and after which it is archived (unless pinned).
 const ARCHIVE_AFTER_SESSIONS: u64 = 40;
+/// Verdicts "misled" after which a memory is no longer brought up, and a
+/// learned skill is archived, unless it helped as often.
+const HARMFUL_AFTER: u32 = 3;
+/// Failed calls that make a turn without any success after them a failure.
+const STUCK_AFTER_FAILURES: usize = 3;
 const MAX_SKILL_BODY: usize = 12_000;
 const MIN_SKILL_BODY: usize = 80;
 const MAX_MEMORY_BODY: usize = 4_000;
@@ -99,6 +104,48 @@ struct SkillStats {
     last_used_session: u64,
     #[serde(default)]
     pinned: bool,
+    #[serde(default, flatten)]
+    worth: Worth,
+}
+
+/// How often a memory or skill changed a turn for the better or the worse,
+/// as the reviews of those turns judged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Worth {
+    helped: u32,
+    hurt: u32,
+}
+
+impl Worth {
+    fn count(&mut self, helped: bool) {
+        let side = if helped {
+            &mut self.helped
+        } else {
+            &mut self.hurt
+        };
+        *side = side.saturating_add(1);
+    }
+
+    /// It misled more often than it helped, and not just once.
+    pub(crate) fn is_harmful(self) -> bool {
+        self.hurt >= HARMFUL_AFTER && self.hurt > self.helped
+    }
+
+    /// What a match's score is multiplied with: 1 without any verdict,
+    /// between 0.5 and 1.5 with many.
+    pub(crate) fn factor(self) -> f64 {
+        let (helped, hurt) = (f64::from(self.helped), f64::from(self.hurt));
+        1.0 + 0.5 * (helped - hurt) / (helped + hurt + 2.0)
+    }
+
+    fn describe(self) -> String {
+        if self == Self::default() {
+            String::new()
+        } else {
+            format!(", helped {}×, misled {}×", self.helped, self.hurt)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -107,6 +154,14 @@ struct Ledger {
     sessions: u64,
     #[serde(default)]
     skills: BTreeMap<String, SkillStats>,
+    /// By the memory file's path.
+    #[serde(default)]
+    memories: BTreeMap<PathBuf, Worth>,
+}
+
+/// The verdicts on the memories, by file, for ranking them.
+pub(crate) fn memory_worth() -> BTreeMap<PathBuf, Worth> {
+    load_ledger(&learning_dir()).memories
 }
 
 fn load_ledger(dir: &Path) -> Ledger {
@@ -191,20 +246,28 @@ impl Store {
                     ..SkillStats::default()
                 });
             let idle = session.saturating_sub(stats.last_used_session.max(stats.created_session));
-            if idle >= ARCHIVE_AFTER_SESSIONS && !stats.pinned {
-                archived.push(skill.clone());
+            if stats.pinned {
+                continue;
+            }
+            if stats.worth.is_harmful() {
+                archived.push((
+                    skill.clone(),
+                    "misled more often than it helped".to_string(),
+                ));
+            } else if idle >= ARCHIVE_AFTER_SESSIONS {
+                archived.push((
+                    skill.clone(),
+                    format!("unused for {ARCHIVE_AFTER_SESSIONS} sessions"),
+                ));
             }
         }
         if !archived.is_empty() {
             let batch = new_batch_id("curator");
-            for skill in &archived {
+            for (skill, why) in &archived {
                 if let Ok(entry) = self.archive_skill(&skill.name, &batch) {
                     ledger.skills.remove(&skill.name);
                     let _ = append_journal(&self.state, &entry);
-                    notices.push(format!(
-                        "archived learned skill `{}` (unused for {ARCHIVE_AFTER_SESSIONS} sessions)",
-                        skill.name
-                    ));
+                    notices.push(format!("archived learned skill `{}` ({why})", skill.name));
                 }
             }
         }
@@ -214,6 +277,7 @@ impl Store {
             .map(|skill| skill.name.clone())
             .collect::<Vec<_>>();
         ledger.skills.retain(|name, _| names.contains(name));
+        ledger.memories.retain(|path, _| path.is_file());
         save_ledger(&self.state, &ledger);
         if notices.is_empty() {
             notices
@@ -446,10 +510,16 @@ pub struct TurnSignals {
     pub failures: usize,
     /// A tool failed and later succeeded: something was worked out.
     pub recovered: bool,
+    /// Calls kept failing to the end: what was tried does not work here.
+    pub stuck: bool,
     /// The user corrected ene or stated how to work.
     pub correction: bool,
     /// Learned skills loaded during the turn.
     pub skills_used: Vec<String>,
+    /// Saved memories sent with the turn's prompt.
+    pub recalled: Vec<PathBuf>,
+    /// Those of them that the turn itself rewrote.
+    pub rewritten: Vec<PathBuf>,
     /// The turn is still running: it was paused to compact its context,
     /// and what it did so far is reviewed before the details are summarized
     /// away (a long turn otherwise reached a review only if it ended).
@@ -485,10 +555,21 @@ impl TurnSignals {
             ..Self::default()
         };
         let mut failed_tools: Vec<String> = Vec::new();
+        // Failures since the last call that worked.
+        let mut failing = 0;
         for message in messages {
             for block in &message.blocks {
                 match block {
-                    ContentBlock::ToolUse { .. } => signals.tool_calls += 1,
+                    ContentBlock::ToolUse { name, input, .. } => {
+                        signals.tool_calls += 1;
+                        if matches!(name.as_str(), "write_file" | "edit_file") {
+                            let changed = signals
+                                .recalled
+                                .iter()
+                                .filter(|path| input.contains(&*path.to_string_lossy()));
+                            signals.rewritten.extend(changed.cloned());
+                        }
+                    }
                     ContentBlock::ToolResult {
                         tool_name,
                         is_error,
@@ -496,9 +577,11 @@ impl TurnSignals {
                     } => {
                         if *is_error {
                             signals.failures += 1;
+                            failing += 1;
                             failed_tools.push(tool_name.clone());
-                        } else if failed_tools.contains(tool_name) {
-                            signals.recovered = true;
+                        } else {
+                            failing = 0;
+                            signals.recovered |= failed_tools.contains(tool_name);
                         }
                     }
                     // ene's own notices may come before what the user typed.
@@ -512,8 +595,16 @@ impl TurnSignals {
                     }
                     _ => {}
                 }
+                if let ContentBlock::Text { text } = block {
+                    if message.role == MessageRole::User {
+                        signals
+                            .recalled
+                            .extend(crate::memory_recall::recalled_paths(text));
+                    }
+                }
             }
         }
+        signals.stuck = failing >= STUCK_AFTER_FAILURES;
         signals
     }
 
@@ -524,6 +615,9 @@ impl TurnSignals {
         }
         if self.recovered {
             parts.push("a failure was then worked around".to_string());
+        }
+        if self.stuck {
+            parts.push("the last calls all failed: it may have ended without success".to_string());
         }
         if self.correction {
             parts.push("the user corrected you or said how to work".to_string());
@@ -549,13 +643,16 @@ fn is_correction(text: &str) -> bool {
 }
 
 /// Whether a turn with `signals` is worth a review: it did enough work,
-/// overcame a failure, was corrected, or used a learned skill that failed.
+/// overcame a failure or ended in one, was corrected, or had a learned
+/// skill or a recalled memory when something failed.
 #[must_use]
 pub fn should_review(signals: &TurnSignals) -> bool {
     signals.correction
+        || signals.stuck
         || (signals.recovered && signals.tool_calls >= 3)
         || signals.tool_calls >= 10
-        || (!signals.skills_used.is_empty() && signals.failures > 0)
+        || (!(signals.skills_used.is_empty() && signals.recalled.is_empty())
+            && signals.failures > 0)
 }
 
 // ------------------------------------------------------------------- review
@@ -657,6 +754,26 @@ fn review_prompt_with(
             ));
         }
     }
+    let recalled = signals
+        .recalled
+        .iter()
+        .filter_map(|path| path.file_stem()?.to_str())
+        .collect::<Vec<_>>();
+    if !(recalled.is_empty() && signals.skills_used.is_empty()) {
+        text.push_str("\n\n## To judge in `used`");
+        if !recalled.is_empty() {
+            text.push_str(&format!(
+                "\nMemories sent with the request: {}",
+                recalled.join(", ")
+            ));
+        }
+        if !signals.skills_used.is_empty() {
+            text.push_str(&format!(
+                "\nLearned skills loaded: {}",
+                signals.skills_used.join(", ")
+            ));
+        }
+    }
     for (title, dir) in [
         ("Memories already saved for this project", &memories.project),
         (
@@ -681,7 +798,7 @@ Learning review. This message is from ene, not the user, and your reply is not s
 turn above is finished (or paused, when This turn says so); do not continue it, answer it or call tools. Decide whether anything from \
 it should be saved for future sessions, and reply with only a JSON object:
 
-{\"skills\": [...], \"memories\": [...]}
+{\"skills\": [...], \"memories\": [...], \"used\": [...]}
 
 Skills are procedures: how to do a kind of task in this environment that took discovery to get \
 right (the commands that work here, the steps and their order, the pitfalls hit and how to avoid \
@@ -711,6 +828,15 @@ and a plan not yet tried are not verification. A skill's Steps are ones that wor
 Pitfalls ones actually hit. Say in the body how it was verified. If later messages contradict a \
 finding, save the corrected one or nothing; if a saved memory or skill was shown wrong, fix or \
 delete it.
+- A turn that failed teaches too, and its errors are the check: when an approach was really tried \
+and cannot work here, save that as a memory (type project) or as a pitfall of the skill it belongs to: what does not \
+work, the reason the errors gave, and what to do instead, or that no way was found. Word it for the \
+kind of task, not this one's file names or strings. First tell why it failed. Not worth a memory: a typo, a passing outage, a timeout, \
+a refused permission, a task that cannot be done at all, a guess at the cause. When a saved memory was \
+wrong, correct or delete that one instead.
+- When a memory advises something that was not itself tried and seen to work in the conversation, add \
+\"untested\": true to it, or leave the advice out.
+- A memory is read alone, months later: whole sentences with the context they need, not keywords.
 - Prefer durable phrasing over details that go stale. Never save secrets, credentials or tokens.
 
 Formats:
@@ -727,7 +853,12 @@ the end, e.g. a new pitfall\"}
 feedback and project add a **Why:** line and a **How to apply:** line\"}. Scope shared is loaded in every project: use it for who the user is, how \
 they like to work anywhere, and this machine's setup (containers, VPN, tools, accounts). Scope \
 project is for what matters only in this project.
-- Delete a memory this turn proved wrong: {\"action\": \"delete\", \"name\": \"...\"}";
+- A memory whose fact replaces another memory's (it moved, was renamed, was decided anew) under a \
+different name: add \"replaces\": \"the-old-name\" to it; the old one is then no longer used.
+- Delete a memory this turn proved wrong: {\"action\": \"delete\", \"name\": \"...\"}
+- used, only for what is listed under To judge in `used` below: {\"name\": \"...\", \"verdict\": \
+\"helped|misled|neither\"}. helped: the turn went better for it. misled: following it caused a \
+wrong step. Merely being on topic is neither.";
 
 /// Changes proposed by a review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -736,6 +867,18 @@ pub struct Review {
     pub skills: Vec<SkillChange>,
     #[serde(default)]
     pub memories: Vec<MemoryChange>,
+    /// What the turn's memories and skills were worth.
+    #[serde(default)]
+    pub used: Vec<Verdict>,
+}
+
+/// A review's word on a memory or skill the turn had.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Verdict {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub verdict: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -763,6 +906,12 @@ pub struct MemoryChange {
     pub description: Option<String>,
     #[serde(default)]
     pub body: Option<String>,
+    /// The memory whose fact this one replaces.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// Its advice was not tried.
+    #[serde(default)]
+    pub untested: bool,
 }
 
 fn default_create() -> String {
@@ -805,10 +954,10 @@ pub fn apply_review(cwd: &Path, review: &Review) -> Vec<Applied> {
 /// in it (`untrusted` names its sources, see [`crate::memory_provenance`]):
 /// each memory it saves is quarantined until the user approves it.
 pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> Vec<Applied> {
-    let mut applied = apply_review(cwd, review);
     if untrusted.is_empty() {
-        return applied;
+        return apply_review(cwd, review);
     }
+    let mut applied = apply_review(cwd, &without_replacing(review));
     let dirs = MemoryDirs::of(cwd);
     // Applied in order: the skill changes, then the memory changes.
     let first = review.skills.len();
@@ -835,6 +984,140 @@ pub fn apply_review_from(cwd: &Path, review: &Review, untrusted: &[String]) -> V
         }
     }
     applied
+}
+
+/// Turns kept in the log of what was brought up.
+const KEEP_TURN_LOG: usize = 1_000;
+
+/// How a turn went that had memories or learned skills (`turns.jsonl`).
+/// It holds no text of the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TurnRecord {
+    time: String,
+    #[serde(default)]
+    memories: Vec<PathBuf>,
+    #[serde(default)]
+    skills: Vec<String>,
+    tool_calls: usize,
+    failures: usize,
+    stuck: bool,
+    correction: bool,
+}
+
+/// Logs how the turn of `signals` went, when it had memories or learned
+/// skills: unlike a verdict, this needs no review and no model.
+pub fn record_turn(signals: &TurnSignals) {
+    if !(signals.recalled.is_empty() && signals.skills_used.is_empty()) {
+        record_turn_in(&learning_dir(), signals);
+    }
+}
+
+fn record_turn_in(state: &Path, signals: &TurnSignals) {
+    let record = TurnRecord {
+        time: now(),
+        memories: signals.recalled.clone(),
+        skills: signals.skills_used.clone(),
+        tool_calls: signals.tool_calls,
+        failures: signals.failures,
+        stuck: signals.stuck,
+        correction: signals.correction,
+    };
+    let Ok(line) = serde_json::to_string(&record) else {
+        return;
+    };
+    let path = state.join("turns.jsonl");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.push(&line);
+    let start = lines.len().saturating_sub(KEEP_TURN_LOG);
+    if fs::create_dir_all(state).is_ok() {
+        let _ = fs::write(&path, lines[start..].join("\n") + "\n");
+    }
+}
+
+/// Per memory: the turns it was brought up in, and how many of them went
+/// badly (ended in failures, or the user corrected ene).
+fn turns_with_memories(state: &Path) -> BTreeMap<PathBuf, (u32, u32)> {
+    let text = fs::read_to_string(state.join("turns.jsonl")).unwrap_or_default();
+    let mut turns: BTreeMap<PathBuf, (u32, u32)> = BTreeMap::new();
+    for record in text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<TurnRecord>(line).ok())
+    {
+        for path in record.memories {
+            let counts = turns.entry(path).or_default();
+            counts.0 += 1;
+            counts.1 += u32::from(record.stuck || record.correction);
+        }
+    }
+    turns
+}
+
+/// Counts the review's verdicts on what the turn of `signals` had. Not for
+/// a conversation with untrusted content in it, which could talk a memory
+/// down.
+pub fn record_verdicts(review: &Review, signals: &TurnSignals, untrusted: &[String]) {
+    if untrusted.is_empty() {
+        record_verdicts_in(&learning_dir(), review, signals);
+    }
+}
+
+fn record_verdicts_in(state: &Path, review: &Review, signals: &TurnSignals) {
+    let verdict = |name: &str| {
+        let found = review.used.iter().find(|used| used.name.trim() == name)?;
+        match found.verdict.trim().to_ascii_lowercase().as_str() {
+            "helped" => Some(true),
+            "misled" => Some(false),
+            _ => None,
+        }
+    };
+    let mut ledger = load_ledger(state);
+    let mut changed = false;
+    for name in &signals.skills_used {
+        if let (Some(helped), Some(stats)) = (verdict(name), ledger.skills.get_mut(name)) {
+            stats.worth.count(helped);
+            changed = true;
+        }
+    }
+    // The verdict is on the text that was sent, not on the new one.
+    for path in &signals.rewritten {
+        changed |= ledger.memories.remove(path).is_some();
+    }
+    for path in &signals.recalled {
+        if signals.rewritten.contains(path) {
+            continue;
+        }
+        let name = path.file_stem().and_then(|name| name.to_str());
+        // Gone when this very review deleted it.
+        if let Some(helped) = name.and_then(verdict).filter(|_| path.is_file()) {
+            ledger
+                .memories
+                .entry(path.clone())
+                .or_default()
+                .count(helped);
+            changed = true;
+        }
+    }
+    if changed {
+        save_ledger(state, &ledger);
+    }
+}
+
+/// A changed text is judged anew.
+fn forget_worth(state: &Path, forget: impl FnOnce(&mut Ledger)) {
+    let mut ledger = load_ledger(state);
+    forget(&mut ledger);
+    save_ledger(state, &ledger);
+}
+
+/// `review` with its new memories beside the ones they would replace: one
+/// that waits for the user's approval must not retire one they rely on.
+fn without_replacing(review: &Review) -> Review {
+    let mut review = review.clone();
+    for change in &mut review.memories {
+        change.replaces = None;
+    }
+    review
 }
 
 fn apply_review_with(
@@ -981,6 +1264,12 @@ fn apply_skill_change(
             },
         );
         save_ledger(&store.state, &ledger);
+    } else {
+        forget_worth(&store.state, |ledger| {
+            if let Some(stats) = ledger.skills.get_mut(&name) {
+                stats.worth = Worth::default();
+            }
+        });
     }
     Ok(format!("{verb} skill `{name}`"))
 }
@@ -1053,8 +1342,21 @@ fn apply_memory_change(
             "its text must be 1 to {MAX_MEMORY_BODY} characters"
         ));
     }
+    let replaced = change
+        .replaces
+        .as_deref()
+        .map(str::trim)
+        .filter(|old| !old.is_empty() && *old != name)
+        .map(|old| replaced_memory(memories, old))
+        .transpose()?;
+    let learned = existing
+        .as_deref()
+        .and_then(|old| field(old, "learned"))
+        .unwrap_or_else(today);
     let text = format!(
-        "---\nname: {name}\ndescription: {description}\nmetadata:\n  type: {kind}\n  source: learned\n---\n\n{body}\n"
+        "---\nname: {name}\ndescription: {description}\nmetadata:\n  type: {kind}\n  source: learned\n  learned: {learned}\n  updated: {}\n{}---\n\n{body}\n",
+        today(),
+        if change.untested { "  untested: true\n" } else { "" }
     );
     let found = crate::threats::scan(&text, crate::threats::Scope::Strict);
     if !found.is_empty() {
@@ -1091,14 +1393,66 @@ fn apply_memory_change(
             kind: "memory".to_string(),
             action: verb.to_string(),
             name: name.clone(),
-            path: file,
+            path: file.clone(),
             before: existing,
             archived_to: None,
             index_line: added,
             index_path: Some(index_path),
         },
     )?;
-    Ok(format!("{verb} {shared}memory `{name}`"))
+    forget_worth(&store.state, |ledger| {
+        ledger.memories.remove(&file);
+    });
+    let mut summary = format!("{verb} {shared}memory `{name}`");
+    if let Some(old) = replaced {
+        summary.push_str(&retire_memory(store, &old, &name, batch)?);
+    }
+    Ok(summary)
+}
+
+/// The file of the memory `old`, which a new one replaces.
+fn replaced_memory(memories: &MemoryDirs, old: &str) -> Result<PathBuf, String> {
+    let file = format!("{}.md", valid_name(old)?);
+    [&memories.project, &memories.shared]
+        .into_iter()
+        .map(|dir| dir.join(&file))
+        .find(|path| path.is_file())
+        .ok_or_else(|| format!("there is no memory `{old}` to replace"))
+}
+
+/// Marks a memory as replaced by `new`: it keeps its file, as a record, but
+/// is neither listed for the model nor brought up.
+fn retire_memory(store: &Store, path: &Path, new: &str, batch: &str) -> Result<String, String> {
+    let before = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mark = format!("superseded-by: {new}\nsuperseded: {}\n", today());
+    let marked = match before.strip_prefix("---\n") {
+        Some(rest) => format!("---\n{mark}{rest}"),
+        None => format!("---\nname: {name}\n{mark}---\n\n{before}"),
+    };
+    fs::write(path, marked).map_err(|error| error.to_string())?;
+    let index_path = path.with_file_name(crate::memory::MEMORY_INDEX);
+    let index_line = remove_index_line(&index_path, &format!("({name}.md)"));
+    append_journal(
+        &store.state,
+        &JournalEntry {
+            batch: batch.to_string(),
+            time: now(),
+            kind: "memory".to_string(),
+            action: "replaced".to_string(),
+            name: name.clone(),
+            path: path.to_path_buf(),
+            before: Some(before),
+            archived_to: None,
+            index_line,
+            index_path: Some(index_path),
+        },
+    )?;
+    Ok(format!(" (replaces `{name}`)"))
 }
 
 fn title_of(name: &str) -> String {
@@ -1283,7 +1637,7 @@ fn revert(entry: &JournalEntry) -> Result<(), String> {
         }
     }
     if let (Some(line), Some(index_path)) = (&entry.index_line, &entry.index_path) {
-        if entry.action == "deleted" {
+        if matches!(entry.action.as_str(), "deleted" | "replaced") {
             let mut index = fs::read_to_string(index_path).unwrap_or_default();
             if !index.is_empty() && !index.ends_with('\n') {
                 index.push('\n');
@@ -1378,12 +1732,34 @@ pub fn status_report() -> String {
             .sessions
             .saturating_sub(stats.last_used_session.max(stats.created_session));
         lines.push(format!(
-            "  {}{} — used {}×, idle {idle} sessions: {}",
+            "  {}{} — used {}×{}, idle {idle} sessions: {}",
             skill.name,
             if stats.pinned { " (pinned)" } else { "" },
             stats.uses,
+            stats.worth.describe(),
             skill.description
         ));
+    }
+    let mut turns = turns_with_memories(&store.state);
+    for path in ledger.memories.keys() {
+        turns.entry(path.clone()).or_default();
+    }
+    turns.retain(|path, _| path.is_file());
+    if !turns.is_empty() {
+        lines.push("\nMemories brought up".to_string());
+        for (path, (count, badly)) in &turns {
+            let worth = ledger.memories.get(path).copied().unwrap_or_default();
+            lines.push(format!(
+                "  {}: {count} turns, {badly} went badly{}{}",
+                path.file_stem().unwrap_or_default().to_string_lossy(),
+                worth.describe(),
+                if worth.is_harmful() {
+                    " (no longer brought up; fix or delete it)"
+                } else {
+                    ""
+                }
+            ));
+        }
     }
     let reviews = recent_reviews(5);
     lines.push("\nRecent reviews".to_string());
@@ -1450,8 +1826,8 @@ fn cut(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_review_with, list_skills_in, parse_review, review_prompt_with, should_review,
-        undo_last_in, MemoryDirs, Store, TurnSignals,
+        apply_review_with, list_skills_in, load_ledger, parse_review, record_verdicts_in,
+        review_prompt_with, should_review, undo_last_in, MemoryDirs, Store, TurnSignals,
     };
     use crate::session::{ContentBlock, ConversationMessage, MessageRole};
     use std::fs;
@@ -1502,6 +1878,145 @@ mod tests {
             .unwrap()
             .contains("prefers-small-commits"));
         assert!(undo_last_in(&store).is_err());
+    }
+
+    #[test]
+    fn a_turn_that_ends_in_failures_is_reviewed() {
+        let result = |is_error| ConversationMessage {
+            role: MessageRole::Tool,
+            blocks: vec![ContentBlock::ToolResult {
+                tool_use_id: "1".to_string(),
+                tool_name: "bash".to_string(),
+                output: "x".to_string(),
+                is_error,
+            }],
+            usage: None,
+        };
+        let signals = |results: &[bool]| {
+            let turn: Vec<_> = results.iter().map(|failed| result(*failed)).collect();
+            TurnSignals::from_messages(&turn, Vec::new())
+        };
+        let stuck = signals(&[false, true, true, true]);
+        assert!(stuck.stuck && should_review(&stuck));
+        assert!(!signals(&[true, true, true, false]).stuck);
+        assert!(!should_review(&signals(&[true, true])));
+    }
+
+    #[test]
+    fn verdicts_are_counted_and_a_harmful_skill_is_archived() {
+        let (root, store, memory) = store();
+        let create = parse_review(&serde_json::json!({
+            "skills": [{"name": "workspace-tests", "description": "Run the tests", "body": BODY}],
+            "memories": [{"name": "old-port", "description": "The port", "body": "4700"}]
+        }).to_string()).unwrap();
+        apply_review_with(&store, &memory, root.path(), &create);
+        let path = memory.project.join("old-port.md");
+        let signals = TurnSignals {
+            skills_used: vec!["workspace-tests".to_string()],
+            recalled: vec![path.clone()],
+            ..TurnSignals::default()
+        };
+        // One that the turn did not have is not counted.
+        let verdicts = parse_review(
+            r#"{"used": [{"name": "workspace-tests", "verdict": "misled"},
+            {"name": "old-port", "verdict": "helped"}, {"name": "other", "verdict": "misled"}]}"#,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            record_verdicts_in(&store.state, &verdicts, &signals);
+        }
+        let ledger = load_ledger(&store.state);
+        assert_eq!(ledger.memories.len(), 1);
+        assert!(ledger.memories[&path].factor() > 1.0);
+        assert!(ledger.skills["workspace-tests"].worth.is_harmful());
+        let notices = store.start_session();
+        assert!(notices[0].contains("misled more often"), "{notices:?}");
+        assert!(!store.skills.join("workspace-tests").exists());
+        undo_last_in(&store).unwrap();
+        assert!(store.skills.join("workspace-tests").exists());
+
+        // So does one the turn itself rewrote.
+        let turn = [
+            ConversationMessage::user_text(format!(
+                "<system-reminder>\nThese saved memories may bear on the next message.\n\n### Memory: old-port ({}, written 2026-01-01)\n4700\n</system-reminder>\n\ngo",
+                path.display()
+            )),
+            ConversationMessage::assistant(vec![ContentBlock::ToolUse {
+                id: "1".to_string(),
+                name: "edit_file".to_string(),
+                input: serde_json::json!({ "path": &path }).to_string(),
+            }]),
+        ];
+        let rewrote = TurnSignals::from_messages(&turn, Vec::new());
+        assert_eq!(rewrote.rewritten, std::slice::from_ref(&path));
+        let copy = tempfile::tempdir().unwrap();
+        fs::copy(
+            store.state.join("ledger.json"),
+            copy.path().join("ledger.json"),
+        )
+        .unwrap();
+        record_verdicts_in(copy.path(), &verdicts, &rewrote);
+        assert!(load_ledger(copy.path()).memories.is_empty());
+
+        // Every such turn is logged, reviewed or not.
+        super::record_turn_in(&store.state, &signals);
+        super::record_turn_in(
+            &store.state,
+            &TurnSignals {
+                stuck: true,
+                ..signals.clone()
+            },
+        );
+        assert_eq!(super::turns_with_memories(&store.state)[&path], (2, 1));
+
+        // A changed memory starts over.
+        let change = parse_review(
+            r#"{"memories": [{"name": "old-port", "description": "The port", "body": "4701"}]}"#,
+        )
+        .unwrap();
+        apply_review_with(&store, &memory, root.path(), &change);
+        assert!(load_ledger(&store.state).memories.is_empty());
+    }
+
+    #[test]
+    fn a_replaced_memory_is_kept_but_no_longer_used() {
+        let (root, store, memory) = store();
+        let save = |json: &str| {
+            apply_review_with(&store, &memory, root.path(), &parse_review(json).unwrap())
+        };
+        save(
+            r#"{"memories": [{"name": "db-host", "description": "Database host", "body": "alpha"}]}"#,
+        );
+        let applied = save(
+            r#"{"memories": [{"name": "db-moved", "description": "Database host", "body": "beta", "untested": true, "replaces": "db-host"}]}"#,
+        );
+        assert_eq!(
+            applied[0].summary,
+            "new memory `db-moved` (replaces `db-host`)"
+        );
+        let index = || fs::read_to_string(memory.project.join("MEMORY.md")).unwrap();
+        let old = || fs::read_to_string(memory.project.join("db-host.md")).unwrap();
+        assert!(fs::read_to_string(memory.project.join("db-moved.md"))
+            .unwrap()
+            .contains("untested: true"));
+        assert!(old().contains("superseded-by: db-moved") && old().contains("alpha"));
+        assert!(!index().contains("db-host.md") && index().contains("db-moved.md"));
+        // Both changes are one step to undo.
+        undo_last_in(&store).unwrap();
+        assert!(!old().contains("superseded-by"));
+        assert!(index().contains("db-host.md") && !index().contains("db-moved.md"));
+        let from_the_web = parse_review(
+            r#"{"memories": [{"name": "x-new", "body": "b", "replaces": "db-host"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::without_replacing(&from_the_web).memories[0].replaces,
+            None
+        );
+        let refused = save(
+            r#"{"memories": [{"name": "x-new", "description": "d", "body": "b", "replaces": "missing"}]}"#,
+        );
+        assert!(!refused[0].ok);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The learning loop learns from turns that ended in failures, counts whether memories and learned skills helped or misled (and drops those that mislead), and marks memories a newer one replaces.
 - `Notification` hooks run when ene waits for you, and `PermissionRequest` hooks can answer an approval for you.
 - Custom agents take `permissionMode` (a read-only reviewer, for example) and `effort`.
 - MCP servers with the older SSE transport work (`"type": "sse"`).

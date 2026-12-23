@@ -1746,7 +1746,10 @@ Where the two disagree, the project's wins.
 
 **Brought up by themselves.** When a prompt matches a saved memory (its name,
 description or text), ene adds that memory to the prompt, a few at most and
-each once a session, so it does not depend on the model opening the file. Off
+each once a session, so it does not depend on the model opening the file. The
+model is told when each was written. When a review saves a fact that replaces an
+older one, the old memory is marked `superseded-by:`, leaves the index and is no
+longer brought up; its file stays as a record, and `/learn undo` restores it. Off
 with `"memoryRecall": false` or `ENE_MEMORY_RECALL=0`.
 
 `/memory` lists the saved memories and the folder; edit or delete the files to
@@ -1806,8 +1809,8 @@ cancelled by your next prompt, or failed) in `~/.ene/learning/reviews.log`;
 
 Which turns are reviewed: one where you corrected ene or said how to work
 ("don't …", "always …", "from now on …"), where a failure was then overcome,
-with ten or more tool calls, or where a learned skill was used and something
-failed. At most one review every two turns, unless you corrected it. Other
+that ended in three or more failed calls, with ten or more tool calls, or
+where something failed while a learned skill or a recalled memory was in use. At most one review every two turns, unless you corrected it. Other
 turns cost nothing.
 
 A long turn is also reviewed while it runs: when it pauses to compact its
@@ -1833,6 +1836,21 @@ wrote is never changed, text that looks like prompt injection, a backdoor or
 a hardcoded secret is refused, and the instruction holds it to a high bar
 (would it still help a month from now; is it already saved; did you say it,
 or only not object). What was saved is shown as a dim `✎ learned: …` line.
+
+Failures teach too: when an approach was really tried and cannot work here,
+the review saves what does not work, the reason the errors gave and what to do
+instead, worded for that kind of task. Advice that was not itself tried is
+marked `untested: true`, and the model is told so when it is brought up.
+
+**What helps stays, what misleads goes.** The review also says whether each
+memory sent with the prompt, and each learned skill loaded, helped the turn or
+misled it; `/learn` shows the counts, and in how many turns each memory was
+brought up and how many of those went badly (`~/.ene/learning/turns.jsonl`, which
+holds none of the conversation). Memories that helped are preferred when
+several match a prompt. After three times misled (and more often than it
+helped) a memory is no longer brought up, though its file stays, and a learned
+skill is archived at the next start. Changing the text starts the count again.
+Reviews of conversations with untrusted content in them do not count.
 
 Skills improve with use: each load is counted, and a learned skill used in a
 turn that had failures is shown to the review with its text, to be fixed or

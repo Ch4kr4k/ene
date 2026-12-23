@@ -872,6 +872,8 @@ mod tests {
             hide_secrets: Some(true),
             ..SandboxConfig::default()
         };
+        // Other tests point HOME elsewhere for a moment.
+        let _env = crate::test_env_lock();
         let script = "ls -A \"$HOME/.ssh\" 2>/dev/null | wc -l; env | cut -d= -f1";
         let Some(stdout) = run_in_sandbox(&config, script) else {
             return;

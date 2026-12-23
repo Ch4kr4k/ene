@@ -14,7 +14,8 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      nothing naming a task or the hidden checks (no overfitting by lookup),
      and every hook answers a sample input with valid JSON in time.
   4. The suite runs with the candidate (sandboxed). It replaces the best
-     only if it passes more runs, or as many in clearly less time, and
+     only if it passes more runs, or as many at clearly less cost
+     (time, tool calls and tokens), and
      passes no fewer of the --holdout tasks, whose failures the engineer
      never sees.
 
@@ -62,18 +63,34 @@ EVALS = load_evals()
 def score(results, holdout):
     passes = sum(result["passed"] for result in results)
     held = sum(result["passed"] for result in results if result["task"] in holdout)
-    seconds = sum(result["seconds"] for result in results)
-    return {"passes": passes, "runs": len(results), "holdout_passes": held, "seconds": round(seconds, 1)}
+    total = lambda key: sum(result.get(key) or 0 for result in results)
+    return {
+        "passes": passes,
+        "runs": len(results),
+        "holdout_passes": held,
+        "seconds": round(total("seconds"), 1),
+        "tool_calls": total("tool_calls"),
+        "tokens": total("input_tokens") + total("output_tokens"),
+    }
+
+
+def cost_ratio(candidate, best):
+    """What `candidate` costs next to `best` (1.0 = the same): the mean of
+    its time, tool calls and tokens, each as a share of the best's. Time
+    alone is noisy, and calls alone can hide long replies."""
+    ratios = [candidate[key] / best[key] for key in ("seconds", "tool_calls", "tokens") if best.get(key)]
+    return sum(ratios) / len(ratios) if ratios else 1.0
 
 
 def better(candidate, best):
     """Whether `candidate` should replace `best`: more passes, or as many
-    in under 90% of the time; never fewer holdout passes."""
+    for under 90% of the cost (so a suite that nearly always passes can
+    still tell two harnesses apart); never fewer holdout passes."""
     if candidate["holdout_passes"] < best["holdout_passes"]:
         return False
     if candidate["passes"] > best["passes"]:
         return True
-    return candidate["passes"] == best["passes"] and candidate["seconds"] < 0.9 * best["seconds"]
+    return candidate["passes"] == best["passes"] and cost_ratio(candidate, best) < 0.9
 
 
 def mask_hidden(text):
