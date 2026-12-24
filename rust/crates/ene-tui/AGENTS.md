@@ -1,18 +1,18 @@
-# AGENTS.md — rusty-claude-cli (the `ene` binary)
+# AGENTS.md — ene-tui (the `ene` command line and terminal UI)
 
 ## OVERVIEW
 
-Crate `rusty-claude-cli` produces the `ene` binary (~25 subcommands). Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
+Library behind the `ene` binary (~25 subcommands); crate `rusty-claude-cli` is a thin `main` that calls `ene_tui::cli_main()`. Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
 
 ## MODULE MAP
 
-`main.rs` (~3,500 lines) keeps startup, argument helpers, `run()` and the
+`lib.rs` (~3,500 lines) keeps startup, argument helpers, `run()` and the
 small shared helpers; everything else lives in sibling modules. Find things by name (`grep -n "fn name"`),
 not by line number.
 
 | File | What is there |
 |---|---|
-| `main.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `permission_policy`, `convert_messages`, `print_help` |
+| `lib.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `cli_main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `permission_policy`, `convert_messages`, `print_help` |
 | `doctor.rs` | `ene doctor`: `check_*_health`, `DoctorReport`; setup, worker state, MCP serve |
 | `manifests.rs` | dump-manifests, bootstrap plan, `--print-system-prompt`, version |
 | `resume.rs`, `resume_commands.rs` | `ene --resume` and the slash commands run against a resumed session |
@@ -44,9 +44,9 @@ not by line number.
 | `usage_log.rs`, `cost.rs` | The log of every model call, and what usage costs (local, plan, list price or unknown). Use `cost::describe` / `cost::add_json` wherever a cost is shown. |
 | `usage_graph.rs` | The graphs under `/usage`: context per model call, tokens per day and per model from every saved session. |
 | `permission_prompt.rs` | `CliPermissionPrompter`: `[y]es / [a]lways … / [N]o`, session approvals keyed by `bash_approval_key` |
-| `tests.rs` | `main.rs`'s unit tests (`mod tests;`); smaller test modules stay at the end of `main.rs` |
+| `tests.rs` | `lib.rs`'s unit tests (`mod tests;`); smaller test modules stay at the end of `lib.rs` |
 
-Modules `use crate::*;` (or `use super::*;`), and `main.rs` re-exports each
+Modules `use crate::*;` (or `use super::*;`), and `lib.rs` re-exports each
 split-out module with `pub use module::*`, so any helper is reachable from
 any module; items, fields and methods used across modules are `pub(crate)`.
 
@@ -75,11 +75,11 @@ any module; items, fields and methods used across modules are `pub(crate)`.
 
 - File opens with crate-wide `#![allow(...)]` suppressing 13 lints including `dead_code` and `unused_imports`. Legacy. Do NOT extend this list.
 - 9+ functions carry `#[allow(clippy::too_many_lines)]`. Tolerated, not license for more.
-- Package/bin name mismatch: crate is `rusty-claude-cli`, binary is `ene`. Watch for this in paths and test macros.
+- Package/bin name mismatch: the `ene` binary comes from crate `rusty-claude-cli`; its code is here. Watch for this in paths and test macros.
 
 ## TESTS
 
-All tests live in `tests/` (6 files), black-box style. They spawn `env!("CARGO_BIN_EXE_ene")` in unique temp dirs (AtomicU64 counter).
+Unit tests: `cargo test -p ene-tui --lib`. The black-box tests live in `../rusty-claude-cli/tests/`, where Cargo provides the binary. They spawn `env!("CARGO_BIN_EXE_ene")` in unique temp dirs (AtomicU64 counter).
 
 | File | What it covers |
 |---|---|

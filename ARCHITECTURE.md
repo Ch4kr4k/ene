@@ -11,7 +11,7 @@ Line numbers below are approximate landmarks; the big files move often.
 
 ```text
 ene/
-├── rust/                 # canonical Cargo workspace (14 crates) → `ene` binary
+├── rust/                 # canonical Cargo workspace (15 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
@@ -23,7 +23,9 @@ ene/
 ## Crates
 
 ```text
-                     rusty-claude-cli  (bin: ene)
+                     rusty-claude-cli  (bin: ene, a thin main)
+                            │
+                         ene-tui  (REPL, rendering, input, subcommands)
           ┌──────────┬──────┴──────┬───────────┬─────────┐
           ▼          ▼             ▼           ▼         ▼
         tools ──► commands      plugins       api     runtime
@@ -35,7 +37,8 @@ ene/
 
 | Crate | Kind | Owns |
 |---|---|---|
-| `rusty-claude-cli` | bin `ene` | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
+| `rusty-claude-cli` | bin `ene` | Thin `main` that calls `ene_tui::cli_main()`; holds the black-box tests |
+| `ene-tui` | lib | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
 | `runtime` | lib | `ConversationRuntime` (a session with its client, tool executor, usage and compaction), the turn guards (`turn_guards`, `text_tool_calls`), sessions, config, permissions policy, prompt assembly, hooks, MCP, compaction, snapshots, background jobs, turn-time keyboard watcher |
 | `api` | lib | Provider clients (Anthropic Messages, OpenAI-compatible: OpenAI, xAI, DashScope, Ollama, local servers), SSE parsing, HTTP client/timeouts/proxies, `ApiError` |
 | `tools` | lib | The tool registry: 60 tool specs with JSON schemas and their implementations (`execute_tool`) |
@@ -56,11 +59,11 @@ Dependency rules that matter:
 
 ## The CLI binary
 
-`rust/crates/rusty-claude-cli/src/`:
+`rust/crates/ene-tui/src/`:
 
 | File | Role |
 |---|---|
-| `main.rs` (~3.5k lines) | `main()` is only the error envelope; `run()` dispatches the `CliAction` enum built by `parse_args` (`cli_args.rs`). Each area has a module (`doctor.rs`, `status.rs`, `sessions.rs`, `model_routing.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `main.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli`'s methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
+| `lib.rs` (~3.5k lines) | `cli_main()` is only the error envelope; `run()` dispatches the `CliAction` enum built by `parse_args` (`cli_args.rs`). Each area has a module (`doctor.rs`, `status.rs`, `sessions.rs`, `model_routing.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `main.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli`'s methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
 | `input.rs` | Raw-mode line editor (crossterm): markdown highlighting, multi-line input, paste placeholders, `/` command menu, tab completion, persistent history, Ctrl+C handling |
 | `render.rs` | Streaming markdown renderer (word-by-word text, syntax-highlighted code via syntect, buffered tables), tool-call lines, diffs, the "thinking" animation, themes |
 | `repl_commands.rs` | REPL-only commands: checkpoints (`/undo`, `/rewind`), `/plan`, `/effort`, `/usage`, `/context`, `/tasks`, `/files`, `/copy`, `/paste`, `/image`, `/theme`, `/retry`, `/add-dir`, `/rename`, prompt-backed review commands |
@@ -105,7 +108,7 @@ calls. The design and the phase plan are in
 LineEditor::read_line ──► LiveCli::run_turn
                              │ begin_checkpoint      (shadow-git "before" snapshot)
                              ▼
-                   LiveCli::run_engine_turn  (rusty-claude-cli/src/live_engine.rs)
+                   LiveCli::run_engine_turn  (ene-tui/src/live_engine.rs)
                      engine_config: provider (session client, reply budget,
                        thinking budget, fallbacks), registry with MCP tools,
                        PermissionPolicy, hooks, CliPermissionPrompter,
@@ -184,7 +187,7 @@ Key points:
   generated from the action; the host runs it in the global scope and
   answers with a marked JSON line (2-D arrays as rows, COM objects
   summarised). Timeouts kill and restart the process.
-- **Inline images.** `rusty-claude-cli/src/term_image.rs` draws `![alt](url)`
+- **Inline images.** `ene-tui/src/term_image.rs` draws `![alt](url)`
   in kitty/Ghostty with Unicode placeholders: the PNG (decoded and scaled
   with `image`, SVG rasterised with `resvg`) is sent once as a quiet virtual
   placement (`ESC _ G a=T,U=1`), then each row is U+10EEEE coloured with the
@@ -194,7 +197,7 @@ Key points:
   graphics commands are replayed before the conversation is printed on exit.
 - **Mermaid.** ```` ```mermaid ```` blocks are rendered in-process:
   `mermaid-rs-renderer` lays the diagram out to SVG. The CLI
-  (`rusty-claude-cli/src/mermaid.rs`, called from `render.rs` when a fence
+  (`ene-tui/src/mermaid.rs`, called from `render.rs` when a fence
   closes, streamed or not) sends that SVG through `term_image::show_bytes`,
   or uses `mermaid-text` for box-drawing text when the terminal has no
   graphics. ene-web (`render.rs`) embeds the SVG as an `<img>` (dark and light
@@ -565,7 +568,7 @@ context with the prompt's attachments) and `Interrupt` by
 `ene-engine/src/engine.rs`; `PreSkillShellCommand` by
 `tools/src/skill_shell.rs` when the Skill tool expands a skill's
 `` !`command` `` lines. The session's events are the CLI's
-(`rusty-claude-cli/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
+(`ene-tui/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
 `PreCompact`, and `Stop`, which starts another engine turn with the hook's
 reason (the engine itself knows nothing of it); `SubagentStop` does the same
 in `tools/src/agent.rs`. `HookedPrompter` there wraps the terminal's or app's
@@ -629,7 +632,7 @@ use and sessions behind the curator (`record_session_start` archives learned
 skills unused for 40 sessions; `record_skill_use` is called by the Skill
 tool). The ledger also holds the reviews' verdicts on the memories and learned
 skills a turn had (`Worth`, `record_verdicts`): `memory_recall.rs` ranks by
-them and leaves out what misled, and the curator archives such skills. `rusty-claude-cli/src/learning.rs` runs the review in a background
+them and leaves out what misled, and the curator archives such skills. `ene-tui/src/learning.rs` runs the review in a background
 thread after `run_turn` (`after_turn`): it takes the last request from
 `SIDE_CONTEXT` (its model, tools and system prompt, so a local server's
 prompt cache is reused), sets its messages to the whole conversation plus the
@@ -765,7 +768,7 @@ browser ──GET /api/state, /api/chat/:id──▶ ene-web (axum, one Mutex<We
 
 The non-GUI core is crate `ene-desktop` built as a library: `agent.rs`
 (one `ene desktop-agent [--resume <session.jsonl>] [--incognito]` per chat,
-`rusty-claude-cli/src/desktop_agent.rs`), `sessions.rs` (reads session files,
+`ene-tui/src/desktop_agent.rs`), `sessions.rs` (reads session files,
 so terminal sessions appear too), `store.rs` (`~/.ene/desktop.json`, model
 choices), `settings.rs` (edits ene's `settings.json`: `mcpServers`,
 `permissions.deniedTools`, keeping a `.bak`; installs skills) and
@@ -832,7 +835,7 @@ slide specs, and `write_xlsx` edits workbooks in place.
 ## Stateful command actions
 
 `commands::SlashCommand::LocalAction` routes the additional REPL operations to
-`rusty-claude-cli/src/command_actions.rs`. Legacy report variants remain available
+`ene-tui/src/command_actions.rs`. Legacy report variants remain available
 for `--resume`; mutation dispatch is limited to the live REPL. The settings layer
 validates assignment batches before writing, preserves unrelated JSON keys, and
 atomically replaces `.ene/settings.local.json`. Theme, model, and permission-mode

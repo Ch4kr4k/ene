@@ -757,5 +757,6 @@ Current Rust crates:
 - `plugins`
 - `runtime`
 - `rusty-claude-cli`
+- `ene-tui`
 - `telemetry`
 - `tools`

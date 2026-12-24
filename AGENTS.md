@@ -10,7 +10,7 @@ Ene: public Rust implementation of the `ene` CLI agent harness (Claude-Code-styl
 ## STRUCTURE
 ```
 ene/
-├── rust/      # canonical Cargo workspace: 14 crates, `ene` binary
+├── rust/      # canonical Cargo workspace: 15 crates, `ene` binary
 ├── tests/     # Python unittest validation of scripts/ (stdlib unittest)
 ├── docs/      # g0XX gate verification maps + topic docs
 ├── scripts/   # fmt.sh, install-local.sh, dogfood-build.sh, roadmap/board helpers
@@ -22,11 +22,11 @@ ene/
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| CLI subcommands | rust/crates/rusty-claude-cli/src/cli_args.rs, main.rs | hand-rolled parser (`CliAction`, `parse_args`); dispatch in `run()` |
-| REPL loop / interrupts | rust/crates/rusty-claude-cli/src/repl.rs, live_cli.rs | run_repl, LiveCli, ignore_ctrl_c_in_repl (mcp_state.rs); turn-time keys in runtime/src/turn_keys.rs |
-| Line editor (prompt input) | rust/crates/rusty-claude-cli/src/input.rs | crossterm raw mode; menu, paste, history, Ctrl+C double-press exit |
-| Streaming renderer | rust/crates/rusty-claude-cli/src/render.rs | markdown streaming, tool lines, diffs, themes |
-| REPL-only slash commands | rust/crates/rusty-claude-cli/src/repl_commands.rs | undo/rewind, plan, effort, tasks, theme, image, copy… |
+| CLI subcommands | rust/crates/ene-tui/src/cli_args.rs, lib.rs | hand-rolled parser (`CliAction`, `parse_args`); dispatch in `run()` |
+| REPL loop / interrupts | rust/crates/ene-tui/src/repl.rs, live_cli.rs | run_repl, LiveCli, ignore_ctrl_c_in_repl (mcp_state.rs); turn-time keys in runtime/src/turn_keys.rs |
+| Line editor (prompt input) | rust/crates/ene-tui/src/input.rs | crossterm raw mode; menu, paste, history, Ctrl+C double-press exit |
+| Streaming renderer | rust/crates/ene-tui/src/render.rs | markdown streaming, tool lines, diffs, themes |
+| REPL-only slash commands | rust/crates/ene-tui/src/repl_commands.rs | undo/rewind, plan, effort, tasks, theme, image, copy… |
 | Esc / type-ahead during a turn | rust/crates/runtime/src/turn_keys.rs | TurnKeyWatcher, queued prompts, status line |
 | Checkpoints / background jobs | rust/crates/runtime/src/snapshots.rs, background_jobs.rs | shadow git repo; bash run_in_background registry |
 | Sessions/permissions/MCP | rust/crates/runtime/src/ | 50 flat modules; bash risk classification in permissions.rs |
@@ -50,11 +50,11 @@ ene/
 | Engine | struct | ene-engine/src/engine.rs | — | the turn loop (Infinity runtime), guards in guards.rs/reply.rs |
 | McpServerManager | struct | runtime/src/mcp_stdio.rs:488 | 30 | MCP JSON-RPC processes |
 | HookRunner | struct | runtime/src/hooks.rs:155 | 25 | shell hook execution |
-| CliAction | enum | rusty-claude-cli/src/cli_args.rs | — | 25 subcommand variants |
+| CliAction | enum | ene-tui/src/cli_args.rs | — | 25 subcommand variants |
 | mvp_tool_specs | fn | tools/src/lib.rs:485 | — | static 60-tool table |
 | SLASH_COMMAND_SPECS | const | commands/src/lib.rs | — | 57 slash commands |
-| LiveCli | struct | rusty-claude-cli/src/main.rs | — | REPL session state; turns via live_engine.rs |
-| LineEditor | struct | rusty-claude-cli/src/input.rs | — | prompt input editor |
+| LiveCli | struct | ene-tui/src/lib.rs | — | REPL session state; turns via live_engine.rs |
+| LineEditor | struct | ene-tui/src/input.rs | — | prompt input editor |
 | TurnKeyWatcher | struct | runtime/src/turn_keys.rs | — | Esc + type-ahead during a turn |
 
 (Refs = rg count across rust/crates; rust-analyzer references timed out during mapping.)
@@ -75,7 +75,7 @@ ene/
 - Direct push to main is policy-blocked (`main_push_forbidden` approval scope)
 - Automation lanes must not merge/close remote PRs/issues (docs/anti-slop-triage.md)
 - `ene init` must not scaffold `dontAsk` permission mode (regression-pinned in output_format_contract.rs)
-- File-level `#![allow(dead_code)]` blocks (main.rs, session_control.rs) are tolerated legacy — do not extend the pattern
+- File-level `#![allow(dead_code)]` blocks (ene-tui lib.rs, session_control.rs) are tolerated legacy — do not extend the pattern
 
 ## UNIQUE STYLES
 - Dogfood build: scripts/dogfood-build.sh injects GIT_SHA; `ene version` provenance must equal HEAD

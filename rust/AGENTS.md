@@ -2,13 +2,14 @@
 
 ## OVERVIEW
 
-Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compose the `ene` CLI and supporting services.
+Virtual Cargo workspace (resolver 2, edition 2021) housing 15 crates that compose the `ene` CLI and supporting services.
 
 ## STRUCTURE
 
 | Crate | Kind | Purpose |
 |---|---|---|
-| `rusty-claude-cli` | bin (`ene`) | Main CLI binary. Package name ≠ binary name. |
+| `rusty-claude-cli` | bin (`ene`) | The `ene` binary: a thin `main` over `ene-tui`, plus the black-box tests. Package name ≠ binary name. |
+| `ene-tui` | lib | The command line and terminal UI: argument parsing, subcommands, REPL, rendering, input, desktop/ACP agent. |
 | `ene-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
 | `ene-rag-service` | bin | RAG service. Only crate with `[features]` (`qdrant-index`). |
 | `mock-anthropic-service` | lib+bin | Mock Anthropic Messages API. Prints `MOCK_ANTHROPIC_BASE_URL`. Dev-dep for CLI and analog tests. |
@@ -23,7 +24,7 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compos
 | `ene-desktop` | lib | Chat-app core behind `ene-web` (agents, sessions, store, Settings, scheduled tasks). |
 | `deprecated` | excluded | Retired code (its README lists it). Not a workspace member: never built, linted or tested. |
 
-Dependency direction: `rusty-claude-cli` → tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
+Dependency direction: `rusty-claude-cli` → `ene-tui` → `ene-engine`/`ene-web`/tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
 
 ## WHERE TO LOOK
 

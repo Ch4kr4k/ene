@@ -8,7 +8,7 @@ Implementation audit: current canonical Rust working tree at `fe1b79e` plus exis
 
 ## Astra pass (GPT/Codex, 2026-10-13)
 
-Astra (Codex session `01a1328c…`) was asked to implement the `no` rows. Between 05:41 and 05:54 IST it added 22 commands, mostly in `rust/crates/rusty-claude-cli/src/command_actions.rs`, plus `SlashCommand::LocalAction` in `commands/src/lib.rs`, vim mode in `input.rs`, docs in `MANUAL.md`/`ARCHITECTURE.md`, and a new changelog (now `rust/crates/rusty-claude-cli/CHANGELOG.md`). It then **hit its usage limit before updating this file or finishing verification**. Those 22 rows are now `yes`/`astra`. All changes remain uncommitted.
+Astra (Codex session `01a1328c…`) was asked to implement the `no` rows. Between 05:41 and 05:54 IST it added 22 commands, mostly in `rust/crates/ene-tui/src/command_actions.rs`, plus `SlashCommand::LocalAction` in `commands/src/lib.rs`, vim mode in `input.rs`, docs in `MANUAL.md`/`ARCHITECTURE.md`, and a new changelog (now `rust/crates/ene-tui/CHANGELOG.md`). It then **hit its usage limit before updating this file or finishing verification**. Those 22 rows are now `yes`/`astra`. All changes remain uncommitted.
 
 Opus reviewed the rows marked `opus-review`. In that column, *Pass* means it works as described; *Weak* means it runs, but the core upstream behavior is still missing, so the original audit bar would have scored it `no`. Rows that Opus implemented earlier are not re-reviewed (`—`). The remaining 27 `no` rows depend on Anthropic-hosted services (cloud sessions, Desktop, Chrome, billing, voice, workflows) or were not attempted.
 
@@ -126,7 +126,7 @@ No commands were added; these changed:
 |`/radio`|Open the music stream.|no||Not attempted by Astra.|
 |`/rate-limit-options`|Prints recovery choices; `usage` and `upgrade` open the matching claude.ai pages.|yes|astra|Weak. Informational only; it neither resumes the request nor switches models or plans.|
 |`/recap`|Generate a short session recap without retaining the recap exchange.|yes|opus|—|
-|`/release-notes`|Prints the Ene changelog (`rust/crates/rusty-claude-cli/CHANGELOG.md`), embedded at build time; no model call.|yes|astra|Pass. Fixed by Opus: the changelog now lives in the crate, so the build no longer reads a file outside it. It must be committed with the change.|
+|`/release-notes`|Prints the Ene changelog (`rust/crates/ene-tui/CHANGELOG.md`), embedded at build time; no model call.|yes|astra|Pass. Fixed by Opus: the changelog now lives in the crate, so the build no longer reads a file outside it. It must be committed with the change.|
 |`/reload-plugins [--force]`|Rebuild the runtime to reload plugins, MCP servers, and instructions; no `--force` option.|yes|opus|—|
 |`/reload-skills`|Re-scan and list available skills; no added/removed comparison report.|yes|opus|—|
 |`/remote-control`|Expose sessions to remote clients.|no||Not attempted by Astra.|
@@ -172,4 +172,4 @@ No commands were added; these changed:
 |`/workflow-authoring`|Load dynamic-workflow authoring guidance.|no||Not attempted by Astra.|
 |`/workflows`|Manage dynamic-workflow progress.|no||Not attempted by Astra.|
 
-Audit evidence: [command registry and parser](rust/crates/commands/src/lib.rs), [REPL dispatch and core handlers](rust/crates/rusty-claude-cli/src/main.rs), [checkpoint, reporting, clipboard, and prompt handlers](rust/crates/rusty-claude-cli/src/repl_commands.rs), and [Claude-compatible command handlers](rust/crates/rusty-claude-cli/src/claude_commands.rs). Status is based on executable dispatch and handler behavior, not merely command names in help or category tables.
+Audit evidence: [command registry and parser](rust/crates/commands/src/lib.rs), [REPL dispatch and core handlers](rust/crates/ene-tui/src/lib.rs), [checkpoint, reporting, clipboard, and prompt handlers](rust/crates/ene-tui/src/repl_commands.rs), and [Claude-compatible command handlers](rust/crates/ene-tui/src/claude_commands.rs). Status is based on executable dispatch and handler behavior, not merely command names in help or category tables.

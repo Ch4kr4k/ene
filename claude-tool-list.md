@@ -139,4 +139,4 @@ In ene's registry but not in the source table. All `yes` (implemented and workin
 
 The terminal launcher (`~/.local/bin/ene`, from `scripts/wrappers/ene`) offers the model a core list to save context on the local model; `code_search`, `pty`, `checkpoint`, `diagnostics`, `google_dork`, `vision_analyze`, `repo_signals` and `trail` are in it. Run `ENE_ALL_TOOLS=1 ene` for every tool.
 
-Audit evidence: [tool registry and dispatch](rust/crates/tools/src/lib.rs), [local tools](rust/crates/tools/src/local_tools.rs), [LSP client](rust/crates/tools/src/lsp_tool.rs), [scheduler](rust/crates/runtime/src/scheduler.rs), [background jobs and monitors](rust/crates/runtime/src/background_jobs.rs), and [CLI tool executor and idle wake](rust/crates/rusty-claude-cli/src/main.rs).
+Audit evidence: [tool registry and dispatch](rust/crates/tools/src/lib.rs), [local tools](rust/crates/tools/src/local_tools.rs), [LSP client](rust/crates/tools/src/lsp_tool.rs), [scheduler](rust/crates/runtime/src/scheduler.rs), [background jobs and monitors](rust/crates/runtime/src/background_jobs.rs), and [CLI tool executor and idle wake](rust/crates/ene-tui/src/lib.rs).
