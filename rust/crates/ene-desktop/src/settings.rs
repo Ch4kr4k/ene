@@ -279,7 +279,12 @@ fn settings_to_change() -> Result<Map<String, Value>, String> {
 
 fn write_settings(settings: &Map<String, Value>) -> Result<(), String> {
     let text = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
-    runtime::write_atomically(&settings_path(), &(text + "\n")).map_err(|error| error.to_string())
+    let path = settings_path();
+    // Keep the previous file, in case an edit goes wrong.
+    if path.exists() {
+        let _ = fs::copy(&path, path.with_extension("json.bak"));
+    }
+    runtime::write_atomically(&path, &(text + "\n")).map_err(|error| error.to_string())
 }
 
 // ------------------------------------------------------------- MCP servers
