@@ -1049,7 +1049,12 @@ impl Web {
                 }
                 self.emit_meta(id);
                 if self.store.notify_done {
-                    self.notify(id, "Reply ready", &title);
+                    let what = if field("status") == "error" {
+                        "The request failed"
+                    } else {
+                        "Reply ready"
+                    };
+                    self.notify(id, what, &title);
                 }
                 self.refresh_sessions();
                 self.emit_state();

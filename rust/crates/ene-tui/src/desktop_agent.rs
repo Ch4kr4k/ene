@@ -22,7 +22,9 @@
 //! `progress` (`done`/`total` prompt tokens a local server has read). Other
 //! stdout lines (ene's own notices) are not JSON events; the app ignores
 //! them. Everything else (settings, sandbox, permission rules, sessions,
-//! `/model` aliases) is the same as in the terminal REPL.
+//! `/model` aliases) is the same as in the terminal REPL. `turn_end` has a
+//! `status`: `done`, `stopped` (by the user) or `error`, after an `error`
+//! event that says why.
 //!
 //! `ene acp serve` runs the same agent for an editor, speaking the Agent
 //! Client Protocol instead (see [`acp`]).
@@ -1096,6 +1098,9 @@ impl LiveCli {
                 .run_turn_blocking(&history, prompt, control, |event| view.show(event));
         ENGINE_TURN.store(false, Ordering::SeqCst);
         set_current_abort(None);
+        if !matches!(&result, Ok(outcome) if outcome.failed.is_some()) {
+            view.show_failure();
+        }
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -1150,6 +1155,10 @@ impl LiveCli {
             "input_tokens": usage.input_tokens,
             "output_tokens": usage.output_tokens,
         }));
+        if let Some(error) = &outcome.failed {
+            emit(&json!({"ev": "error", "message": error}));
+            return Ok("error");
+        }
         Ok("done")
     }
 
@@ -1174,9 +1183,19 @@ struct EngineView {
     labels: std::collections::BTreeMap<String, String>,
     /// Child replies, sent whole when their completion finishes.
     child_text: std::collections::BTreeMap<String, String>,
+    /// The root's last failed request, until it is known whether the turn
+    /// ended on it: then it is the turn's `error`, else an `info`.
+    failure: Option<String>,
 }
 
 impl EngineView {
+    /// Shows a failure the turn did not end on.
+    fn show_failure(&mut self) {
+        if let Some(text) = self.failure.take() {
+            emit(&json!({"ev": "info", "text": text}));
+        }
+    }
+
     fn show(&mut self, event: &ene_engine::EngineEvent) {
         use ene_engine::{AgentEvent, EngineEvent, ToolActivity};
         match event {
@@ -1189,7 +1208,15 @@ impl EngineView {
                 root,
                 event,
             } => match event {
-                AgentEvent::TextChunk { text } if *root => emit_text(text),
+                AgentEvent::TextChunk { text } if *root => {
+                    self.show_failure();
+                    emit_text(text);
+                }
+                AgentEvent::CompletionStarted if *root => self.show_failure(),
+                AgentEvent::Info { text } if *root && text.starts_with("Error:") => {
+                    self.show_failure();
+                    self.failure = Some(text.clone());
+                }
                 AgentEvent::ThinkingChunk { text } if *root => emit_thinking(text),
                 AgentEvent::TextChunk { text } => self
                     .child_text

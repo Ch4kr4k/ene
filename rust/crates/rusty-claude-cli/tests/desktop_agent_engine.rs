@@ -267,6 +267,77 @@ fn desktop_agent_streams_turn_events_to_the_app() {
 }
 
 /// The model's question reaches the app, and the app's answer the model.
+/// A request the provider refuses ends the turn as an error, said once; the
+/// next turn is a normal one again.
+#[test]
+fn a_refused_request_ends_the_turn_as_an_error() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (index, socket) in listener.incoming().enumerate() {
+            let mut socket = BufReader::new(socket.unwrap());
+            let mut length = 0;
+            let mut line = String::new();
+            while socket.read_line(&mut line).unwrap_or(0) > 2 {
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let _ = socket.read_exact(&mut vec![0; length]);
+            let (status, kind, body) = if index == 0 {
+                (
+                    "400 Bad Request",
+                    "application/json",
+                    json!({"type": "error", "error": {"type": "invalid_request_error", "message": "not like this"}}).to_string(),
+                )
+            } else {
+                let events = [
+                    json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "content": [], "model": "x", "stop_reason": null, "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+                    json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                    json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "better"}}),
+                    json!({"type": "content_block_stop", "index": 0}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}}),
+                    json!({"type": "message_stop"}),
+                ];
+                let mut body = String::new();
+                for event in events {
+                    body += &format!(
+                        "event: {}\ndata: {event}\n\n",
+                        event["type"].as_str().unwrap()
+                    );
+                }
+                ("200 OK", "text/event-stream", body)
+            };
+            let _ = write!(
+                socket.get_mut(),
+                "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+
+    let root = temp_dir("refused");
+    let mut agent = Agent::start(&root, &base_url, "read-only", "read_file");
+    let events = agent.turn("streaming_text", "allow");
+    assert_eq!(of(&events, "turn_end")[0]["status"], "error");
+    let errors = of(&events, "error");
+    assert_eq!(errors.len(), 1, "{events:#?}");
+    assert!(errors[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("not like this"));
+    assert!(of(&events, "info").is_empty(), "said twice: {events:#?}");
+
+    let events = agent.turn("streaming_text", "allow");
+    assert_eq!(of(&events, "turn_end")[0]["status"], "done");
+    assert_eq!(text(&events), "better");
+    assert!(of(&events, "error").is_empty());
+    drop(agent);
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn desktop_agent_asks_the_app_the_models_question() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

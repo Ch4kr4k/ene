@@ -217,7 +217,8 @@ the same chats, and a reply keeps streaming while no tab is open.
   (Ctrl+Shift+Backspace) ends the reply and any command it runs. Slash
   commands such as `/compact`, `/btw` and `/fallback` work. A local model's
   progress reading a long prompt shows as a bar.
-- **Notifications:** when a reply is ready or ene needs approval while the
+- **Notifications:** when a reply is ready, a request failed (the error is in
+  the chat) or ene needs approval while the
   tab is hidden (or the chat isn't the one on screen), the browser notifies
   you (it asks for permission on your first message).
 - **Keys:** Ctrl+B sidebar, Alt+N new chat, Alt+Shift+N incognito, Ctrl+K
