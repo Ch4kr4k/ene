@@ -20,14 +20,14 @@ static IMAGE_DESCRIPTIONS: Mutex<std::collections::BTreeMap<u64, String>> =
     Mutex::new(std::collections::BTreeMap::new());
 
 /// The engine provider's hook for 402s; see [`note_affordable_reply_budget`].
-pub(crate) fn affordable_budget() -> ene_engine::AffordableBudget {
+pub fn affordable_budget() -> ene_engine::AffordableBudget {
     Arc::new(|model: &str, error: &str| {
         note_affordable_reply_budget(model, error).then(|| reply_budget(model))
     })
 }
 
 /// The engine provider's hooks for images; see the module docs.
-pub(crate) fn image_text() -> ene_engine::ImageText {
+pub fn image_text() -> ene_engine::ImageText {
     ene_engine::ImageText {
         accepts: Arc::new(sends_images),
         refused: Arc::new(|model: &str, error: &str| {
@@ -54,7 +54,7 @@ pub(crate) fn image_text() -> ene_engine::ImageText {
 /// with little credit failed outright, and the turn went to the fallback
 /// model for ten minutes. `false` when `error` is not such a 402 or the
 /// amount is too small to be worth a reply.
-pub(crate) fn note_affordable_reply_budget(model: &str, error: &str) -> bool {
+pub fn note_affordable_reply_budget(model: &str, error: &str) -> bool {
     const MIN_USEFUL: u32 = 2_048;
     let Some((_, rest)) = error.split_once("can only afford") else {
         return false;
@@ -88,7 +88,7 @@ fn note_no_images(model: &str) {
 
 /// An error saying the model or server takes no images (OpenRouter's 404,
 /// llama-server without a vision projector, OpenAI-style 400s).
-pub(crate) fn is_image_refusal(error: &str) -> bool {
+pub fn is_image_refusal(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     [
         "support image input",
@@ -110,7 +110,7 @@ pub(crate) fn is_image_refusal(error: &str) -> bool {
 /// sent as text instead of stalling the turn again and again. Only the *fatal*
 /// (second) stall counts, so a genuinely slow vision model still gets its
 /// transient retry first.
-pub(crate) fn is_vision_stall(error: &str) -> bool {
+pub fn is_vision_stall(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("sent nothing for") && lower.contains("twice in a row")
 }
@@ -118,7 +118,7 @@ pub(crate) fn is_vision_stall(error: &str) -> bool {
 /// Replaces the images in `messages` with text for `model`, which takes
 /// none: what `visionModel` says each shows, or a note that it was left
 /// out. Blocking (it may ask the vision model).
-pub(crate) fn images_as_text(model: &str, messages: &mut [InputMessage]) {
+pub fn images_as_text(model: &str, messages: &mut [InputMessage]) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

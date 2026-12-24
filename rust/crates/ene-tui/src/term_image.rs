@@ -19,7 +19,8 @@ use std::time::Duration;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat};
 
-use crate::repl_commands::{base64_encode, expand_home};
+use crate::expand_home;
+use crate::repl_commands::base64_encode;
 
 /// The image placeholder character.
 const PLACEHOLDER: char = '\u{10EEEE}';

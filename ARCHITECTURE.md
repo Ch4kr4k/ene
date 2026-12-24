@@ -40,7 +40,7 @@ ene/
 |---|---|---|
 | `rusty-claude-cli` | bin `ene` | Thin `main` that calls `ene_tui::cli_main()`; holds the black-box tests |
 | `ene-tui` | lib | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
-| `ene-session` | lib | What one chat needs without a terminal, shared by the REPL, the web app and editors: the `FrontEnd` trait (`front_end.rs`: notices, approvals, questions, tool results; implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui`), token prices, step timings and the usage log. `LiveCli` is still in `ene-tui` and moves here in steps |
+| `ene-session` | lib | One chat without a terminal, shared by the REPL, the web app and editors: `Chat` (`chat.rs`: session, runtime, settings), its turns (`turns.rs`), tool execution and what the model gets back, MCP state, hooks, fallbacks, system prompt. It reaches the user only through the `FrontEnd` trait (`front_end.rs`), implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui` |
 | `runtime` | lib | `ConversationRuntime` (a session with its client, tool executor, usage and compaction), the turn guards (`turn_guards`, `text_tool_calls`), sessions, config, permissions policy, prompt assembly, hooks, MCP, compaction, snapshots, background jobs, turn-time keyboard watcher |
 | `api` | lib | Provider clients (Anthropic Messages, OpenAI-compatible: OpenAI, xAI, DashScope, Ollama, local servers), SSE parsing, HTTP client/timeouts/proxies, `ApiError` |
 | `tools` | lib | The tool registry: 60 tool specs with JSON schemas and their implementations (`execute_tool`) |
@@ -65,7 +65,7 @@ Dependency rules that matter:
 
 | File | Role |
 |---|---|
-| `lib.rs` (~3.5k lines) | `cli_main()` is only the error envelope; `run()` dispatches the `CliAction` enum built by `parse_args` (`cli_args.rs`). Each area has a module (`doctor.rs`, `status.rs`, `sessions.rs`, `model_routing.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `main.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli`'s methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
+| `lib.rs` (~3.5k lines) | `cli_main()` is only the error envelope; `run()` dispatches the `CliAction` enum built by `parse_args` (`cli_args.rs`). Each area has a module (`doctor.rs`, `status.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `main.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli` wraps an `ene_session::Chat`, and its methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). In `ene-session`, `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
 | `input.rs` | Raw-mode line editor (crossterm): markdown highlighting, multi-line input, paste placeholders, `/` command menu, tab completion, persistent history, Ctrl+C handling |
 | `render.rs` | Streaming markdown renderer (word-by-word text, syntax-highlighted code via syntect, buffered tables), tool-call lines, diffs, the "thinking" animation, themes |
 | `repl_commands.rs` | REPL-only commands: checkpoints (`/undo`, `/rewind`), `/plan`, `/effort`, `/usage`, `/context`, `/tasks`, `/files`, `/copy`, `/paste`, `/image`, `/theme`, `/retry`, `/add-dir`, `/rename`, prompt-backed review commands |
@@ -487,7 +487,7 @@ the session after a turn, and between the steps of a long one.
 to an estimate of the new tool results. At `EngineConfig::compact_at` tokens
 `EnePrompt` answers with an empty reply instead of asking the model:
 Infinity keeps the results in the history, has nothing left to do, and the
-run ends with `TurnOutcome::context_full`. `LiveCli::run_on` then compacts
+run ends with `TurnOutcome::context_full`. `Chat::run_on` then compacts
 the session and the turn runs on with `COMPACTED_CONTINUE_PROMPT` (the
 REPL, `-p` and the desktop app all go through it). A run's first request is
 never held back, and pausing is turned off for the rest of the turn when
@@ -570,7 +570,7 @@ context with the prompt's attachments) and `Interrupt` by
 `ene-engine/src/engine.rs`; `PreSkillShellCommand` by
 `tools/src/skill_shell.rs` when the Skill tool expands a skill's
 `` !`command` `` lines. The session's events are the CLI's
-(`ene-tui/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
+(`ene-session/src/session_hooks.rs`): `SessionStart`, `SessionEnd`,
 `PreCompact`, and `Stop`, which starts another engine turn with the hook's
 reason (the engine itself knows nothing of it); `SubagentStop` does the same
 in `tools/src/agent.rs`. `HookedPrompter` there wraps the terminal's or app's
@@ -634,7 +634,7 @@ use and sessions behind the curator (`record_session_start` archives learned
 skills unused for 40 sessions; `record_skill_use` is called by the Skill
 tool). The ledger also holds the reviews' verdicts on the memories and learned
 skills a turn had (`Worth`, `record_verdicts`): `memory_recall.rs` ranks by
-them and leaves out what misled, and the curator archives such skills. `ene-tui/src/learning.rs` runs the review in a background
+them and leaves out what misled, and the curator archives such skills. `ene-session/src/learning.rs` runs the review in a background
 thread after `run_turn` (`after_turn`): it takes the last request from
 `SIDE_CONTEXT` (its model, tools and system prompt, so a local server's
 prompt cache is reused), sets its messages to the whole conversation plus the
@@ -776,14 +776,14 @@ choices), `settings.rs` (edits ene's `settings.json`: `mcpServers`,
 `permissions.deniedTools`, keeping a `.bak`; installs skills) and
 `headless.rs` (scheduled tasks via `runtime::scheduler::CronSchedule`, the
 systemd timer, `ene --run-due-tasks`). Each turn of the agent runs on the
-engine with `LiveCli`'s `engine_config` (`desktop_engine_attempt`);
+engine with `Chat`'s `engine_config` (`desktop_engine_attempt`);
 `EngineView` turns the engine's events into the app's (`text`, `thinking`,
 `tool_call`, `tool_result`, child replies as `notice`),
 `DesktopPermissionPrompter` sends approvals to the app and waits for the
 answer, and `cancel` trips the turn's `HookAbortSignal` like Esc.
 
 `--incognito` clears the session's persistence path and removes the file
-`LiveCli::new` wrote, and the turn skips `persist_session`, so nothing reaches
+`Chat::new` wrote, and the turn skips `persist_session`, so nothing reaches
 disk. The agent adds a system-prompt section telling the model it can show
 images with Markdown and that commands have no terminal.
 

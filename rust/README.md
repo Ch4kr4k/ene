@@ -230,7 +230,7 @@ rust/
 - **runtime** — `ConversationRuntime` (session, client, tools, compaction), turn guards, config loading, session persistence, permission policy, MCP client lifecycle, system prompt assembly, usage tracking, checkpoints (`snapshots.rs`), background jobs, turn-time key watcher (`turn_keys.rs`)
 - **rusty-claude-cli** — the `ene` binary, a thin `main` over `ene-tui`
 - **ene-tui** — REPL and line editor (`input.rs`), streaming markdown display (`render.rs`), REPL-only slash commands (`repl_commands.rs`), one-shot prompt, direct CLI subcommands, CLI argument parsing
-- **ene-session** — what the REPL, the web app and editors share of a chat: the `FrontEnd` trait, token prices, step timings, usage log
+- **ene-session** — one chat without a terminal (`Chat`, turns, tools, MCP, hooks), shared by the REPL, the web app and editors
 - **documents** — reading Office files, PDFs and notebooks as text; writing `.docx`/`.pptx` and editing `.xlsx`
 - **ene-analog**, **ene-rag-service** — alternate lean agent binary and a standalone RAG service
 - **telemetry** — session trace events and supporting telemetry payloads

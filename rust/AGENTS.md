@@ -10,7 +10,7 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 16 crates that compos
 |---|---|---|
 | `rusty-claude-cli` | bin (`ene`) | The `ene` binary: a thin `main` over `ene-tui`, plus the black-box tests. Package name ≠ binary name. |
 | `ene-tui` | lib | The command line and terminal UI: argument parsing, subcommands, REPL, rendering, input, desktop/ACP agent. |
-| `ene-session` | lib | What one chat needs without a terminal, shared by the REPL, the web app and editors: the `FrontEnd` trait (`front_end.rs`: notices, approvals, questions, tool results; implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui`), token prices, step timings and the usage log. `LiveCli` is still in `ene-tui` and moves here in steps. Nothing here may draw or read keys. |
+| `ene-session` | lib | One chat without a terminal, shared by the REPL, the web app and editors: `Chat` (`chat.rs`: session, runtime, settings), its turns (`turns.rs`), tool execution and what the model gets back, MCP state, hooks, fallbacks, system prompt. It reaches the user only through the `FrontEnd` trait (`front_end.rs`), implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui` |
 | `ene-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
 | `ene-rag-service` | bin | RAG service. Only crate with `[features]` (`qdrant-index`). |
 | `mock-anthropic-service` | lib+bin | Mock Anthropic Messages API. Prints `MOCK_ANTHROPIC_BASE_URL`. Dev-dep for CLI and analog tests. |

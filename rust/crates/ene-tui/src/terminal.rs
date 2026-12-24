@@ -1,20 +1,17 @@
 //! The terminal as the chat's front end (see [`ene_session::front_end`]).
 
 use std::io::{self, IsTerminal};
-use std::sync::Arc;
 
-use ene_session::front_end::{self, FrontEnd};
+use ene_session::front_end::{Activity, FrontEnd, ToolOutput};
 use runtime::{PermissionMode, PermissionPrompter};
 use serde_json::Value;
 
-use crate::{ask, session_hooks, CliPermissionPrompter, STYLE_RESET, TOOL_DIM_STYLE};
+use crate::{
+    ask, diff_panel, panes, render, session_hooks, term_image, tool_display, CliPermissionPrompter,
+    STYLE_RESET, TOOL_DIM_STYLE,
+};
 
 pub(crate) struct Terminal;
-
-/// The front end in use: the terminal unless the desktop agent took over.
-pub(crate) fn front() -> Arc<dyn FrontEnd> {
-    front_end::current().unwrap_or_else(|| Arc::new(Terminal))
-}
 
 impl FrontEnd for Terminal {
     fn is_app(&self) -> bool {
@@ -52,4 +49,94 @@ impl FrontEnd for Terminal {
 
     /// The activity row and the spinner are told directly.
     fn prompt_progress(&self, _done: u64, _total: u64) {}
+
+    fn log(&self, text: &str) {
+        eprintln!("{text}");
+    }
+
+    fn model_switched(&self, text: &str, retrying: bool) {
+        let sgr = if retrying { "\x1b[2m" } else { "\x1b[33m" };
+        eprintln!("{sgr}  {text}\x1b[0m");
+    }
+
+    fn working(&self, what: &str) {
+        render::start_thinking(what);
+    }
+
+    fn working_done(&self) {
+        render::stop_thinking();
+    }
+
+    fn activity(&self, activity: Activity<'_>) {
+        match activity {
+            Activity::Tool { name, input } => {
+                runtime::turn_keys::begin_tool(&tool_display::tool_activity_label(name, input));
+            }
+            Activity::Named(what) => runtime::turn_keys::begin_tool(what),
+        }
+    }
+
+    fn activity_done(&self) {
+        runtime::turn_keys::end_tool();
+    }
+
+    fn show_tool_output(&self, output: ToolOutput<'_>) {
+        use tool_display::{
+            focus_tool_summary, format_read_text_result, format_tool_result,
+            mark_first_result_line, print_foldable, tool_result_images,
+        };
+        match output {
+            ToolOutput::Summary { name, input, ok } => {
+                runtime::turn_keys::screen::focus_write(
+                    format!("{}\r\n", focus_tool_summary(name, input, ok)).as_bytes(),
+                );
+            }
+            ToolOutput::Raw {
+                name,
+                output,
+                is_error,
+            } => print_foldable(|| format_tool_result(name, output, is_error)),
+            ToolOutput::Read(text) => {
+                print_foldable(|| mark_first_result_line(&format_read_text_result(text)));
+            }
+            ToolOutput::Images(output) => {
+                if let Some(images) = tool_result_images(output) {
+                    render::print_with_margins(&images);
+                }
+            }
+        }
+    }
+
+    fn files_changed(&self) {
+        diff_panel::refresh();
+    }
+
+    fn learned(&self) {
+        if runtime::turn_keys::screen::active() {
+            print_learning_notices();
+        }
+    }
+
+    fn draws_images(&self) -> bool {
+        term_image::enabled()
+    }
+
+    fn plugins_loaded(&self, plugins: &plugins::PluginRegistry) {
+        panes::load(plugins);
+    }
+
+    fn sign_in(&self, server: &str) -> bool {
+        crate::browser_sign_in(server)
+    }
+
+    fn ask_secret(&self, prompt: &str) -> Option<String> {
+        ask::ask_secret(prompt)
+    }
+}
+
+/// Prints what the learning loop saved since the last call.
+pub(crate) fn print_learning_notices() {
+    for notice in runtime::learning::take_notices() {
+        println!("\x1b[2m✎ {notice}\x1b[0m");
+    }
 }

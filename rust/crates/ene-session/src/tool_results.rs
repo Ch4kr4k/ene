@@ -1,7 +1,9 @@
 //! CliToolExecutor and what the model gets back from each tool (paged reads, outlines, caps).
 
 #[allow(clippy::wildcard_imports)]
-use super::*;
+use crate::*;
+use front_end::ToolOutput;
+use std::io::Write as _;
 
 impl CliToolExecutor {
     /// The tool a call means: models trained on other agents call ene's
@@ -9,7 +11,7 @@ impl CliToolExecutor {
     /// which failed as unknown or "not enabled" tools. Like opencode's tool
     /// call repair, a known alias or a name that differs only in case or
     /// `_`/`-` is mapped to the real tool; anything else is left as is.
-    pub(crate) fn resolve_tool_name(&self, requested: &str) -> String {
+    pub fn resolve_tool_name(&self, requested: &str) -> String {
         let actual = self.tool_registry.actual_tool_names();
         if actual.iter().any(|name| name == requested)
             || self.tool_registry.has_runtime_tool(requested)
@@ -31,7 +33,7 @@ impl CliToolExecutor {
             .unwrap_or_else(|| requested.to_string())
     }
 
-    pub(crate) fn check_allowed(&self, tool_name: &str) -> Result<(), ToolError> {
+    pub fn check_allowed(&self, tool_name: &str) -> Result<(), ToolError> {
         // ToolSearch only describes tools; deferring offers it even when the
         // allowed list does not name it.
         if tool_name == "ToolSearch" {
@@ -52,7 +54,7 @@ impl CliToolExecutor {
     /// Prints a finished tool's result and returns what the model receives.
     /// Tool output is printed as-is: rendering it as markdown would mangle
     /// command output (`#` lines, `*`, indentation).
-    pub(crate) fn report_result(
+    pub fn report_result(
         &self,
         tool_name: &str,
         input: &str,
@@ -63,13 +65,11 @@ impl CliToolExecutor {
             Err(error) => front().tool_result(tool_name, &error.to_string(), true),
         }
         if self.emit_output {
-            runtime::turn_keys::screen::focus_write(
-                format!(
-                    "{}\r\n",
-                    focus_tool_summary(tool_name, input, result.is_ok())
-                )
-                .as_bytes(),
-            );
+            front().show_tool_output(ToolOutput::Summary {
+                name: tool_name,
+                input,
+                ok: result.is_ok(),
+            });
         }
         match result {
             Ok(output) => {
@@ -77,21 +77,23 @@ impl CliToolExecutor {
                 if !self.emit_output && !is_read {
                     // An engine turn draws the call itself, from the raw
                     // output (the model gets the condensed text below).
-                    live_engine::keep_raw_result(tool_name, input, &output);
+                    turns::keep_raw_result(tool_name, input, &output);
                 }
                 if self.emit_output && !is_read {
-                    print_foldable(|| format_tool_result(tool_name, &output, false));
+                    front().show_tool_output(ToolOutput::Raw {
+                        name: tool_name,
+                        output: &output,
+                        is_error: false,
+                    });
                 }
                 if self.emit_output {
-                    if let Some(images) = tool_result_images(&output) {
-                        render::print_with_margins(&images);
-                    }
+                    front().show_tool_output(ToolOutput::Images(&output));
                 }
                 if matches!(
                     tool_name,
                     "write_file" | "Write" | "edit_file" | "Edit" | "NotebookEdit"
                 ) {
-                    diff_panel::refresh();
+                    front().files_changed();
                 }
                 // read_file pages itself at line boundaries, sized to the
                 // model's window; the flat cap would cut it mid-line again.
@@ -105,7 +107,7 @@ impl CliToolExecutor {
                     // whole file the tool read: the display said "lines
                     // 1-1049" for a page that held 1-465.
                     if self.emit_output {
-                        print_foldable(|| mark_first_result_line(&format_read_text_result(&text)));
+                        front().show_tool_output(ToolOutput::Read(&text));
                     }
                     text
                 } else {
@@ -119,7 +121,11 @@ impl CliToolExecutor {
             Err(error) => {
                 if self.emit_output {
                     let error = error.to_string();
-                    print_foldable(|| format_tool_result(tool_name, &error, true));
+                    front().show_tool_output(ToolOutput::Raw {
+                        name: tool_name,
+                        output: &error,
+                        is_error: true,
+                    });
                 }
                 Err(error)
             }
@@ -130,8 +136,8 @@ impl CliToolExecutor {
 /// WebFetch's page text as plain text with the HTTP status, instead of a JSON
 /// string whose every newline is an escaped `\n`.
 /// Smallest and largest `read_file` page, in characters.
-pub(crate) const MIN_READ_FILE_PAGE_CHARS: usize = 4_000;
-pub(crate) const MAX_READ_FILE_PAGE_CHARS: usize = 100_000;
+pub const MIN_READ_FILE_PAGE_CHARS: usize = 4_000;
+pub const MAX_READ_FILE_PAGE_CHARS: usize = 100_000;
 
 /// How many characters one `read_file` result may hold; `None` sends files
 /// whole. Only capped when `ENE_TOOL_RESULT_MAX_CHARS` is set (the local
@@ -139,14 +145,14 @@ pub(crate) const MAX_READ_FILE_PAGE_CHARS: usize = 100_000;
 /// (a token is roughly 4 characters), so a large-context machine reads a
 /// whole source file at once instead of in 12k pieces; without a known
 /// window it falls back to `ENE_TOOL_RESULT_MAX_CHARS`.
-pub(crate) fn read_file_budget(model: Option<&str>) -> Option<usize> {
+pub fn read_file_budget(model: Option<&str>) -> Option<usize> {
     read_file_budget_from(
         tool_result_max_chars(),
         model.and_then(known_context_window),
     )
 }
 
-pub(crate) fn read_file_budget_from(
+pub fn read_file_budget_from(
     configured: Option<usize>,
     window_tokens: Option<u32>,
 ) -> Option<usize> {
@@ -166,7 +172,7 @@ pub(crate) fn read_file_budget_from(
 }
 
 /// `ENE_TOOL_RESULT_MAX_CHARS`, when set to a positive number.
-pub(crate) fn tool_result_max_chars() -> Option<usize> {
+pub fn tool_result_max_chars() -> Option<usize> {
     env::var("ENE_TOOL_RESULT_MAX_CHARS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
@@ -174,7 +180,7 @@ pub(crate) fn tool_result_max_chars() -> Option<usize> {
 }
 
 /// Marks a `read_file` result that is an outline, not the file's text.
-pub(crate) const READ_OUTLINE_NOTE: &str = "so here is its outline instead of its first page";
+pub const READ_OUTLINE_NOTE: &str = "so here is its outline instead of its first page";
 
 /// For a read of a whole file (no `offset`, `limit` or `pages`) that does not
 /// fit in one page: the lines that start its functions, types and sections,
@@ -185,7 +191,7 @@ pub(crate) const READ_OUTLINE_NOTE: &str = "so here is its outline instead of it
 /// such a read and points at offset/limit and grep; the outline also says
 /// where things are. `None` when the file fits, or has too few such lines
 /// for an outline to help.
-pub(crate) fn read_file_outline_for_model(
+pub fn read_file_outline_for_model(
     input: &str,
     output: &str,
     max_chars: Option<usize>,
@@ -254,11 +260,11 @@ pub(crate) fn read_file_outline_for_model(
 /// A line that starts a definition or section: a definition keyword at
 /// most one indent deep (methods), or an unindented line that opens a C-like
 /// function (`void Compositor::paintGl() {`); markdown headings in `.md`.
-pub(crate) fn outline_line(line: &str, markdown: bool) -> bool {
+pub fn outline_line(line: &str, markdown: bool) -> bool {
     const KEYWORDS: &[&str] = &[
         "fn ",
         "pub fn ",
-        "pub(crate) fn ",
+        "pub fn ",
         "async fn ",
         "pub async fn ",
         "def ",
@@ -319,7 +325,7 @@ pub(crate) fn outline_line(line: &str, markdown: bool) -> bool {
 /// at a line boundary and the model is told the exact `offset` to continue
 /// from; a mid-line cut of the JSON left models unsure where they were, and
 /// they re-read the whole file again and again.
-pub(crate) fn read_file_result_for_model(output: String, max_chars: Option<usize>) -> String {
+pub fn read_file_result_for_model(output: String, max_chars: Option<usize>) -> String {
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&output) else {
         return output;
     };
@@ -377,7 +383,7 @@ pub(crate) fn read_file_result_for_model(output: String, max_chars: Option<usize
 /// Sends an `edit_file`/`write_file` result as a short diff. The JSON
 /// carries the whole original file (and for writes the new content too),
 /// which on a small context window cost thousands of tokens per edit.
-pub(crate) fn file_change_result_for_model(output: String) -> String {
+pub fn file_change_result_for_model(output: String) -> String {
     const MAX_DIFF_LINES: usize = 80;
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&output) else {
         return output;
@@ -439,7 +445,7 @@ pub(crate) fn file_change_result_for_model(output: String) -> String {
 /// the whole file, which costs thousands of tokens each time and drops code
 /// they no longer remember; Claude Code's tool descriptions steer the same
 /// way. `None` for new files, short files and real rewrites.
-pub(crate) fn partial_rewrite_note(
+pub fn partial_rewrite_note(
     parsed: &serde_json::Value,
     hunks: &[serde_json::Value],
 ) -> Option<String> {
@@ -465,7 +471,7 @@ pub(crate) fn partial_rewrite_note(
     })
 }
 
-pub(crate) fn web_fetch_result_for_model(output: String) -> String {
+pub fn web_fetch_result_for_model(output: String) -> String {
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&output) else {
         return output;
     };
@@ -489,7 +495,7 @@ pub(crate) fn web_fetch_result_for_model(output: String) -> String {
 
 /// WebSearch's results as plain text: the formatted text block it already
 /// builds, without the JSON wrapper and duplicated link list.
-pub(crate) fn web_search_result_for_model(output: String) -> String {
+pub fn web_search_result_for_model(output: String) -> String {
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&output) else {
         return output;
     };
@@ -515,7 +521,7 @@ pub(crate) fn web_search_result_for_model(output: String) -> String {
 /// metadata fields and the sandbox status). Local models misread that: a
 /// 300-line `ps` listing becomes a single `\n`-escaped line. Send them the
 /// output as plain text with only the status that matters.
-pub(crate) fn tool_result_for_model(tool_name: &str, output: String) -> String {
+pub fn tool_result_for_model(tool_name: &str, output: String) -> String {
     match tool_name {
         "bash" | "Bash" => {}
         "WebFetch" | "web_fetch" => return web_fetch_result_for_model(output),
@@ -574,7 +580,7 @@ pub(crate) fn tool_result_for_model(tool_name: &str, output: String) -> String {
 /// launcher sets it): a local model keeps that cap, a hosted model gets a
 /// quarter of its window like `read_file` ([`read_file_budget`]), so a
 /// 1M-token model is not held to a small local model's 12k.
-pub(crate) fn tool_output_budget(model: Option<&str>) -> Option<usize> {
+pub fn tool_output_budget(model: Option<&str>) -> Option<usize> {
     match model {
         Some(model) if !model.starts_with("local/") => read_file_budget(Some(model)),
         _ => tool_result_max_chars(),
@@ -583,7 +589,7 @@ pub(crate) fn tool_output_budget(model: Option<&str>) -> Option<usize> {
 
 /// Caps what one tool call sends back to the model at
 /// `ENE_TOOL_RESULT_MAX_CHARS` (unset: no cap).
-pub(crate) fn cap_tool_result_for_model(output: String) -> String {
+pub fn cap_tool_result_for_model(output: String) -> String {
     cap_tool_result_to(output, tool_result_max_chars())
 }
 
@@ -591,7 +597,7 @@ pub(crate) fn cap_tool_result_for_model(output: String) -> String {
 /// cannot overflow the context window. Nothing is lost: the whole output is
 /// saved under `~/.ene/tool-output/` and the note tells the model where,
 /// so it can page through it with read_file or search it (as opencode does).
-pub(crate) fn cap_tool_result_to(output: String, max_chars: Option<usize>) -> String {
+pub fn cap_tool_result_to(output: String, max_chars: Option<usize>) -> String {
     let Some(max_chars) = max_chars else {
         return output;
     };
@@ -628,13 +634,13 @@ pub(crate) fn cap_tool_result_to(output: String, max_chars: Option<usize>) -> St
 
 /// Writes a cut tool result to `~/.ene/tool-output/` (see
 /// [`runtime::tool_spill`]). `None` when it cannot be saved.
-pub(crate) fn save_full_tool_output(output: &str) -> Option<PathBuf> {
+pub fn save_full_tool_output(output: &str) -> Option<PathBuf> {
     runtime::tool_spill::save(output, "tool")
 }
 
 /// Records the current folder in `~/.ene/workspaces.txt` (once), so the
 /// desktop app can list sessions started here from the terminal.
-pub(crate) fn remember_workspace() {
+pub fn remember_workspace() {
     let Ok(cwd) = env::current_dir() else { return };
     let cwd = fs::canonicalize(&cwd).unwrap_or(cwd);
     let path = runtime::default_config_home().join("workspaces.txt");
@@ -649,11 +655,4 @@ pub(crate) fn remember_workspace() {
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(file, "{line}");
     }
-}
-
-/// `ene desktop`: opens `ene --web`, which replaced the desktop window.
-pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
-    eprintln!("The desktop window was replaced by ene --web; opening that.");
-    ene_web::run(&ene_web::WebOptions::default())?;
-    Ok(())
 }

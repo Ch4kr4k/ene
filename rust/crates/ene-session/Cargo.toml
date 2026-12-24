@@ -4,11 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "One ene chat without a terminal: what the REPL, the desktop agent and editors share"
+description = "One ene chat without a terminal, shared by the REPL, the web app and editors"
 
 [dependencies]
 api = { path = "../api" }
+commands = { path = "../commands" }
+ene-engine = { path = "../ene-engine" }
+log = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+plugins = { path = "../plugins" }
 runtime = { path = "../runtime" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tools = { path = "../tools" }
 serde_json.workspace = true
 
 [lints]

@@ -83,7 +83,7 @@ impl LiveCli {
         }
         let words: Vec<&str> = args.unwrap_or_default().split_whitespace().collect();
         if let [action @ ("login" | "logout"), server] = words.as_slice() {
-            println!("{}", crate::mcp_state::mcp_login(action, server)?);
+            println!("{}", crate::mcp_login(action, server)?);
             return Ok(());
         }
         let cwd = env::current_dir()?;

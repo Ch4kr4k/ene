@@ -669,7 +669,7 @@ API accounts manage limits with their API provider; this command does not change
                 ),
             };
         if matches!(action, "login" | "logout") {
-            println!("{}", crate::mcp_state::mcp_login(action, target)?);
+            println!("{}", crate::mcp_login(action, target)?);
             // Its tools are listed (or gone) from here on.
             return self.refresh_after_sign_in();
         }
@@ -792,22 +792,6 @@ fn render_permission_rules(rules: &runtime::RuntimePermissionRuleConfig) -> Stri
     }
     out.push_str("Edit project-local rules with /permissions add|remove allow|ask|deny <rule>.\n");
     out
-}
-
-pub(crate) fn disabled_servers(
-    config: &runtime::RuntimeConfig,
-) -> std::collections::BTreeSet<String> {
-    config
-        .get("mcpServerStates")
-        .and_then(|v| v.as_object())
-        .map(|states| {
-            states
-                .iter()
-                .filter(|(_, state)| state.as_bool() == Some(false))
-                .map(|(name, _)| name.clone())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn contained_artifact(root: &Path, relative: &str) -> Result<PathBuf> {
@@ -1474,7 +1458,7 @@ mod tests {
         trust_all(&loader);
         let config = loader.load().unwrap();
         assert_eq!(
-            disabled_servers(&config),
+            crate::disabled_servers(&config),
             std::collections::BTreeSet::from(["other".to_string()])
         );
     }

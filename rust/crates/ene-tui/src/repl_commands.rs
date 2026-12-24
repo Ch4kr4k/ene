@@ -5,6 +5,8 @@
 //!
 //! Checkpoints, background jobs and themes are ported from `AzureAiHarness`.
 
+use crate::expand_home;
+use ene_session::chat::compaction_generation;
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,12 +20,6 @@ use runtime::{
 
 use crate::render::{current_theme, set_current_theme, TerminalRenderer, ThemeName};
 use crate::LiveCli;
-
-const PLAN_MODE_PROMPT: &str = "# Plan mode\n\
-You are in plan mode: tools are limited to read-only access. Investigate the \
-codebase, then reply with a concise, numbered implementation plan and the files \
-you would change. Do not attempt to modify anything. The user will leave plan \
-mode with /plan off when they want the plan executed.";
 
 type CommandResult = Result<bool, Box<dyn std::error::Error>>;
 
@@ -48,118 +44,7 @@ pub(crate) fn apply_configured_theme() {
 }
 
 impl LiveCli {
-    /// System prompt plus the sections contributed by plan mode and `/add-dir`.
-    pub(crate) fn effective_system_prompt(&self) -> Vec<String> {
-        let mut prompt = self.system_prompt.clone();
-        let added = tools::additional_workspace_roots();
-        if !added.is_empty() {
-            prompt.push(format!(
-                "# Additional working directories\nBesides the current directory, the user \
-                 added these directories to the workspace; you may read and edit files in them:\n{}",
-                added
-                    .iter()
-                    .map(|dir| format!("- {}", dir.display()))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            ));
-        }
-        if self.plan_mode_previous.is_some() {
-            prompt.push(PLAN_MODE_PROMPT.to_string());
-        }
-        // `--permission-mode read-only`: say up front that writes are denied.
-        let mut prompt = crate::with_plan_mode_section(prompt, self.permission_mode);
-        if let Some(style) = &self.output_style {
-            prompt.push(crate::claude_commands::output_style_section(style));
-        }
-        if let Some(model) = &self.advisor {
-            prompt.push(crate::claude_commands::advisor_section(model));
-        }
-        prompt
-    }
-
     // ───────────────────────────── checkpoints ─────────────────────────────
-
-    fn snapshots(&mut self) -> Option<&GitSnapshots> {
-        let cwd = env::current_dir().ok()?;
-        let cwd = cwd.canonicalize().unwrap_or(cwd);
-        if self
-            .snapshots
-            .as_ref()
-            .is_none_or(|snapshots| snapshots.work_tree() != cwd)
-        {
-            self.snapshots = Some(GitSnapshots::open(&cwd));
-        }
-        self.snapshots.as_ref().filter(|s| s.is_available())
-    }
-
-    /// Takes the "before" snapshot for a REPL request.
-    pub(crate) fn begin_checkpoint(&mut self, label: &str) {
-        if !self.checkpoints_enabled {
-            return;
-        }
-        let message_index = self.runtime.session().messages.len();
-        let generation = compaction_generation(self.runtime.session());
-        let Some(before) = self.snapshots().and_then(|s| s.snapshot(label)) else {
-            return;
-        };
-        let mut stack = CheckpointStack::load(&self.session.path);
-        stack.begin(label, before, message_index, generation);
-        let _ = stack.save(&self.session.path);
-    }
-
-    /// Takes the "after" snapshot for the request started by `begin_checkpoint`.
-    pub(crate) fn finish_checkpoint(&mut self) {
-        if !self.checkpoints_enabled {
-            return;
-        }
-        let mut stack = CheckpointStack::load(&self.session.path);
-        let Some(before) = stack
-            .last()
-            .filter(|cp| cp.after.is_none())
-            .map(|cp| cp.before.clone())
-        else {
-            return;
-        };
-        let Some(snapshots) = self.snapshots() else {
-            return;
-        };
-        let Some(after) = snapshots.snapshot("after request") else {
-            return;
-        };
-        let changed = snapshots
-            .changed_files(&before, &after)
-            .into_iter()
-            .map(|(_, path)| path)
-            .collect();
-        stack.finish(after, changed);
-        let _ = stack.save(&self.session.path);
-    }
-
-    /// Prefixes the prompt with notices about background jobs that exited.
-    pub(crate) fn with_job_notices(input: &str) -> String {
-        let mut notices = global_background_jobs().drain_notices();
-        // Instruction files edited since the system prompt was built, and
-        // the time (every 10 minutes at most): both ride on the user
-        // message, so the cached system prompt stays as it was.
-        notices.extend(crate::instruction_changes());
-        notices.extend(crate::time_notice());
-        notices.extend(crate::session_hooks::take_context());
-        if notices.is_empty() {
-            input.to_string()
-        } else {
-            let notices = notices
-                .iter()
-                .map(|notice| {
-                    if notice.starts_with("<system-reminder>") {
-                        notice.clone()
-                    } else {
-                        format!("<system-reminder>\n{notice}\n</system-reminder>")
-                    }
-                })
-                .collect::<Vec<_>>();
-            format!("{}\n\n{input}", notices.join("\n"))
-        }
-    }
 
     /// `/undo`: revert the files changed by the last request and rewind the
     /// conversation to before it.
@@ -1188,10 +1073,6 @@ pub(crate) fn prompt_for_command(name: &str, scope: Option<&str>) -> Option<Stri
     Some(prompt)
 }
 
-pub(crate) fn compaction_generation(session: &runtime::Session) -> u32 {
-    session.compaction.as_ref().map_or(0, |c| c.count)
-}
-
 pub(crate) fn message_text(message: &runtime::ConversationMessage) -> String {
     message
         .blocks
@@ -1202,15 +1083,6 @@ pub(crate) fn message_text(message: &runtime::ConversationMessage) -> String {
         })
         .collect::<Vec<_>>()
         .join("")
-}
-
-pub(crate) fn expand_home(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = env::var_os("HOME") {
-            return Path::new(&home).join(rest);
-        }
-    }
-    PathBuf::from(path)
 }
 
 fn command_exists(program: &str) -> bool {

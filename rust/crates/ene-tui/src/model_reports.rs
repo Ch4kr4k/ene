@@ -369,20 +369,3 @@ pub(crate) fn format_compact_report(
         )
     }
 }
-
-pub(crate) fn format_auto_compaction_notice(removed: usize) -> String {
-    format!("[auto-compacted: removed {removed} messages]")
-}
-
-/// The notice for an automatic compaction: messages summarized away, or
-/// only old tool output cleared.
-pub(crate) fn auto_compaction_notice(event: &runtime::AutoCompactionEvent) -> String {
-    if event.removed_message_count == 0 {
-        format!(
-            "[auto-compacted: cleared {} old tool results, no messages removed]",
-            event.pruned_tool_results
-        )
-    } else {
-        format_auto_compaction_notice(event.removed_message_count)
-    }
-}

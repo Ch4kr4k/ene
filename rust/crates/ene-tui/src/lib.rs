@@ -19,8 +19,9 @@
     clippy::unused_self
 )]
 mod approval;
+mod approval_request;
+pub(crate) use approval_request::*;
 mod ask;
-mod background;
 mod claude_commands;
 mod cli_args;
 mod command_actions;
@@ -30,7 +31,6 @@ mod diff_view;
 mod init;
 mod input;
 mod keybindings;
-mod learning;
 mod live_engine;
 mod live_reports;
 mod live_session;
@@ -41,18 +41,12 @@ mod open_target;
 mod panes;
 mod permission_prompt;
 mod prompt_images;
-mod provider_client;
-mod provider_recovery;
 mod session_hooks;
 mod session_view;
-mod tool_executor;
 
 use cli_args::{parse_args, CliAction};
-use ene_session::{cost, step_stats, usage_log};
+use ene_session::*;
 use permission_prompt::CliPermissionPrompter;
-use provider_client::AnthropicRuntimeClient;
-use terminal::front;
-use tool_executor::CliToolExecutor;
 mod mermaid;
 mod render;
 mod repl_commands;
@@ -298,38 +292,6 @@ fn env_model_for_runtime() -> Option<EnvModel> {
         })
 }
 
-fn max_tokens_for_model(model: &str) -> u32 {
-    api::max_tokens_for_model(model)
-}
-
-/// The auto-compaction threshold for a model whose window is known (a
-/// local server's `-c`, a hosted model's catalog entry), unless the user set
-/// one (`/autocompact`, the environment). The fixed default (100k) is far
-/// past a local server's window, so sessions ran until the server refused a
-/// request, and it compacted a 1M-token model at a tenth of its window.
-fn window_auto_compaction_threshold(model: &str) -> Option<u32> {
-    if runtime::configured_auto_compaction_threshold().is_some() {
-        return None;
-    }
-    known_context_window(model)
-        .map(|window| auto_compaction_threshold_for_window(window, max_tokens_for_model(model)))
-}
-
-/// What is left of the window once the reply budget (at most a quarter of
-/// it) and a small margin are set aside. A flat 3/5 left a 32k window with
-/// ~6k tokens of history after a ~13k system prompt, so it compacted nearly
-/// every step.
-fn auto_compaction_threshold_for_window(window: u32, reply_budget: u32) -> u32 {
-    window
-        .saturating_sub(reply_budget.min(api::local_max_output_tokens_for_window(window)))
-        .saturating_sub(window / 16)
-}
-
-/// The threshold turns use from now on, as `/autocompact` reports it.
-fn effective_auto_compaction_threshold(model: &str) -> u32 {
-    window_auto_compaction_threshold(model)
-        .unwrap_or_else(runtime::auto_compaction_threshold_from_env)
-}
 // Build-time constants injected by build.rs (fall back to static values when
 // build.rs hasn't run, e.g. in doc-test or unusual toolchain environments).
 const DEFAULT_DATE: &str = match option_env!("BUILD_DATE") {
@@ -347,8 +309,6 @@ const GIT_COMMIT_DATE: Option<&str> = option_env!("GIT_COMMIT_DATE");
 const GIT_COMMIT_TIMESTAMP: Option<&str> = option_env!("GIT_COMMIT_TIMESTAMP");
 const RUSTC_VERSION: Option<&str> = option_env!("RUSTC_VERSION");
 const INTERNAL_PROGRESS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(3);
-/// Error text for a reply stopped with Esc or Ctrl+C.
-const INTERRUPTED_BY_USER: &str = "reply stopped by user";
 const PRIMARY_SESSION_EXTENSION: &str = "jsonl";
 const LEGACY_SESSION_EXTENSION: &str = "json";
 const OFFICIAL_REPO_URL: &str = "https://github.com/ultraworkers/claw-code";
@@ -394,12 +354,6 @@ fn should_reject_unknown_option_like(value: &str) -> bool {
             && suggest_closest_term(value, CLI_OPTION_SUGGESTIONS).is_some())
 }
 
-type AllowedToolSet = BTreeSet<String>;
-type RuntimePluginStateBuildOutput = (
-    Option<Arc<Mutex<RuntimeMcpState>>>,
-    Vec<RuntimeToolDefinition>,
-);
-
 /// Shows how far a local server has read the prompt: on the REPL's
 /// activity row, the one-shot spinner, and in the desktop app.
 fn show_prompt_progress(done: u64, total: u64) {
@@ -411,6 +365,8 @@ fn show_prompt_progress(done: u64, total: u64) {
 /// The whole `ene` program: reads the process arguments, runs the command or
 /// the REPL, and exits with status 1 on an error.
 pub fn cli_main() {
+    front_end::set(Arc::new(terminal::Terminal));
+    set_prompt_date(DEFAULT_DATE);
     for note in runtime::legacy_names::adopt() {
         eprintln!("ene: {note}");
     }
@@ -1138,7 +1094,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // setup (thinking budget, fallbacks).
     let runner = ene_engine::subagent::runner(
         Arc::new(|model: &str, agent_id: &str| {
-            live_engine::engine_provider(model, agent_id).map_err(|error| error.to_string())
+            turns::engine_provider(model, agent_id).map_err(|error| error.to_string())
         }),
         // A sub-agent compacts its session where the main turn does.
         Arc::new(|model: &str| Some(u64::from(effective_auto_compaction_threshold(model)))),
@@ -2189,26 +2145,6 @@ fn levenshtein_distance(left: &str, right: &str) -> usize {
     previous[right_chars.len()]
 }
 
-fn resolve_model_alias(model: &str) -> &str {
-    match model {
-        "opus" => "anthropic/claude-opus-4-7",
-        "sonnet" => "anthropic/claude-sonnet-4-6",
-        "haiku" => "anthropic/claude-haiku-4-5-20251213",
-        _ => model,
-    }
-}
-
-/// Resolve a model name through user-defined config aliases first, then fall
-/// back to the built-in alias table. This is the entry point used wherever a
-/// user-supplied model string is about to be dispatched to a provider.
-fn resolve_model_alias_with_config(model: &str) -> String {
-    let trimmed = model.trim();
-    if let Some(resolved) = config_alias_for_current_dir(trimmed) {
-        return resolve_model_alias(&resolved).to_string();
-    }
-    resolve_model_alias(trimmed).to_string()
-}
-
 /// Validate model syntax at parse time.
 /// Accepts: known aliases (opus, sonnet, haiku) or provider/model pattern.
 /// Rejects: empty, whitespace-only, strings with spaces, or invalid chars.
@@ -2285,16 +2221,6 @@ fn is_local_openai_model_syntax(model: &str) -> bool {
         return !rest.is_empty() && rest.split('/').all(|segment| !segment.is_empty());
     }
     std::env::var_os("OPENAI_BASE_URL").is_some() && (model.contains(':') || model.contains('.'))
-}
-
-fn config_alias_for_current_dir(alias: &str) -> Option<String> {
-    if alias.is_empty() {
-        return None;
-    }
-    let cwd = env::current_dir().ok()?;
-    let loader = ConfigLoader::default_for(&cwd);
-    let config = loader.load().ok()?;
-    config.aliases().get(alias).cloned()
 }
 
 fn normalize_allowed_tools(values: &[String]) -> Result<Option<AllowedToolSet>, String> {
@@ -2488,34 +2414,6 @@ fn provider_label(kind: ProviderKind) -> &'static str {
 fn format_connected_line(model: &str) -> String {
     let provider = provider_label(detect_provider_kind(model));
     format!("Connected: {model} via {provider}")
-}
-
-fn filter_tool_specs(
-    tool_registry: &GlobalToolRegistry,
-    allowed_tools: Option<&AllowedToolSet>,
-) -> Vec<ToolDefinition> {
-    let mut definitions = tool_registry.definitions(allowed_tools);
-    // Tools turned off with `permissions.deniedTools` are refused anyway;
-    // hiding them keeps the model from trying.
-    let denied = config_denied_tools_for_current_dir();
-    if !denied.is_empty() {
-        definitions.retain(|tool| {
-            !denied
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&tool.name))
-        });
-    }
-    definitions
-}
-
-fn config_denied_tools_for_current_dir() -> Vec<String> {
-    let Ok(cwd) = env::current_dir() else {
-        return Vec::new();
-    };
-    ConfigLoader::default_for(&cwd)
-        .load()
-        .map(|config| config.permission_rules().denied_tools().to_vec())
-        .unwrap_or_default()
 }
 
 fn parse_system_prompt_args(
@@ -2795,12 +2693,6 @@ mod repl;
 pub(crate) use repl::*;
 
 #[derive(Debug, Clone)]
-struct SessionHandle {
-    id: String,
-    path: PathBuf,
-}
-
-#[derive(Debug, Clone)]
 struct ManagedSessionSummary {
     id: String,
     path: PathBuf,
@@ -2813,28 +2705,14 @@ struct ManagedSessionSummary {
     lifecycle: SessionLifecycleSummary,
 }
 
+/// The REPL around a [`Chat`]: what only a terminal session has.
 struct LiveCli {
-    model: String,
-    allowed_tools: Option<AllowedToolSet>,
-    permission_mode: PermissionMode,
-    system_prompt: Vec<String>,
-    runtime: BuiltRuntime,
-    session: SessionHandle,
+    chat: Chat,
     prompt_history: Vec<PromptHistoryEntry>,
-    /// Reasoning effort applied to every turn's runtime (`/effort`).
-    reasoning_effort: Option<String>,
-    /// Permission mode to restore when leaving plan mode; `Some` while in it.
-    plan_mode_previous: Option<PermissionMode>,
-    /// Shadow-git snapshots for `/undo` and `/rewind` (opened lazily).
-    snapshots: Option<runtime::GitSnapshots>,
-    /// Checkpoints are taken only in the interactive REPL.
-    checkpoints_enabled: bool,
     /// Why the last turn ended without an answer, when a request failed.
     turn_failure: Option<String>,
     /// Prompt of the last request that failed, for `/retry`.
     last_failed_prompt: Option<String>,
-    /// Images queued by `/image`, sent with the next successful request.
-    pending_attachments: Vec<ContentBlock>,
     /// The last `/btw` question and its answer.
     last_btw: Option<(String, String)>,
     /// The `/goal` ene keeps working toward, and the last one met.
@@ -2845,10 +2723,20 @@ struct LiveCli {
     goal_session: String,
     /// The goal runs in fresh-context rounds (`/goal --fresh`).
     goal_fresh: bool,
-    /// The `/output-style` in use (none for the default).
-    output_style: Option<claude_commands::OutputStyle>,
-    /// The model `/advisor` set for the model to consult.
-    advisor: Option<String>,
+}
+
+impl Deref for LiveCli {
+    type Target = Chat;
+
+    fn deref(&self) -> &Chat {
+        &self.chat
+    }
+}
+
+impl DerefMut for LiveCli {
+    fn deref_mut(&mut self) -> &mut Chat {
+        &mut self.chat
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2857,17 +2745,9 @@ struct PromptHistoryEntry {
     text: String,
 }
 
-struct RuntimePluginState {
-    feature_config: runtime::RuntimeFeatureConfig,
-    tool_registry: GlobalToolRegistry,
-    plugin_registry: PluginRegistry,
-    mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
-}
-
 mod mcp_questions;
-mod mcp_state;
-#[allow(unused_imports)]
-pub(crate) use mcp_state::*;
+mod mcp_sign_in;
+pub(crate) use mcp_sign_in::*;
 
 mod live_cli;
 #[allow(unused_imports)]
@@ -2898,95 +2778,10 @@ mod runtime_build;
 #[allow(unused_imports)]
 pub(crate) use runtime_build::*;
 
-mod model_routing;
-#[allow(unused_imports)]
-pub(crate) use model_routing::*;
-
 mod tool_display;
 mod tool_groups;
 #[allow(unused_imports)]
 pub(crate) use tool_display::*;
-
-mod tool_results;
-#[allow(unused_imports)]
-pub(crate) use tool_results::*;
-
-fn permission_policy(
-    mode: PermissionMode,
-    feature_config: &runtime::RuntimeFeatureConfig,
-    tool_registry: &GlobalToolRegistry,
-) -> Result<PermissionPolicy, String> {
-    Ok(tool_registry.permission_specs(None)?.into_iter().fold(
-        PermissionPolicy::new(mode)
-            .with_permission_rules(feature_config.permission_rules())
-            .with_sandbox_enabled(
-                feature_config
-                    .sandbox()
-                    .resolve_request(None, None, None, None, None)
-                    .enabled,
-            ),
-        |policy, (name, required_permission)| {
-            policy.with_tool_requirement(name, required_permission)
-        },
-    ))
-}
-
-fn convert_messages(messages: &[ConversationMessage]) -> Vec<InputMessage> {
-    messages
-        .iter()
-        .filter_map(|message| {
-            let role = match message.role {
-                MessageRole::System | MessageRole::User | MessageRole::Tool => "user",
-                MessageRole::Assistant => "assistant",
-            };
-            let content = message
-                .blocks
-                .iter()
-                .map(|block| match block {
-                    ContentBlock::Text { text } => InputContentBlock::Text { text: text.clone() },
-                    ContentBlock::Thinking {
-                        thinking,
-                        signature,
-                    } => {
-                        // 保留 Thinking 块：OpenAI 兼容协议会把它转成 reasoning_content 字段
-                        // 回传给 DeepSeek V4（避免 400 "reasoning_content must be passed back" 错误）
-                        InputContentBlock::Thinking {
-                            thinking: thinking.clone(),
-                            signature: signature.clone(),
-                        }
-                    }
-                    ContentBlock::ToolUse { id, name, input } => InputContentBlock::ToolUse {
-                        id: id.clone(),
-                        name: name.clone(),
-                        input: serde_json::from_str(input)
-                            .unwrap_or_else(|_| serde_json::json!({ "raw": input })),
-                    },
-                    ContentBlock::ToolResult {
-                        tool_use_id,
-                        output,
-                        is_error,
-                        ..
-                    } => InputContentBlock::ToolResult {
-                        tool_use_id: tool_use_id.clone(),
-                        content: vec![ToolResultContentBlock::Text {
-                            text: output.clone(),
-                        }],
-                        is_error: *is_error,
-                    },
-                    ContentBlock::Image {
-                        media_type, data, ..
-                    } => InputContentBlock::Image {
-                        source: ImageSource::base64(media_type.clone(), data.clone()),
-                    },
-                })
-                .collect::<Vec<_>>();
-            (!content.is_empty()).then(|| InputMessage {
-                role: role.to_string(),
-                content,
-            })
-        })
-        .collect()
-}
 
 #[allow(clippy::too_many_lines)]
 fn print_help_to(out: &mut impl Write) -> io::Result<()> {

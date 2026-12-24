@@ -36,8 +36,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 
+use ene_session::front_end::{self, Activity, FrontEnd, ToolOutput};
 use serde_json::{json, Value};
 
+use crate::terminal::Terminal;
 use crate::{
     known_context_window, permission_request_approval_key, resolve_model_alias_with_config,
     resolve_repl_model, tool_result_for_model, AllowedToolSet, LiveCli, PermissionMode,
@@ -52,8 +54,10 @@ static TEXT_SENT: AtomicBool = AtomicBool::new(false);
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// An incognito chat: nothing is saved to disk.
 static INCOGNITO: AtomicBool = AtomicBool::new(false);
-/// Serializes event lines so concurrent writers never interleave.
-static OUT: Mutex<()> = Mutex::new(());
+/// Where event lines go: a copy of the stdout the agent started with, so
+/// that a slash command's captured output ([`capture_output`]) never takes
+/// an event with it. Writers hold the lock for a line at a time.
+static OUT: Mutex<Option<std::fs::File>> = Mutex::new(None);
 /// Stops the running turn; set while a turn runs.
 static CURRENT_ABORT: Mutex<Option<runtime::HookAbortSignal>> = Mutex::new(None);
 /// Set while a turn runs on the engine: tool results are then sent from the
@@ -105,9 +109,13 @@ fn emit(event: &Value) {
         return;
     }
     let line = event.to_string();
-    let _guard = OUT
+    let mut out = OUT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(out) = out.as_mut() {
+        let _ = writeln!(out, "{line}");
+        return;
+    }
     let mut stdout = io::stdout().lock();
     let _ = writeln!(stdout, "{line}");
     let _ = stdout.flush();
@@ -311,7 +319,7 @@ struct DesktopPermissionPrompter;
 /// The app or editor as the chat's front end.
 struct App;
 
-impl ene_session::front_end::FrontEnd for App {
+impl FrontEnd for App {
     fn is_app(&self) -> bool {
         true
     }
@@ -343,6 +351,60 @@ impl ene_session::front_end::FrontEnd for App {
 
     fn prompt_progress(&self, done: u64, total: u64) {
         emit_prompt_progress(done, total);
+    }
+
+    // The agent has no screen of its own; these behave as in a terminal
+    // session without one.
+    fn log(&self, text: &str) {
+        Terminal.log(text);
+    }
+
+    fn model_switched(&self, text: &str, retrying: bool) {
+        Terminal.model_switched(text, retrying);
+    }
+
+    fn working(&self, what: &str) {
+        Terminal.working(what);
+    }
+
+    fn working_done(&self) {
+        Terminal.working_done();
+    }
+
+    fn activity(&self, activity: Activity<'_>) {
+        Terminal.activity(activity);
+    }
+
+    fn activity_done(&self) {
+        Terminal.activity_done();
+    }
+
+    fn show_tool_output(&self, output: ToolOutput<'_>) {
+        Terminal.show_tool_output(output);
+    }
+
+    fn files_changed(&self) {
+        Terminal.files_changed();
+    }
+
+    fn learned(&self) {
+        Terminal.learned();
+    }
+
+    fn draws_images(&self) -> bool {
+        Terminal.draws_images()
+    }
+
+    fn plugins_loaded(&self, plugins: &plugins::PluginRegistry) {
+        Terminal.plugins_loaded(plugins);
+    }
+
+    fn sign_in(&self, server: &str) -> bool {
+        Terminal.sign_in(server)
+    }
+
+    fn ask_secret(&self, prompt: &str) -> Option<String> {
+        Terminal.ask_secret(prompt)
     }
 }
 
@@ -534,6 +596,22 @@ pub(crate) fn run_acp(
     result
 }
 
+/// Keeps a copy of stdout for events (see [`OUT`]).
+#[cfg(unix)]
+fn keep_stdout() -> io::Result<()> {
+    use std::os::fd::AsFd;
+    io::stdout().flush()?;
+    let copy = io::stdout().as_fd().try_clone_to_owned()?;
+    *OUT.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::fs::File::from(copy));
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn keep_stdout() -> io::Result<()> {
+    Ok(())
+}
+
 /// Runs the agent until stdin closes.
 pub(crate) fn run(
     model: String,
@@ -542,6 +620,7 @@ pub(crate) fn run(
     resume: Option<String>,
     incognito: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    keep_stdout()?;
     run_with(
         model,
         allowed_tools,
@@ -564,7 +643,7 @@ fn run_with(
     acp_session: Option<acp::Opening>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     ACTIVE.store(true, Ordering::Relaxed);
-    ene_session::front_end::set(std::sync::Arc::new(App));
+    front_end::set(std::sync::Arc::new(App));
     INCOGNITO.store(incognito, Ordering::Relaxed);
     let resolved_model = resolve_repl_model(model)?;
     let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;
@@ -965,7 +1044,7 @@ impl LiveCli {
     /// thread and what the turn added is appended, as in the REPL.
     fn desktop_engine_attempt(&mut self, input: &str) -> &'static str {
         runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
-        let mut recovery = crate::live_engine::TurnRecovery::default();
+        let mut recovery = ene_session::turns::TurnRecovery::default();
         let mut sent = self.with_context(input);
         loop {
             match self.desktop_engine_run(&sent, input, &mut recovery) {
@@ -981,7 +1060,7 @@ impl LiveCli {
         &mut self,
         prompt: &str,
         input: &str,
-        recovery: &mut crate::live_engine::TurnRecovery,
+        recovery: &mut ene_session::turns::TurnRecovery,
     ) -> Result<&'static str, String> {
         if let Err(error) = self.recover_inflight() {
             emit(&json!({"ev": "error", "message": error.to_string()}));
@@ -1061,7 +1140,7 @@ impl LiveCli {
         if let Some(event) = self.after_engine_turn(input, &outcome) {
             emit(&json!({"ev": "notice", "text": crate::auto_compaction_notice(&event)}));
         }
-        let usage = crate::live_engine::turn_summary(&outcome).usage;
+        let usage = ene_session::turns::turn_summary(&outcome).usage;
         emit(&json!({
             "ev": "usage",
             "input_tokens": usage.input_tokens,
@@ -1135,7 +1214,7 @@ impl EngineView {
                 ..
             }) => {
                 // Taken for every call, so the store never fills up.
-                let raw = crate::live_engine::take_raw_result(name, input);
+                let raw = ene_session::turns::take_raw_result(name, input);
                 match raw
                     .filter(|_| !*is_error)
                     .and_then(|raw| edit_diff(name, &raw))
@@ -1168,7 +1247,7 @@ impl EngineView {
         }
         let id = format!("call-{}", NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed));
         emit_tool_call(&id, name, &args.to_string());
-        if crate::live_engine::ENGINE_TOOLS.contains(&name) {
+        if ene_session::turns::ENGINE_TOOLS.contains(&name) {
             send_tool_result(name, "", false);
         }
     }

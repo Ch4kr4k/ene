@@ -20,7 +20,7 @@ fn named_arguments(cwd: &Path) -> Vec<String> {
         .iter()
         .map(|theme| format!("/theme {}", theme.as_str()))
         .collect();
-    for style in crate::claude_commands::output_style_names(cwd) {
+    for style in crate::output_style_names(cwd) {
         names.push(format!("/output-style {style}"));
     }
     for (skill, _, _) in commands::skill_inventory(cwd).unwrap_or_default() {
@@ -40,44 +40,16 @@ impl LiveCli {
         allowed_tools: Option<AllowedToolSet>,
         permission_mode: PermissionMode,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        // Start the model's local server first: the prompt asks it for its
-        // context size.
-        runtime::model_server::ensure_for_model(&model);
-        // A session in this project, for memory activity ranking.
-        runtime::record_session(&env::current_dir().unwrap_or_default());
-        let system_prompt = build_system_prompt(&model)?;
-        let session_state = new_cli_session()?;
-        let session = create_managed_session_handle(&session_state.session_id)?;
-        let runtime = build_runtime(
-            session_state.with_persistence_path(session.path.clone()),
-            &session.id,
-            model.clone(),
-            true,
-            allowed_tools.clone(),
-            permission_mode,
-        )?;
         let cli = Self {
-            model,
-            allowed_tools,
-            permission_mode,
-            system_prompt,
-            runtime,
-            session,
+            chat: Chat::new(model, allowed_tools, permission_mode)?,
             prompt_history: Vec::new(),
-            reasoning_effort: None,
-            plan_mode_previous: None,
-            snapshots: None,
-            checkpoints_enabled: false,
             turn_failure: None,
             last_failed_prompt: None,
-            pending_attachments: Vec::new(),
             last_btw: None,
             goal: None,
             last_goal_met: None,
             goal_session: String::new(),
             goal_fresh: false,
-            output_style: claude_commands::saved_output_style(),
-            advisor: None,
         };
         cli.persist_session()?;
         remember_workspace();
@@ -564,17 +536,4 @@ pub(crate) fn direct_mcp_skills_disabled() -> bool {
                 .and_then(|value| value.as_bool())
         })
         == Some(true)
-}
-
-/// `lockedEffortLevel` (`low`, `medium` or `high`): every request uses it
-/// and `/effort` cannot change it. Meant for a managed or user settings file.
-pub(crate) fn locked_effort_level() -> Option<String> {
-    let cwd = env::current_dir().ok()?;
-    let config = ConfigLoader::default_for(&cwd).load().ok()?;
-    let level = config
-        .get("lockedEffortLevel")?
-        .as_str()?
-        .trim()
-        .to_ascii_lowercase();
-    matches!(level.as_str(), "low" | "medium" | "high").then_some(level)
 }

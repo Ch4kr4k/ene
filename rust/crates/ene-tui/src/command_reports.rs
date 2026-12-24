@@ -1182,3 +1182,10 @@ pub(crate) fn render_version_report() -> String {
         "Ene\n  Version          {VERSION}\n  Git SHA          {git_sha}\n  Branch           {branch}\n  Dirty            {dirty}\n  Target           {target}\n  Build date       {DEFAULT_DATE}"
     )
 }
+
+/// `ene desktop`: opens `ene --web`, which replaced the desktop window.
+pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!("The desktop window was replaced by ene --web; opening that.");
+    ene_web::run(&ene_web::WebOptions::default())?;
+    Ok(())
+}

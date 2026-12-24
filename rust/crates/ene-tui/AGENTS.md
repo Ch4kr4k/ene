@@ -6,18 +6,20 @@ Library behind the `ene` binary (~25 subcommands); crate `rusty-claude-cli` is a
 
 ## MODULE MAP
 
+The chat itself (state, turns, tools, MCP, prompts) is in `../ene-session`; `LiveCli` wraps its `Chat` and derefs to it.
+
 `lib.rs` (~3,500 lines) keeps startup, argument helpers, `run()` and the
 small shared helpers; everything else lives in sibling modules. Find things by name (`grep -n "fn name"`),
 not by line number.
 
 | File | What is there |
 |---|---|
-| `lib.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `cli_main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `permission_policy`, `convert_messages`, `print_help` |
+| `lib.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `cli_main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `print_help` |
 | `doctor.rs` | `ene doctor`: `check_*_health`, `DoctorReport`; setup, worker state, MCP serve |
 | `manifests.rs` | dump-manifests, bootstrap plan, `--print-system-prompt`, version |
 | `resume.rs`, `resume_commands.rs` | `ene --resume` and the slash commands run against a resumed session |
 | `workspace_status.rs`, `preflight.rs`, `status.rs` | Memory files, binary provenance, boot preflight, git/tmux state; `/status` and `/sandbox` |
-| `session_hooks.rs` | SessionStart/SessionEnd/Stop/PreCompact hooks, what goes in front of a prompt, messages from other sessions |
+| `session_hooks.rs` | The REPL's side of `ene_session::session_hooks`: idle notifications, Stop-hook rounds, showing messages from other sessions |
 | `terminal.rs` | The terminal as the chat's `ene_session::front_end::FrontEnd`; `front()` is the one in use. Reach the user through it, not by asking whether the desktop agent runs |
 | `session_view.rs` | A copy of the session for commands that run during a turn |
 | `stream_json.rs` | `--output-format stream-json` |
@@ -25,24 +27,19 @@ not by line number.
 | `model_reports.rs` | Model list/picker, fallback setting, model/permissions/cost/compact reports |
 | `turn_checks.rs` | Broad-cwd policy, stale base, LeanGate rounds, image checks |
 | `repl.rs` | `run_repl`, @-mentions, turn error hints |
-| `mcp_state.rs` | `RuntimeMcpState`, `BuiltRuntime`, MCP tool wrappers |
 | `live_cli.rs` | `LiveCli` constructor, runtime rebuilds, `handle_repl_command` dispatcher |
 | `sessions.rs` | Managed sessions on disk |
 | `help.rs`, `command_reports.rs`, `export.rs` | Help topics; config/memory/init/diff/history reports; `/export` |
-| `runtime_build.rs` | System prompt, plugins, internal-prompt progress, `build_runtime` |
-| `model_routing.rs` | Approvals, side tasks, `sent_tool_definitions`/`defer_tool_definitions`, reply budgets, fallbacks, API error wording |
+| `runtime_build.rs` | `/plugins` payloads and install approval, internal-prompt progress (building runtimes: `ene-session`) |
+| `approval_request.rs` | What an approval prompt shows for a call |
+| `mcp_sign_in.rs` | Browser sign-in and `mcp login`/`logout` |
 | `tool_display.rs` | Terminal formatting of tool calls and results |
-| `tool_results.rs` | What the model gets back from each tool (paged reads, outlines, caps) |
-| `provider_recovery.rs` | 402 affordable-budget retries and `visionModel` image descriptions for the engine provider |
 | `cli_args.rs` | `CliAction` and `parse_args` (the manual token loop) |
 | `live_turn.rs` | `LiveCli` turns: `run_turn` (checkpoint, LeanGate rounds, image check) around `run_turn_inner` (an engine turn), one-shot prompt modes, prompt-backed commands (`/bughunter`, `/commit`, `/pr`, …) |
 | `live_session.rs` | `LiveCli` state: persist/resume/clear sessions, `set_model`, `set_permissions`, `rebuild_runtime`, the status line (`refresh_footer_status`), `/session` and `/plugins` actions |
 | `live_reports.rs` | `LiveCli`'s read-only reports: `/status`, `/history`, `/sandbox`, `/cost`, `/config`, `/memory`, `/agents`, `/mcp`, `/skills`, `/plugins`, `/diff`, `/version` |
-| `provider_client.rs` | `AnthropicRuntimeClient`: the session's client for compaction summaries; `turn_client` builds the provider client turns use (prompt cache, retry policy) |
-| `live_engine.rs` | Turns on the engine: `engine_config`, `engine_provider` (reply budget, thinking budget, fallbacks, error wording), the REPL turn view, quiet and side-prompt turns, `after_engine_turn` (usage, auto-compaction) |
-| `tool_executor.rs` | `CliToolExecutor`: allowed-list checks, `ToolSearch` loading, MCP/plugin tools, parallel read-only batches, tool output display, `ENE_TOOL_RESULT_MAX_CHARS` cap |
+| `live_engine.rs` | The REPL's turn on the engine and its view (`TurnView`), side-prompt turns, a resumed conversation redrawn |
 | `menus.rs` | Menus for slash commands typed without their argument. A menu row is a command line (`/effort high`) that runs like a typed one; add new choices there, not in the handlers |
-| `usage_log.rs`, `cost.rs` (in `../ene-session/src/`) | The log of every model call, and what usage costs (local, plan, list price or unknown). Use `cost::describe` / `cost::add_json` wherever a cost is shown. |
 | `usage_graph.rs` | The graphs under `/usage`: context per model call, tokens per day and per model from every saved session. |
 | `permission_prompt.rs` | `CliPermissionPrompter`: `[y]es / [a]lways … / [N]o`, session approvals keyed by `bash_approval_key` |
 | `tests.rs` | `lib.rs`'s unit tests (`mod tests;`); smaller test modules stay at the end of `lib.rs` |

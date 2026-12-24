@@ -12,7 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 use runtime::ContentBlock;
 
-use crate::repl_commands::{clipboard_image, expand_home, image_block};
+use crate::expand_home;
+use crate::repl_commands::{clipboard_image, image_block};
 use crate::term_image;
 
 pub(crate) const TOKEN_START: &str = runtime::turn_keys::IMAGE_TOKEN_START;

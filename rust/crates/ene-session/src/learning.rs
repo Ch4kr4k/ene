@@ -41,7 +41,7 @@ const MIN_TURNS_BETWEEN: usize = 2;
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Stops a review that is still running (a new prompt was sent).
-pub(crate) fn cancel() {
+pub fn cancel() {
     if RUNNING.load(Ordering::SeqCst) {
         CANCEL.store(true, Ordering::SeqCst);
     }
@@ -50,7 +50,7 @@ pub(crate) fn cancel() {
 /// After a turn made of `turn` (its messages): starts a review in the
 /// background when the turn is worth one. `conversation` is the whole
 /// session, which the review reads.
-pub(crate) fn after_turn(conversation: &[ConversationMessage], turn: &[ConversationMessage]) {
+pub fn after_turn(conversation: &[ConversationMessage], turn: &[ConversationMessage]) {
     let turns = TURNS_SINCE.fetch_add(1, Ordering::SeqCst) + 1;
     if !learning::learning_enabled() {
         let _ = learning::take_skills_used();
@@ -81,7 +81,7 @@ pub(crate) fn after_turn(conversation: &[ConversationMessage], turn: &[Conversat
 /// tool calls: a long task otherwise reached a review only when its turn
 /// ended, and a turn of hours that was stopped never did, while each
 /// compaction summarized its details away.
-pub(crate) fn at_pause(conversation: &[ConversationMessage], run: &[ConversationMessage]) {
+pub fn at_pause(conversation: &[ConversationMessage], run: &[ConversationMessage]) {
     if !learning::learning_enabled() {
         return;
     }
@@ -100,12 +100,12 @@ pub(crate) fn at_pause(conversation: &[ConversationMessage], run: &[Conversation
 }
 
 /// A review is owed after the next turn (see [`PENDING`]).
-pub(crate) fn mark_pending() {
+pub fn mark_pending() {
     PENDING.store(true, Ordering::SeqCst);
 }
 
 /// `/learn now`: reviews the conversation whatever the turn did.
-pub(crate) fn review_now(conversation: &[ConversationMessage]) -> String {
+pub fn review_now(conversation: &[ConversationMessage]) -> String {
     if RUNNING.load(Ordering::SeqCst) {
         return "A learning review is already running.".to_string();
     }
@@ -178,9 +178,7 @@ fn launch(work: impl FnOnce() -> Work + Send + 'static) -> bool {
         RUNNING.store(false, Ordering::SeqCst);
         if let Some(notice) = notice {
             learning::push_notice(notice);
-            if runtime::turn_keys::screen::active() {
-                print_notices();
-            }
+            crate::front().learned();
         }
     });
     true
@@ -402,15 +400,8 @@ fn report(
     (Some(parts.join(" · ")), logged)
 }
 
-/// Prints what the learning loop saved since the last call.
-pub(crate) fn print_notices() {
-    for notice in learning::take_notices() {
-        println!("\x1b[2m✎ {notice}\x1b[0m");
-    }
-}
-
 /// `/learn [now|undo|pin <skill>|unpin <skill>|on|off]`.
-pub(crate) fn run_command(args: Option<&str>, conversation: &[ConversationMessage]) -> String {
+pub fn run_command(args: Option<&str>, conversation: &[ConversationMessage]) -> String {
     let mut words = args.unwrap_or_default().split_whitespace();
     match (words.next(), words.next()) {
         (None | Some("status" | "list"), _) => learning::status_report(),

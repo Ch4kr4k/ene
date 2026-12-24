@@ -1070,19 +1070,6 @@ pub(crate) fn print_foldable(render: impl Fn() -> String) {
     let _ = write_folded(&mut out, &brief, full.as_deref());
 }
 
-pub(crate) fn truncate_for_summary(value: &str, limit: usize) -> String {
-    if full_display() {
-        return value.to_string();
-    }
-    let mut chars = value.chars();
-    let truncated = chars.by_ref().take(limit).collect::<String>();
-    if chars.next().is_some() {
-        format!("{truncated}...")
-    } else {
-        truncated
-    }
-}
-
 pub(crate) fn truncate_output_for_display(
     content: &str,
     max_lines: usize,
@@ -1140,4 +1127,17 @@ pub(crate) fn truncate_output_for_display(
         }
     }
     preview
+}
+
+pub(crate) fn truncate_for_summary(value: &str, limit: usize) -> String {
+    if full_display() {
+        return value.to_string();
+    }
+    let mut chars = value.chars();
+    let truncated = chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_some() {
+        format!("{truncated}...")
+    } else {
+        truncated
+    }
 }

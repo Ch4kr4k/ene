@@ -1,15 +1,16 @@
 //! Approvals, side tasks, which tools a request sends, reply budgets, fallbacks and API error wording.
 
+use crate::config::shortened;
 #[allow(clippy::wildcard_imports)]
-use super::*;
+use crate::*;
 
 /// Approvals given with "always (this session)": `tool:key`, where the key is
 /// the risky command's first two words for bash and empty for other tools.
-pub(crate) static SESSION_APPROVALS: std::sync::Mutex<BTreeSet<String>> =
+pub static SESSION_APPROVALS: std::sync::Mutex<BTreeSet<String>> =
     std::sync::Mutex::new(BTreeSet::new());
 
 /// What an "always" answer covers for this request.
-pub(crate) fn session_approval_key(tool_name: &str, command: Option<&str>) -> String {
+pub fn session_approval_key(tool_name: &str, command: Option<&str>) -> String {
     match command {
         Some(command) if tool_name == "bash" => {
             format!("bash:{}", runtime::bash_approval_key(command))
@@ -18,7 +19,7 @@ pub(crate) fn session_approval_key(tool_name: &str, command: Option<&str>) -> St
     }
 }
 
-pub(crate) fn permission_request_approval_key(
+pub fn permission_request_approval_key(
     request: &runtime::PermissionRequest,
     command: Option<&str>,
 ) -> String {
@@ -33,185 +34,11 @@ pub(crate) fn permission_request_approval_key(
     }
 }
 
-/// What the permission box shows for a request: a title and a preview of
-/// what the tool will do (the command, the file and its change, the query).
-pub(crate) fn approval_request(
-    request: &runtime::PermissionRequest,
-    command: Option<&str>,
-    session_scope: &str,
-) -> approval::Request {
-    let input = serde_json::from_str::<serde_json::Value>(&request.input).ok();
-    let field = |key: &str| {
-        input
-            .as_ref()
-            .and_then(|value| value.get(key))
-            .and_then(serde_json::Value::as_str)
-    };
-    let path = field("file_path")
-        .or_else(|| field("filePath"))
-        .or_else(|| field("path"));
-    let (title, subject) = match (request.tool_name.as_str(), command) {
-        ("bash" | "Bash", Some(command)) => {
-            let subject = command.lines().map(str::to_string).collect::<Vec<_>>();
-            let title = if runtime::is_host_execution_request(&request.tool_name, &request.input) {
-                "Host command (outside sandbox)"
-            } else {
-                "Bash command"
-            };
-            (title.to_string(), subject)
-        }
-        ("edit_file" | "Edit", _) => ("Edit file".to_string(), Vec::new()),
-        ("write_file" | "Write", _) => {
-            let title = if path.is_some_and(|path| Path::new(path).exists()) {
-                "Overwrite file"
-            } else {
-                "Create file"
-            };
-            (title.to_string(), Vec::new())
-        }
-        ("web_search" | "WebSearch", _) => (
-            "Web search".to_string(),
-            vec![field("query").unwrap_or("?").to_string()],
-        ),
-        ("web_fetch" | "WebFetch", _) => (
-            "Fetch".to_string(),
-            vec![field("url").unwrap_or("?").to_string()],
-        ),
-        ("com" | "COM", _) => (
-            "Automate a Windows application (COM)".to_string(),
-            vec![com_summary(&request.input)],
-        ),
-        ("download" | "Download", _) => (
-            "Download".to_string(),
-            vec![
-                field("url").unwrap_or("?").to_string(),
-                format!("to {}", field("save_to").unwrap_or("~/Downloads")),
-            ],
-        ),
-        ("Workflow", _) => {
-            // The whole script: it runs like a shell command.
-            let script = input.as_ref().and_then(tools::workflow::script_of);
-            let mut subject = vec![field("description").unwrap_or("workflow").to_string()];
-            subject.extend(
-                script
-                    .unwrap_or_else(|| request.input.clone())
-                    .lines()
-                    .map(str::to_string),
-            );
-            ("Run a workflow (many sub-agents)".to_string(), subject)
-        }
-        (name, _) => (
-            format!("Tool: {name}"),
-            truncate_for_summary(&request.input, 600)
-                .lines()
-                .map(str::to_string)
-                .collect(),
-        ),
-    };
-    let shown_path = path.map(|path| {
-        env::current_dir()
-            .ok()
-            .and_then(|cwd| {
-                Path::new(path)
-                    .strip_prefix(cwd)
-                    .ok()
-                    .map(Path::to_path_buf)
-            })
-            .map_or_else(|| path.to_string(), |path| path.display().to_string())
-    });
-    let file_name = path
-        .and_then(|path| Path::new(path).file_name())
-        .map_or_else(
-            || "this file".to_string(),
-            |name| name.to_string_lossy().to_string(),
-        );
-    let (question, diff) = match title.as_str() {
-        "Edit file" => (
-            ("Do you want to make this edit to ", file_name.clone()),
-            path.map(|path| {
-                edit_preview(
-                    path,
-                    field("old_string").unwrap_or_default(),
-                    field("new_string").unwrap_or_default(),
-                )
-            }),
-        ),
-        "Create file" | "Overwrite file" => (
-            (
-                if title == "Create file" {
-                    "Do you want to create "
-                } else {
-                    "Do you want to overwrite "
-                },
-                file_name.clone(),
-            ),
-            field("content").map(|content| diff_view::Hunk {
-                old_start: 0,
-                new_start: 1,
-                lines: content.lines().map(|line| format!("+{line}")).collect(),
-            }),
-        ),
-        _ => (("Do you want to proceed", String::new()), None),
-    };
-    let always = if diff.is_some() {
-        (
-            "Yes, allow all edits during this session".to_string(),
-            String::new(),
-        )
-    } else {
-        (
-            "Yes, and don't ask again for ".to_string(),
-            session_scope.to_string(),
-        )
-    };
-    approval::Request {
-        title,
-        description: shown_path.clone().filter(|_| diff.is_some()).or_else(|| {
-            field("description")
-                .filter(|text| !text.trim().is_empty())
-                .map(str::to_string)
-        }),
-        subject,
-        diff: diff.map(|hunk| (hunk, path.unwrap_or_default().to_string())),
-        note: request.reason.clone(),
-        question: (question.0.to_string(), question.1),
-        always,
-    }
-}
-
-/// An edit as a hunk of the file it is for, with the lines around it.
-fn edit_preview(path: &str, old: &str, new: &str) -> diff_view::Hunk {
-    const CONTEXT: usize = 3;
-    let content = fs::read_to_string(path).unwrap_or_default();
-    let (before, after) = content
-        .find(old)
-        .filter(|_| !old.is_empty())
-        .map_or(("", ""), |at| (&content[..at], &content[at + old.len()..]));
-    // The edit may start or end inside a line: show whole lines.
-    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-    let (above, head) = before.split_at(line_start);
-    let tail = after.split('\n').next().unwrap_or_default();
-    let below = after.get(tail.len() + 1..).unwrap_or_default();
-    let above: Vec<&str> = above.lines().collect();
-    let shown = &above[above.len().saturating_sub(CONTEXT)..];
-    let start = above.len() - shown.len() + 1;
-    let whole = |text: &str| format!("{head}{text}{tail}");
-    let mut lines: Vec<String> = shown.iter().map(|line| format!(" {line}")).collect();
-    lines.extend(whole(old).lines().map(|line| format!("-{line}")));
-    lines.extend(whole(new).lines().map(|line| format!("+{line}")));
-    lines.extend(below.lines().take(CONTEXT).map(|line| format!(" {line}")));
-    diff_view::Hunk {
-        old_start: start,
-        new_start: start,
-        lines,
-    }
-}
-
 /// The model for side tasks (compaction summaries, `/btw`): setting
 /// `auxiliaryModel`, aliases resolved, so they do not spend the main
 /// model's quota and keep working while it is rate-limited (hermes calls it
 /// the auxiliary client). `None` when unset: the main model does them.
-pub(crate) fn auxiliary_model() -> Option<(String, ApiProviderClient)> {
+pub fn auxiliary_model() -> Option<(String, ApiProviderClient)> {
     let model = runtime::read_user_setting("auxiliaryModel")
         .map(|model| model.trim().to_string())
         .filter(|model| !model.is_empty())?;
@@ -221,15 +48,15 @@ pub(crate) fn auxiliary_model() -> Option<(String, ApiProviderClient)> {
     Some((model, client))
 }
 
-pub(crate) const SIDE_TASK_TIMEOUT: Duration = Duration::from_secs(180);
+pub const SIDE_TASK_TIMEOUT: Duration = Duration::from_secs(180);
 /// For a `local/` model: a llama-server with `--parallel 1` queues the side
 /// request behind the turn's running step, which can take minutes.
-pub(crate) const SIDE_TASK_TIMEOUT_LOCAL: Duration = Duration::from_secs(900);
+pub const SIDE_TASK_TIMEOUT_LOCAL: Duration = Duration::from_secs(900);
 
 /// Sends a side-task `request` (no tools, not shown) to the auxiliary model
 /// when one is set, else, or when that fails, to `fallback` with its model.
 /// The reply's text, trimmed.
-pub(crate) fn side_task_text(
+pub fn side_task_text(
     runtime: &tokio::runtime::Runtime,
     mut request: MessageRequest,
     fallback: Option<(&str, &ApiProviderClient)>,
@@ -281,7 +108,7 @@ pub(crate) fn side_task_text(
 /// A side question (`/btw`, `/recap`) about `session`, answered by the
 /// auxiliary model without tools. `None` when no auxiliary model is set or
 /// it fails, so the caller asks the main model instead.
-pub(crate) fn auxiliary_side_answer(
+pub fn auxiliary_side_answer(
     session: &runtime::Session,
     system_prompt: &[String],
     prompt: &str,
@@ -319,10 +146,7 @@ pub(crate) fn auxiliary_side_answer(
 /// used when a session that started on a hosted model (with every tool)
 /// falls back to a local one: a local model reads all ~60 tool descriptions
 /// about five times slower. `None` for hosted models or without the list.
-pub(crate) fn local_core_tools(
-    model: &str,
-    registry: &GlobalToolRegistry,
-) -> Option<AllowedToolSet> {
+pub fn local_core_tools(model: &str, registry: &GlobalToolRegistry) -> Option<AllowedToolSet> {
     if !model.starts_with("local/") {
         return None;
     }
@@ -340,11 +164,11 @@ pub(crate) fn local_core_tools(
 /// a 32k local window the full descriptions of every tool took ~7k tokens of
 /// each request, leaving so little room that every file read forced a
 /// compaction and the model read the file again.
-pub(crate) const DEFER_TOOLS_WINDOW: u32 = 65_536;
+pub const DEFER_TOOLS_WINDOW: u32 = 65_536;
 
 /// Tools always sent with their full description; the rest of the enabled
 /// tools are listed by name in `ToolSearch` until it loads them.
-pub(crate) const ALWAYS_LOADED_TOOLS: &[&str] = &[
+pub const ALWAYS_LOADED_TOOLS: &[&str] = &[
     "bash",
     "bash_output",
     "kill_shell",
@@ -372,17 +196,17 @@ pub(crate) const ALWAYS_LOADED_TOOLS: &[&str] = &[
 ];
 
 /// Tools never sent to a model (they exist for ene's own tests).
-pub(crate) const NEVER_SENT_TOOLS: &[&str] = &["TestingPermission"];
+pub const NEVER_SENT_TOOLS: &[&str] = &["TestingPermission"];
 
 /// Models that refused an image in this process (the catalog did not say,
 /// or was wrong); later requests send them images as text.
-pub(crate) static NO_IMAGE_MODELS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+pub static NO_IMAGE_MODELS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Whether requests to `model` carry images: not when the catalog lists it
 /// as text only, or it refused one before. A screenshot sent to Nemotron 3
 /// Ultra (text only) got "404 No endpoints found that support image input",
 /// and the turn stopped there.
-pub(crate) fn sends_images(model: &str) -> bool {
+pub fn sends_images(model: &str) -> bool {
     if NO_IMAGE_MODELS
         .lock()
         .is_ok_and(|models| models.contains(model))
@@ -394,12 +218,12 @@ pub(crate) fn sends_images(model: &str) -> bool {
 
 /// Reply budgets lowered to what the account can pay for (OpenRouter's 402
 /// "can only afford N"), by model, for the rest of the process.
-pub(crate) static AFFORDABLE_REPLY_BUDGETS: Mutex<std::collections::BTreeMap<String, u32>> =
+pub static AFFORDABLE_REPLY_BUDGETS: Mutex<std::collections::BTreeMap<String, u32>> =
     Mutex::new(std::collections::BTreeMap::new());
 
 /// The `max_tokens` a request to `model` asks for: the model's budget, or
 /// less when the account could not pay for that much.
-pub(crate) fn reply_budget(model: &str) -> u32 {
+pub fn reply_budget(model: &str) -> u32 {
     let budget = max_tokens_for_model(model);
     AFFORDABLE_REPLY_BUDGETS
         .lock()
@@ -414,7 +238,7 @@ pub(crate) fn reply_budget(model: &str) -> u32 {
 /// switches: Qwen4's template raises "Conflicting thinking settings" when
 /// `enable_thinking` is false but the server's default `reasoning_effort`
 /// (llama-gpu sets "high") is not "off"; templates without the key ignore it.
-pub(crate) fn local_thinking_extra_body(
+pub fn local_thinking_extra_body(
     model: &str,
     follows_thinking_cut_off: bool,
 ) -> std::collections::BTreeMap<String, serde_json::Value> {
@@ -446,13 +270,13 @@ pub(crate) fn local_thinking_extra_body(
 }
 
 /// Deferred tools `ToolSearch` has loaded in this process (canonical names).
-pub(crate) static LOADED_TOOLS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+pub static LOADED_TOOLS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Whether the specialised tools go by name only (in `ToolSearch`) for
 /// every model, as Claude Code does, unless `ENE_DEFER_TOOLS=0`. Hosted
 /// models used to get all 87 in full (~15k tokens a request): Nemotron
 /// picked from them poorly and told the user it had no tool for the web.
-pub(crate) fn defers_tools(_model: &str) -> bool {
+pub fn defers_tools(_model: &str) -> bool {
     env::var("ENE_DEFER_TOOLS").map_or(true, |value| {
         !matches!(value.trim(), "0" | "false" | "off" | "no")
     })
@@ -462,7 +286,7 @@ pub(crate) fn defers_tools(_model: &str) -> bool {
 /// (the launcher's short list for a local fallback model), without the
 /// test-only ones, deferred into `ToolSearch` unless that is turned off.
 /// Shared by the request and `/context`, so the report matches what is sent.
-pub(crate) fn sent_tool_definitions(
+pub fn sent_tool_definitions(
     registry: &GlobalToolRegistry,
     model: &str,
     allowed_tools: Option<&AllowedToolSet>,
@@ -481,7 +305,7 @@ pub(crate) fn sent_tool_definitions(
 
 /// For a small window: the always-loaded and already loaded tools in full,
 /// plus `ToolSearch` naming the others. Unchanged when nothing is deferred.
-pub(crate) fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
+pub fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
     let loaded = LOADED_TOOLS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -534,21 +358,21 @@ pub(crate) fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<To
 
 /// How long the main session stays on its fallback model before trying the
 /// configured one again.
-pub(crate) const FALLBACK_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+pub const FALLBACK_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
 /// The main session's switch to a fallback model: from which model, to which,
 /// until when, and the client for it. Global so it outlives the runtime,
 /// which is rebuilt for every turn and model change.
-pub(crate) struct FallbackSwitch {
-    pub(crate) primary: String,
-    pub(crate) fallback: String,
-    pub(crate) until: Instant,
-    pub(crate) client: ApiProviderClient,
+pub struct FallbackSwitch {
+    pub primary: String,
+    pub fallback: String,
+    pub until: Instant,
+    pub client: ApiProviderClient,
 }
 
-pub(crate) static FALLBACK: Mutex<Option<FallbackSwitch>> = Mutex::new(None);
+pub static FALLBACK: Mutex<Option<FallbackSwitch>> = Mutex::new(None);
 
-pub(crate) fn format_user_visible_api_error(session_id: &str, error: &api::ApiError) -> String {
+pub fn format_user_visible_api_error(session_id: &str, error: &api::ApiError) -> String {
     if error.is_context_window_failure() {
         format_context_window_blocked_error(session_id, error)
     } else if error.is_generic_fatal_wrapper() {
@@ -567,10 +391,7 @@ pub(crate) fn format_user_visible_api_error(session_id: &str, error: &api::ApiEr
     }
 }
 
-pub(crate) fn format_context_window_blocked_error(
-    session_id: &str,
-    error: &api::ApiError,
-) -> String {
+pub fn format_context_window_blocked_error(session_id: &str, error: &api::ApiError) -> String {
     let mut lines = vec![
         "Context window blocked".to_string(),
         "  Failure class    context_window_blocked".to_string(),
@@ -604,10 +425,7 @@ pub(crate) fn format_context_window_blocked_error(
         api::ApiError::Api { message, body, .. } => {
             let detail = message.as_deref().unwrap_or(body).trim();
             if !detail.is_empty() {
-                lines.push(format!(
-                    "  Detail           {}",
-                    truncate_for_summary(detail, 120)
-                ));
+                lines.push(format!("  Detail           {}", shortened(detail, 120)));
             }
         }
         api::ApiError::RetriesExhausted { last_error, .. } => {
@@ -617,10 +435,7 @@ pub(crate) fn format_context_window_blocked_error(
             }
             .trim();
             if !detail.is_empty() {
-                lines.push(format!(
-                    "  Detail           {}",
-                    truncate_for_summary(detail, 120)
-                ));
+                lines.push(format!("  Detail           {}", shortened(detail, 120)));
             }
         }
         _ => {}
@@ -652,7 +467,7 @@ pub(crate) fn format_context_window_blocked_error(
 ///   - "exceeds the available context size (81920 tokens)"
 ///   - "context size (128000 tokens)"
 ///   - "maximum context length is 200000 tokens"
-pub(crate) fn extract_context_window_tokens_from_error(error_str: &str) -> Option<u32> {
+pub fn extract_context_window_tokens_from_error(error_str: &str) -> Option<u32> {
     // Pattern: "(NNNNNN tokens)" appearing after context-size markers
     for line in error_str.lines() {
         let lowered = line.to_ascii_lowercase();
@@ -705,7 +520,7 @@ pub(crate) fn extract_context_window_tokens_from_error(error_str: &str) -> Optio
 
 /// The fallback models for `model`: `providerFallbacks.fallbacks` in
 /// settings, aliases resolved, without `model` itself.
-pub(crate) fn fallback_models_for(model: &str) -> Vec<String> {
+pub fn fallback_models_for(model: &str) -> Vec<String> {
     let Some(config) = env::current_dir()
         .ok()
         .and_then(|cwd| ConfigLoader::default_for(&cwd).load().ok())
@@ -724,7 +539,7 @@ pub(crate) fn fallback_models_for(model: &str) -> Vec<String> {
 /// The model that answers for `configured` right now: its fallback while a
 /// switch is active, else itself. Tool results are sized for this one: a
 /// 1M-token model's 100k-character reads overflow its 32k local fallback.
-pub(crate) fn answering_model(configured: Option<&str>) -> Option<String> {
+pub fn answering_model(configured: Option<&str>) -> Option<String> {
     let configured = configured?;
     let state = FALLBACK
         .lock()
@@ -740,10 +555,7 @@ pub(crate) fn answering_model(configured: Option<&str>) -> Option<String> {
 /// The fallback in use for `primary`, if its cooldown is still running.
 /// Once it ends, says so and returns `None` so the configured model is
 /// tried again.
-pub(crate) fn active_fallback(
-    primary: &str,
-    announce: bool,
-) -> Option<(String, ApiProviderClient)> {
+pub fn active_fallback(primary: &str, announce: bool) -> Option<(String, ApiProviderClient)> {
     let mut state = FALLBACK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -752,7 +564,10 @@ pub(crate) fn active_fallback(
         return Some((switch.fallback.clone(), switch.client.clone()));
     }
     if announce {
-        eprintln!("\x1b[2m  Trying {primary} again (the fallback cooldown ended).\x1b[0m");
+        front().model_switched(
+            &format!("Trying {primary} again (the fallback cooldown ended)."),
+            true,
+        );
     }
     *state = None;
     None
@@ -761,7 +576,7 @@ pub(crate) fn active_fallback(
 /// Switches the main session from `primary` to its first fallback model
 /// that can be reached, starting its model server (llama-gpu for `local/`
 /// models) when needed. `None` when no fallback is configured or none works.
-pub(crate) fn switch_to_fallback(
+pub fn switch_to_fallback(
     primary: &str,
     reason: &str,
     skip: &[String],
@@ -783,9 +598,12 @@ pub(crate) fn switch_to_fallback(
                 .chars()
                 .take(160)
                 .collect();
-            eprintln!(
-                "\x1b[33m  {primary} failed ({reason}); using {fallback} for the next {} minutes.\x1b[0m",
-                FALLBACK_COOLDOWN.as_secs() / 60
+            front().model_switched(
+                &format!(
+                    "{primary} failed ({reason}); using {fallback} for the next {} minutes.",
+                    FALLBACK_COOLDOWN.as_secs() / 60
+                ),
+                false,
             );
         }
         *FALLBACK
@@ -804,7 +622,7 @@ pub(crate) fn switch_to_fallback(
 /// Failures another model can get past: rate limits, no credit, server
 /// errors, timeouts and stalls, dropped connections. Not a stop by the
 /// user, and not a full context window (compaction handles that).
-pub(crate) fn is_fallback_worthy(error: &str) -> bool {
+pub fn is_fallback_worthy(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     if error.contains(INTERRUPTED_BY_USER)
         || lower.contains("context_window")
@@ -841,12 +659,12 @@ pub(crate) fn is_fallback_worthy(error: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
-pub(crate) fn resolve_cli_auth_source() -> Result<AuthSource, Box<dyn std::error::Error>> {
+pub fn resolve_cli_auth_source() -> Result<AuthSource, Box<dyn std::error::Error>> {
     Ok(resolve_cli_auth_source_for_cwd()?)
 }
 
 #[allow(clippy::result_large_err)]
-pub(crate) fn resolve_cli_auth_source_for_cwd() -> Result<AuthSource, api::ApiError> {
+pub fn resolve_cli_auth_source_for_cwd() -> Result<AuthSource, api::ApiError> {
     resolve_startup_auth_source(|| Ok(None))
 }
 
@@ -854,7 +672,7 @@ pub(crate) fn resolve_cli_auth_source_for_cwd() -> Result<AuthSource, api::ApiEr
 /// server reports at `/props` (llama.cpp's `-c`), else `ENE_CONTEXT_WINDOW`;
 /// otherwise the model's known limit, else what its hosted provider's
 /// `/models` list says (e.g. OpenRouter's `context_length`).
-pub(crate) fn known_context_window(model: &str) -> Option<u32> {
+pub fn known_context_window(model: &str) -> Option<u32> {
     if model.starts_with("local/") {
         api::local_context_window(model)
     } else {
@@ -864,7 +682,7 @@ pub(crate) fn known_context_window(model: &str) -> Option<u32> {
     }
 }
 
-pub(crate) fn final_assistant_text(summary: &runtime::TurnSummary) -> String {
+pub fn final_assistant_text(summary: &runtime::TurnSummary) -> String {
     summary
         .assistant_messages
         .last()
@@ -882,7 +700,7 @@ pub(crate) fn final_assistant_text(summary: &runtime::TurnSummary) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn collect_tool_uses(summary: &runtime::TurnSummary) -> Vec<serde_json::Value> {
+pub fn collect_tool_uses(summary: &runtime::TurnSummary) -> Vec<serde_json::Value> {
     summary
         .assistant_messages
         .iter()
@@ -898,7 +716,7 @@ pub(crate) fn collect_tool_uses(summary: &runtime::TurnSummary) -> Vec<serde_jso
         .collect()
 }
 
-pub(crate) fn collect_tool_results(summary: &runtime::TurnSummary) -> Vec<serde_json::Value> {
+pub fn collect_tool_results(summary: &runtime::TurnSummary) -> Vec<serde_json::Value> {
     summary
         .tool_results
         .iter()
@@ -920,9 +738,7 @@ pub(crate) fn collect_tool_results(summary: &runtime::TurnSummary) -> Vec<serde_
         .collect()
 }
 
-pub(crate) fn collect_prompt_cache_events(
-    summary: &runtime::TurnSummary,
-) -> Vec<serde_json::Value> {
+pub fn collect_prompt_cache_events(summary: &runtime::TurnSummary) -> Vec<serde_json::Value> {
     summary
         .prompt_cache_events
         .iter()
@@ -936,25 +752,4 @@ pub(crate) fn collect_prompt_cache_events(
             })
         })
         .collect()
-}
-
-/// Slash commands that are registered in the spec list but not yet implemented
-/// in this build. Used to filter both REPL completions and help output so the
-/// discovery surface only shows commands that actually work (ROADMAP #39).
-pub(crate) const STUB_COMMANDS: &[&str] = &[];
-
-#[cfg(test)]
-mod edit_preview_tests {
-    #[test]
-    fn an_edit_inside_a_line_shows_whole_lines_with_their_numbers() {
-        let file = std::env::temp_dir().join(format!("ene-edit-preview-{}", std::process::id()));
-        std::fs::write(&file, "a\nb\nc\nd\nlet x = 1;\nend\n").expect("write");
-        let hunk = super::edit_preview(&file.display().to_string(), "x = 1", "x = 2");
-        std::fs::remove_file(&file).expect("remove");
-        assert_eq!(hunk.new_start, 2);
-        assert_eq!(
-            hunk.lines,
-            [" b", " c", " d", "-let x = 1;", "+let x = 2;", " end"]
-        );
-    }
 }

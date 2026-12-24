@@ -18,12 +18,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 /// Names the session file a background process continues.
-pub(crate) const SESSION_ENV: &str = "ENE_BACKGROUND_SESSION";
+pub const SESSION_ENV: &str = "ENE_BACKGROUND_SESSION";
 /// Names the background entry a process reports to.
-pub(crate) const ID_ENV: &str = "ENE_BACKGROUND_ID";
+pub const ID_ENV: &str = "ENE_BACKGROUND_ID";
 
 /// The prompt used when `/background` gets none.
-pub(crate) const CONTINUE_PROMPT: &str = "You are now running as a background session: the user moved this conversation to the background and is not watching. Continue the task you were working on and finish it. Nobody can answer questions or approve actions, so work with what you are allowed to do, and end with a short summary of what you did and anything left open.";
+pub const CONTINUE_PROMPT: &str = "You are now running as a background session: the user moved this conversation to the background and is not watching. Continue the task you were working on and finish it. Nobody can answer questions or approve actions, so work with what you are allowed to do, and end with a short summary of what you did and anything left open.";
 
 fn dir() -> PathBuf {
     runtime::default_config_home().join("background")
@@ -37,17 +37,17 @@ fn now() -> u64 {
 
 /// A background session's entry.
 #[derive(Debug, Clone)]
-pub(crate) struct Entry {
-    pub(crate) id: String,
-    pub(crate) pid: u32,
-    pub(crate) session_id: String,
-    pub(crate) prompt: String,
-    pub(crate) cwd: String,
-    pub(crate) log: PathBuf,
-    pub(crate) started: u64,
+pub struct Entry {
+    pub id: String,
+    pub pid: u32,
+    pub session_id: String,
+    pub prompt: String,
+    pub cwd: String,
+    pub log: PathBuf,
+    pub started: u64,
     /// `running`, `done`, `failed` or `stopped`.
-    pub(crate) status: String,
-    pub(crate) notified: bool,
+    pub status: String,
+    pub notified: bool,
 }
 
 impl Entry {
@@ -123,7 +123,7 @@ fn process_alive(pid: u32) -> bool {
 }
 
 /// All entries, newest first.
-pub(crate) fn entries() -> Vec<Entry> {
+pub fn entries() -> Vec<Entry> {
     let Ok(read) = fs::read_dir(dir()) else {
         return Vec::new();
     };
@@ -141,17 +141,17 @@ pub(crate) fn entries() -> Vec<Entry> {
 }
 
 /// What starting a background session needs from the current one.
-pub(crate) struct Launch<'a> {
-    pub(crate) session_id: &'a str,
-    pub(crate) session_path: &'a Path,
-    pub(crate) prompt: &'a str,
-    pub(crate) model: &'a str,
-    pub(crate) permission_mode: &'a str,
-    pub(crate) allowed_tools: Option<String>,
+pub struct Launch<'a> {
+    pub session_id: &'a str,
+    pub session_path: &'a Path,
+    pub prompt: &'a str,
+    pub model: &'a str,
+    pub permission_mode: &'a str,
+    pub allowed_tools: Option<String>,
 }
 
 /// Starts a background ene process continuing the session.
-pub(crate) fn launch(launch: &Launch<'_>) -> Result<Entry, Box<dyn std::error::Error>> {
+pub fn launch(launch: &Launch<'_>) -> Result<Entry, Box<dyn std::error::Error>> {
     let id = format!("bg-{}", now() % 1_000_000);
     fs::create_dir_all(dir())?;
     let log = dir().join(format!("{id}.log"));
@@ -198,7 +198,7 @@ pub(crate) fn launch(launch: &Launch<'_>) -> Result<Entry, Box<dyn std::error::E
 }
 
 /// Called by the background process when its turn ends.
-pub(crate) fn report_finished(ok: bool) {
+pub fn report_finished(ok: bool) {
     let Ok(id) = std::env::var(ID_ENV) else {
         return;
     };
@@ -212,7 +212,7 @@ pub(crate) fn report_finished(ok: bool) {
 }
 
 /// Finished sessions not announced yet; marks them announced.
-pub(crate) fn take_finished() -> Vec<Entry> {
+pub fn take_finished() -> Vec<Entry> {
     entries()
         .into_iter()
         .filter(|entry| entry.status != "running" && !entry.notified)
@@ -225,7 +225,7 @@ pub(crate) fn take_finished() -> Vec<Entry> {
 }
 
 /// Stops a running background session (its whole process group).
-pub(crate) fn stop(id: &str) -> Result<Entry, String> {
+pub fn stop(id: &str) -> Result<Entry, String> {
     let mut entry = entries()
         .into_iter()
         .find(|entry| entry.id == id || entry.session_id == id)
@@ -259,7 +259,7 @@ fn age(started: u64) -> String {
 }
 
 /// The `/list-agents` lines for background sessions.
-pub(crate) fn render(entries: &[Entry]) -> Vec<String> {
+pub fn render(entries: &[Entry]) -> Vec<String> {
     entries
         .iter()
         .take(20)

@@ -4,29 +4,28 @@
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
+use front_end::Activity;
 
-pub(crate) struct CliToolExecutor {
-    pub(crate) renderer: TerminalRenderer,
-    pub(crate) emit_output: bool,
-    pub(crate) allowed_tools: Option<AllowedToolSet>,
-    pub(crate) tool_registry: GlobalToolRegistry,
-    pub(crate) mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
+pub struct CliToolExecutor {
+    pub emit_output: bool,
+    pub allowed_tools: Option<AllowedToolSet>,
+    pub tool_registry: GlobalToolRegistry,
+    pub mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
     /// The previous call (name, input, result) and how many times in a row
     /// it came back unchanged, so a model stuck repeating it gets told.
-    pub(crate) last_call: Mutex<Option<(String, String, String, usize)>>,
+    pub last_call: Mutex<Option<(String, String, String, usize)>>,
     /// The model the results go to; sizes `read_file` pages to its window.
-    pub(crate) model: Option<String>,
+    pub model: Option<String>,
 }
 
 impl CliToolExecutor {
-    pub(crate) fn new(
+    pub fn new(
         allowed_tools: Option<AllowedToolSet>,
         emit_output: bool,
         tool_registry: GlobalToolRegistry,
         mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
     ) -> Self {
         Self {
-            renderer: TerminalRenderer::new(),
             emit_output,
             allowed_tools,
             tool_registry,
@@ -36,7 +35,7 @@ impl CliToolExecutor {
         }
     }
 
-    pub(crate) fn with_model(mut self, model: &str) -> Self {
+    pub fn with_model(mut self, model: &str) -> Self {
         self.model = Some(model.to_string());
         self
     }
@@ -46,11 +45,7 @@ impl CliToolExecutor {
     /// input asking for it. Qwen re-sent the same call six times in a row,
     /// thinking "it always returns lines 1-465, let me read from 465" but
     /// never adding the offset.
-    pub(crate) fn next_page_instead(
-        &self,
-        tool_name: &str,
-        input: &str,
-    ) -> Option<(usize, String)> {
+    pub fn next_page_instead(&self, tool_name: &str, input: &str) -> Option<(usize, String)> {
         if tool_name != "read_file" {
             return None;
         }
@@ -87,12 +82,7 @@ impl CliToolExecutor {
     /// Appends a note when this exact call returned this exact result last
     /// time too. Small local models otherwise re-issue a call whose output
     /// they misread (e.g. a truncated file) until the turn runs out.
-    pub(crate) fn note_repeated_call(
-        &self,
-        tool_name: &str,
-        input: &str,
-        output: String,
-    ) -> String {
+    pub fn note_repeated_call(&self, tool_name: &str, input: &str, output: String) -> String {
         let Ok(mut last) = self.last_call.lock() else {
             return output;
         };
@@ -133,7 +123,7 @@ impl CliToolExecutor {
 
     /// [`read_file_outline_for_model`], unless the previous call was this
     /// same read and got the outline: asked again, the model gets the page.
-    pub(crate) fn outline_instead(
+    pub fn outline_instead(
         &self,
         input: &str,
         output: &str,
@@ -153,10 +143,7 @@ impl CliToolExecutor {
         read_file_outline_for_model(input, output, budget)
     }
 
-    pub(crate) fn execute_search_tool(
-        &self,
-        value: serde_json::Value,
-    ) -> Result<String, ToolError> {
+    pub fn execute_search_tool(&self, value: serde_json::Value) -> Result<String, ToolError> {
         let input: ToolSearchRequest = serde_json::from_value(value)
             .map_err(|error| ToolError::new(format!("invalid tool input JSON: {error}")))?;
         let (pending_mcp_servers, mcp_degraded) =
@@ -208,7 +195,7 @@ impl CliToolExecutor {
         serde_json::to_string_pretty(&result).map_err(|error| ToolError::new(error.to_string()))
     }
 
-    pub(crate) fn execute_runtime_tool(
+    pub fn execute_runtime_tool(
         &self,
         tool_name: &str,
         value: serde_json::Value,
@@ -224,7 +211,7 @@ impl CliToolExecutor {
 
 /// Runs one MCP runtime tool (a server tool or the MCP wrapper tools) on
 /// the session's MCP state.
-pub(crate) fn run_mcp_tool(
+pub fn run_mcp_tool(
     mcp_state: &Mutex<RuntimeMcpState>,
     tool_name: &str,
     value: serde_json::Value,
@@ -322,7 +309,7 @@ impl ToolExecutor for CliToolExecutor {
 impl CliToolExecutor {
     /// One call, as [`ToolExecutor::execute`] runs it; through a shared
     /// reference so the engine can run calls at the same time.
-    pub(crate) fn run_call(&self, tool_name: &str, input: &str) -> Result<String, ToolError> {
+    pub fn run_call(&self, tool_name: &str, input: &str) -> Result<String, ToolError> {
         let _timer = self.emit_output.then(step_stats::ToolTimer::start);
         let tool_name = &self.resolve_tool_name(tool_name);
         self.check_allowed(tool_name)?;
@@ -350,8 +337,11 @@ impl CliToolExecutor {
             return front().ask_user(&value).map_err(ToolError::new);
         }
         if self.emit_output {
-            runtime::turn_keys::begin_tool(&tool_activity_label(tool_name, input));
-            render::start_thinking(&format!("running {tool_name}"));
+            front().activity(Activity::Tool {
+                name: tool_name,
+                input,
+            });
+            front().working(&format!("running {tool_name}"));
         }
         let result = if tool_name == "ToolSearch" {
             self.execute_search_tool(value)
@@ -362,8 +352,8 @@ impl CliToolExecutor {
                 .execute(tool_name, &value)
                 .map_err(ToolError::new)
         };
-        render::stop_thinking();
-        runtime::turn_keys::end_tool();
+        front().working_done();
+        front().activity_done();
         self.report_result(tool_name, input, result)
     }
 }

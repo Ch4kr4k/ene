@@ -204,7 +204,7 @@ impl LiveCli {
                 crate::render::current_theme().as_str(),
             ),
             SlashCommand::OutputStyle { style: None } => {
-                let styles = crate::claude_commands::all_styles();
+                let styles = crate::all_styles();
                 let current = self
                     .output_style
                     .as_ref()
@@ -302,7 +302,7 @@ impl LiveCli {
             SlashCommand::Config { section: None } => config_menu(),
             SlashCommand::Mcp { action: None, .. } => {
                 let config = runtime::ConfigLoader::default_for(env::current_dir()?).load()?;
-                let off = crate::command_actions::disabled_servers(&config);
+                let off = crate::disabled_servers(&config);
                 let names = config.mcp().servers().keys().map(String::as_str);
                 match mcp_menu(names, &off) {
                     Some(menu) => menu,

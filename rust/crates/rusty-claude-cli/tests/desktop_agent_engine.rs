@@ -284,3 +284,39 @@ fn desktop_agent_asks_the_app_the_models_question() {
     assert!(text(&events).contains("answered"), "{events:#?}");
     assert_eq!(of(&events, "turn_end")[0]["status"], "done");
 }
+
+/// A slash command's output is captured from stdout; an event sent
+/// meanwhile (the first `background` one, by another thread) stays an event.
+#[test]
+fn slash_command_output_never_holds_an_event() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(MockAnthropicService::spawn()).unwrap();
+    for _ in 0..8 {
+        let root = temp_dir("slash");
+        let mut agent = Agent::start(&root, &server.base_url(), "read-only", "read_file");
+        agent.send(&json!({"cmd": "prompt", "text": "/cost"}));
+        let mut events = agent.until("notice");
+        let notice = events.last().unwrap()["text"].as_str().unwrap().to_string();
+        assert!(notice.starts_with("Cost"), "{notice}");
+        if of(&events, "background").is_empty() {
+            events = agent.until("background");
+        }
+        assert_eq!(of(&events, "background").len(), 1);
+    }
+}
+
+/// The binary hands its build date to the chat's system prompt.
+#[test]
+fn the_model_is_told_a_date() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(MockAnthropicService::spawn()).unwrap();
+    let root = temp_dir("date");
+    let mut agent = Agent::start(&root, &server.base_url(), "read-only", "read_file");
+    agent.turn("streaming_text", "deny");
+    let requests = runtime.block_on(server.captured_requests());
+    let request = requests
+        .iter()
+        .find(|request| request.raw_body.contains("Today's date is"))
+        .expect("a request with the date");
+    assert!(!request.raw_body.contains("Today's date is unknown"));
+}

@@ -6,50 +6,6 @@
 use crate::*;
 
 impl LiveCli {
-    pub(crate) fn persist_session(&self) -> Result<(), Box<dyn std::error::Error>> {
-        self.runtime.session().save_to_path(&self.session.path)?;
-        Ok(())
-    }
-
-    /// For [`ene_engine::TurnControl::checkpoint`]: each step of a running
-    /// turn is written next to the session file, so killing ene (or a
-    /// crash) mid-turn loses at most the step that was running.
-    pub(crate) fn inflight_checkpoint(&self) -> Box<dyn FnMut(Vec<ConversationMessage>)> {
-        let path = self.session.path.clone();
-        let mut warned = false;
-        Box::new(move |messages| {
-            if let Err(error) = runtime::write_inflight(&path, &messages) {
-                if !std::mem::replace(&mut warned, true) {
-                    eprintln!("warning: could not save the running turn's steps: {error}");
-                }
-            }
-        })
-    }
-
-    /// The run's messages are in the session: its checkpoint is not needed.
-    pub(crate) fn clear_inflight(&self) {
-        let _ = fs::remove_file(runtime::inflight_path(&self.session.path));
-    }
-
-    /// Adds the steps of a turn that never finished (ene was killed or
-    /// crashed in it) to the session, and says so.
-    pub(crate) fn recover_inflight(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if !runtime::inflight_path(&self.session.path).exists() {
-            return Ok(());
-        }
-        let path = self.session.path.clone();
-        let recovered = self.runtime.session_mut().recover_inflight(&path)?;
-        if recovered > 0 {
-            // The cut-off turn never reached its end-of-turn review.
-            crate::learning::mark_pending();
-            self.persist_session()?;
-            eprintln!(
-                "recovered {recovered} message(s) of a turn that was cut off (ene stopped while it ran)"
-            );
-        }
-        Ok(())
-    }
-
     pub(crate) fn record_prompt_history(&mut self, prompt: &str) {
         let timestamp_ms = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -188,30 +144,6 @@ impl LiveCli {
             format_permissions_switch_report(&previous, normalized)
         );
         Ok(true)
-    }
-
-    /// Rebuilds the runtime so `mode` applies to the next tool calls.
-    pub(crate) fn apply_permission_mode(
-        &mut self,
-        mode: PermissionMode,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.permission_mode = mode;
-        self.rebuild_runtime()
-    }
-
-    /// Rebuilds the runtime from the current session, system prompt and
-    /// permission mode.
-    pub(crate) fn rebuild_runtime(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let session = self.runtime.session().clone();
-        let runtime = build_runtime(
-            session,
-            &self.session.id,
-            self.model.clone(),
-            true,
-            self.allowed_tools.clone(),
-            self.permission_mode,
-        )?;
-        self.replace_runtime(runtime)
     }
 
     /// `# note`: appends the note to the user's AGENTS.md (like Claude
@@ -358,27 +290,6 @@ impl LiveCli {
         self.replace_runtime(runtime)?;
         runtime::turn_keys::screen::clear_conversation();
         Ok(())
-    }
-
-    /// Like `start_fresh_session`, for a fresh `/goal` round: the screen
-    /// keeps the earlier rounds. Returns the previous session's id.
-    pub(crate) fn start_goal_round_session(
-        &mut self,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let previous = self.session.id.clone();
-        self.persist_session()?;
-        let session_state = new_cli_session()?;
-        self.session = create_managed_session_handle(&session_state.session_id)?;
-        let runtime = build_runtime(
-            session_state.with_persistence_path(self.session.path.clone()),
-            &self.session.id,
-            self.model.clone(),
-            true,
-            self.allowed_tools.clone(),
-            self.permission_mode,
-        )?;
-        self.replace_runtime(runtime)?;
-        Ok(previous)
     }
 
     pub(crate) fn clear_session(
@@ -629,18 +540,5 @@ impl LiveCli {
             self.reload_runtime_features()?;
         }
         Ok(false)
-    }
-
-    pub(crate) fn reload_runtime_features(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let runtime = build_runtime(
-            self.runtime.session().clone(),
-            &self.session.id,
-            self.model.clone(),
-            true,
-            self.allowed_tools.clone(),
-            self.permission_mode,
-        )?;
-        self.replace_runtime(runtime)?;
-        self.persist_session()
     }
 }

@@ -6,15 +6,15 @@
 use crate::*;
 
 /// The model client a session keeps for compaction summaries.
-pub(crate) struct AnthropicRuntimeClient {
-    pub(crate) runtime: tokio::runtime::Runtime,
-    pub(crate) client: ApiProviderClient,
-    pub(crate) model: String,
-    pub(crate) emit_output: bool,
+pub struct AnthropicRuntimeClient {
+    pub runtime: tokio::runtime::Runtime,
+    pub client: ApiProviderClient,
+    pub model: String,
+    pub emit_output: bool,
 }
 
 impl AnthropicRuntimeClient {
-    pub(crate) fn new(
+    pub fn new(
         session_id: &str,
         model: String,
         emit_output: bool,
@@ -67,12 +67,12 @@ impl ApiClient for AnthropicRuntimeClient {
             ..Default::default()
         };
         if self.emit_output {
-            render::start_thinking("summarizing the conversation");
+            front().working("summarizing the conversation");
         }
         let fallback = (!main_local || local_writes).then_some((self.model.as_str(), &self.client));
         let text = side_task_text(&self.runtime, request, fallback);
         if self.emit_output {
-            render::stop_thinking();
+            front().working_done();
         }
         // A reply without a section heading is not a summary (a small model
         // may go on with the task instead); the one built from the messages
@@ -129,7 +129,7 @@ fn fit_transcript(transcript: &str, system: &str, window: u32, max_tokens: u32) 
 /// ene's base URL and a session-scoped prompt cache, the OpenAI-compatible
 /// backends from their env; with a fallback configured, a failing provider
 /// is given up on quickly instead of retried for minutes.
-pub(crate) fn turn_client(
+pub fn turn_client(
     model: &str,
     session_id: &str,
 ) -> Result<ApiProviderClient, Box<dyn std::error::Error>> {

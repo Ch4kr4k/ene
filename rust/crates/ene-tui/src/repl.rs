@@ -92,7 +92,7 @@ pub(crate) fn run_repl(
         }
         editor.set_completions(cli.repl_completion_candidates().unwrap_or_default());
         claude_commands::announce_finished_background();
-        learning::print_notices();
+        terminal::print_learning_notices();
         // The turn may have changed what an open pane shows.
         panes::refresh_now();
         // A goal saved with this session (after a restart or `/resume`).
@@ -437,4 +437,22 @@ pub(crate) fn credits_hint(error: &str) -> Option<&'static str> {
          Pick a free model with /model (the list marks them; OpenRouter's end in \
          :free), or add credits at the provider.",
     )
+}
+
+/// Keeps Ctrl+C from killing the REPL. During a turn it stops the reply
+/// (see [`HookAbortMonitor`]); at the prompt the line editor reads it as a
+/// key. Anywhere else (compaction, slash commands) it is ignored, as in
+/// Claude Code. Exit with Ctrl+C twice at the prompt, Ctrl+D or `/exit`.
+pub(crate) fn ignore_ctrl_c_in_repl() {
+    let _ = thread::Builder::new()
+        .name("ene-sigint".to_string())
+        .spawn(|| {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+        });
 }

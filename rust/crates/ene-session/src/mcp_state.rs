@@ -1,14 +1,14 @@
 //! The session's runtime
 
 #[allow(clippy::wildcard_imports)]
-use super::*;
+use crate::*;
 
 /// Each MCP server's status after the last connection attempt, for
 /// `WaitForMcpServers`: (name, "connected" or "failed", error).
-pub(crate) static MCP_STATUS: std::sync::Mutex<Vec<(String, String, Option<String>)>> =
+pub static MCP_STATUS: std::sync::Mutex<Vec<(String, String, Option<String>)>> =
     std::sync::Mutex::new(Vec::new());
 
-pub(crate) fn record_mcp_status(servers: &[String], discovery: &runtime::McpToolDiscoveryReport) {
+pub fn record_mcp_status(servers: &[String], discovery: &runtime::McpToolDiscoveryReport) {
     let failure = |name: &str| {
         discovery
             .failed_servers
@@ -47,10 +47,7 @@ pub(crate) fn record_mcp_status(servers: &[String], discovery: &runtime::McpTool
 /// `WaitForMcpServers`: ene connects MCP servers when the session (or
 /// `/mcp reconnect`) builds its runtime, so there is nothing left to wait
 /// for; this reports how each named (or every) server came out.
-pub(crate) fn mcp_wait_report(
-    names: &[String],
-    _timeout: std::time::Duration,
-) -> serde_json::Value {
+pub fn mcp_wait_report(names: &[String], _timeout: std::time::Duration) -> serde_json::Value {
     let rows = MCP_STATUS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -72,7 +69,7 @@ pub(crate) fn mcp_wait_report(
 }
 
 /// `ListAgents`' rows for background ene sessions.
-pub(crate) fn background_session_rows() -> Vec<serde_json::Value> {
+pub fn background_session_rows() -> Vec<serde_json::Value> {
     background::entries()
         .into_iter()
         .map(|entry| {
@@ -87,23 +84,23 @@ pub(crate) fn background_session_rows() -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub(crate) struct RuntimeMcpState {
-    pub(crate) runtime: tokio::runtime::Runtime,
-    pub(crate) manager: McpServerManager,
-    pub(crate) pending_servers: Vec<String>,
-    pub(crate) degraded_report: Option<runtime::McpDegradedReport>,
+pub struct RuntimeMcpState {
+    pub runtime: tokio::runtime::Runtime,
+    pub manager: McpServerManager,
+    pub pending_servers: Vec<String>,
+    pub degraded_report: Option<runtime::McpDegradedReport>,
 }
 
-pub(crate) struct BuiltRuntime {
-    pub(crate) runtime: Option<ConversationRuntime<AnthropicRuntimeClient, CliToolExecutor>>,
-    pub(crate) plugin_registry: PluginRegistry,
-    pub(crate) plugins_active: bool,
-    pub(crate) mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
-    pub(crate) mcp_active: bool,
+pub struct BuiltRuntime {
+    pub runtime: Option<ConversationRuntime<AnthropicRuntimeClient, CliToolExecutor>>,
+    pub plugin_registry: PluginRegistry,
+    pub plugins_active: bool,
+    pub mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
+    pub mcp_active: bool,
 }
 
 impl BuiltRuntime {
-    pub(crate) fn new(
+    pub fn new(
         runtime: ConversationRuntime<AnthropicRuntimeClient, CliToolExecutor>,
         plugin_registry: PluginRegistry,
         mcp_state: Option<Arc<Mutex<RuntimeMcpState>>>,
@@ -117,7 +114,7 @@ impl BuiltRuntime {
         }
     }
 
-    pub(crate) fn shutdown_plugins(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn shutdown_plugins(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.plugins_active {
             self.plugin_registry.shutdown()?;
             self.plugins_active = false;
@@ -125,7 +122,7 @@ impl BuiltRuntime {
         Ok(())
     }
 
-    pub(crate) fn shutdown_mcp(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn shutdown_mcp(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.mcp_active {
             if let Some(mcp_state) = &self.mcp_state {
                 mcp_state
@@ -165,35 +162,35 @@ impl Drop for BuiltRuntime {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ToolSearchRequest {
-    pub(crate) query: String,
-    pub(crate) max_results: Option<usize>,
+pub struct ToolSearchRequest {
+    pub query: String,
+    pub max_results: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct McpToolRequest {
+pub struct McpToolRequest {
     #[serde(rename = "qualifiedName")]
-    pub(crate) qualified_name: Option<String>,
-    pub(crate) tool: Option<String>,
-    pub(crate) arguments: Option<serde_json::Value>,
+    pub qualified_name: Option<String>,
+    pub tool: Option<String>,
+    pub arguments: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ListMcpResourcesRequest {
-    pub(crate) server: Option<String>,
+pub struct ListMcpResourcesRequest {
+    pub server: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ReadMcpResourceRequest {
-    pub(crate) server: String,
-    pub(crate) uri: String,
+pub struct ReadMcpResourceRequest {
+    pub server: String,
+    pub uri: String,
 }
 
 impl RuntimeMcpState {
-    pub(crate) fn new(
+    pub fn new(
         runtime_config: &runtime::RuntimeConfig,
     ) -> Result<Option<(Self, runtime::McpToolDiscoveryReport)>, Box<dyn std::error::Error>> {
-        let disabled = command_actions::disabled_servers(runtime_config);
+        let disabled = disabled_servers(runtime_config);
         let enabled = runtime_config
             .mcp()
             .servers()
@@ -291,22 +288,22 @@ impl RuntimeMcpState {
         )))
     }
 
-    pub(crate) fn shutdown(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn shutdown(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.runtime.block_on(self.manager.shutdown())?;
         Ok(())
     }
 
-    pub(crate) fn pending_servers(&self) -> Option<Vec<String>> {
+    pub fn pending_servers(&self) -> Option<Vec<String>> {
         (!self.pending_servers.is_empty()).then(|| self.pending_servers.clone())
     }
 
-    pub(crate) fn degraded_report(&self) -> Option<runtime::McpDegradedReport> {
+    pub fn degraded_report(&self) -> Option<runtime::McpDegradedReport> {
         self.degraded_report.clone()
     }
 
     /// The prompts every connected server offers, as skills
     /// (`server:name`). Servers without prompts are skipped.
-    pub(crate) fn list_prompts(&mut self) -> Vec<McpPromptSkill> {
+    pub fn list_prompts(&mut self) -> Vec<McpPromptSkill> {
         let mut skills = Vec::new();
         for server in self.server_names() {
             let Ok(result) =
@@ -323,7 +320,7 @@ impl RuntimeMcpState {
     /// Fetches prompt `name` of `server` with `args` (the text after the
     /// command: `key=value` pairs, or the whole text for its first argument)
     /// and returns its messages as one prompt.
-    pub(crate) fn get_prompt(
+    pub fn get_prompt(
         &mut self,
         server: &str,
         name: &str,
@@ -352,7 +349,7 @@ impl RuntimeMcpState {
     }
 
     /// `resources/subscribe` (or `unsubscribe`) for `uri` on `server`.
-    pub(crate) fn subscribe_resource(
+    pub fn subscribe_resource(
         &mut self,
         server: &str,
         uri: &str,
@@ -376,11 +373,11 @@ impl RuntimeMcpState {
         })
     }
 
-    pub(crate) fn server_names(&self) -> Vec<String> {
+    pub fn server_names(&self) -> Vec<String> {
         self.manager.server_names()
     }
 
-    pub(crate) fn call_tool(
+    pub fn call_tool(
         &mut self,
         qualified_tool_name: &str,
         arguments: Option<serde_json::Value>,
@@ -406,14 +403,14 @@ impl RuntimeMcpState {
         // asking for a token) and try once more, instead of failing the call.
         let response = match first {
             Err(runtime::McpServerManagerError::Authentication { server_name, .. })
-                if browser_sign_in(&server_name) =>
+                if front().sign_in(&server_name) =>
             {
                 self.runtime
                     .block_on(self.manager.call_tool(qualified_tool_name, arguments))
                     .map_err(|error| ToolError::new(error.to_string()))?
             }
             Err(runtime::McpServerManagerError::Authentication { server_name, .. }) => {
-                let token = crate::ask::ask_secret(&format!(
+                let token = front().ask_secret(&format!(
                     "MCP server `{server_name}` needs you to sign in. Paste an access token for this session (Enter to skip): "
                 ))
                 .filter(|token| !token.trim().is_empty())
@@ -444,10 +441,7 @@ impl RuntimeMcpState {
         serde_json::to_string_pretty(&result).map_err(|error| ToolError::new(error.to_string()))
     }
 
-    pub(crate) fn list_resources_for_server(
-        &mut self,
-        server_name: &str,
-    ) -> Result<String, ToolError> {
+    pub fn list_resources_for_server(&mut self, server_name: &str) -> Result<String, ToolError> {
         let result = self
             .runtime
             .block_on(self.manager.list_resources(server_name))
@@ -459,7 +453,7 @@ impl RuntimeMcpState {
         .map_err(|error| ToolError::new(error.to_string()))
     }
 
-    pub(crate) fn list_resources_for_all_servers(&mut self) -> Result<String, ToolError> {
+    pub fn list_resources_for_all_servers(&mut self) -> Result<String, ToolError> {
         let mut resources = Vec::new();
         let mut failures = Vec::new();
 
@@ -495,11 +489,7 @@ impl RuntimeMcpState {
         .map_err(|error| ToolError::new(error.to_string()))
     }
 
-    pub(crate) fn read_resource(
-        &mut self,
-        server_name: &str,
-        uri: &str,
-    ) -> Result<String, ToolError> {
+    pub fn read_resource(&mut self, server_name: &str, uri: &str) -> Result<String, ToolError> {
         let result = self
             .runtime
             .block_on(self.manager.read_resource(server_name, uri))
@@ -513,7 +503,7 @@ impl RuntimeMcpState {
 }
 
 /// The address and OAuth settings of configured server `name`.
-pub(crate) fn mcp_sign_in_target(name: &str) -> Result<(String, runtime::McpOAuthConfig), String> {
+pub fn mcp_sign_in_target(name: &str) -> Result<(String, runtime::McpOAuthConfig), String> {
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
     let config = ConfigLoader::default_for(cwd)
         .load()
@@ -530,58 +520,7 @@ fn saved_sign_in(server: &str) -> bool {
     mcp_sign_in_target(server).is_ok_and(|(url, _)| runtime::mcp_oauth::signed_in(server, &url))
 }
 
-/// Signs in to `server` in the browser when a user is there. Whether that
-/// worked.
-fn browser_sign_in(server: &str) -> bool {
-    if !runtime::turn_keys::watching() || !io::stdin().is_terminal() {
-        return false;
-    }
-    let Ok((url, oauth)) = mcp_sign_in_target(server) else {
-        return false;
-    };
-    match tools::sign_in_to_mcp_server(server, &url, &oauth) {
-        Ok(()) => true,
-        Err(error) => {
-            println!("{error}");
-            false
-        }
-    }
-}
-
-/// `mcp login <server>` and `mcp logout <server>`.
-pub(crate) fn mcp_login(action: &str, server: &str) -> Result<String, String> {
-    let (url, oauth) = mcp_sign_in_target(server)?;
-    if action == "logout" {
-        return Ok(if runtime::mcp_oauth::sign_out(server, &url)? {
-            format!("Signed out of MCP server `{server}`: its tokens were deleted here.")
-        } else {
-            format!("There is no sign-in to MCP server `{server}`.")
-        });
-    }
-    let abort = runtime::HookAbortSignal::new();
-    let signal = abort.clone();
-    let name = server.to_string();
-    let sign_in = thread::spawn(move || {
-        let _scope = runtime::TurnAbortScope::enter(&signal);
-        tools::sign_in_to_mcp_server(&name, &url, &oauth)
-    });
-    if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        let waited = crate::ask::wait_for(
-            || "Waiting for the browser… (Esc cancels)".to_string(),
-            || sign_in.is_finished().then_some(()),
-            || {},
-        );
-        if !matches!(waited, Ok(Some(()))) {
-            abort.abort();
-        }
-    }
-    sign_in
-        .join()
-        .map_err(|_| "the sign-in stopped unexpectedly".to_string())??;
-    Ok(format!("Signed in to MCP server `{server}`."))
-}
-
-pub(crate) fn build_runtime_mcp_state(
+pub fn build_runtime_mcp_state(
     runtime_config: &runtime::RuntimeConfig,
 ) -> Result<RuntimePluginStateBuildOutput, Box<dyn std::error::Error>> {
     let Some((mcp_state, discovery)) = RuntimeMcpState::new(runtime_config)? else {
@@ -600,7 +539,7 @@ pub(crate) fn build_runtime_mcp_state(
     Ok((Some(Arc::new(Mutex::new(mcp_state))), runtime_tools))
 }
 
-pub(crate) fn mcp_runtime_tool_definition(tool: &runtime::ManagedMcpTool) -> RuntimeToolDefinition {
+pub fn mcp_runtime_tool_definition(tool: &runtime::ManagedMcpTool) -> RuntimeToolDefinition {
     RuntimeToolDefinition {
         name: tool.qualified_name.clone(),
         description: Some(
@@ -618,7 +557,7 @@ pub(crate) fn mcp_runtime_tool_definition(tool: &runtime::ManagedMcpTool) -> Run
     }
 }
 
-pub(crate) fn mcp_wrapper_tool_definitions() -> Vec<RuntimeToolDefinition> {
+pub fn mcp_wrapper_tool_definitions() -> Vec<RuntimeToolDefinition> {
     vec![
         RuntimeToolDefinition {
             name: "MCPTool".to_string(),
@@ -683,7 +622,7 @@ pub(crate) fn mcp_wrapper_tool_definitions() -> Vec<RuntimeToolDefinition> {
     ]
 }
 
-pub(crate) fn permission_mode_for_mcp_tool(tool: &McpTool) -> PermissionMode {
+pub fn permission_mode_for_mcp_tool(tool: &McpTool) -> PermissionMode {
     let read_only = mcp_annotation_flag(tool, "readOnlyHint");
     let destructive = mcp_annotation_flag(tool, "destructiveHint");
     let open_world = mcp_annotation_flag(tool, "openWorldHint");
@@ -697,7 +636,7 @@ pub(crate) fn permission_mode_for_mcp_tool(tool: &McpTool) -> PermissionMode {
     }
 }
 
-pub(crate) fn mcp_annotation_flag(tool: &McpTool, key: &str) -> bool {
+pub fn mcp_annotation_flag(tool: &McpTool, key: &str) -> bool {
     tool.annotations
         .as_ref()
         .and_then(|annotations| annotations.get(key))
@@ -705,40 +644,22 @@ pub(crate) fn mcp_annotation_flag(tool: &McpTool, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Keeps Ctrl+C from killing the REPL. During a turn it stops the reply
-/// (see [`HookAbortMonitor`]); at the prompt the line editor reads it as a
-/// key. Anywhere else (compaction, slash commands) it is ignored, as in
-/// Claude Code. Exit with Ctrl+C twice at the prompt, Ctrl+D or `/exit`.
-pub(crate) fn ignore_ctrl_c_in_repl() {
-    let _ = thread::Builder::new()
-        .name("ene-sigint".to_string())
-        .spawn(|| {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            runtime.block_on(async { while tokio::signal::ctrl_c().await.is_ok() {} });
-        });
-}
-
 /// A prompt an MCP server offers, used as the skill `server:name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct McpPromptSkill {
-    pub(crate) server: String,
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) arguments: Vec<String>,
+pub struct McpPromptSkill {
+    pub server: String,
+    pub name: String,
+    pub description: String,
+    pub arguments: Vec<String>,
 }
 
 impl McpPromptSkill {
-    pub(crate) fn qualified(&self) -> String {
+    pub fn qualified(&self) -> String {
         format!("{}:{}", self.server, self.name)
     }
 }
 
-pub(crate) fn parse_prompt_list(server: &str, result: &serde_json::Value) -> Vec<McpPromptSkill> {
+pub fn parse_prompt_list(server: &str, result: &serde_json::Value) -> Vec<McpPromptSkill> {
     result
         .get("prompts")
         .and_then(serde_json::Value::as_array)
@@ -767,7 +688,7 @@ pub(crate) fn parse_prompt_list(server: &str, result: &serde_json::Value) -> Vec
 
 /// `key=value` pairs when every word is one and names an argument; else the
 /// whole text goes to the first argument.
-pub(crate) fn prompt_arguments(
+pub fn prompt_arguments(
     names: &[String],
     args: &str,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -796,7 +717,7 @@ pub(crate) fn prompt_arguments(
 
 /// The text of a `prompts/get` result: each message's text content, with
 /// its role when there is more than one message.
-pub(crate) fn prompt_text(result: &serde_json::Value) -> String {
+pub fn prompt_text(result: &serde_json::Value) -> String {
     let messages = result
         .get("messages")
         .and_then(serde_json::Value::as_array)

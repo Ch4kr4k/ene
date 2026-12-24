@@ -7,15 +7,6 @@
 use crate::*;
 
 impl LiveCli {
-    pub(crate) fn replace_runtime(
-        &mut self,
-        runtime: BuiltRuntime,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.runtime.shutdown_plugins()?;
-        self.runtime = runtime;
-        Ok(())
-    }
-
     /// Runs one request, wrapped in a checkpoint (REPL only) and prefixed
     /// with notices about background jobs that exited since the last turn.
     pub(crate) fn run_turn(&mut self, input: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -34,7 +25,7 @@ impl LiveCli {
         // A learning review still running would hold a one-slot local
         // server; the user's turn comes first.
         learning::cancel();
-        learning::print_notices();
+        terminal::print_learning_notices();
         step_stats::begin_turn();
         // What a `fork` sub-agent starts from: the finished turns.
         tools::set_fork_seed(
@@ -125,18 +116,6 @@ impl LiveCli {
         }
     }
 
-    pub(crate) fn last_turn_was_stopped(&self) -> bool {
-        self.runtime
-            .session()
-            .messages
-            .last()
-            .is_some_and(|message| {
-                message.blocks.iter().any(|block| {
-                    matches!(block, runtime::ContentBlock::Text { text } if text == "[Request interrupted by user]")
-                })
-            })
-    }
-
     /// One turn on the engine (see `live_engine.rs`).
     pub(crate) fn run_turn_inner(&mut self, input: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.run_engine_turn(input)
@@ -156,12 +135,31 @@ impl LiveCli {
         }
     }
 
+    /// A turn nothing is drawn of; with `--output-format stream-json` its
+    /// messages are printed as they come.
+    fn run_quiet_turn(
+        &mut self,
+        input: &str,
+    ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
+        if !crate::stream_json::requested() {
+            return self.chat.run_quiet_turn_to_stop(input, None);
+        }
+        let session = self.session.id.clone();
+        self.chat.run_quiet_turn_to_stop(
+            input,
+            Some(&|| {
+                let mut messages = crate::stream_json::Messages::new(&session);
+                Box::new(move |added| messages.update(added))
+            }),
+        )
+    }
+
     pub(crate) fn run_prompt_compact(
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let prompt = self.with_context(input);
-        let summary = self.run_quiet_turn_to_stop(&prompt)?;
+        let summary = self.run_quiet_turn(&prompt)?;
         let final_text = final_assistant_text(&summary);
         println!("{final_text}");
         Ok(())
@@ -172,7 +170,7 @@ impl LiveCli {
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let prompt = self.with_context(input);
-        let summary = self.run_quiet_turn_to_stop(&prompt)?;
+        let summary = self.run_quiet_turn(&prompt)?;
         println!(
             "{}",
             json!({
@@ -206,7 +204,7 @@ impl LiveCli {
                 "permission_mode": self.permission_mode.as_str(),
             }));
         }
-        let mut summary = self.run_quiet_turn_to_stop(&prompt)?;
+        let mut summary = self.run_quiet_turn(&prompt)?;
         // Background work the turn started (shell jobs, sub-agents) reports
         // back with a notice; each one starts another turn, as in the REPL.
         // The answers of the turns before the last are `earlier_results`.
@@ -214,7 +212,7 @@ impl LiveCli {
         let deadline = std::time::Instant::now() + background_wait_limit();
         while let Some(notices) = wait_for_background_notices(deadline) {
             earlier_results.push(final_assistant_text(&summary));
-            summary = self.run_quiet_turn_to_stop(&Self::with_job_notices(&notices))?;
+            summary = self.run_quiet_turn(&Chat::with_job_notices(&notices))?;
         }
         let mut report = json!({
             "message": final_assistant_text(&summary),

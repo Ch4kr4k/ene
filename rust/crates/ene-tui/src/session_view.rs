@@ -8,11 +8,10 @@ use std::sync::Mutex;
 use runtime::{estimate_session_tokens, TokenUsage, UsageTracker};
 
 use crate::live_reports::turned_off_features;
-use crate::repl_commands::{
-    compaction_generation, context_breakdown, copy_to_clipboard, message_text,
-};
+use crate::repl_commands::{context_breakdown, copy_to_clipboard, message_text};
 #[allow(clippy::wildcard_imports)]
 use crate::*;
+use ene_session::chat::compaction_generation;
 
 pub(crate) struct SessionView {
     model: String,
