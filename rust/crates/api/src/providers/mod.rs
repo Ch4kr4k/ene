@@ -487,6 +487,15 @@ pub fn preflight_message_request(request: &MessageRequest) -> Result<(), ApiErro
     Ok(())
 }
 
+/// Whether `request` fits a window of `window` tokens even if it has twice
+/// the estimated input tokens.
+pub(crate) fn fits_with_room(request: &MessageRequest, window: u32) -> bool {
+    estimate_message_request_input_tokens(request)
+        .saturating_mul(2)
+        .saturating_add(request.max_tokens)
+        <= window
+}
+
 fn estimate_message_request_input_tokens(request: &MessageRequest) -> u32 {
     let mut estimate = estimate_serialized_tokens(&request.messages);
     estimate = estimate.saturating_add(estimate_serialized_tokens(&request.system));

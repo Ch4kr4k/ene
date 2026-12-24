@@ -3370,9 +3370,11 @@ fn file_tools_reach_paths_outside_the_workspace() {
 }
 
 /// Checks the expansion without changing `HOME`: other tests run at the
-/// same time and may depend on it (a `python3` shim, for example).
+/// same time and may depend on it (a `python3` shim, for example). The lock
+/// keeps those that do change it out.
 #[test]
 fn file_tools_expand_home_in_paths() {
+    let _guard = env_guard();
     let Some(home) = std::env::var_os("HOME") else {
         return;
     };

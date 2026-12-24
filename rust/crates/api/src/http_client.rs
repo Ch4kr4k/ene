@@ -1,3 +1,4 @@
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::error::ApiError;
@@ -176,6 +177,67 @@ pub fn build_http_client_or_default() -> reqwest::Client {
         })
 }
 
+/// [`build_http_client_or_default`] for the model providers: one client per
+/// proxy and timeout settings for the whole process. Every turn makes a new
+/// provider client, and with an HTTP client of its own each would connect
+/// (and shake hands) anew. Requests have to go through [`send`].
+#[must_use]
+pub(crate) fn shared_http_client() -> reqwest::Client {
+    type Shared = Vec<((ProxyConfig, TimeoutConfig), reqwest::Client)>;
+    static CLIENTS: Mutex<Shared> = Mutex::new(Vec::new());
+    let settings = (ProxyConfig::from_env(), TimeoutConfig::from_env());
+    let mut clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, client)) = clients.iter().find(|(known, _)| *known == settings) {
+        return client.clone();
+    }
+    let client = client_builder(&settings.0, &settings.1)
+        .and_then(|builder| Ok(reuse_connections(builder).build()?))
+        .unwrap_or_else(|_| build_http_client_or_default());
+    clients.push((settings, client.clone()));
+    client
+}
+
+/// A kept connection can be dead without the system knowing (the computer
+/// slept, a router forgot it): unanswered data gives up on it after half a
+/// minute, not after the kernel's quarter of an hour, and the request is
+/// tried again on a new one.
+fn reuse_connections(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    let builder = builder.pool_idle_timeout(Duration::from_secs(60));
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let builder = builder.tcp_user_timeout(Duration::from_secs(30));
+    builder
+}
+
+/// Sends `request` on a runtime that lives as long as the process. The task
+/// that serves a connection runs on the runtime the request was sent on; a
+/// turn's own runtime ends with the turn and would close it. Dropping the
+/// future cancels the request.
+pub(crate) async fn send(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    static CONNECTIONS: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    let runtime = CONNECTIONS.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("ene-http")
+            .enable_all()
+            .build()
+            .ok()
+    });
+    let Some(runtime) = runtime else {
+        return request.send().await;
+    };
+    // A JoinSet aborts its task when it is dropped.
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn_on(async move { request.send().await }, runtime.handle());
+    match task.join_next().await {
+        Some(Ok(response)) => response,
+        Some(Err(error)) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(error) => unreachable!("the runtime is never shut down: {error}"),
+        },
+        None => unreachable!("one task was spawned"),
+    }
+}
+
 /// Build a `reqwest::Client` from an explicit [`ProxyConfig`]. Used by tests
 /// and by callers that want to override process-level environment lookups.
 ///
@@ -192,6 +254,13 @@ pub fn build_http_client_with_opts(
     config: &ProxyConfig,
     timeout: &TimeoutConfig,
 ) -> Result<reqwest::Client, ApiError> {
+    Ok(client_builder(config, timeout)?.build()?)
+}
+
+fn client_builder(
+    config: &ProxyConfig,
+    timeout: &TimeoutConfig,
+) -> Result<reqwest::ClientBuilder, ApiError> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .user_agent("ene-rust-tools/0.1")
@@ -227,7 +296,7 @@ pub fn build_http_client_with_opts(
         builder = builder.proxy(proxy);
     }
 
-    Ok(builder.build()?)
+    Ok(builder)
 }
 
 fn first_non_empty<F>(keys: &[&str], lookup: &mut F) -> Option<String>
@@ -445,5 +514,34 @@ mod tests {
         let timeout = TimeoutConfig::from_seconds(5, 120);
         let result = build_http_client_with_opts(&config, &timeout);
         assert!(result.is_ok());
+    }
+
+    /// A stopped turn drops its request: the server must see it go, or a
+    /// local model goes on working for nobody.
+    #[test]
+    fn a_dropped_request_closes_its_connection() {
+        use std::io::Read;
+        use std::time::Duration;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            // Never answers; ends at the client's close.
+            std::io::copy(&mut socket.by_ref(), &mut std::io::sink())
+        });
+        let turn = tokio::runtime::Runtime::new().unwrap();
+        turn.block_on(async {
+            let request = super::shared_http_client().get(url);
+            let waited =
+                tokio::time::timeout(Duration::from_millis(200), super::send(request)).await;
+            assert!(waited.is_err(), "no answer came");
+        });
+        server
+            .join()
+            .unwrap()
+            .expect("closed, not timed out while still open");
     }
 }

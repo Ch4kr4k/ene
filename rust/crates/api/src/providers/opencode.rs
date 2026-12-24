@@ -314,11 +314,11 @@ pub(crate) async fn send_with_account(
 ) -> Result<reqwest::Response, ApiError> {
     let again = request.try_clone();
     let session = fresh_session(None).await?;
-    let response = session.authorize(request).send().await?;
+    let response = crate::http_client::send(session.authorize(request)).await?;
     match again {
         Some(again) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
             let session = fresh_session(Some(session.access_token)).await?;
-            Ok(session.authorize(again).send().await?)
+            Ok(crate::http_client::send(session.authorize(again)).await?)
         }
         _ => Ok(response),
     }

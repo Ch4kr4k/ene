@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use telemetry::{AnalyticsEvent, AnthropicRequestProfile, ClientIdentity, SessionTracer};
 
 use crate::error::ApiError;
-use crate::http_client::build_http_client_or_default;
+use crate::http_client::shared_http_client;
 use crate::prompt_cache::{PromptCache, PromptCacheRecord, PromptCacheStats};
 
 use super::{
@@ -131,7 +131,7 @@ impl AnthropicClient {
     #[must_use]
     pub fn new(api_key: impl Into<String>) -> Self {
         Self {
-            http: build_http_client_or_default(),
+            http: shared_http_client(),
             auth: AuthSource::ApiKey(api_key.into()),
             base_url: DEFAULT_BASE_URL.to_string(),
             max_retries: DEFAULT_MAX_RETRIES,
@@ -147,7 +147,7 @@ impl AnthropicClient {
     #[must_use]
     pub fn from_auth(auth: AuthSource) -> Self {
         Self {
-            http: build_http_client_or_default(),
+            http: shared_http_client(),
             auth,
             base_url: DEFAULT_BASE_URL.to_string(),
             max_retries: DEFAULT_MAX_RETRIES,
@@ -492,7 +492,9 @@ impl AnthropicClient {
         let request_url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
         let request_body = render_standard_messages_body(&self.request_profile, request)?;
         let request_builder = self.build_request(&request_url).json(&request_body);
-        request_builder.send().await.map_err(ApiError::from)
+        crate::http_client::send(request_builder)
+            .await
+            .map_err(ApiError::from)
     }
 
     fn build_request(&self, request_url: &str) -> reqwest::RequestBuilder {
@@ -522,6 +524,12 @@ impl AnthropicClient {
         let Some(limit) = model_token_limit(&request.model) else {
             return Ok(());
         };
+
+        // The estimate takes four bytes for a token; when even two would
+        // leave room, counting cannot change the answer, only delay it.
+        if super::fits_with_room(request, limit.context_window_tokens) {
+            return Ok(());
+        }
 
         // Best-effort refinement using the Anthropic count_tokens endpoint.
         // On any failure (network, parse, auth), fall back to the local
@@ -554,10 +562,8 @@ impl AnthropicClient {
             self.base_url.trim_end_matches('/')
         );
         let request_body = render_standard_messages_body(&self.request_profile, request)?;
-        let response = self
-            .build_request(&request_url)
-            .json(&request_body)
-            .send()
+        let count = self.build_request(&request_url).json(&request_body);
+        let response = crate::http_client::send(count)
             .await
             .map_err(ApiError::from)?;
 

@@ -131,7 +131,13 @@ Key points:
 - **A fresh engine per turn.** Each turn builds its engine from the current
   session and settings (model, effort, permission mode), so per-turn
   settings never leak. The root thread's id is the session id, which keeps
-  the system prompt, and a local server's prompt cache, the same.
+  the system prompt, and a local server's prompt cache, the same. Building
+  it takes about 10 ms; what is slow to set up outlives it: MCP servers and
+  the tool registry belong to the session, and connections to a cloud
+  provider to the process (`api/src/http_client.rs`: `shared_http_client`,
+  and `send`, which runs them on a runtime of their own). A run ends with
+  its reply; only one that used threads, timers or follow-ups first waits
+  `IDLE_GRACE` for a message that may still come.
 - **Parallel tool calls.** The calls of one reply go to the internal
   `parallel_tools` tool (`ene_engine::batch`): each run of consecutive
   read-only calls (`read_file`, `grep_search`, `WebFetch`, …) runs on scoped

@@ -119,7 +119,7 @@ async fn send_message_strips_anthropic_routing_prefix_on_wire() {
                     "\"type\":\"message\",",
                     "\"role\":\"assistant\",",
                     "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],",
-                    "\"model\":\"claude-opus-4-6\",",
+                    "\"model\":\"claude-haiku-4-5\",",
                     "\"stop_reason\":\"end_turn\",",
                     "\"stop_sequence\":null,",
                     "\"usage\":{\"input_tokens\":1,\"output_tokens\":1}",
@@ -133,7 +133,14 @@ async fn send_message_strips_anthropic_routing_prefix_on_wire() {
     let client = AnthropicClient::new("test-key").with_base_url(server.base_url());
     client
         .send_message(&MessageRequest {
-            model: "anthropic/claude-opus-4-6".to_string(),
+            model: "anthropic/claude-haiku-4-5".to_string(),
+            // ~110K tokens of a 200K window: close enough to be counted.
+            messages: vec![InputMessage {
+                role: "user".to_string(),
+                content: vec![InputContentBlock::Text {
+                    text: "x".repeat(440_000),
+                }],
+            }],
             ..sample_request(false)
         })
         .await
@@ -151,8 +158,8 @@ async fn send_message_strips_anthropic_routing_prefix_on_wire() {
         serde_json::from_str(&captured[1].body).expect("request body should be json");
     assert_eq!(captured[0].path, "/v1/messages/count_tokens");
     assert_eq!(captured[1].path, "/v1/messages");
-    assert_eq!(count_tokens_body["model"], json!("claude-opus-4-6"));
-    assert_eq!(messages_body["model"], json!("claude-opus-4-6"));
+    assert_eq!(count_tokens_body["model"], json!("claude-haiku-4-5"));
+    assert_eq!(messages_body["model"], json!("claude-haiku-4-5"));
 }
 
 #[tokio::test]
@@ -979,4 +986,62 @@ fn sample_request(stream: bool) -> MessageRequest {
         stream,
         ..Default::default()
     }
+}
+
+/// Every turn makes a provider client on a runtime of its own; the
+/// connection is still kept. A small request is not counted first either.
+#[test]
+fn turns_share_one_connection_and_small_requests_are_not_counted() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for (connection, socket) in listener.incoming().enumerate() {
+            let log = Arc::clone(&log);
+            std::thread::spawn(move || {
+                let mut socket = BufReader::new(socket.unwrap());
+                loop {
+                    let mut head = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if socket.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        head.push(line.trim().to_ascii_lowercase());
+                    }
+                    let length = head
+                        .iter()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .map_or(0, |length| length.parse().unwrap());
+                    socket.read_exact(&mut vec![0; length]).unwrap();
+                    log.lock().unwrap().push((connection, head[0].clone()));
+                    let body = r#"{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}"#;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket.get_mut().write_all(reply.as_bytes()).unwrap();
+                }
+            });
+        }
+    });
+    for _ in 0..3 {
+        let turn = tokio::runtime::Runtime::new().unwrap();
+        let client = AnthropicClient::new("test-key").with_base_url(&base_url);
+        turn.block_on(client.send_message(&MessageRequest {
+            model: "claude-haiku-4-5".to_string(),
+            ..sample_request(false)
+        }))
+        .expect("reply");
+        turn.shutdown_background();
+        // The connection goes back to the pool just after the reply.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let message = (0, "post /v1/messages http/1.1".to_string());
+    assert_eq!(*seen.lock().unwrap(), vec![message; 3]);
 }

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::ApiError;
-use crate::http_client::{build_http_client_for_local_server, build_http_client_or_default};
+use crate::http_client::{build_http_client_for_local_server, shared_http_client};
 use crate::types::{
     ContentBlockDelta, ContentBlockDeltaEvent, ContentBlockStartEvent, ContentBlockStopEvent,
     InputContentBlock, InputMessage, MessageDelta, MessageDeltaEvent, MessageRequest,
@@ -151,7 +151,7 @@ impl OpenAiCompatClient {
     #[must_use]
     pub fn new(api_key: impl Into<String>, config: OpenAiCompatConfig) -> Self {
         Self {
-            http: build_http_client_or_default(),
+            http: shared_http_client(),
             api_key: api_key.into(),
             opencode_account: false,
             session_id: None,
@@ -472,8 +472,7 @@ impl OpenAiCompatClient {
         if self.opencode_account {
             return super::opencode::send_with_account(post).await;
         }
-        post.bearer_auth(&self.api_key)
-            .send()
+        crate::http_client::send(post.bearer_auth(&self.api_key))
             .await
             .map_err(ApiError::from)
     }

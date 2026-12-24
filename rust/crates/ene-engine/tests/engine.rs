@@ -193,6 +193,24 @@ fn plain_reply_finishes_with_its_text() {
     );
 }
 
+/// Only a run that used threads, timers or follow-ups waits for a message
+/// that may still come. The best of a few runs, for a busy computer.
+#[test]
+fn a_plain_reply_ends_the_run_without_a_wait() {
+    let fastest = (0..5)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            run(PermissionMode::ReadOnly, "hello", |_| text("hi there"));
+            started.elapsed()
+        })
+        .min()
+        .expect("runs");
+    assert!(
+        fastest < std::time::Duration::from_millis(140),
+        "{fastest:?}"
+    );
+}
+
 #[test]
 fn inline_tool_result_loops_back_into_the_same_slice() {
     let dir = tempfile::tempdir().expect("tempdir");

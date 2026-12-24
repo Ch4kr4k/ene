@@ -516,6 +516,13 @@ impl Engine {
         // child's report) may not have restarted its target yet: the run is
         // only over once the system stays idle for IDLE_GRACE.
         let mut idle_deadline: Option<tokio::time::Instant> = None;
+        // A run of the root alone, to which nothing but the prompt was sent
+        // and which used no thread or timer tool, has no such message to
+        // wait for: it is over once its reply is `settled`, that is, the
+        // event of its last completion came after the last tool call.
+        let mut alone = true;
+        let mut settled = false;
+        let mut called_tool = false;
         let mut poll = tokio::time::interval(CONTROL_POLL);
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -527,6 +534,8 @@ impl Engine {
                     if live {
                         seen_live = true;
                         idle_deadline = None;
+                        alone &= thread == root_name;
+                        settled = false;
                         if attached.insert(thread.clone()) {
                             if let Ok(Some(handle)) =
                                 system.thread_handle(&lifecycle.thread_id).await
@@ -544,6 +553,18 @@ impl Engine {
                     context_overflow |= failed_on_overflow(&event, &watch);
                     note_failure(&event, &mut failed);
                     on_event(&event);
+                    if let EngineEvent::Agent { event, .. } = &event {
+                        match event {
+                            AgentEvent::ToolCall { name, .. } => {
+                                called_tool = true;
+                                alone &= !WAKING_TOOLS.contains(&name.as_str());
+                            }
+                            AgentEvent::SubscriptionEvent { .. } => alone = false,
+                            AgentEvent::TextChunk { .. } => called_tool = false,
+                            AgentEvent::CompletionFinished { .. } => settled = !called_tool,
+                            _ => {}
+                        }
+                    }
                     if let (
                         Some(checkpoint),
                         EngineEvent::Agent {
@@ -573,6 +594,7 @@ impl Engine {
                     {
                         for text in guards.take_followups(thread) {
                             idle_deadline = None;
+                            alone = false;
                             let target = ThreadId::from(thread.clone());
                             send_user_text(&sender, &target, text).await?;
                         }
@@ -598,10 +620,19 @@ impl Engine {
                     if let Some(queued) = control.queued_prompts.as_mut() {
                         for text in queued() {
                             idle_deadline = None;
+                            alone = false;
                             send_user_text(&sender, &root_id, text).await?;
                         }
                     }
                 }
+            }
+            if alone && settled && idle_deadline.is_some() && system.is_idle() {
+                // Stopped since the last poll.
+                interrupted = control
+                    .abort
+                    .as_ref()
+                    .is_some_and(HookAbortSignal::is_aborted);
+                break;
             }
         }
         // Interrupts running completions and flushes their partial turns.
@@ -757,7 +788,20 @@ fn token_usage(usage: &Usage) -> runtime::TokenUsage {
     }
 }
 
-/// How long the system must stay idle before a run counts as finished.
+/// Infinity's tools that can bring a message to a thread later on.
+const WAKING_TOOLS: &[&str] = &[
+    "spawn_thread",
+    "report_to_parent",
+    "close_thread",
+    "send_message_to_child",
+    "cancel_subscription",
+    "sleep",
+    "sleep_until",
+    "sleep_until_event_or_input",
+];
+
+/// How long the system must stay idle before a run counts as finished, when
+/// a message could still be on its way.
 const IDLE_GRACE: std::time::Duration = std::time::Duration::from_millis(150);
 
 async fn sleep_until_or_never(deadline: Option<tokio::time::Instant>) {
