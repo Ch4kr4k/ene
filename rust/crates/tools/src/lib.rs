@@ -25,35 +25,77 @@ use runtime::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-fn global_mcp_registry() -> &'static McpToolRegistry {
-    use std::sync::OnceLock;
-    static REGISTRY: OnceLock<McpToolRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(McpToolRegistry::new)
-}
+mod agent;
+mod apply_patch;
+mod arg_coercion;
+mod ask_user;
+mod browser;
+#[cfg(unix)]
+mod code_exec;
+mod code_search;
+mod com;
+mod dev_tools;
+mod download;
+mod external_agent;
+mod files;
+mod git_tools;
+mod github;
+mod hawkscan;
+mod huggingface;
+pub mod leangate;
+pub mod local_tools;
+mod lsp_tool;
+mod mcp_tools;
+mod media;
+pub mod pdf_extract;
+mod pty_tool;
+mod search_fallback;
+mod session_search;
+mod session_tools;
+mod shell;
+mod signals;
+mod skill_shell;
+mod social;
+mod source_adapters;
+mod specs;
+mod tasks;
+mod todo_events;
+mod todo_skill;
+mod tool_search;
+mod web;
+#[cfg(unix)]
+pub mod workflow;
+mod workspace;
 
-fn global_team_registry() -> &'static TeamRegistry {
-    use std::sync::OnceLock;
-    static REGISTRY: OnceLock<TeamRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(TeamRegistry::new)
-}
-
-fn global_cron_registry() -> &'static CronRegistry {
-    use std::sync::OnceLock;
-    static REGISTRY: OnceLock<CronRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(CronRegistry::new)
-}
-
-fn global_task_registry() -> &'static TaskRegistry {
-    use std::sync::OnceLock;
-    static REGISTRY: OnceLock<TaskRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(TaskRegistry::new)
-}
-
-fn global_worker_registry() -> &'static WorkerRegistry {
-    use std::sync::OnceLock;
-    static REGISTRY: OnceLock<WorkerRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(WorkerRegistry::new)
-}
+// The modules of the built-in families see each other's items through here.
+#[allow(unused_imports)]
+pub use agent::*;
+#[allow(unused_imports)]
+pub use ask_user::*;
+#[allow(unused_imports)]
+pub use files::*;
+#[allow(unused_imports)]
+pub use git_tools::*;
+#[allow(unused_imports)]
+pub use mcp_tools::*;
+pub use media::{speech_backend, transcribe};
+pub use session_search::session_files;
+#[allow(unused_imports)]
+pub use session_tools::*;
+#[allow(unused_imports)]
+pub use shell::*;
+#[allow(unused_imports)]
+pub use specs::*;
+#[allow(unused_imports)]
+pub use tasks::*;
+#[allow(unused_imports)]
+pub use todo_skill::*;
+#[allow(unused_imports)]
+pub use tool_search::*;
+#[allow(unused_imports)]
+pub use web::*;
+#[allow(unused_imports)]
+pub use workspace::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
@@ -450,10 +492,6 @@ fn permission_mode_from_plugin(value: &str) -> Result<PermissionMode, String> {
     }
 }
 
-mod specs;
-#[allow(unused_imports)]
-pub use specs::*;
-
 /// Check permission before executing a tool. Returns Err with denial reason if blocked.
 pub fn enforce_permission_check(
     enforcer: &PermissionEnforcer,
@@ -583,7 +621,7 @@ fn execute_tool_with_enforcer(
             maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
             run_write_xlsx(&xlsx_input)
         }
-        "apply_patch" => run_apply_patch(enforcer, input),
+        "apply_patch" => apply_patch::run_apply_patch(enforcer, input),
         "edit_file" => {
             let file_input: EditFileInput = from_value(input)?;
             let required_mode = classify_file_path_permission(&file_input.path, false);
@@ -780,17 +818,9 @@ fn maybe_enforce_permission_check_with_mode(
     }
 }
 
-mod runners;
-#[allow(unused_imports)]
-pub use runners::*;
-
 fn from_value<T: for<'de> Deserialize<'de>>(input: &Value) -> Result<T, String> {
     serde_json::from_value(input.clone()).map_err(|error| error.to_string())
 }
-
-mod builtin_runners;
-#[allow(unused_imports)]
-pub use builtin_runners::*;
 
 fn to_pretty_json<T: serde::Serialize>(value: T) -> Result<String, String> {
     serde_json::to_string_pretty(&value).map_err(|error| error.to_string())
@@ -800,820 +830,6 @@ fn to_pretty_json<T: serde::Serialize>(value: T) -> Result<String, String> {
 fn io_to_string(error: std::io::Error) -> String {
     error.to_string()
 }
-
-// Models trained on other agents (Claude Code, opencode) send their
-// argument names (`file_path`, `filePath`, `oldString`, …); accept those too
-// instead of failing the call with "missing field".
-#[derive(Debug, Deserialize)]
-struct ReadFileInput {
-    #[serde(alias = "file_path", alias = "filePath", alias = "filename")]
-    path: String,
-    offset: Option<usize>,
-    limit: Option<usize>,
-    sheet: Option<String>,
-    range: Option<String>,
-    formulas: Option<bool>,
-    pages: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WriteDocxInput {
-    path: String,
-    markdown: String,
-    title: Option<String>,
-    page_size: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WritePptxInput {
-    path: String,
-    title: Option<String>,
-    subtitle: Option<String>,
-    slides: Vec<WritePptxSlide>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WritePptxSlide {
-    title: Option<String>,
-    #[serde(default)]
-    bullets: Vec<String>,
-    #[serde(default)]
-    table_headers: Vec<String>,
-    #[serde(default)]
-    table_rows: Vec<Vec<String>>,
-    image: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WriteXlsxInput {
-    path: String,
-    sheet: Option<String>,
-    #[serde(default)]
-    cells: serde_json::Map<String, Value>,
-    #[serde(default)]
-    rows: Vec<Vec<Value>>,
-    start_cell: Option<String>,
-    bold_first_row: Option<bool>,
-    delete_sheet: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WriteFileInput {
-    #[serde(alias = "file_path", alias = "filePath", alias = "filename")]
-    path: String,
-    #[serde(alias = "contents", alias = "text")]
-    content: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct EditFileInput {
-    #[serde(alias = "file_path", alias = "filePath", alias = "filename")]
-    path: String,
-    #[serde(alias = "oldString", alias = "old_str", alias = "old")]
-    old_string: String,
-    #[serde(alias = "newString", alias = "new_str", alias = "new")]
-    new_string: String,
-    #[serde(alias = "replaceAll")]
-    replace_all: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GlobSearchInputValue {
-    pattern: String,
-    path: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WebFetchInput {
-    url: String,
-    prompt: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct WebSearchInput {
-    query: String,
-    allowed_domains: Option<Vec<String>>,
-    blocked_domains: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TodoWriteInput {
-    todos: Vec<TodoItem>,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
-struct TodoItem {
-    content: String,
-    #[serde(rename = "activeForm")]
-    active_form: String,
-    status: TodoStatus,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum TodoStatus {
-    Pending,
-    InProgress,
-    Completed,
-}
-
-#[derive(Debug, Deserialize)]
-struct SkillInput {
-    skill: String,
-    args: Option<String>,
-    /// Run the skill as a background agent instead of loading it into the
-    /// conversation. A skill whose frontmatter says `background: false`
-    /// always stays in the conversation.
-    #[serde(default)]
-    run_in_background: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct AgentInput {
-    description: String,
-    prompt: String,
-    subagent_type: Option<String>,
-    name: Option<String>,
-    model: Option<String>,
-    /// Return right away and report the result as a notice when the agent
-    /// finishes; otherwise wait for it and return its result.
-    #[serde(default)]
-    run_in_background: bool,
-    /// `worktree`: work in a git worktree of its own.
-    #[serde(default)]
-    isolation: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ToolSearchInput {
-    query: String,
-    max_results: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct NotebookEditInput {
-    notebook_path: String,
-    cell_id: Option<String>,
-    new_source: Option<String>,
-    cell_type: Option<NotebookCellType>,
-    edit_mode: Option<NotebookEditMode>,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum NotebookCellType {
-    Code,
-    Markdown,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum NotebookEditMode {
-    Replace,
-    Insert,
-    Delete,
-}
-
-#[derive(Debug, Deserialize)]
-struct SleepInput {
-    duration_ms: u64,
-}
-
-#[derive(Debug, Deserialize)]
-struct BriefInput {
-    message: String,
-    attachments: Option<Vec<String>>,
-    status: BriefStatus,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum BriefStatus {
-    Normal,
-    Proactive,
-}
-
-#[derive(Debug, Deserialize)]
-struct ConfigInput {
-    setting: String,
-    value: Option<ConfigValue>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct EnterPlanModeInput {}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct ExitPlanModeInput {}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum ConfigValue {
-    String(String),
-    Bool(bool),
-    Number(f64),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(transparent)]
-struct StructuredOutputInput(BTreeMap<String, Value>);
-
-#[derive(Debug, Deserialize)]
-struct ReplInput {
-    code: String,
-    language: String,
-    timeout_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PowerShellInput {
-    command: String,
-    timeout: Option<u64>,
-    description: Option<String>,
-    run_in_background: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AskUserQuestionInput {
-    question: String,
-    /// Plain labels or `{label, description, recommended}` objects.
-    #[serde(default)]
-    options: Option<Vec<Value>>,
-    #[serde(default, alias = "multiSelect")]
-    #[allow(dead_code)]
-    multi_select: bool,
-    #[serde(default)]
-    #[allow(dead_code)]
-    header: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskCreateInput {
-    prompt: String,
-    #[serde(default)]
-    description: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BashOutputInput {
-    bash_id: String,
-    wait_seconds: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct KillShellInput {
-    shell_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskIdInput {
-    task_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskUpdateInput {
-    task_id: String,
-    message: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerCreateInput {
-    cwd: String,
-    #[serde(default)]
-    trusted_roots: Vec<String>,
-    #[serde(default = "default_auto_recover_prompt_misdelivery")]
-    auto_recover_prompt_misdelivery: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerIdInput {
-    worker_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerObserveCompletionInput {
-    worker_id: String,
-    finish_reason: String,
-    tokens_output: u64,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerObserveInput {
-    worker_id: String,
-    screen_text: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerSendPromptInput {
-    worker_id: String,
-    #[serde(default)]
-    prompt: Option<String>,
-    #[serde(default)]
-    task_receipt: Option<WorkerTaskReceipt>,
-}
-
-const fn default_auto_recover_prompt_misdelivery() -> bool {
-    true
-}
-
-#[derive(Debug, Deserialize)]
-struct TeamCreateInput {
-    name: String,
-    tasks: Vec<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TeamDeleteInput {
-    team_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CronCreateInput {
-    /// Claude Code calls it `cron`; ene's older name was `schedule`.
-    #[serde(alias = "cron")]
-    schedule: String,
-    prompt: String,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default = "default_true")]
-    recurring: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Deserialize)]
-struct CronDeleteInput {
-    #[serde(alias = "id")]
-    cron_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct McpResourceInput {
-    #[serde(default)]
-    server: Option<String>,
-    #[serde(default)]
-    uri: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct McpAuthInput {
-    server: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct RemoteTriggerInput {
-    url: String,
-    #[serde(default)]
-    method: Option<String>,
-    #[serde(default)]
-    headers: Option<Value>,
-    #[serde(default)]
-    body: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct McpToolInput {
-    server: String,
-    tool: String,
-    #[serde(default)]
-    arguments: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TestingPermissionInput {
-    action: String,
-}
-
-/// Input for the GitStatus tool: shows working tree status.
-/// Defaults to --short --branch mode for concise, parseable output.
-#[derive(Debug, Deserialize)]
-struct GitStatusInput {
-    #[serde(default)]
-    /// If true, use --short --branch format. Defaults to true.
-    short: Option<bool>,
-}
-
-/// Input for the GitDiff tool: shows changes between commits, index, and working tree.
-/// All fields are optional - calling with no options is equivalent to `git diff`.
-#[derive(Debug, Deserialize)]
-struct GitDiffInput {
-    #[serde(default)]
-    /// File path to diff. Prepends `--` before the path.
-    path: Option<String>,
-    #[serde(default)]
-    /// If true, show staged changes (`git diff --cached`).
-    staged: Option<bool>,
-    #[serde(default)]
-    /// A commit hash, tag, or branch to diff against.
-    commit: Option<String>,
-    #[serde(default)]
-    /// A second commit for range diffs (commit...commit2).
-    commit2: Option<String>,
-}
-
-/// Input for the GitLog tool: shows commit history.
-/// Defaults to the last 20 commits in full format.
-#[derive(Debug, Deserialize)]
-struct GitLogInput {
-    #[serde(default)]
-    /// File or directory path to filter commits by.
-    path: Option<String>,
-    #[serde(default)]
-    /// Maximum number of commits to return. Defaults to 20.
-    count: Option<usize>,
-    #[serde(default)]
-    /// If true, use --oneline format (hash + subject only).
-    oneline: Option<bool>,
-    #[serde(default)]
-    /// Filter commits by author pattern.
-    author: Option<String>,
-    #[serde(default)]
-    /// Filter commits since date (e.g. "2024-01-01" or "2.weeks").
-    since: Option<String>,
-    #[serde(default)]
-    /// Filter commits until date.
-    until: Option<String>,
-}
-
-/// Input for the GitShow tool: shows a commit, tag, or tree object.
-#[derive(Debug, Deserialize)]
-struct GitShowInput {
-    /// Commit hash, tag, or branch ref to show. Required.
-    commit: String,
-    #[serde(default)]
-    /// If set, show only this file at the given commit (commit:path syntax).
-    path: Option<String>,
-    #[serde(default)]
-    /// If true, show diffstat summary instead of full diff.
-    stat: Option<bool>,
-    #[serde(default)]
-    /// Output format: "patch" (default) shows the full diff, "stat" shows a diffstat summary, and "metadata" shows commit info without the diff. When set, takes priority over `stat`.
-    format: Option<String>,
-}
-
-/// Input for the GitBlame tool: shows per-line author/revision info for a file.
-#[derive(Debug, Deserialize)]
-struct GitBlameInput {
-    /// File path to blame. Required.
-    path: String,
-    #[serde(rename = "start_line")]
-    #[serde(default)]
-    /// Start of line range (1-based). Only used if end_line is also set.
-    start_line: Option<usize>,
-    #[serde(rename = "end_line")]
-    #[serde(default)]
-    /// End of line range (1-based). Only used if start_line is also set.
-    end_line: Option<usize>,
-}
-
-#[derive(Debug, Serialize)]
-struct WebFetchOutput {
-    bytes: usize,
-    code: u16,
-    #[serde(rename = "codeText")]
-    code_text: String,
-    result: String,
-    #[serde(rename = "durationMs")]
-    duration_ms: u128,
-    url: String,
-}
-
-#[derive(Debug, Serialize)]
-struct WebSearchOutput {
-    query: String,
-    results: Vec<WebSearchResultItem>,
-    #[serde(rename = "durationSeconds")]
-    duration_seconds: f64,
-}
-
-#[derive(Debug, Serialize)]
-struct TodoWriteOutput {
-    #[serde(rename = "oldTodos")]
-    old_todos: Vec<TodoItem>,
-    #[serde(rename = "newTodos")]
-    new_todos: Vec<TodoItem>,
-    #[serde(rename = "verificationNudgeNeeded")]
-    verification_nudge_needed: Option<bool>,
-    /// What changed, as typed events (also appended to the events log).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    events: Vec<todo_events::TodoEvent>,
-}
-
-#[derive(Debug, Serialize)]
-struct SkillOutput {
-    skill: String,
-    path: String,
-    args: Option<String>,
-    description: Option<String>,
-    prompt: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct AgentOutput {
-    #[serde(rename = "agentId")]
-    agent_id: String,
-    name: String,
-    description: String,
-    #[serde(rename = "subagentType")]
-    subagent_type: Option<String>,
-    model: Option<String>,
-    status: String,
-    #[serde(rename = "outputFile")]
-    output_file: String,
-    #[serde(rename = "manifestFile")]
-    manifest_file: String,
-    #[serde(rename = "createdAt")]
-    created_at: String,
-    #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
-    started_at: Option<String>,
-    #[serde(rename = "completedAt", skip_serializing_if = "Option::is_none")]
-    completed_at: Option<String>,
-    #[serde(rename = "laneEvents", default, skip_serializing_if = "Vec::is_empty")]
-    lane_events: Vec<LaneEvent>,
-    #[serde(rename = "currentBlocker", skip_serializing_if = "Option::is_none")]
-    current_blocker: Option<LaneEventBlocker>,
-    #[serde(rename = "derivedState")]
-    derived_state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct AgentJob {
-    manifest: AgentOutput,
-    prompt: String,
-    system_prompt: Vec<String>,
-    allowed_tools: BTreeSet<String>,
-    /// For a fork: the parent's finished conversation it starts from.
-    seed: Option<Session>,
-    /// Model replies one run may take.
-    max_iterations: usize,
-    /// The git worktree it works in, when it has its own.
-    worktree: Option<local_tools::worktree::Created>,
-    /// What its calls may do at most.
-    permission_mode: PermissionMode,
-    /// Reasoning effort, when it has its own.
-    effort: Option<String>,
-}
-
-/// The main conversation as of the start of the current turn, with its
-/// system prompt: what a `fork` sub-agent starts from.
-static FORK_SEED: Mutex<Option<(Session, Vec<String>)>> = Mutex::new(None);
-
-/// Records the conversation a `fork` sub-agent would start from: the
-/// finished turns (the CLI calls it as each turn starts, so a fork never
-/// sees a half-done turn) and the system prompt they were made with.
-pub fn set_fork_seed(session: Session, system_prompt: Vec<String>) {
-    *FORK_SEED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((session, system_prompt));
-}
-
-/// Said before a fork's task, so it knows it is a copy working on a side
-/// task rather than the main agent continuing.
-const FORK_NOTE: &str = "<system-reminder>You are now a fork: a sub-agent that starts with the \
-     conversation above. The main agent is still working; do only the task below, without asking \
-     the user anything, then end with a concise report of what you did and found (your last \
-     message is all the main agent receives).</system-reminder>";
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ToolSearchOutput {
-    pub matches: Vec<String>,
-    query: String,
-    normalized_query: String,
-    #[serde(rename = "total_deferred_tools")]
-    total_deferred_tools: usize,
-    #[serde(rename = "pending_mcp_servers")]
-    pending_mcp_servers: Option<Vec<String>>,
-    #[serde(rename = "mcp_degraded", skip_serializing_if = "Option::is_none")]
-    mcp_degraded: Option<McpDegradedReport>,
-}
-
-#[derive(Debug, Serialize)]
-struct NotebookEditOutput {
-    new_source: String,
-    cell_id: Option<String>,
-    cell_type: Option<NotebookCellType>,
-    language: String,
-    edit_mode: String,
-    error: Option<String>,
-    notebook_path: String,
-    original_file: String,
-    updated_file: String,
-}
-
-#[derive(Debug, Serialize)]
-struct SleepOutput {
-    duration_ms: u64,
-    message: String,
-}
-
-#[derive(Debug, Serialize)]
-struct BriefOutput {
-    message: String,
-    attachments: Option<Vec<ResolvedAttachment>>,
-    #[serde(rename = "sentAt")]
-    sent_at: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ResolvedAttachment {
-    path: String,
-    size: u64,
-    #[serde(rename = "isImage")]
-    is_image: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ConfigOutput {
-    success: bool,
-    operation: Option<String>,
-    setting: Option<String>,
-    value: Option<Value>,
-    #[serde(rename = "previousValue")]
-    previous_value: Option<Value>,
-    #[serde(rename = "newValue")]
-    new_value: Option<Value>,
-    error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PlanModeState {
-    #[serde(rename = "hadLocalOverride")]
-    had_local_override: bool,
-    #[serde(rename = "previousLocalMode")]
-    previous_local_mode: Option<Value>,
-}
-
-#[derive(Debug, Serialize)]
-#[allow(clippy::struct_excessive_bools)]
-struct PlanModeOutput {
-    success: bool,
-    operation: String,
-    changed: bool,
-    active: bool,
-    managed: bool,
-    message: String,
-    #[serde(rename = "settingsPath")]
-    settings_path: String,
-    #[serde(rename = "statePath")]
-    state_path: String,
-    #[serde(rename = "previousLocalMode")]
-    previous_local_mode: Option<Value>,
-    #[serde(rename = "currentLocalMode")]
-    current_local_mode: Option<Value>,
-}
-
-#[derive(Debug, Clone)]
-struct SearchableToolSpec {
-    name: String,
-    description: String,
-}
-
-#[derive(Debug, Serialize)]
-struct StructuredOutputResult {
-    data: String,
-    structured_output: BTreeMap<String, Value>,
-}
-
-#[derive(Debug, Serialize)]
-struct ReplOutput {
-    language: String,
-    stdout: String,
-    stderr: String,
-    #[serde(rename = "exitCode")]
-    exit_code: i32,
-    #[serde(rename = "durationMs")]
-    duration_ms: u128,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-enum WebSearchResultItem {
-    SearchResult {
-        tool_use_id: String,
-        content: Vec<SearchHit>,
-    },
-    Commentary(String),
-}
-
-#[derive(Debug, Serialize)]
-struct SearchHit {
-    title: String,
-    url: String,
-    /// The result's text excerpt, when the search page has one.
-    snippet: Option<String>,
-}
-
-mod web;
-#[cfg(unix)]
-pub mod workflow;
-#[allow(unused_imports)]
-pub use web::*;
-
-mod todo_skill;
-#[allow(unused_imports)]
-pub use todo_skill::*;
-
-mod agent;
-#[allow(unused_imports)]
-pub use agent::*;
-
-mod session_tools;
-#[allow(unused_imports)]
-pub use session_tools::*;
-
-mod shell;
-#[allow(unused_imports)]
-pub use shell::*;
-
-fn resolve_cell_index(
-    cells: &[serde_json::Value],
-    cell_id: Option<&str>,
-    edit_mode: NotebookEditMode,
-) -> Result<usize, String> {
-    if cells.is_empty()
-        && matches!(
-            edit_mode,
-            NotebookEditMode::Replace | NotebookEditMode::Delete
-        )
-    {
-        return Err(String::from("Notebook has no cells to edit"));
-    }
-    if let Some(cell_id) = cell_id {
-        cells
-            .iter()
-            .position(|cell| cell.get("id").and_then(serde_json::Value::as_str) == Some(cell_id))
-            .ok_or_else(|| format!("Cell id not found: {cell_id}"))
-    } else {
-        Ok(cells.len().saturating_sub(1))
-    }
-}
-
-fn source_lines(source: &str) -> Vec<serde_json::Value> {
-    if source.is_empty() {
-        return vec![serde_json::Value::String(String::new())];
-    }
-    source
-        .split_inclusive('\n')
-        .map(|line| serde_json::Value::String(line.to_string()))
-        .collect()
-}
-
-fn format_notebook_edit_mode(mode: NotebookEditMode) -> String {
-    match mode {
-        NotebookEditMode::Replace => String::from("replace"),
-        NotebookEditMode::Insert => String::from("insert"),
-        NotebookEditMode::Delete => String::from("delete"),
-    }
-}
-
-fn make_cell_id(index: usize) -> String {
-    format!("cell-{}", index + 1)
-}
-
-fn parse_skill_description(contents: &str) -> Option<String> {
-    for line in contents.lines() {
-        if let Some(value) = line.strip_prefix("description:") {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
-mod apply_patch;
-mod arg_coercion;
-mod browser;
-#[cfg(unix)]
-mod code_exec;
-mod code_search;
-mod com;
-mod dev_tools;
-mod download;
-mod external_agent;
-mod github;
-mod hawkscan;
-mod huggingface;
-pub mod leangate;
-pub mod local_tools;
-mod lsp_tool;
-mod media;
-pub use media::{speech_backend, transcribe};
-pub mod pdf_extract;
-mod pty_tool;
-mod search_fallback;
-mod session_search;
-pub use session_search::session_files;
-mod signals;
-mod skill_shell;
-mod social;
-mod todo_events;
 
 /// Fingerprints a memory anchor's code, for `runtime::set_anchor_hasher`.
 #[must_use]
@@ -1635,26 +851,6 @@ pub(crate) fn test_env_guard() -> std::sync::MutexGuard<'static, ()> {
     TEST_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-mod source_adapters;
-
-#[cfg(test)]
-mod image_url_tests {
-    #[test]
-    fn lists_page_images_as_absolute_urls() {
-        let html = r#"<html><head><meta property="og:image" content="https://cdn.example.com/cover.jpg">
-            </head><body><img class="x" src="/pics/a.png" alt="a"><img data-src='b.webp'>
-            <img src="data:image/gif;base64,AAAA"><img src="/pics/a.png"></body></html>"#;
-        let images = super::extract_image_urls(html, "https://example.com/post/1");
-        assert_eq!(
-            images,
-            vec![
-                "https://cdn.example.com/cover.jpg",
-                "https://example.com/pics/a.png",
-                "https://example.com/post/b.webp",
-            ]
-        );
-    }
 }
 
 #[cfg(test)]

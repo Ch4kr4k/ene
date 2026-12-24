@@ -3,6 +3,73 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct WebFetchInput {
+    pub(crate) url: String,
+    pub(crate) prompt: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WebSearchInput {
+    pub(crate) query: String,
+    pub(crate) allowed_domains: Option<Vec<String>>,
+    pub(crate) blocked_domains: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WebFetchOutput {
+    pub(crate) bytes: usize,
+    pub(crate) code: u16,
+    #[serde(rename = "codeText")]
+    pub(crate) code_text: String,
+    pub(crate) result: String,
+    #[serde(rename = "durationMs")]
+    pub(crate) duration_ms: u128,
+    pub(crate) url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WebSearchOutput {
+    pub(crate) query: String,
+    pub(crate) results: Vec<WebSearchResultItem>,
+    #[serde(rename = "durationSeconds")]
+    pub(crate) duration_seconds: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum WebSearchResultItem {
+    SearchResult {
+        tool_use_id: String,
+        content: Vec<SearchHit>,
+    },
+    Commentary(String),
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SearchHit {
+    pub(crate) title: String,
+    pub(crate) url: String,
+    /// The result's text excerpt, when the search page has one.
+    pub(crate) snippet: Option<String>,
+}
+
+/// Esc returns at once from a fetch or search; the request runs out its
+/// own timeout in the background and its answer is dropped.
+pub(crate) const STOPPED: &str = "stopped by the user";
+
+pub(crate) fn run_web_fetch(input: WebFetchInput) -> Result<String, String> {
+    let output = runtime::unless_stopped(move || execute_web_fetch(&input))
+        .ok_or_else(|| STOPPED.to_string())??;
+    to_pretty_json(output)
+}
+
+pub(crate) fn run_web_search(input: WebSearchInput) -> Result<String, String> {
+    let output = runtime::unless_stopped(move || execute_web_search(&input))
+        .ok_or_else(|| STOPPED.to_string())??;
+    to_pretty_json(output)
+}
+
 pub(crate) fn execute_web_fetch(input: &WebFetchInput) -> Result<WebFetchOutput, String> {
     let started = Instant::now();
     // Sites with a clean API (Wikipedia, arXiv, GitHub, Semantic Scholar)
@@ -825,4 +892,23 @@ pub(crate) fn normalize_domain_filter(domain: &str) -> String {
 pub(crate) fn dedupe_hits(hits: &mut Vec<SearchHit>) {
     let mut seen = BTreeSet::new();
     hits.retain(|hit| seen.insert(hit.url.clone()));
+}
+
+#[cfg(test)]
+mod image_url_tests {
+    #[test]
+    fn lists_page_images_as_absolute_urls() {
+        let html = r#"<html><head><meta property="og:image" content="https://cdn.example.com/cover.jpg">
+            </head><body><img class="x" src="/pics/a.png" alt="a"><img data-src='b.webp'>
+            <img src="data:image/gif;base64,AAAA"><img src="/pics/a.png"></body></html>"#;
+        let images = super::extract_image_urls(html, "https://example.com/post/1");
+        assert_eq!(
+            images,
+            vec![
+                "https://cdn.example.com/cover.jpg",
+                "https://example.com/pics/a.png",
+                "https://example.com/post/b.webp",
+            ]
+        );
+    }
 }

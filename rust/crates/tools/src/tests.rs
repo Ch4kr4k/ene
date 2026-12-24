@@ -4446,7 +4446,7 @@ fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
         (Ok("done".to_string()), turn.session)
     })));
     let run = || {
-        crate::builtin_runners::execute_agent_foreground(AgentInput {
+        crate::agent::execute_agent_foreground(AgentInput {
             description: "Fix".to_string(),
             prompt: "Fix a.txt".to_string(),
             subagent_type: Some("fixer".to_string()),

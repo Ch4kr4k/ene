@@ -3,6 +3,251 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct NotebookEditInput {
+    pub(crate) notebook_path: String,
+    pub(crate) cell_id: Option<String>,
+    pub(crate) new_source: Option<String>,
+    pub(crate) cell_type: Option<NotebookCellType>,
+    pub(crate) edit_mode: Option<NotebookEditMode>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NotebookCellType {
+    Code,
+    Markdown,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NotebookEditMode {
+    Replace,
+    Insert,
+    Delete,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SleepInput {
+    pub(crate) duration_ms: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BriefInput {
+    pub(crate) message: String,
+    pub(crate) attachments: Option<Vec<String>>,
+    pub(crate) status: BriefStatus,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum BriefStatus {
+    Normal,
+    Proactive,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ConfigInput {
+    pub(crate) setting: String,
+    pub(crate) value: Option<ConfigValue>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct EnterPlanModeInput {}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ExitPlanModeInput {}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ConfigValue {
+    String(String),
+    Bool(bool),
+    Number(f64),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct StructuredOutputInput(pub(crate) BTreeMap<String, Value>);
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ReplInput {
+    pub(crate) code: String,
+    pub(crate) language: String,
+    pub(crate) timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct NotebookEditOutput {
+    pub(crate) new_source: String,
+    pub(crate) cell_id: Option<String>,
+    pub(crate) cell_type: Option<NotebookCellType>,
+    pub(crate) language: String,
+    pub(crate) edit_mode: String,
+    pub(crate) error: Option<String>,
+    pub(crate) notebook_path: String,
+    pub(crate) original_file: String,
+    pub(crate) updated_file: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SleepOutput {
+    pub(crate) duration_ms: u64,
+    pub(crate) message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct BriefOutput {
+    pub(crate) message: String,
+    pub(crate) attachments: Option<Vec<ResolvedAttachment>>,
+    #[serde(rename = "sentAt")]
+    pub(crate) sent_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ResolvedAttachment {
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    #[serde(rename = "isImage")]
+    pub(crate) is_image: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ConfigOutput {
+    pub(crate) success: bool,
+    pub(crate) operation: Option<String>,
+    pub(crate) setting: Option<String>,
+    pub(crate) value: Option<Value>,
+    #[serde(rename = "previousValue")]
+    pub(crate) previous_value: Option<Value>,
+    #[serde(rename = "newValue")]
+    pub(crate) new_value: Option<Value>,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PlanModeState {
+    #[serde(rename = "hadLocalOverride")]
+    pub(crate) had_local_override: bool,
+    #[serde(rename = "previousLocalMode")]
+    pub(crate) previous_local_mode: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct PlanModeOutput {
+    pub(crate) success: bool,
+    pub(crate) operation: String,
+    pub(crate) changed: bool,
+    pub(crate) active: bool,
+    pub(crate) managed: bool,
+    pub(crate) message: String,
+    #[serde(rename = "settingsPath")]
+    pub(crate) settings_path: String,
+    #[serde(rename = "statePath")]
+    pub(crate) state_path: String,
+    #[serde(rename = "previousLocalMode")]
+    pub(crate) previous_local_mode: Option<Value>,
+    #[serde(rename = "currentLocalMode")]
+    pub(crate) current_local_mode: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct StructuredOutputResult {
+    pub(crate) data: String,
+    pub(crate) structured_output: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ReplOutput {
+    pub(crate) language: String,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    #[serde(rename = "exitCode")]
+    pub(crate) exit_code: i32,
+    #[serde(rename = "durationMs")]
+    pub(crate) duration_ms: u128,
+}
+
+pub(crate) fn run_notebook_edit(input: NotebookEditInput) -> Result<String, String> {
+    to_pretty_json(execute_notebook_edit(input)?)
+}
+
+pub(crate) fn run_sleep(input: SleepInput) -> Result<String, String> {
+    to_pretty_json(execute_sleep(input)?)
+}
+
+pub(crate) fn run_brief(input: BriefInput) -> Result<String, String> {
+    to_pretty_json(execute_brief(input)?)
+}
+
+pub(crate) fn run_config(input: ConfigInput) -> Result<String, String> {
+    to_pretty_json(execute_config(input)?)
+}
+
+pub(crate) fn run_enter_plan_mode(input: EnterPlanModeInput) -> Result<String, String> {
+    to_pretty_json(execute_enter_plan_mode(input)?)
+}
+
+pub(crate) fn run_exit_plan_mode(input: ExitPlanModeInput) -> Result<String, String> {
+    to_pretty_json(execute_exit_plan_mode(input)?)
+}
+
+pub(crate) fn run_structured_output(input: StructuredOutputInput) -> Result<String, String> {
+    to_pretty_json(execute_structured_output(input)?)
+}
+
+pub(crate) fn run_repl(input: ReplInput) -> Result<String, String> {
+    to_pretty_json(execute_repl(input)?)
+}
+
+pub(crate) fn resolve_cell_index(
+    cells: &[serde_json::Value],
+    cell_id: Option<&str>,
+    edit_mode: NotebookEditMode,
+) -> Result<usize, String> {
+    if cells.is_empty()
+        && matches!(
+            edit_mode,
+            NotebookEditMode::Replace | NotebookEditMode::Delete
+        )
+    {
+        return Err(String::from("Notebook has no cells to edit"));
+    }
+    if let Some(cell_id) = cell_id {
+        cells
+            .iter()
+            .position(|cell| cell.get("id").and_then(serde_json::Value::as_str) == Some(cell_id))
+            .ok_or_else(|| format!("Cell id not found: {cell_id}"))
+    } else {
+        Ok(cells.len().saturating_sub(1))
+    }
+}
+
+pub(crate) fn source_lines(source: &str) -> Vec<serde_json::Value> {
+    if source.is_empty() {
+        return vec![serde_json::Value::String(String::new())];
+    }
+    source
+        .split_inclusive('\n')
+        .map(|line| serde_json::Value::String(line.to_string()))
+        .collect()
+}
+
+pub(crate) fn format_notebook_edit_mode(mode: NotebookEditMode) -> String {
+    match mode {
+        NotebookEditMode::Replace => String::from("replace"),
+        NotebookEditMode::Insert => String::from("insert"),
+        NotebookEditMode::Delete => String::from("delete"),
+    }
+}
+
+pub(crate) fn make_cell_id(index: usize) -> String {
+    format!("cell-{}", index + 1)
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn execute_notebook_edit(
     input: NotebookEditInput,

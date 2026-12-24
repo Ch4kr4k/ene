@@ -3,8 +3,169 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct AgentInput {
+    pub(crate) description: String,
+    pub(crate) prompt: String,
+    pub(crate) subagent_type: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) model: Option<String>,
+    /// Return right away and report the result as a notice when the agent
+    /// finishes; otherwise wait for it and return its result.
+    #[serde(default)]
+    pub(crate) run_in_background: bool,
+    /// `worktree`: work in a git worktree of its own.
+    #[serde(default)]
+    pub(crate) isolation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct AgentOutput {
+    #[serde(rename = "agentId")]
+    pub(crate) agent_id: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    #[serde(rename = "subagentType")]
+    pub(crate) subagent_type: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) status: String,
+    #[serde(rename = "outputFile")]
+    pub(crate) output_file: String,
+    #[serde(rename = "manifestFile")]
+    pub(crate) manifest_file: String,
+    #[serde(rename = "createdAt")]
+    pub(crate) created_at: String,
+    #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
+    pub(crate) started_at: Option<String>,
+    #[serde(rename = "completedAt", skip_serializing_if = "Option::is_none")]
+    pub(crate) completed_at: Option<String>,
+    #[serde(rename = "laneEvents", default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lane_events: Vec<LaneEvent>,
+    #[serde(rename = "currentBlocker", skip_serializing_if = "Option::is_none")]
+    pub(crate) current_blocker: Option<LaneEventBlocker>,
+    #[serde(rename = "derivedState")]
+    pub(crate) derived_state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct AgentJob {
+    pub(crate) manifest: AgentOutput,
+    pub(crate) prompt: String,
+    pub(crate) system_prompt: Vec<String>,
+    pub(crate) allowed_tools: BTreeSet<String>,
+    /// For a fork: the parent's finished conversation it starts from.
+    pub(crate) seed: Option<Session>,
+    /// Model replies one run may take.
+    pub(crate) max_iterations: usize,
+    /// The git worktree it works in, when it has its own.
+    pub(crate) worktree: Option<local_tools::worktree::Created>,
+    /// What its calls may do at most.
+    pub(crate) permission_mode: PermissionMode,
+    /// Reasoning effort, when it has its own.
+    pub(crate) effort: Option<String>,
+}
+
+/// The main conversation as of the start of the current turn, with its
+/// system prompt: what a `fork` sub-agent starts from.
+pub(crate) static FORK_SEED: Mutex<Option<(Session, Vec<String>)>> = Mutex::new(None);
+
+/// Said before a fork's task, so it knows it is a copy working on a side
+/// task rather than the main agent continuing.
+pub(crate) const FORK_NOTE: &str =
+    "<system-reminder>You are now a fork: a sub-agent that starts with the \
+     conversation above. The main agent is still working; do only the task below, without asking \
+     the user anything, then end with a concise report of what you did and found (your last \
+     message is all the main agent receives).</system-reminder>";
+
+/// The sub-agent model when the call names none: the session's model (set by
+/// the CLI), so local setups do not fall back to a hosted model.
+pub(crate) static DEFAULT_AGENT_MODEL_OVERRIDE: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
+/// Records the conversation a `fork` sub-agent would start from: the
+/// finished turns (the CLI calls it as each turn starts, so a fork never
+/// sees a half-done turn) and the system prompt they were made with.
+pub fn set_fork_seed(session: Session, system_prompt: Vec<String>) {
+    *FORK_SEED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((session, system_prompt));
+}
+
+pub(crate) fn run_agent(input: AgentInput) -> Result<String, String> {
+    if input.run_in_background {
+        return to_pretty_json(execute_agent(input)?);
+    }
+    to_pretty_json(execute_agent_foreground(input)?)
+}
+
+/// Runs a sub-agent on the calling thread and returns its result, the way a
+/// foreground agent call works in Claude Code.
+pub(crate) fn execute_agent_foreground(input: AgentInput) -> Result<serde_json::Value, String> {
+    execute_agent_foreground_with(input, |_| {})
+}
+
+/// [`execute_agent_foreground`], telling `started` the agent's id first.
+pub(crate) fn execute_agent_foreground_with(
+    input: AgentInput,
+    started: impl FnOnce(&str),
+) -> Result<serde_json::Value, String> {
+    let mut outcome: Option<Result<String, String>> = None;
+    let manifest = execute_agent_with_spawn(input, |job| {
+        started(&job.manifest.agent_id);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)))
+            .unwrap_or_else(|_| Err(String::from("sub-agent panicked")));
+        if let Err(error) = &result {
+            let _ =
+                persist_agent_terminal_state(&job.manifest, "failed", None, Some(error.clone()));
+        }
+        outcome = Some(result);
+        Ok(())
+    })?;
+    Ok(match outcome {
+        Some(Ok(result)) => json!({
+            "agentId": manifest.agent_id,
+            "name": manifest.name,
+            "status": "completed",
+            "result": result,
+        }),
+        Some(Err(error)) => json!({
+            "agentId": manifest.agent_id,
+            "name": manifest.name,
+            "status": "failed",
+            "error": error,
+        }),
+        None => json!({
+            "agentId": manifest.agent_id,
+            "name": manifest.name,
+            "status": "failed",
+            "error": "sub-agent did not run",
+        }),
+    })
+}
+
+/// Makes sub-agents default to `model` (the session's current model).
+pub fn set_default_agent_model(model: &str) {
+    *DEFAULT_AGENT_MODEL_OVERRIDE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(model.to_string());
+}
+
+/// Keeps a notice's result short enough for the context window.
+pub(crate) fn truncate_for_notice(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(limit).collect();
+    cut.push_str("\n[... truncated; full result in the agent's output file]");
+    cut
+}
+
 pub(crate) const DEFAULT_AGENT_MODEL: &str = "claude-opus-4-6";
+
 pub(crate) const DEFAULT_AGENT_SYSTEM_DATE: &str = "2026-03-31";
+
 pub(crate) const DEFAULT_AGENT_MAX_ITERATIONS: usize = 32;
 
 pub(crate) fn execute_agent(input: AgentInput) -> Result<AgentOutput, String> {
@@ -843,11 +1004,13 @@ pub(crate) fn persist_agent_terminal_state(
 }
 
 pub(crate) const MIN_LANE_SUMMARY_WORDS: usize = 7;
+
 pub(crate) const REVIEW_VERDICTS: &[(&str, &str)] = &[
     ("APPROVE", "approve"),
     ("REJECT", "reject"),
     ("BLOCKED", "blocked"),
 ];
+
 pub(crate) const CONTROL_ONLY_SUMMARY_WORDS: &[&str] = &[
     "ack",
     "commit",
@@ -866,6 +1029,7 @@ pub(crate) const CONTROL_ONLY_SUMMARY_WORDS: &[&str] = &[
     "sweeping",
     "team",
 ];
+
 pub(crate) const CONTEXTUAL_SUMMARY_WORDS: &[&str] = &[
     "added",
     "audited",
@@ -1558,134 +1722,6 @@ pub(crate) fn classify_lane_failure(error: &str) -> LaneFailureClass {
     } else {
         LaneFailureClass::Infra
     }
-}
-
-#[allow(clippy::needless_pass_by_value)]
-pub(crate) fn execute_tool_search(input: ToolSearchInput) -> ToolSearchOutput {
-    GlobalToolRegistry::builtin().search(&input.query, input.max_results.unwrap_or(5), None, None)
-}
-
-pub(crate) fn deferred_tool_specs() -> Vec<ToolSpec> {
-    mvp_tool_specs()
-        .into_iter()
-        .filter(|spec| {
-            !matches!(
-                spec.name,
-                "bash" | "read_file" | "write_file" | "edit_file" | "glob_search" | "grep_search"
-            )
-        })
-        .collect()
-}
-
-pub(crate) fn search_tool_specs(
-    query: &str,
-    max_results: usize,
-    specs: &[SearchableToolSpec],
-) -> Vec<String> {
-    let lowered = query.to_lowercase();
-    if let Some(selection) = lowered.strip_prefix("select:") {
-        return selection
-            .split(',')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .filter_map(|wanted| {
-                let wanted = canonical_tool_token(wanted);
-                specs
-                    .iter()
-                    .find(|spec| canonical_tool_token(&spec.name) == wanted)
-                    .map(|spec| spec.name.clone())
-            })
-            .take(max_results)
-            .collect();
-    }
-
-    let mut required = Vec::new();
-    let mut optional = Vec::new();
-    for term in lowered.split_whitespace() {
-        if let Some(rest) = term.strip_prefix('+') {
-            if !rest.is_empty() {
-                required.push(rest);
-            }
-        } else {
-            optional.push(term);
-        }
-    }
-    let terms = if required.is_empty() {
-        optional.clone()
-    } else {
-        required.iter().chain(optional.iter()).copied().collect()
-    };
-
-    let mut scored = specs
-        .iter()
-        .filter_map(|spec| {
-            let name = spec.name.to_lowercase();
-            let canonical_name = canonical_tool_token(&spec.name);
-            let normalized_description = normalize_tool_search_query(&spec.description);
-            let haystack = format!(
-                "{name} {} {canonical_name}",
-                spec.description.to_lowercase()
-            );
-            let normalized_haystack = format!("{canonical_name} {normalized_description}");
-            if required.iter().any(|term| !haystack.contains(term)) {
-                return None;
-            }
-
-            let mut score = 0_i32;
-            for term in &terms {
-                let canonical_term = canonical_tool_token(term);
-                if haystack.contains(term) {
-                    score += 2;
-                }
-                if name == *term {
-                    score += 8;
-                }
-                if name.contains(term) {
-                    score += 4;
-                }
-                if canonical_name == canonical_term {
-                    score += 12;
-                }
-                if normalized_haystack.contains(&canonical_term) {
-                    score += 3;
-                }
-            }
-
-            if score == 0 && !lowered.is_empty() {
-                return None;
-            }
-            Some((score, spec.name.clone()))
-        })
-        .collect::<Vec<_>>();
-
-    scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    scored
-        .into_iter()
-        .map(|(_, name)| name)
-        .take(max_results)
-        .collect()
-}
-
-pub(crate) fn normalize_tool_search_query(query: &str) -> String {
-    query
-        .trim()
-        .split(|ch: char| ch.is_whitespace() || ch == ',')
-        .filter(|term| !term.is_empty())
-        .map(canonical_tool_token)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-pub(crate) fn canonical_tool_token(value: &str) -> String {
-    let mut canonical = value
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .flat_map(char::to_lowercase)
-        .collect::<String>();
-    if let Some(stripped) = canonical.strip_suffix("tool") {
-        canonical = stripped.to_string();
-    }
-    canonical
 }
 
 pub(crate) fn agent_store_dir() -> Result<std::path::PathBuf, String> {

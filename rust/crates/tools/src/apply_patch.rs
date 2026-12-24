@@ -18,10 +18,15 @@
 //! *** End Patch
 //! ```
 
-use runtime::PermissionMode;
-use serde_json::json;
+use runtime::permission_enforcer::PermissionEnforcer;
+use runtime::{write_file_in_workspace, PermissionMode};
+use serde_json::{json, Value};
 
-use super::ToolSpec;
+use super::{
+    classify_file_path_permission, io_to_string, leangate,
+    maybe_enforce_permission_check_with_mode, note_file_seen, require_file_seen, tool_workspace,
+    ToolSpec,
+};
 
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
@@ -227,6 +232,102 @@ fn find_block(lines: &[String], from: usize, block: &[String]) -> Option<usize> 
                 .all(|(want, have)| normalize(want) == normalize(have))
         })
     })
+}
+
+/// `apply_patch`: every file is checked (permission, read before change,
+/// the hunks match) before any is written, so a patch applies whole or not
+/// at all.
+pub(crate) fn run_apply_patch(
+    enforcer: Option<&PermissionEnforcer>,
+    input: &Value,
+) -> Result<String, String> {
+    let patch = input
+        .get("patch")
+        .or_else(|| input.get("input"))
+        .and_then(Value::as_str)
+        .ok_or("apply_patch needs `patch`: the text from *** Begin Patch to *** End Patch")?;
+    let ops = parse_patch(patch)?;
+    let paths = ops
+        .iter()
+        .flat_map(|op| match op {
+            PatchOp::Add { path, .. } | PatchOp::Delete { path } => vec![path.as_str()],
+            PatchOp::Update { path, move_to, .. } => std::iter::once(path.as_str())
+                .chain(move_to.as_deref())
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+    let required_mode = paths
+        .iter()
+        .map(|path| classify_file_path_permission(path, true))
+        .max()
+        .unwrap_or(PermissionMode::WorkspaceWrite);
+    maybe_enforce_permission_check_with_mode(enforcer, "apply_patch", input, required_mode)?;
+
+    let mut writes: Vec<(String, Option<String>)> = Vec::new();
+    let mut summary = Vec::new();
+    for op in &ops {
+        match op {
+            PatchOp::Add { path, content } => {
+                if runtime::expand_home(path).exists() {
+                    require_file_seen(path)?;
+                }
+                writes.push((path.clone(), Some(content.clone())));
+                summary.push(format!("A {path} (+{})", content.lines().count()));
+            }
+            PatchOp::Delete { path } => {
+                require_file_seen(path)?;
+                writes.push((path.clone(), None));
+                summary.push(format!("D {path}"));
+            }
+            PatchOp::Update {
+                path,
+                move_to,
+                hunks,
+            } => {
+                require_file_seen(path)?;
+                let old = std::fs::read_to_string(runtime::expand_home(path))
+                    .map_err(|error| format!("{path}: {error}"))?;
+                let new = apply_hunks(&old, hunks).map_err(|error| format!("{path}: {error}"))?;
+                let (added, removed) = line_delta(&old, &new);
+                let target = move_to.clone().unwrap_or_else(|| path.clone());
+                writes.push((target.clone(), Some(new)));
+                if move_to.is_some() {
+                    writes.push((path.clone(), None));
+                    summary.push(format!("R {path} -> {target} (+{added} -{removed})"));
+                } else {
+                    summary.push(format!("M {path} (+{added} -{removed})"));
+                }
+            }
+        }
+    }
+    for (path, content) in writes {
+        match content {
+            Some(content) => {
+                let workspace = tool_workspace(&path, true)?;
+                write_file_in_workspace(&path, &content, &workspace).map_err(io_to_string)?;
+                note_file_seen(&path);
+                leangate::record_edit(&path);
+                runtime::touch_memory(&path);
+            }
+            None => std::fs::remove_file(runtime::expand_home(&path))
+                .map_err(|error| format!("{path}: {error}"))?,
+        }
+    }
+    Ok(format!("Applied the patch:\n{}", summary.join("\n")))
+}
+
+/// Lines added and removed between two versions of a file.
+pub(crate) fn line_delta(old: &str, new: &str) -> (usize, usize) {
+    let mut old_lines = old.lines().collect::<Vec<_>>();
+    let mut added = 0;
+    for line in new.lines() {
+        if let Some(at) = old_lines.iter().position(|old| *old == line) {
+            old_lines.swap_remove(at);
+        } else {
+            added += 1;
+        }
+    }
+    (added, old_lines.len())
 }
 
 #[cfg(test)]

@@ -3,6 +3,104 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct TodoWriteInput {
+    pub(crate) todos: Vec<TodoItem>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub(crate) struct TodoItem {
+    pub(crate) content: String,
+    #[serde(rename = "activeForm")]
+    pub(crate) active_form: String,
+    pub(crate) status: TodoStatus,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SkillInput {
+    pub(crate) skill: String,
+    pub(crate) args: Option<String>,
+    /// Run the skill as a background agent instead of loading it into the
+    /// conversation. A skill whose frontmatter says `background: false`
+    /// always stays in the conversation.
+    #[serde(default)]
+    pub(crate) run_in_background: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TodoWriteOutput {
+    #[serde(rename = "oldTodos")]
+    pub(crate) old_todos: Vec<TodoItem>,
+    #[serde(rename = "newTodos")]
+    pub(crate) new_todos: Vec<TodoItem>,
+    #[serde(rename = "verificationNudgeNeeded")]
+    pub(crate) verification_nudge_needed: Option<bool>,
+    /// What changed, as typed events (also appended to the events log).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) events: Vec<todo_events::TodoEvent>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SkillOutput {
+    pub(crate) skill: String,
+    pub(crate) path: String,
+    pub(crate) args: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) prompt: String,
+}
+
+pub(crate) fn run_todo_write(input: TodoWriteInput) -> Result<String, String> {
+    to_pretty_json(execute_todo_write(input)?)
+}
+
+pub(crate) fn run_skill(input: SkillInput) -> Result<String, String> {
+    let path = crate::todo_skill::resolve_skill_path(&input.skill)?;
+    let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    if !crate::todo_skill::skill_runs_in_background(&contents, input.run_in_background) {
+        return to_pretty_json(execute_skill(input)?);
+    }
+    let skill = execute_skill(SkillInput {
+        run_in_background: false,
+        ..input
+    })?;
+    let mut prompt = format!(
+        "Follow the instructions of the skill `{}` below.\n\n{}",
+        skill.skill, skill.prompt
+    );
+    if let Some(args) = skill.args.as_deref().filter(|args| !args.trim().is_empty()) {
+        prompt.push_str(&format!("\n\nArguments: {args}"));
+    }
+    to_pretty_json(crate::agent::execute_agent(AgentInput {
+        description: format!("skill {}", skill.skill),
+        prompt,
+        subagent_type: None,
+        name: None,
+        model: None,
+        run_in_background: true,
+        isolation: None,
+    })?)
+}
+
+pub(crate) fn parse_skill_description(contents: &str) -> Option<String> {
+    for line in contents.lines() {
+        if let Some(value) = line.strip_prefix("description:") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn execute_todo_write(input: TodoWriteInput) -> Result<TodoWriteOutput, String> {
     validate_todos(&input.todos)?;
     let store_path = todo_store_path()?;
