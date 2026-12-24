@@ -148,3 +148,28 @@ checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
 Out of scope: REA parsers/provider adapters, Decepticon LangGraph/SDK/Docker
 stack, `quantum-agent-*` crates, model-catalog data, adding ene to REA's
 `SupportedClients`, vendoring skills into the repo.
+
+## Turn speed and token estimates: open risks (added 2026-12-24)
+
+What could still go wrong after `dd5119a` (faster turns), `f54ca3a` (image
+token count) and `aa13c1f` (failed requests in the apps). All of it was
+tested against local test servers only.
+
+- [ ] **Reused connections, the riskiest change.** If a kept connection dies
+  silently (the laptop slept, a router dropped it), a request could hang for
+  up to about 30 s before ene retries. The limit is set
+  (`tcp_user_timeout` in `api/src/http_client.rs`) but untested. Before,
+  every turn opened its own connection, so this could not happen between
+  turns. Check: message a cloud model right after the laptop wakes up. If
+  it hangs, shorten the limit or go back to a client per turn
+  (`shared_http_client` → `build_http_client_or_default`); the other fixes
+  do not depend on it.
+- [ ] Try it with a real provider (one large screenshot to Claude), with the
+  local model, and in a real browser (error in the chat, "The request
+  failed" notification).
+- More code to maintain: the `ene-http` background thread (`send` in
+  `api/src/http_client.rs`) and the rule for when a turn can end at once
+  (`alone`/`settled` in `ene-engine/src/engine.rs`). If a late sub-agent
+  report or queued message is ever lost, look at that rule first.
+- The shared estimates (`runtime::tokens`) are not noticeable in use; they
+  are there so that a mismatch like the image one is less likely to return.
