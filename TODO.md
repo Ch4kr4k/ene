@@ -153,7 +153,8 @@ stack, `quantum-agent-*` crates, model-catalog data, adding ene to REA's
 
 What could still go wrong after `dd5119a` (faster turns), `f54ca3a` (image
 token count) and `aa13c1f` (failed requests in the apps). All of it was
-tested against local test servers only.
+tested against local test servers only at first; on 2026-12-25 also with
+DeepSeek V4 Flash and the local Qwen4-35B (see the last section).
 
 - [ ] **Reused connections, the riskiest change.** If a kept connection dies
   silently (the laptop slept, a router dropped it), a request could hang for
@@ -164,9 +165,10 @@ tested against local test servers only.
   it hangs, shorten the limit or go back to a client per turn
   (`shared_http_client` → `build_http_client_or_default`); the other fixes
   do not depend on it.
-- [ ] Try it with a real provider (one large screenshot to Claude), with the
-  local model, and in a real browser (error in the chat, "The request
-  failed" notification).
+- [x] Try it with a real provider and with the local model. Done 2026-12-25:
+  image chats through the web app's back end, a 10 MB image included.
+- [ ] Try it with Claude (one large screenshot), and in a real browser (error
+  in the chat, "The request failed" notification).
 - More code to maintain: the `ene-http` background thread (`send` in
   `api/src/http_client.rs`) and the rule for when a turn can end at once
   (`alone`/`settled` in `ene-engine/src/engine.rs`). If a late sub-agent
@@ -179,3 +181,26 @@ tested against local test servers only.
 - [ ] Replace the hand-built JSON events between `ene-desktop`, `ene-web` and
   the ACP editors with one shared enum. Small benefit, not a separate
   protocol crate for the whole program.
+
+## Live test of 2026-12-25: what is still open
+
+ene `6641cb3` was tested with DeepSeek V4 Flash and the local Qwen4-35B:
+the `evals/` suite, terminal, web back end, ACP, resume, `kill -9`, undo,
+background jobs and images. What broke is fixed (`8ababa8`; see the
+changelog). 14 of the 15 eval tasks passed.
+
+- [ ] `stale-background-job` passed 2 of 3 runs, and failed in an earlier
+  one: the model sometimes reports the lost build and asks, instead of
+  starting it again. ene's message already says to start it again.
+- [ ] Not tested live: `visionModel` describing images for a text-only main
+  model (unit tests only).
+- [ ] HawkScan has not run: `HAWK_API_KEY` is not set.
+- [ ] Auto memory and checkpoints are lost to a renamed project (sessions
+  are not).
+- [ ] Checkpoint repositories of deleted projects are never removed.
+- [ ] The web app ignores the `usage` event.
+- [ ] ACP reports `end_turn` for a turn that failed.
+- [ ] "Always" for PowerShell and Monitor covers the whole tool.
+
+By design: in `workspace-write` with nobody to approve, sub-agents are
+refused. A large image takes the local model about 2.5 minutes.

@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### 24–25 December 2026
+
+**You may need to change something**
+
+- `qwen/<model>` and `kimi/<model>` no longer go to Alibaba DashScope: write `dashscope/<model>`. A model name that no provider claims is refused before anything is sent; it used to go to whichever provider had a key.
+- The iced desktop window and the X11 tool are retired; `ene --web` is the app. Their code is in `rust/crates/deprecated`, never compiled.
+
+**Approvals**
+
+- COM, Browser, Pty, TaskUpdate and TaskStop ask once per session. Starting a program in Pty, or typing a risky command, still asks.
+- "Don't ask again" for `rm` and other destructive commands covers that exact command in that folder only, and the prompt lists the full paths that would be deleted.
+
+**Undo and sessions**
+
+- Checkpoints survive a crash or power cut, can be shared by two sessions in one project, say so when one fails, and are trimmed after 30 days (the newest 200 stay).
+- Sessions stay out of git, and are still found after a project folder is renamed.
+
+**Images**
+
+- Every image is checked first. A damaged one is named in the text instead of failing that turn and every later one; large ones (files up to 50 MB) are made smaller; BMP files work.
+- A large screenshot is no longer counted as over a million tokens and refused.
+
+**Speed and size**
+
+- A reply ends 150–200 ms sooner, and cloud connections are kept between turns.
+- MCP servers with more than 10 tools are listed by tool name only, which saves thousands of tokens per request with a large server connected.
+
+**Errors and settings**
+
+- A dead local server is reported in seconds, and retry waits of 4 seconds or more are announced.
+- A failed request in the web app is shown as an error, not as "Reply ready".
+- `settings.json` may have a trailing comma, and ene never overwrites a settings file it cannot read: one stray comma could lose all of them.
+- The context figure shows what the last request really used, in the terminal and the web app.
+- `/undo` and other commands sent in the web app while a turn ends run afterwards instead of going to the model.
+
+### Earlier
+
 - The learning loop learns from turns that ended in failures, counts whether memories and learned skills helped or misled (and drops those that mislead), and marks memories a newer one replaces.
 - `Notification` hooks run when ene waits for you, and `PermissionRequest` hooks can answer an approval for you.
 - Custom agents take `permissionMode` (a read-only reviewer, for example) and `effort`.
