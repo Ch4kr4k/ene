@@ -1,11 +1,11 @@
 //! Scheduled tasks while the app is closed.
 //!
 //! With "Run while the app is closed" on (Settings → Scheduled tasks), the
-//! app installs a systemd user timer that runs `ene --run-due-tasks` (or
-//! `ene-desktop --run-due-tasks` for the desktop window) every minute. That run does nothing while the app is
-//! open (the app runs the tasks itself); otherwise it runs each due task
-//! with `ene prompt` in the task's folder, notes when it ran, and shows a
-//! desktop notification with the start of the answer. Runs are logged to
+//! app installs a systemd user timer that runs `ene --run-due-tasks`
+//! every minute. That run does nothing while the app is open (the app runs
+//! the tasks itself); otherwise it runs each due task with `ene prompt` in
+//! the task's folder, notes when it ran, and shows a desktop notification
+//! with the start of the answer. Runs are logged to
 //! `~/.ene/scheduled-tasks.log`.
 
 use std::fs;
@@ -24,14 +24,14 @@ fn pid_file() -> PathBuf {
     config_home().join("desktop.pid")
 }
 
-/// Notes that the app (the desktop window or `ene --web`) is open (it runs the scheduled tasks itself then).
+/// Notes that the app (`ene --web`) is open (it runs the scheduled tasks itself then).
 pub fn note_app_running() {
     let _ = fs::create_dir_all(config_home());
     let _ = fs::write(pid_file(), std::process::id().to_string());
 }
 
-/// Whether an ene-desktop window is open: the pid it noted is alive and
-/// still ene-desktop (a pid reused by another program doesn't count).
+/// Whether `ene --web` is open: the pid it noted is alive and still
+/// `ene --web` (a pid reused by another program doesn't count).
 fn app_running() -> bool {
     let Some(pid) = fs::read_to_string(pid_file())
         .ok()
@@ -43,9 +43,6 @@ fn app_running() -> bool {
         return false;
     }
     let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-    if comm.trim().starts_with("ene-desktop") {
-        return true;
-    }
     // `ene --web` (or `ene web`): any other ene process doesn't count.
     let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     comm.trim().starts_with("ene") && is_web_cmdline(&cmdline)
@@ -108,8 +105,7 @@ pub fn due_tasks(tasks: &[ScheduledTask], now_ms: u64, fallback_since_ms: u64) -
         .collect()
 }
 
-/// `ene --run-due-tasks` / `ene-desktop --run-due-tasks`: see the module docs. Returns the exit
-/// code.
+/// `ene --run-due-tasks`: see the module docs. Returns the exit code.
 pub fn run_due_tasks() -> i32 {
     if app_running() {
         return 0;
@@ -376,10 +372,8 @@ mod tests {
 
     #[test]
     fn the_service_runs_this_binary_with_the_flag() {
-        let (service, timer) = unit_files("/home/u/.local/lib/ene/ene-desktop");
-        assert!(
-            service.contains("ExecStart=\"/home/u/.local/lib/ene/ene-desktop\" --run-due-tasks")
-        );
+        let (service, timer) = unit_files("/home/u/.local/lib/ene/ene");
+        assert!(service.contains("ExecStart=\"/home/u/.local/lib/ene/ene\" --run-due-tasks"));
         assert!(timer.contains("OnCalendar=minutely"));
     }
 }

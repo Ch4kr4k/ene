@@ -18,7 +18,7 @@ workspace with supporting docs and compatibility fixtures.
 ## Local setup
 
 ```bash
-git clone https://github.com/ultraworkers/claw-code
+git clone https://github.com/Ch4kr4k/ene
 cd ene/rust
 cargo build --workspace
 cargo test --workspace

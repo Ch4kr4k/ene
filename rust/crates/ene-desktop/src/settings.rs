@@ -422,10 +422,6 @@ const TOOL_BLURBS: &[(&str, &str)] = &[
     ("WebSearch", "Search the web"),
     ("WebFetch", "Read web pages and find images on them"),
     ("Download", "Save files from the web into ~/Downloads"),
-    (
-        "X11",
-        "Control the desktop: windows, typing, clicks, screenshots",
-    ),
     ("Agent", "Start sub-agents for side tasks"),
     ("TodoWrite", "Keep a task list"),
     ("Skill", "Use installed skills"),

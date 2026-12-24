@@ -27,7 +27,7 @@ const UI_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_SHOT_WIDTH: u32 = 1600;
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct X11Input {
+pub struct X11Input {
     action: String,
     /// Window id (decimal or 0x hex) or part of its title.
     window: Option<String>,
@@ -66,7 +66,7 @@ pub(crate) struct X11Input {
     image: Option<String>,
 }
 
-pub(crate) fn run(input: X11Input) -> Result<Value, String> {
+pub fn run(input: X11Input) -> Result<Value, String> {
     if std::env::var_os("DISPLAY").is_none() {
         return Err("no X11 display: DISPLAY is not set".to_string());
     }
@@ -1036,7 +1036,7 @@ fn box_center(rect: &Value) -> Option<(i64, i64)> {
 
 /// The tool's output: the JSON result, plus the line that attaches a
 /// screenshot.
-pub(crate) fn render(result: Value) -> Result<String, String> {
+pub fn render(result: Value) -> Result<String, String> {
     let image = result
         .get("path")
         .and_then(Value::as_str)

@@ -9,7 +9,7 @@ This page is the PowerShell-first path for installing, verifying, and safely swi
 Use this when you are developing Ene or testing a local checkout.
 
 ```powershell
-git clone https://github.com/ultraworkers/claw-code
+git clone https://github.com/Ch4kr4k/ene
 Set-Location .\ene\rust
 cargo build --workspace
 .\target\debug\ene.exe --help
@@ -68,7 +68,7 @@ wsl
 Then inside WSL:
 
 ```bash
-git clone https://github.com/ultraworkers/claw-code
+git clone https://github.com/Ch4kr4k/ene
 cd ene
 ./install.sh
 ```

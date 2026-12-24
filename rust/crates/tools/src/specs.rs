@@ -227,44 +227,9 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
             }),
             required_permission: PermissionMode::ReadOnly,
         },
-        #[cfg(feature = "x11")]
-        ToolSpec {
-            name: "X11",
-            description: "Control the user's Linux desktop (X11) like a person: `windows` lists windows (id, title, class, geometry); `screen` gives screen size, mouse position and the active window; `screenshot` captures the screen, a `window` or a region (x, y, width, height) and shows it to you; `focus`, `close`, `move_resize` a window; `launch` a program (`command`, optionally `wait_for` its window title); `wait_window`; `type` text and `key` presses (xdotool names: \"ctrl+s\", \"Return\", \"alt+Tab\", several separated by spaces) into the focused window, or into `window` (refused when that window is hidden or can't get focus, so input never lands elsewhere); `click` (button 1 left, 3 right; count 2 = double), `move_mouse`, `drag` (x, y to to_x, to_y), `scroll` (direction, count) at screen coordinates, or relative to `window`'s top-left corner when `window` is given; `clipboard_get`, `clipboard_set`. `window` is an id or part of a title. Take a screenshot to check what happened before acting further. Cheaper than screenshots: `ocr` returns the text of a `window`/region (or `image` file) with screen boxes; the accessibility actions work on named controls of GTK/Qt/Electron apps: `ui_apps`, `ui_find` (app, name, role e.g. \"push button\"), `ui_tree` (app or element, depth), `ui_click`, `ui_read`, `ui_set_text` (element id from ui_find, text). Prefer the `Browser` tool for web pages.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["windows", "screen", "screenshot", "focus", "type", "key", "click", "move_mouse", "drag", "scroll", "close", "move_resize", "launch", "wait_window", "clipboard_get", "clipboard_set", "ocr", "ui_apps", "ui_find", "ui_tree", "ui_click", "ui_read", "ui_set_text"] },
-                    "element": { "type": "string", "description": "Element id from ui_find/ui_tree" },
-                    "app": { "type": "string" },
-                    "name": { "type": "string" },
-                    "role": { "type": "string" },
-                    "depth": { "type": "integer", "minimum": 0 },
-                    "image": { "type": "string" },
-                    "window": { "type": "string" },
-                    "text": { "type": "string" },
-                    "keys": { "type": "string" },
-                    "x": { "type": "integer" },
-                    "y": { "type": "integer" },
-                    "to_x": { "type": "integer" },
-                    "to_y": { "type": "integer" },
-                    "width": { "type": "integer" },
-                    "height": { "type": "integer" },
-                    "button": { "type": "integer", "minimum": 1, "maximum": 9 },
-                    "count": { "type": "integer", "minimum": 1 },
-                    "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
-                    "command": { "type": "string" },
-                    "wait_for": { "type": "string" },
-                    "timeout": { "type": "integer", "minimum": 1 }
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            }),
-            required_permission: PermissionMode::DangerFullAccess,
-        },
         ToolSpec {
             name: "Browser",
-            description: "Use a real Chrome window (ene's own profile, logins kept) by page elements, not pixels; prefer it over X11 for anything on the web. Actions: `open` (url) in the current tab; `elements` lists visible links, buttons and fields with numbers; `click` (id or selector); `type` (text into id or selector, submit to press Enter, clear default true); `key` (Enter, Tab, Escape, ArrowDown, ctrl+a); `read` page text (selector, max_chars); `scroll` (direction); `wait` (text or selector); `back`, `forward`, `reload`; `eval` (script, JavaScript, returns its value); `screenshot` (full_page) shows you the page; `tabs`, `new_tab` (url), `switch_tab`/`close_tab` (tab); `start` (headless). Numbers from `elements` change when the page changes: list again after navigating.",
+            description: "Use a real Chrome window (ene's own profile, logins kept) by page elements, not pixels; prefer it for anything on the web that needs clicks, scrolling or a login. Actions: `open` (url) in the current tab; `elements` lists visible links, buttons and fields with numbers; `click` (id or selector); `type` (text into id or selector, submit to press Enter, clear default true); `key` (Enter, Tab, Escape, ArrowDown, ctrl+a); `read` page text (selector, max_chars); `scroll` (direction); `wait` (text or selector); `back`, `forward`, `reload`; `eval` (script, JavaScript, returns its value); `screenshot` (full_page) shows you the page; `tabs`, `new_tab` (url), `switch_tab`/`close_tab` (tab); `start` (headless). Numbers from `elements` change when the page changes: list again after navigating.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

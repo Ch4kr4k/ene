@@ -2,8 +2,8 @@
 
 ## Ene desktop app (window deprecated 2026-12-23)
 
-`ene --web` replaced the iced window, whose code stays behind the `gui`
-feature of `ene-desktop`. What follows is history.
+`ene --web` replaced the iced window, whose code is kept, not compiled,
+in `rust/crates/deprecated`. What follows is history.
 
 **Built (2026-10-17):** `crates/ene-desktop` + `ene desktop-agent`, with a
 custom JSON-lines protocol instead of ACP (see MANUAL "Desktop app" and

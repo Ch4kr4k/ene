@@ -57,7 +57,7 @@ llama-server -m Qwen3.6-35B-A3B-Q4_K_M.gguf --alias local/qwen3.6-35b-a3b \
 **2. Build and install ene:**
 
 ```bash
-git clone https://github.com/Ch4kr4k/claw-code
+git clone https://github.com/Ch4kr4k/ene
 cd ene
 scripts/install-local.sh            # release build, installs `ene` to ~/.local/bin
 ```

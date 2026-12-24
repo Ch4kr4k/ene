@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ene launcher: runs the real binary (~/.local/lib/ene/ene) against the
 # local llama.cpp server (llama-gpu), from any directory, with (for local/ models) a core set of tools (shell,
-# files, search, web, downloads, desktop control (X11), todo list, questions, skills). Sending all ~60 tool descriptions made the
+# files, search, web, downloads, todo list, questions, skills). Sending all ~60 tool descriptions made the
 # local model ~5x slower; run with ENE_ALL_TOOLS=1 to send them all anyway.
 # Agent lets the model spawn sub-agents (foreground, or background with a
 # notice when they finish).

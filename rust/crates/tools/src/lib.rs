@@ -56,35 +56,6 @@ fn global_worker_registry() -> &'static WorkerRegistry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolManifestEntry {
-    pub name: String,
-    pub source: ToolSource,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolSource {
-    Base,
-    Conditional,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ToolRegistry {
-    entries: Vec<ToolManifestEntry>,
-}
-
-impl ToolRegistry {
-    #[must_use]
-    pub fn new(entries: Vec<ToolManifestEntry>) -> Self {
-        Self { entries }
-    }
-
-    #[must_use]
-    pub fn entries(&self) -> &[ToolManifestEntry] {
-        &self.entries
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
@@ -650,17 +621,6 @@ fn execute_tool_with_enforcer(
                 PermissionMode::DangerFullAccess,
             )?;
             run_web_fetch(web_input)
-        }
-        #[cfg(feature = "x11")]
-        "X11" => {
-            let x11_input = from_value::<x11::X11Input>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            x11::run(x11_input).and_then(x11::render)
         }
         "Browser" => {
             let browser_input = from_value::<browser::BrowserInput>(input)?;
@@ -1640,7 +1600,6 @@ mod external_agent;
 mod github;
 mod hawkscan;
 mod huggingface;
-pub mod lane_completion;
 pub mod leangate;
 pub mod local_tools;
 mod lsp_tool;
@@ -1678,9 +1637,6 @@ pub(crate) fn test_env_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 mod source_adapters;
-/// The `X11` tool: only with the `x11` feature (`cargo build --features x11`).
-#[cfg(feature = "x11")]
-mod x11;
 
 #[cfg(test)]
 mod image_url_tests {

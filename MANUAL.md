@@ -8,7 +8,7 @@ inside, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 ## 1. Install
 
 ```bash
-git clone https://github.com/ultraworkers/claw-code
+git clone https://github.com/Ch4kr4k/ene
 cd ene
 scripts/install-local.sh          # release build, installs ene to ~/.local/bin
 scripts/install-local.sh --all    # also installs ene-analog
@@ -245,17 +245,15 @@ answered; ene tells the model to use non-interactive flags, and adds a hint
 to the output when a command fails that way.
 
 The app keeps its projects, chat titles, preferences and scheduled tasks in
-`~/.ene/desktop.json` (shared with the old desktop window); agent errors go to
+`~/.ene/desktop.json` ; agent errors go to
 `~/.ene/desktop-agent.log`.
 
-#### The old desktop window (deprecated)
+#### The old desktop window
 
-`ene --web` replaced the iced desktop app. Its code (`crates/ene-desktop`) is
-kept but compiled only when asked for, and `scripts/install-ene.sh` removes a
-window installed earlier. Build it with `cargo build -p ene-desktop --features gui` (needs GTK
-3), or `scripts/install-ene.sh --desktop`; then `ene desktop` or
-`ene-desktop` opens it. Without it, `ene desktop` opens `ene --web`. It
-shares projects, titles, preferences and scheduled tasks with the web app.
+`ene --web` replaced the iced desktop window, which is no longer built: its
+code is kept in `rust/crates/deprecated`. `ene desktop` opens `ene --web`, with
+the same projects, titles, preferences and scheduled tasks, and
+`scripts/install-ene.sh` removes a window installed earlier.
 
 ### Editors (ACP)
 
@@ -1293,8 +1291,8 @@ reply shows `[image:url]`. `ENE_INLINE_IMAGES=0` turns this off, `=1` forces
 it on.
 
 Images that tools produce are drawn the same way, under the tool line: a
-`read_file` of a picture, `vision_analyze`, `image_generate`, and Browser or
-X11 screenshots (up to 4 per result). The same switch controls them.
+`read_file` of a picture, `vision_analyze`, `image_generate`, and Browser
+screenshots (up to 4 per result). The same switch controls them.
 
 Mermaid diagrams: a ```` ```mermaid ```` block in a reply (flowchart,
 sequence, class, state, ER, gantt, pie and more) is drawn as a picture. In
@@ -1312,44 +1310,12 @@ file) into `~/Downloads` (`$XDG_DOWNLOAD_DIR` when set), or wherever you say.
 It never overwrites: a second `logo.png` becomes `logo (1).png`. Like
 WebFetch, it asks for approval unless the permission mode allows it.
 
-### Controlling the desktop (X11)
-
-The X11 tool is **not built by default** (it does nothing on Wayland). Build
-ene with it: `cargo build --release -p rusty-claude-cli --features x11` (from
-`rust/`), and add `x11` back to `CORE_TOOLS` in `scripts/wrappers/ene` if you
-use the launcher's short tool list.
-
-The **X11** tool lets the agent use your X11 desktop like a person at the
-keyboard: list windows, launch programs and wait for their window, focus,
-close, move or resize windows, type text, press keys (`ctrl+s`, `Return`,
-`alt+Tab`), click, double-click, drag and scroll, read and set the
-clipboard, and take screenshots. Screenshots go to `$TMPDIR/ene-x11/` and
-are shown to the model, so a vision model (like the local
-`qwen4-35b-a3b-uncensored`) can check what happened; only the newest two screenshots
-stay in the conversation. It uses `xdotool`, `wmctrl`, `ffmpeg` and `xclip`,
-which must be installed. Ask for things like "open firefox and search for
-X", "close the calculator window", or "screenshot the terminal and tell me
-the error".
-
-The agent types and clicks into your real session, so don't use the
-keyboard or mouse while it works. Like other risky tools it needs approval,
-unless the permission mode is *bypass*. Remove `x11` from the launcher's
-tool list (`~/.local/bin/ene`) or turn it off in the desktop app's Settings
-to keep it out of the model's reach.
-
-Besides screenshots, X11 has cheaper ways to see and act: `ocr` reads the
-text of a window or region with its screen positions (needs `tesseract`:
-`emerge app-text/tesseract`), and the `ui_*` actions use the accessibility
-tree (AT-SPI) of GTK, Qt and Electron apps to find buttons and fields by
-name and press or fill them without coordinates (kitty and some apps expose
-none).
-
 ### Web pages (Browser)
 
 The **Browser** tool drives a Chrome window through the DevTools protocol:
 open pages, list numbered links, buttons and fields, click and type into
 them, read the page text, run JavaScript and take page screenshots. It works
-on page elements, so it is faster and more reliable than X11 clicking. ene
+on page elements, so it is faster and more reliable than clicking at screen coordinates. ene
 runs its own Chrome with the profile `~/.ene/browser` (Chrome refuses
 remote control of your everyday profile); logins made there are kept.
 `ENE_BROWSER_PORT` (default 9222), `ENE_BROWSER` and
@@ -1374,7 +1340,7 @@ executes PowerShell in the same session. One PowerShell session (Windows
 PowerShell 5.1 preferred) keeps the objects for the whole ene session. A
 call that gets no answer within 2 minutes, usually because the application
 shows a dialog, restarts the session; the applications keep running and
-`attach` reconnects. Paths must be Windows paths. Like X11, it needs approval
+`attach` reconnects. Paths must be Windows paths. It needs approval
 unless the permission mode is *bypass*. `ENE_COM_POWERSHELL` picks another
 PowerShell program.
 
@@ -1631,7 +1597,7 @@ When ene starts with a hosted model (`--model`, else `model` in settings, aliase
 resolved), it gets every tool. A `/model` switch later keeps the starting set.
 
 Every model gets the everyday tools (shell, files, search, web, `Browser`,
-`Download`, `X11`, `vision_analyze`, `Monitor`, `CodeSearch`, notebooks, todo
+`Download`, `vision_analyze`, `Monitor`, `CodeSearch`, notebooks, todo
 list, questions, skills, sub-agents) with their full description. The other
 specialised tools are listed by name, with a one-line summary, in
 `ToolSearch`; the model loads one with `ToolSearch` (`select:GitBlame`) when it
@@ -2073,8 +2039,6 @@ always keeps it in the conversation.
 | `ENE_HARNESS_LOG` / `ENE_HARNESS_TIMEOUT_MS` | A JSON-lines log of every harness hook call; how long a hook may take (default 10000 ms) |
 | `ENE_REASONING_REPLAY_MAX_CHARS` | How much of each earlier step's thinking (its end) goes back to a `local/` model within a turn; default 4000, `0` for all of it. Hosted models always get all of it |
 | `ENE_THINKING_BUDGET` | Most tokens a `local/` model may think per reply (llama-server's `thinking_budget_tokens`); default half the reply budget, never more than the reply budget minus 1024; `-1` sends none |
-| `WGPU_POWER_PREF` | Which GPU the desktop app draws on: `low` (its default, a laptop's integrated GPU, leaving the discrete GPU's memory to a local model) or `high`. `ICED_BACKEND=tiny-skia` draws on the CPU instead |
-| `WINIT_X11_SCALE_FACTOR` | UI scale of the old desktop window (`--features gui`) on X11. ene-desktop sets `1` when it is unset, so the window is the same size on a high-DPI laptop panel as on an external monitor; set e.g. `1.5` to scale it up (Settings → Text size changes only the text) |
 | `ENE_TEXT_TOOL_CALLS` | `0` stops running tool calls a model wrote as text (`<tool_call>…`, `<function=…>`) |
 | `ENE_DEFER_TOOLS` | `0` sends every tool's full description, instead of listing the specialised tools by name in `ToolSearch` |
 | `ENE_TOOL_RESULT_MAX_CHARS` | Cap on what one tool call sends to a local model (the launcher sets 12000). Hosted models get a quarter of their context window instead (4k–100k characters). A cut result is saved whole under `~/.ene/tool-output/` (kept a week) and the note tells the model where to read the rest |
@@ -2125,7 +2089,7 @@ learn across sessions:
 - **`visionModel`**: a model that reads images, e.g. the local
   `"local/qwen4-35b-a3b-uncensored"` (llama-gpu loads its `mmproj`, as for the desktop's
   Attach) or `"openrouter/nvidia/nemotron-3.5-super-vl:free"`. When the model in use
-  takes no images (screenshots from `Browser` or `X11`, `vision_analyze`),
+  takes no images (screenshots from `Browser`, `vision_analyze`),
   ene sends it this model's description of each image (once per image),
   or a note that the image was left out when this is unset. Images go to this model's
   provider, so pick one you are happy to send screenshots to.

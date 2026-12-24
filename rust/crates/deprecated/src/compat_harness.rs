@@ -1,9 +1,70 @@
+//! Read command and tool lists out of the upstream TypeScript sources, for
+//! parity comparison (was crate `compat-harness`). Its tests pass without
+//! checking anything when those sources are not on disk.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use commands::{CommandManifestEntry, CommandRegistry, CommandSource};
 use runtime::{BootstrapPhase, BootstrapPlan};
-use tools::{ToolManifestEntry, ToolRegistry, ToolSource};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandManifestEntry {
+    pub name: String,
+    pub source: CommandSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandSource {
+    Builtin,
+    InternalOnly,
+    FeatureGated,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandRegistry {
+    entries: Vec<CommandManifestEntry>,
+}
+
+impl CommandRegistry {
+    #[must_use]
+    pub fn new(entries: Vec<CommandManifestEntry>) -> Self {
+        Self { entries }
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[CommandManifestEntry] {
+        &self.entries
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolManifestEntry {
+    pub name: String,
+    pub source: ToolSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSource {
+    Base,
+    Conditional,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolRegistry {
+    entries: Vec<ToolManifestEntry>,
+}
+
+impl ToolRegistry {
+    #[must_use]
+    pub fn new(entries: Vec<ToolManifestEntry>) -> Self {
+        Self { entries }
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[ToolManifestEntry] {
+        &self.entries
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpstreamPaths {

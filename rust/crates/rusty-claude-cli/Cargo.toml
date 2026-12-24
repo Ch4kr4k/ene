@@ -32,11 +32,6 @@ log = "0.4"
 mermaid-rs-renderer = { version = "0.3", default-features = false }
 mermaid-text = "0.57"
 
-
-[features]
-# The `X11` desktop-control tool; see the tools crate. Off by default.
-x11 = ["tools/x11"]
-
 [lints]
 workspace = true
 

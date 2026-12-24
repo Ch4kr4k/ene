@@ -69,7 +69,6 @@ pub(crate) fn capabilities_prompt(shows_images: bool) -> String {
          - Pages that need clicks, scrolling or a login: Browser (a real Chrome window); its screenshots come back as images you can see.\n\
          - Save a file the user wants kept: Download (into ~/Downloads unless told otherwise).\n\
          - You can see images: ones the user attaches, tool screenshots, and any image file through vision_analyze.\n\
-         - The user's desktop: X11 (screenshots, windows, clicks, typing).\n\
          - Long-running commands: bash with run_in_background, then BashOutput; Monitor watches a command's output. Commands have no terminal, so use non-interactive flags (no `emerge --ask`; add `-y`/`--noconfirm`).\n\
          - More tools are listed by name in ToolSearch's description; load one with `select:<Name>`.\n\
          - The user can type /undo to revert the files your last request changed, and /rewind to go further back."

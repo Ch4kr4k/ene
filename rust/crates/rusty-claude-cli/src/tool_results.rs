@@ -651,41 +651,9 @@ pub(crate) fn remember_workspace() {
     }
 }
 
-/// `ene desktop`: starts the old iced desktop window when it was built and
-/// installed (`ene-desktop` next to the ene binary or on PATH; it needs
-/// `cargo build -p ene-desktop --features gui`), else the same app in the
-/// browser, `ene --web`.
+/// `ene desktop`: opens `ene --web`, which replaced the desktop window.
 pub(crate) fn launch_desktop_app() -> Result<(), Box<dyn std::error::Error>> {
-    let beside = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("ene-desktop")))
-        .filter(|path| path.is_file());
-    let on_path = || {
-        env::var_os("PATH").and_then(|paths| {
-            env::split_paths(&paths)
-                .map(|dir| dir.join("ene-desktop"))
-                .find(|path| path.is_file())
-        })
-    };
-    let Some(program) = beside.or_else(on_path) else {
-        eprintln!("The desktop window is not installed; opening ene --web instead.");
-        ene_web::run(&ene_web::WebOptions::default())?;
-        return Ok(());
-    };
-    let mut command = std::process::Command::new(&program);
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Its own session, so closing the terminal does not close the app.
-        command.process_group(0);
-    }
-    command
-        .spawn()
-        .map_err(|error| format!("could not start {}: {error}", program.display()))?;
-    println!("Started ene desktop.");
+    eprintln!("The desktop window was replaced by ene --web; opening that.");
+    ene_web::run(&ene_web::WebOptions::default())?;
     Ok(())
 }

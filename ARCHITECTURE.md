@@ -11,7 +11,7 @@ Line numbers below are approximate landmarks; the big files move often.
 
 ```text
 ene/
-├── rust/                 # canonical Cargo workspace (15 crates) → `ene` binary
+├── rust/                 # canonical Cargo workspace (14 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
@@ -44,7 +44,6 @@ ene/
 | `plugins` | lib | Plugin manifests (`.claude-plugin/plugin.json`), install/enable/disable, plugin tools and hooks |
 | `telemetry` | lib | Request identity and analytics sinks |
 | `mock-anthropic-service` | lib+bin | Scripted `/v1/messages` mock used by CLI integration tests and the parity harness |
-| `compat-harness` | lib | Extracts upstream manifests for parity comparison |
 | `ene-analog` | lib+bin | A lean alternate agent loop over `api` + `runtime` |
 | `ene-engine` | lib | ene on the Infinity runtime (`infinity-agent-core`): `EneModelProvider` (ene's providers as an Infinity `ModelProvider`), `EneTool` (registry tools with policy checks; fast tools inline, slow ones dispatched so the thread yields), the `parallel_tools` batch, the turn guards (`guards`, `reply`), and `Engine` (a local agent system on a `LocalSet`, child threads included). Every turn runs here; see [`docs/infinity-engine.md`](docs/infinity-engine.md) |
 | `ene-rag-service` | bin | Standalone axum RAG service (SQLite, optional Qdrant) |
@@ -172,9 +171,8 @@ Key points:
   engine attaches it to the tool result as an image part, sending only the
   newest two (`reply::prepare_history`). The OpenAI-compatible request moves
   such image messages after the whole run of tool results, so parallel tool
-  calls stay paired. The `X11` tool (`tools/src/x11.rs`, over xdotool,
-  wmctrl, ffmpeg and xclip; only built with the `x11` cargo feature of
-  `tools` / `rusty-claude-cli`) uses this for screenshots. A model that takes no
+  calls stay paired. The `Browser` tool uses this for
+  screenshots. A model that takes no
   images (the models.dev catalog's `modalities.input`, or a provider that
   refused one: OpenRouter's "No endpoints found that support image input",
   llama-server without `mmproj`) gets each image as text: `visionModel`'s
@@ -200,9 +198,7 @@ Key points:
   closes, streamed or not) sends that SVG through `term_image::show_bytes`,
   or uses `mermaid-text` for box-drawing text when the terminal has no
   graphics. ene-web (`render.rs`) embeds the SVG as an `<img>` (dark and light
-  variants); the optional ene-desktop window (`markdown_view.rs`) hands it to iced's `svg`
-  widget, cached by source and theme, and falls back to the highlighted code
-  block while the source does not parse.
+  variants).
 - **Diffs and the diff panel.** Write and edit tools report unified-diff
   hunks with 3 context lines (`runtime::line_diff`, Myers' algorithm after
   trimming the common start and end; past 4,000 differing lines the middle is
@@ -786,11 +782,9 @@ answer, and `cancel` trips the turn's `HookAbortSignal` like Esc.
 disk. The agent adds a system-prompt section telling the model it can show
 images with Markdown and that commands have no terminal.
 
-The iced desktop window (`ene-desktop/src/main.rs`, `view.rs`,
-`update.rs`, `markdown_view.rs`, `theme.rs`) is behind the crate's `gui`
-feature and its binary has `required-features = ["gui"]`, so a normal
-workspace build compiles none of iced, rfd or GTK. CI lints it with
-`cargo clippy -p ene-desktop --features gui`.
+Retired code lives in `rust/crates/deprecated`, which `rust/Cargo.toml`
+excludes from the workspace: the iced desktop window, the `X11` tool and
+code nothing called. Nothing there is compiled, linted or tested; its README lists what is in it and why.
 
 ## Checkpoints and undo
 

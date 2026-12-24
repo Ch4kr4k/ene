@@ -1,5 +1,5 @@
-//! The chat-app core shared by `ene --web` (crate `ene-web`) and the
-//! optional iced desktop window (`--features gui`, `src/main.rs`).
+//! The chat-app core behind `ene --web` (crate `ene-web`). The iced desktop
+//! window it was written for is retired (`crates/deprecated`).
 //!
 //! Every chat runs an `ene desktop-agent` process in its working folder
 //! ([`agent`]), so a front end uses the same settings, permissions, tools and

@@ -9,18 +9,35 @@
 //! - Code pushed (has output file)
 
 use runtime::{
-    evaluate, LaneBlocker, LaneContext, PolicyAction, PolicyCondition, PolicyEngine, PolicyRule,
-    ReviewStatus,
+    evaluate, LaneBlocker, LaneContext, LaneEvent, LaneEventBlocker, PolicyAction, PolicyCondition,
+    PolicyEngine, PolicyRule, ReviewStatus,
 };
 
-use crate::AgentOutput;
+/// Copy of the private `AgentOutput` in `tools/src/lib.rs`.
+#[derive(Debug, Clone)]
+pub struct AgentOutput {
+    pub agent_id: String,
+    pub name: String,
+    pub description: String,
+    pub subagent_type: Option<String>,
+    pub model: Option<String>,
+    pub status: String,
+    pub output_file: String,
+    pub manifest_file: String,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub lane_events: Vec<LaneEvent>,
+    pub current_blocker: Option<LaneEventBlocker>,
+    pub derived_state: String,
+    pub error: Option<String>,
+}
 
 /// Detects if a lane should be automatically marked as completed.
 ///
 /// Returns `Some(LaneContext)` with `completed = true` if all conditions met,
 /// `None` if lane should remain active.
-#[allow(dead_code)]
-pub(crate) fn detect_lane_completion(
+pub fn detect_lane_completion(
     output: &AgentOutput,
     test_green: bool,
     has_pushed: bool,
@@ -72,8 +89,7 @@ pub(crate) fn detect_lane_completion(
 }
 
 /// Evaluates policy actions for a completed lane.
-#[allow(dead_code)]
-pub(crate) fn evaluate_completed_lane(context: &LaneContext) -> Vec<PolicyAction> {
+pub fn evaluate_completed_lane(context: &LaneContext) -> Vec<PolicyAction> {
     let engine = PolicyEngine::new(vec![
         PolicyRule::new(
             "closeout-completed-lane",

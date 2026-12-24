@@ -5,6 +5,7 @@
 //! the terminal. The sidebar lists chats started here and, on its own tab,
 //! sessions started in the terminal, grouped under projects.
 
+mod agent_events;
 mod markdown_view;
 mod theme;
 mod update;
@@ -37,7 +38,7 @@ use theme::sol;
 
 const SIDEBAR_WIDTH: f32 = 300.0;
 const MONO: Font = Font::MONOSPACE;
-const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+const ICON_PNG: &[u8] = include_bytes!("../../../ene-desktop/assets/icon.png");
 
 pub fn main() -> iced::Result {
     for note in runtime::legacy_names::adopt() {
@@ -556,7 +557,7 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            Subscription::run(agent::events).map(Message::Agent),
+            Subscription::run(agent_events::events).map(Message::Agent),
             // Sessions started or continued in the terminal show up.
             iced::time::every(Duration::from_secs(8)).map(|_| Message::Refresh),
             // Scheduled tasks.

@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Retired code, kept for reference: never built, linted or tested here.
+exclude = ["crates/deprecated"]
 resolver = "2"
 
 [workspace.package]

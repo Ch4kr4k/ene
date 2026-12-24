@@ -753,7 +753,6 @@ Current Rust crates:
 
 - `api`
 - `commands`
-- `compat-harness`
 - `mock-anthropic-service`
 - `plugins`
 - `runtime`

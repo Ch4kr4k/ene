@@ -81,10 +81,6 @@ pub(crate) fn approval_request(
             "Automate a Windows application (COM)".to_string(),
             vec![com_summary(&request.input)],
         ),
-        ("x11" | "X11", _) => (
-            "Control the desktop".to_string(),
-            vec![x11_summary(&request.input)],
-        ),
         ("download" | "Download", _) => (
             "Download".to_string(),
             vec![
@@ -364,12 +360,11 @@ pub(crate) const ALWAYS_LOADED_TOOLS: &[&str] = &[
     "web_search",
     "web_fetch",
     "tool_search",
-    // Seeing and acting on the web and the desktop: a model that saw these
+    // Seeing and acting on the web: a model that saw these
     // only by name told the user it had no way to fetch images.
     "browser",
     "download",
     "social_media",
-    "x11",
     "vision_analyze",
     "monitor",
     "code_search",

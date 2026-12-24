@@ -1,15 +1,12 @@
 //! One `ene desktop-agent` process per open chat. Its JSON-line events are
-//! forwarded to the front end through one channel ([`take_events`], or the
-//! iced subscription [`events`] with the `gui` feature); commands are written
-//! to its stdin.
+//! forwarded to the front end through one channel ([`take_events`]); commands are
+//! written to its stdin.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(feature = "gui")]
-use iced::futures::SinkExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
@@ -44,21 +41,6 @@ pub fn take_events() -> Option<UnboundedReceiver<AgentEvent>> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
-}
-
-/// The stream behind the app's subscription: every agent event, in order.
-#[cfg(feature = "gui")]
-pub fn events() -> impl iced::futures::Stream<Item = AgentEvent> {
-    iced::stream::channel(100, async |mut output| {
-        let Some(mut receiver) = take_events() else {
-            return;
-        };
-        while let Some(event) = receiver.recv().await {
-            if output.send(event).await.is_err() {
-                break;
-            }
-        }
-    })
 }
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();

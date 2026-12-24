@@ -24,11 +24,5 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "process", "time"
 nix = { version = "0.29", default-features = false, features = ["sched"] }
 log = "0.4"
 
-[features]
-# The `X11` desktop-control tool (xdotool, wmctrl, AT-SPI). Off by default:
-# it does nothing useful on Wayland. Build with `--features x11` (or
-# `--features tools/x11` from the ene crate).
-x11 = []
-
 [lints]
 workspace = true

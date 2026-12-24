@@ -19,9 +19,9 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 14 crates that compos
 | `commands` | lib | 57 slash-command specs (parsing, help). REPL-only handlers live in the CLI's `repl_commands.rs`. |
 | `plugins` | lib | Plugin manifest and lifecycle. |
 | `telemetry` | lib | Request identity + analytics sinks. |
-| `compat-harness` | lib | Extracts upstream TS claude-code manifest/commands/tools for parity comparison. |
 | `ene-web` | lib | `ene --web`: the chat app served to a browser (axum + SSE, server-side Markdown/syntect/mermaid, token-cookie access). Linked into `ene`. |
-| `ene-desktop` | lib (+ bin behind feature `gui`) | Chat-app core shared with `ene-web` (agents, sessions, store, Settings, scheduled tasks); the iced window builds only with `--features gui`. |
+| `ene-desktop` | lib | Chat-app core behind `ene-web` (agents, sessions, store, Settings, scheduled tasks). |
+| `deprecated` | excluded | Retired code (its README lists it). Not a workspace member: never built, linted or tested. |
 
 Dependency direction: `rusty-claude-cli` → tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
 

@@ -4,8 +4,6 @@
 # Usage:
 #   scripts/install-local.sh            # build + install `ene`
 #   scripts/install-local.sh --all      # also install ene-analog
-#   scripts/install-local.sh --desktop  # also build and install the old ene-desktop window
-#                                       # (feature `gui`; `ene --web` needs nothing extra)
 #   scripts/install-local.sh --debug    # use a debug build instead of release
 #
 # Environment:
@@ -14,7 +12,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# //; s/^#//'
+    sed -n '2,10p' "$0" | sed 's/^# //; s/^#//'
 }
 
 PROFILE="release"
@@ -23,7 +21,6 @@ BINS=(ene)
 for arg in "$@"; do
     case "$arg" in
         --all) BINS+=(ene-analog) ;;
-        --desktop) BINS+=(ene-desktop) ;;
         --debug) PROFILE="debug" ;;
         --help|-h) usage; exit 0 ;;
         *)
@@ -42,8 +39,6 @@ cargo_args=(build --manifest-path "$RUST_DIR/Cargo.toml" --locked)
 [[ "$PROFILE" == "release" ]] && cargo_args+=(--release)
 for bin in "${BINS[@]}"; do
     cargo_args+=(--bin "$bin")
-    # The iced window is behind ene-desktop's `gui` feature.
-    [[ "$bin" == "ene-desktop" ]] && cargo_args+=(--features ene-desktop/gui)
 done
 
 # Inject GIT_SHA so `ene version` reports provenance.
@@ -64,13 +59,6 @@ for bin in "${BINS[@]}"; do
         dest="$HOME/.local/lib/$bin"
         mkdir -p "$dest"
         echo "note: $DEST/$bin is a launcher script; installing the binary to $dest" >&2
-    fi
-    # `ene desktop` and the app menu entry run the ene-desktop beside the
-    # real ene binary, so it goes there when ene sits behind a launcher.
-    if [[ "$bin" == "ene-desktop" && -z "${PREFIX_BIN:-}" && -f "$DEST/ene" ]] \
-        && [[ "$(head -c 2 "$DEST/ene")" == "#!" ]]; then
-        dest="$HOME/.local/lib/ene"
-        mkdir -p "$dest"
     fi
     install -m 0755 "$src" "$dest/$bin"
     echo "✓ Installed $dest/$bin" >&2

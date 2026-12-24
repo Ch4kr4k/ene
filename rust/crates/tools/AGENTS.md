@@ -23,7 +23,7 @@ without changing callers.
 | `session_tools.rs` | NotebookEdit, Sleep, Brief, Config, plan mode, StructuredOutput, REPL |
 | `shell.rs` | PowerShell / REPL shell execution with test timeouts |
 | `tests.rs` | `lib.rs`'s unit tests (`mod tests;`) |
-| other modules | one per tool or service: `browser`, `download`, `github`, `huggingface`, `code_search`, `pty_tool`, `x11` (only with the `x11` feature), … |
+| other modules | one per tool or service: `browser`, `download`, `github`, `huggingface`, `code_search`, `pty_tool`, … |
 
 ## ADDING A TOOL
 

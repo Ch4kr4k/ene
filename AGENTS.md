@@ -10,7 +10,7 @@ Ene: public Rust implementation of the `ene` CLI agent harness (Claude-Code-styl
 ## STRUCTURE
 ```
 ene/
-├── rust/      # canonical Cargo workspace: 15 crates, `ene` binary
+├── rust/      # canonical Cargo workspace: 14 crates, `ene` binary
 ├── tests/     # Python unittest validation of scripts/ (stdlib unittest)
 ├── docs/      # g0XX gate verification maps + topic docs
 ├── scripts/   # fmt.sh, install-local.sh, dogfood-build.sh, roadmap/board helpers

@@ -96,7 +96,6 @@ In ene's registry but not in the source table. All `yes` (implemented and workin
 |`vision_analyze`|Shows an image (file or URL) to the model with a question. Needs a model with vision input.|read-only|opus|
 |`image_generate`|Text to image: an OpenAI-compatible images API (`ENE_IMAGE_API_URL`) or a local stable-diffusion.cpp `sd` (`ENE_SD_MODEL`). Implemented; no backend is set up on this machine yet, so it currently explains what to install.|workspace-write|opus|
 |`text_to_speech`|Speech: an OpenAI-compatible API (`ENE_TTS_API_URL`), piper (`ENE_PIPER_MODEL`) or espeak-ng; saves audio and can play it. Implemented; no engine is installed on this machine yet (`emerge app-accessibility/espeak-ng` is the quickest).|workspace-write|opus|
-|`X11`|Desktop control: windows, typing, clicks, screenshots (shown to the model).|full access|ene, opus|
 |`Browser`|Drives a Chromium browser: open, click, type, read, screenshots.|full access|ene, opus|
 |`COM`|Serial ports: list, read, write.|full access|ene, opus|
 |`Download`|Saves files from the web into `~/Downloads`.|full access|ene, opus|

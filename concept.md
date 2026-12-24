@@ -77,7 +77,7 @@
 - **`tools`** — встроенные инструменты полного CLI.
 - **`claw-analog`** — минимальный цикл: инструменты чтения/поиска/записи (по режиму), стриминг и JSON, TOML-конфиг, сессии, doctor, config validate, **retrieve_context** при наличии `RAG_BASE_URL` / `rag_base_url`.
 - **`claw-rag-service`** — `ingest`, `serve`, маршруты `/`, `/health`, `/v1/stats`, `/v1/query`; SQLite + OpenAI-совместимые эмбеддинги (или mock для тестов).
-- **`mock-anthropic-service`**, **`compat-harness`** и др. — воспроизводимость и миграция.
+- **`mock-anthropic-service`** и др. — воспроизводимость и миграция.
 
 Подробная раскладка: [`rust/README.md`](rust/README.md).
 

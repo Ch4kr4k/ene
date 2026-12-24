@@ -16,8 +16,7 @@ pub(crate) enum CliAction {
         incognito: bool,
         allow_broad_cwd: bool,
     },
-    /// `ene desktop`: start the desktop app (the old iced window if it was
-    /// built, else `ene --web`).
+    /// `ene desktop`: the same as `ene --web` (the desktop window is retired).
     Desktop,
     /// `ene --web` / `ene web`: the chat app in a browser.
     Web {

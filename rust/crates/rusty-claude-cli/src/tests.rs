@@ -5031,12 +5031,15 @@ fn specialised_tools_go_by_name_only() {
         tool("bash", "Run a shell command."),
         tool("read_file", "Read a file."),
         tool("Browser", "Use a real Chrome window."),
-        tool("X11", "Control the X11 desktop: screenshots, clicks."),
+        tool("Download", "Save a file from the web."),
         tool("GitBlame", "Show who last changed each line."),
     ]);
     let names = sent.iter().map(|t| t.name.as_str()).collect::<Vec<_>>();
-    // The web and desktop tools stay in full, for every model.
-    assert_eq!(names, ["bash", "read_file", "Browser", "X11", "ToolSearch"]);
+    // The web tools stay in full, for every model.
+    assert_eq!(
+        names,
+        ["bash", "read_file", "Browser", "Download", "ToolSearch"]
+    );
     let search = sent[4].description.as_deref().unwrap();
     assert!(
         search.contains("- GitBlame: Show who last changed each line"),

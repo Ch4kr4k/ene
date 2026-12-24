@@ -210,7 +210,6 @@ rust/
     ├── commands/           # Shared slash-command registry + help rendering
     ├── ene-analog/        # Lean alternate agent loop (lib + bin)
     ├── ene-rag-service/   # Standalone RAG HTTP service
-    ├── compat-harness/     # Compatibility/parity harness utilities
     ├── documents/          # Office/PDF/notebook read + docx/pptx/xlsx write
     ├── mock-anthropic-service/ # Deterministic local Anthropic-compatible mock
     ├── plugins/            # Plugin metadata, manager, install/enable/disable surfaces
@@ -224,7 +223,6 @@ rust/
 
 - **api** — provider clients, SSE streaming, request/response types, auth (`ANTHROPIC_API_KEY` + bearer-token support), request-size/context-window preflight
 - **commands** — slash command definitions, parsing, help text generation, JSON/text command rendering
-- **compat-harness** — compatibility and parity helpers for comparing behavior with upstream fixtures
 - **mock-anthropic-service** — deterministic `/v1/messages` mock for CLI parity tests and local harness runs
 - **plugins** — plugin metadata, install/enable/disable/update flows, plugin tool definitions, hook integration surfaces
 - **runtime** — `ConversationRuntime` (session, client, tools, compaction), turn guards, config loading, session persistence, permission policy, MCP client lifecycle, system prompt assembly, usage tracking, checkpoints (`snapshots.rs`), background jobs, turn-time key watcher (`turn_keys.rs`)
@@ -237,7 +235,7 @@ rust/
 ## Stats
 
 - **~124K lines** of Rust
-- **15 crates** in workspace
+- **14 crates** in workspace
 - **Binary name:** `ene`
 - **Default model:** `claude-opus-4-7`
 - **Default permissions:** `workspace-write`
