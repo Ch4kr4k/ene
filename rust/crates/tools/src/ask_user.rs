@@ -3,6 +3,59 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "AskUserQuestion",
+        description: "Ask the user a question and wait for their answer. Use it when a decision is genuinely the user's (a choice between valid approaches, a preference, missing information) instead of guessing; don't use it for things you can find out yourself. Give 2-4 short options, put the one you recommend first and set `recommended: true` on it, and add a one-line `description` with the trade-off. The user can always type their own answer instead, so don't add an \"Other\" option. Set `multi_select: true` when several options can be chosen together (shown as checkboxes). Omit `options` to ask for free text.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The complete question, ending with a question mark."
+                },
+                "header": {
+                    "type": "string",
+                    "description": "Very short topic label shown before the question, e.g. \"Database\"."
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "anyOf": [
+                            { "type": "string" },
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "label": { "type": "string" },
+                                    "description": { "type": "string" },
+                                    "recommended": { "type": "boolean" }
+                                },
+                                "required": ["label"]
+                            }
+                        ]
+                    }
+                },
+                "multi_select": {
+                    "type": "boolean",
+                    "description": "Let the user choose several options (checkboxes)."
+                }
+            },
+            "required": ["question"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::ReadOnly,
+    }]
+}
+
+pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+    Some(match name {
+        "AskUserQuestion" => {
+            from_value::<AskUserQuestionInput>(input).and_then(run_ask_user_question)
+        }
+        _ => return None,
+    })
+}
+
 /// Hands the keyboard over until the returned guard is dropped.
 pub type KeyboardPause = fn() -> Box<dyn std::any::Any>;
 

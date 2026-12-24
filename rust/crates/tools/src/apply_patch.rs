@@ -44,6 +44,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     }]
 }
 
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    (name == "apply_patch").then(|| run_apply_patch(enforcer, input))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PatchOp {
     Add {

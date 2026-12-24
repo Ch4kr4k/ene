@@ -16,6 +16,39 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use runtime::PermissionMode;
+
+use super::{from_value, to_pretty_json, ToolSpec};
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "LSP",
+        description: "Code intelligence from a language server (rust-analyzer, pyright/pylsp, typescript-language-server, gopls, clangd, … whichever is installed; `lspServers` in settings adds others): jump to definitions and implementations, find references, hover for types and docs, list a file's or the workspace's symbols, walk call hierarchies, and get a file's errors and warnings. line and character are 1-based, as an editor shows them. The first request for a language starts its server, which may need a while to index.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "operation": { "type": "string", "enum": ["goToDefinition", "findReferences", "hover", "documentSymbol", "workspaceSymbol", "goToImplementation", "prepareCallHierarchy", "incomingCalls", "outgoingCalls", "diagnostics"] },
+                "filePath": { "type": "string" },
+                "line": { "type": "integer", "minimum": 1 },
+                "character": { "type": "integer", "minimum": 1 },
+                "query": { "type": "string", "description": "For workspaceSymbol." }
+            },
+            "required": ["operation", "filePath"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::ReadOnly,
+    }]
+}
+
+pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+    Some(match name {
+        "LSP" => from_value::<LspInput>(input)
+            .and_then(run)
+            .and_then(to_pretty_json),
+        _ => return None,
+    })
+}
+
 /// How long one request may take (an indexing server answers slowly).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a file's diagnostics after opening or changing it.

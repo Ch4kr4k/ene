@@ -21,6 +21,67 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use runtime::permission_enforcer::PermissionEnforcer;
+use runtime::PermissionMode;
+
+use super::{from_value, maybe_enforce_permission_check_with_mode, ToolSpec};
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "Browser",
+        description: "Use a real Chrome window (ene's own profile, logins kept) by page elements, not pixels; prefer it for anything on the web that needs clicks, scrolling or a login. Actions: `open` (url) in the current tab; `elements` lists visible links, buttons and fields with numbers; `click` (id or selector); `type` (text into id or selector, submit to press Enter, clear default true); `key` (Enter, Tab, Escape, ArrowDown, ctrl+a); `read` page text (selector, max_chars); `scroll` (direction); `wait` (text or selector); `back`, `forward`, `reload`; `eval` (script, JavaScript, returns its value); `screenshot` (full_page) shows you the page; `tabs`, `new_tab` (url), `switch_tab`/`close_tab` (tab); `start` (headless). Numbers from `elements` change when the page changes: list again after navigating.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["start", "tabs", "open", "new_tab", "switch_tab", "close_tab", "read", "elements", "click", "type", "key", "scroll", "back", "forward", "reload", "wait", "eval", "screenshot"] },
+                "url": { "type": "string" },
+                "id": { "type": "integer", "description": "Element number from `elements`" },
+                "selector": { "type": "string", "description": "CSS selector, instead of id" },
+                "text": { "type": "string" },
+                "keys": { "type": "string" },
+                "submit": { "type": "boolean" },
+                "clear": { "type": "boolean" },
+                "script": { "type": "string" },
+                "direction": { "type": "string", "enum": ["up", "down"] },
+                "tab": { "type": "string" },
+                "full_page": { "type": "boolean" },
+                "max_chars": { "type": "integer", "minimum": 200 },
+                "headless": { "type": "boolean" },
+                "timeout": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "Browser" => call_browser(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_browser(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let browser_input = from_value::<BrowserInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run(browser_input).and_then(render)
+}
+
 /// How long a page may take to load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait for one protocol reply.

@@ -3,6 +3,124 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "bash",
+            description: "Execute a shell command in the current workspace. `~` and $HOME are the user's real home directory. Output comes back as plain text ending with [exit code N]. Commands run without a terminal (stdin is closed), so use non-interactive flags: no `emerge --ask`, add `-y`/`--noconfirm` where a tool would prompt; ene asks the user itself before risky commands. Set run_in_background to true for long-running commands (servers, builds, watchers): it returns a job id at once, you are notified when the job exits, and BashOutput reads its output.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string" },
+                    "timeout": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Timeout in MILLISECONDS (120000 = 2 minutes). Omit it unless the command may hang."
+                    },
+                    "description": { "type": "string" },
+                    "run_in_background": { "type": "boolean" },
+                    "dangerouslyDisableSandbox": { "type": "boolean", "description": "Request explicit approval to execute this exact command on the host outside the sandbox. Use for necessary host administration: sudo, su, doas and pkexec cannot gain root inside the sandbox, and only the workspace is writable there, so set it for commands that need root (installing or updating packages, editing /etc, system services). Never set it for package searches. Ordinary Bash approval does not grant host access." },
+                    "namespaceRestrictions": { "type": "boolean" },
+                    "isolateNetwork": { "type": "boolean" },
+                    "filesystemMode": { "type": "string", "enum": ["off", "workspace-only", "allow-list"] },
+                    "allowedMounts": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::DangerFullAccess,
+        },
+        ToolSpec {
+            name: "BashOutput",
+            description: "Read new output from a background shell job started with bash(run_in_background=true), plus its status. Optionally wait up to wait_seconds for output or exit.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bash_id": { "type": "string", "description": "Job id returned by bash, e.g. bg1" },
+                    "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }
+                },
+                "required": ["bash_id"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+        ToolSpec {
+            name: "KillShell",
+            description: "Stop a background shell job (and its child processes) started with bash(run_in_background=true).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "shell_id": { "type": "string", "description": "Job id returned by bash, e.g. bg1" }
+                },
+                "required": ["shell_id"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+    ]
+}
+
+pub(crate) fn powershell_specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "PowerShell",
+        description: "Execute a PowerShell command with optional timeout.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "command": { "type": "string" },
+                "timeout": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Timeout in MILLISECONDS (120000 = 2 minutes). Omit it unless the command may hang."
+                },
+                "description": { "type": "string" },
+                "run_in_background": { "type": "boolean" }
+            },
+            "required": ["command"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "bash" => call_bash(enforcer, name, input),
+        "BashOutput" => from_value::<BashOutputInput>(input).and_then(run_bash_output),
+        "KillShell" => from_value::<KillShellInput>(input).and_then(run_kill_shell),
+        "PowerShell" => call_power_shell(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_bash(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    // Parse input to get the command for permission classification
+    let bash_input: BashCommandInput = from_value(input)?;
+    let classified_mode = classify_bash_permission(&bash_input.command);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, classified_mode)?;
+    run_bash(bash_input)
+}
+
+fn call_power_shell(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    // Parse input to get the command for permission classification
+    let ps_input: PowerShellInput = from_value(input)?;
+    let classified_mode = classify_powershell_permission(&ps_input.command);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, classified_mode)?;
+    run_powershell(ps_input)
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct BashOutputInput {
     pub(crate) bash_id: String,

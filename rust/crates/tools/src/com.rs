@@ -20,6 +20,63 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use runtime::permission_enforcer::PermissionEnforcer;
+use runtime::PermissionMode;
+
+use super::{from_value, maybe_enforce_permission_check_with_mode, to_pretty_json, ToolSpec};
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "COM",
+        description: "Automate Windows applications through COM (Windows or WSL only): Word, Excel, PowerPoint, Outlook, Access, Visio, and anything with a ProgID (Shell.Application, WScript.Shell, WbemScripting.SWbemLocator, Schedule.Service, …). Objects live in one PowerShell session under names you choose. Actions: `create` (object, prog_id, visible default true) starts an app; `attach` (object, prog_id) connects to a running one; `get` (object, path) reads a property, e.g. path `ActiveWorkbook.Name` or `ActiveSheet.Range(\"A1:C3\").Value2` (2-D values come back as rows); `set` (object, path, value; rows like [[1,\"a\"],[2,\"b\"]] become a 2-D array for ranges); `call` (object, path of a method, args), e.g. `Documents.Open` with [\"C:\\\\x.docx\"]; `inspect` (object, path) lists members and signatures, use it to learn an API; `objects`; `release` (object, quit); `progids` (filter) lists registered ProgIDs; `run` (script) runs PowerShell in the session, objects are $global:<name>. Use collection.Item(1) for indexes. Windows paths only.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["create", "attach", "get", "set", "call", "inspect", "objects", "release", "progids", "run"] },
+                "object": { "type": "string", "description": "Name of the object in the session, e.g. excel" },
+                "prog_id": { "type": "string" },
+                "path": { "type": "string" },
+                "value": {},
+                "args": { "type": "array" },
+                "visible": { "type": "boolean" },
+                "quit": { "type": "boolean" },
+                "script": { "type": "string" },
+                "filter": { "type": "string" },
+                "timeout": { "type": "integer", "minimum": 1, "description": "Seconds (default 120)" }
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "COM" => call_com(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_com(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let com_input = from_value::<ComInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run(com_input).and_then(to_pretty_json)
+}
+
 /// Starts the line that carries a result; other output is the script's own.
 const MARKER: &str = "@@ENE-COM@@";
 /// Default time one call may take (opening a large workbook is slow).

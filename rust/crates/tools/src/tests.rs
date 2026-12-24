@@ -918,6 +918,26 @@ fn worker_tools_detect_misdelivery_and_arm_prompt_replay() {
     assert_eq!(replayed_output["prompt_in_flight"], true);
 }
 
+/// A tool's definition and its dispatch are both listed in `lib.rs`: one
+/// without the other is a tool the model sees but cannot call.
+#[test]
+fn every_defined_tool_has_a_handler() {
+    let mut names = BTreeSet::new();
+    for spec in mvp_tool_specs() {
+        assert!(names.insert(spec.name), "`{}` is defined twice", spec.name);
+        // Without its required fields a call is refused before it does
+        // anything; a tool without any might really run, so those are left out.
+        let has_required = spec.input_schema["required"]
+            .as_array()
+            .is_some_and(|required| !required.is_empty());
+        if has_required {
+            let result = execute_tool(spec.name, &json!({}));
+            assert_ne!(result, Err(format!("unsupported tool: {}", spec.name)));
+        }
+    }
+    assert!(names.len() > 80);
+}
+
 #[test]
 fn global_tool_registry_denies_blocked_tool_before_dispatch() {
     // given

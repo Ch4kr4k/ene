@@ -3,6 +3,62 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "TodoWrite",
+            description: "Update the structured task list for the current session.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "todos": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": { "type": "string" },
+                                "activeForm": { "type": "string" },
+                                "status": {
+                                    "type": "string",
+                                    "enum": ["pending", "in_progress", "completed"]
+                                }
+                            },
+                            "required": ["content", "activeForm", "status"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["todos"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "Skill",
+            description: "Load a local skill definition and its instructions. Inline !`command` lines the skill's allowed-tools grants are replaced by their output. Set run_in_background to run the skill as a background agent (you are notified with its result) instead of loading it here; skills marked `background: true` run that way by default.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "skill": { "type": "string" },
+                    "args": { "type": "string" },
+                    "run_in_background": { "type": "boolean", "description": "Run the skill as a background agent" }
+                },
+                "required": ["skill"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+    ]
+}
+
+pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+    Some(match name {
+        "TodoWrite" => from_value::<TodoWriteInput>(input).and_then(run_todo_write),
+        "Skill" => from_value::<SkillInput>(input).and_then(run_skill),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct TodoWriteInput {
     pub(crate) todos: Vec<TodoItem>,

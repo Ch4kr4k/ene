@@ -57,7 +57,6 @@ mod signals;
 mod skill_shell;
 mod social;
 mod source_adapters;
-mod specs;
 mod tasks;
 mod todo_events;
 mod todo_skill;
@@ -84,8 +83,6 @@ pub use session_search::session_files;
 pub use session_tools::*;
 #[allow(unused_imports)]
 pub use shell::*;
-#[allow(unused_imports)]
-pub use specs::*;
 #[allow(unused_imports)]
 pub use tasks::*;
 #[allow(unused_imports)]
@@ -524,6 +521,46 @@ pub fn coerce_tool_input(name: &str, input: &Value) -> Value {
     )
 }
 
+/// The built-in tools: name, description, input schema and permission, in
+/// the order the model sees them (moving one empties prompt caches).
+#[must_use]
+pub fn mvp_tool_specs() -> Vec<ToolSpec> {
+    [
+        shell::specs(),
+        files::specs(),
+        web::fetch_specs(),
+        browser::specs(),
+        com::specs(),
+        download::specs(),
+        social::specs(),
+        web::search_specs(),
+        todo_skill::specs(),
+        agent::specs(),
+        tool_search::specs(),
+        session_tools::specs(),
+        shell::powershell_specs(),
+        ask_user::specs(),
+        tasks::specs(),
+        lsp_tool::specs(),
+        mcp_tools::specs(),
+        git_tools::specs(),
+        local_tools::specs(),
+        pty_tool::specs(),
+        code_search::specs(),
+        dev_tools::specs(),
+        hawkscan::specs(),
+        github::specs(),
+        huggingface::specs(),
+        code_exec_specs(),
+        external_agent::specs(),
+        apply_patch::specs(),
+        media::specs(),
+        signals::specs(),
+        session_search::specs(),
+    ]
+    .concat()
+}
+
 #[cfg(unix)]
 fn code_exec_specs() -> Vec<ToolSpec> {
     let mut specs = code_exec::specs();
@@ -550,250 +587,42 @@ pub fn execute_tool(name: &str, input: &Value) -> Result<String, String> {
     execute_tool_with_enforcer(None, name, input)
 }
 
-#[allow(clippy::too_many_lines)]
 fn execute_tool_with_enforcer(
     enforcer: Option<&PermissionEnforcer>,
     name: &str,
     input: &Value,
 ) -> Result<String, String> {
     let input = &expand_home_in_paths(&coerce_tool_input(name, input));
-    match name {
-        "bash" => {
-            // Parse input to get the command for permission classification
-            let bash_input: BashCommandInput = from_value(input)?;
-            let classified_mode = classify_bash_permission(&bash_input.command);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, classified_mode)?;
-            run_bash(bash_input)
-        }
-        "read_file" => {
-            let file_input: ReadFileInput = from_value(input)?;
-            let required_mode = classify_read_path_permission(&file_input.path, false);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            // Images are shown to the model instead of refused as binary.
-            let path = Path::new(&file_input.path);
-            if is_image_path(path)
-                && path.extension().is_some_and(|ext| ext != "svg")
-                && path.is_file()
-            {
-                return media::image_result(path, None);
-            }
-            // Memories in use stay ranked as active.
-            runtime::touch_memory(&file_input.path);
-            run_read_file(file_input)
-        }
-        "write_file" => {
-            let file_input: WriteFileInput = from_value(input)?;
-            let required_mode = classify_file_path_permission(&file_input.path, true);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            let old = std::fs::read_to_string(&file_input.path).unwrap_or_default();
-            let note = leangate::before_write(name, &file_input.path, &old, &file_input.content)?;
-            let path = file_input.path.clone();
-            let output = run_write_file(file_input)?;
-            leangate::record_edit(&path);
-            runtime::touch_memory(&path);
-            Ok(leangate::annotate(output, note))
-        }
-        "write_docx" => {
-            let docx_input: WriteDocxInput = from_value(input)?;
-            let required_mode = classify_file_path_permission(&docx_input.path, true);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            run_write_docx(&docx_input)
-        }
-        "write_pptx" => {
-            let pptx_input: WritePptxInput = from_value(input)?;
-            let required_mode =
-                std::iter::once(classify_file_path_permission(&pptx_input.path, true))
-                    .chain(
-                        pptx_input
-                            .slides
-                            .iter()
-                            .filter_map(|slide| slide.image.as_deref())
-                            .map(|image| classify_read_path_permission(image, false)),
-                    )
-                    .max()
-                    .unwrap_or(PermissionMode::WorkspaceWrite);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            run_write_pptx(&pptx_input)
-        }
-        "write_xlsx" => {
-            let xlsx_input: WriteXlsxInput = from_value(input)?;
-            let required_mode = classify_file_path_permission(&xlsx_input.path, true);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            run_write_xlsx(&xlsx_input)
-        }
-        "apply_patch" => apply_patch::run_apply_patch(enforcer, input),
-        "edit_file" => {
-            let file_input: EditFileInput = from_value(input)?;
-            let required_mode = classify_file_path_permission(&file_input.path, false);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            let note = leangate::before_write(
-                name,
-                &file_input.path,
-                &file_input.old_string,
-                &file_input.new_string,
-            )?;
-            let path = file_input.path.clone();
-            let output = run_edit_file(file_input)?;
-            leangate::record_edit(&path);
-            runtime::touch_memory(&path);
-            Ok(leangate::annotate(output, note))
-        }
-        "glob_search" => {
-            let glob_input: GlobSearchInputValue = from_value(input)?;
-            let required_mode = classify_glob_permission(&glob_input);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            run_glob_search(glob_input)
-        }
-        "grep_search" => {
-            let grep_input: GrepSearchInput = from_value(input)?;
-            let required_mode = classify_grep_permission(&grep_input);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
-            run_grep_search(grep_input)
-        }
-        "WebFetch" => {
-            let web_input = from_value::<WebFetchInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            run_web_fetch(web_input)
-        }
-        "Browser" => {
-            let browser_input = from_value::<browser::BrowserInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            browser::run(browser_input).and_then(browser::render)
-        }
-        "COM" => {
-            let com_input = from_value::<com::ComInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            com::run(com_input).and_then(to_pretty_json)
-        }
-        "SocialMedia" => {
-            let social_input = from_value::<social::SocialMediaInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            social::run(social_input).and_then(to_pretty_json)
-        }
-        "Download" => {
-            let download_input = from_value::<download::DownloadInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            download::run(download_input).and_then(to_pretty_json)
-        }
-        "WebSearch" => {
-            let web_input = from_value::<WebSearchInput>(input)?;
-            maybe_enforce_permission_check_with_mode(
-                enforcer,
-                name,
-                input,
-                PermissionMode::DangerFullAccess,
-            )?;
-            run_web_search(web_input)
-        }
-        "TodoWrite" => from_value::<TodoWriteInput>(input).and_then(run_todo_write),
-        "Skill" => from_value::<SkillInput>(input).and_then(run_skill),
-        "Agent" => from_value::<AgentInput>(input).and_then(run_agent),
-        "ToolSearch" => from_value::<ToolSearchInput>(input).and_then(run_tool_search),
-        "NotebookEdit" => from_value::<NotebookEditInput>(input).and_then(run_notebook_edit),
-        "Sleep" => from_value::<SleepInput>(input).and_then(run_sleep),
-        "SendUserMessage" | "Brief" => from_value::<BriefInput>(input).and_then(run_brief),
-        "Config" => from_value::<ConfigInput>(input).and_then(run_config),
-        "EnterPlanMode" => from_value::<EnterPlanModeInput>(input).and_then(run_enter_plan_mode),
-        "ExitPlanMode" => from_value::<ExitPlanModeInput>(input).and_then(run_exit_plan_mode),
-        "StructuredOutput" => {
-            from_value::<StructuredOutputInput>(input).and_then(run_structured_output)
-        }
-        "REPL" => from_value::<ReplInput>(input).and_then(run_repl),
-        "PowerShell" => {
-            // Parse input to get the command for permission classification
-            let ps_input: PowerShellInput = from_value(input)?;
-            let classified_mode = classify_powershell_permission(&ps_input.command);
-            maybe_enforce_permission_check_with_mode(enforcer, name, input, classified_mode)?;
-            run_powershell(ps_input)
-        }
-        "AskUserQuestion" => {
-            from_value::<AskUserQuestionInput>(input).and_then(run_ask_user_question)
-        }
-        "TaskCreate" => from_value::<TaskCreateInput>(input).and_then(run_task_create),
-        "RunTaskPacket" => from_value::<TaskPacket>(input).and_then(run_task_packet),
-        "TaskGet" => from_value::<TaskIdInput>(input).and_then(run_task_get),
-        "TaskList" => run_task_list(input.clone()),
-        "TaskStop" => from_value::<TaskIdInput>(input).and_then(run_task_stop),
-        "TaskUpdate" => from_value::<TaskUpdateInput>(input).and_then(run_task_update),
-        "TaskOutput" => from_value::<TaskIdInput>(input).and_then(run_task_output),
-        "BashOutput" => from_value::<BashOutputInput>(input).and_then(run_bash_output),
-        "KillShell" => from_value::<KillShellInput>(input).and_then(run_kill_shell),
-        "WorkerCreate" => from_value::<WorkerCreateInput>(input).and_then(run_worker_create),
-        "WorkerGet" => from_value::<WorkerIdInput>(input).and_then(run_worker_get),
-        "WorkerObserve" => from_value::<WorkerObserveInput>(input).and_then(run_worker_observe),
-        "WorkerResolveTrust" => {
-            from_value::<WorkerIdInput>(input).and_then(run_worker_resolve_trust)
-        }
-        "WorkerAwaitReady" => from_value::<WorkerIdInput>(input).and_then(run_worker_await_ready),
-        "WorkerSendPrompt" => {
-            from_value::<WorkerSendPromptInput>(input).and_then(run_worker_send_prompt)
-        }
-        "WorkerRestart" => from_value::<WorkerIdInput>(input).and_then(run_worker_restart),
-        "WorkerTerminate" => from_value::<WorkerIdInput>(input).and_then(run_worker_terminate),
-        "WorkerObserveCompletion" => from_value::<WorkerObserveCompletionInput>(input)
-            .and_then(run_worker_observe_completion),
-        "TeamCreate" => from_value::<TeamCreateInput>(input).and_then(run_team_create),
-        "TeamDelete" => from_value::<TeamDeleteInput>(input).and_then(run_team_delete),
-        "CronCreate" => from_value::<CronCreateInput>(input).and_then(run_cron_create),
-        "CronDelete" => from_value::<CronDeleteInput>(input).and_then(run_cron_delete),
-        "CronList" => run_cron_list(input.clone()),
-        "LSP" => from_value::<lsp_tool::LspInput>(input)
-            .and_then(lsp_tool::run)
-            .and_then(to_pretty_json),
-        "ListMcpResources" => {
-            from_value::<McpResourceInput>(input).and_then(run_list_mcp_resources)
-        }
-        "ReadMcpResource" => from_value::<McpResourceInput>(input).and_then(run_read_mcp_resource),
-        "McpAuth" => from_value::<McpAuthInput>(input).and_then(run_mcp_auth),
-        "RemoteTrigger" => from_value::<RemoteTriggerInput>(input).and_then(run_remote_trigger),
-        "MCP" => from_value::<McpToolInput>(input).and_then(run_mcp_tool),
-        "TestingPermission" => {
-            from_value::<TestingPermissionInput>(input).and_then(run_testing_permission)
-        }
-        "GitStatus" => from_value::<GitStatusInput>(input).and_then(run_git_status),
-        "GitDiff" => from_value::<GitDiffInput>(input).and_then(run_git_diff),
-        "GitLog" => from_value::<GitLogInput>(input).and_then(run_git_log),
-        "GitShow" => from_value::<GitShowInput>(input).and_then(run_git_show),
-        "GitBlame" => from_value::<GitBlameInput>(input).and_then(run_git_blame),
-        _ => local_tools::execute(name, input)
-            .or_else(|| pty_tool::execute(name, input))
-            .or_else(|| code_search::execute(name, input))
-            .or_else(|| dev_tools::execute(name, input))
-            .or_else(|| hawkscan::execute(name, input))
-            .or_else(|| github::execute(name, input))
-            .or_else(|| huggingface::execute(name, input))
-            .or_else(|| code_exec_execute(name, input))
-            .or_else(|| external_agent::execute(name, input))
-            .or_else(|| media::execute(name, input))
-            .or_else(|| signals::execute(name, input))
-            .or_else(|| session_search::execute(name, input))
-            .unwrap_or_else(|| Err(format!("unsupported tool: {name}"))),
-    }
+    shell::execute(enforcer, name, input)
+        .or_else(|| files::execute(enforcer, name, input))
+        .or_else(|| apply_patch::execute(enforcer, name, input))
+        .or_else(|| web::execute(enforcer, name, input))
+        .or_else(|| browser::execute(enforcer, name, input))
+        .or_else(|| com::execute(enforcer, name, input))
+        .or_else(|| download::execute(enforcer, name, input))
+        .or_else(|| social::execute(enforcer, name, input))
+        .or_else(|| todo_skill::execute(name, input))
+        .or_else(|| agent::execute(name, input))
+        .or_else(|| tool_search::execute(name, input))
+        .or_else(|| session_tools::execute(name, input))
+        .or_else(|| ask_user::execute(name, input))
+        .or_else(|| tasks::execute(name, input))
+        .or_else(|| lsp_tool::execute(name, input))
+        .or_else(|| mcp_tools::execute(name, input))
+        .or_else(|| git_tools::execute(name, input))
+        .or_else(|| local_tools::execute(name, input))
+        .or_else(|| pty_tool::execute(name, input))
+        .or_else(|| code_search::execute(name, input))
+        .or_else(|| dev_tools::execute(name, input))
+        .or_else(|| hawkscan::execute(name, input))
+        .or_else(|| github::execute(name, input))
+        .or_else(|| huggingface::execute(name, input))
+        .or_else(|| code_exec_execute(name, input))
+        .or_else(|| external_agent::execute(name, input))
+        .or_else(|| media::execute(name, input))
+        .or_else(|| signals::execute(name, input))
+        .or_else(|| session_search::execute(name, input))
+        .unwrap_or_else(|| Err(format!("unsupported tool: {name}")))
 }
 
 /// Enforce permission check with a dynamically classified permission mode.

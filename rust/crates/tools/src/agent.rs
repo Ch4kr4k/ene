@@ -3,6 +3,35 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "Agent",
+        description: "Launch a sub-agent that works on a delegated task with its own tools and context, and return its final result. Give it a complete, self-contained prompt. subagent_type: Explore (read-only search), Plan (read-only planning), Verification (can run commands), fork (a copy of you that starts with this whole conversation, so its prompt only needs the task; for side work that needs the context), the name of a custom agent listed in the system prompt, or omit for a general-purpose agent that can edit files and run commands. Set run_in_background to true to keep working while it runs: you are notified with its result when it finishes, so do not poll or sleep for it.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "description": { "type": "string", "description": "Short (3-5 word) label for the task" },
+                "prompt": { "type": "string", "description": "The full task for the sub-agent" },
+                "subagent_type": { "type": "string" },
+                "name": { "type": "string" },
+                "model": { "type": "string", "description": "Model for the sub-agent; defaults to the current session's model" },
+                "run_in_background": { "type": "boolean", "description": "Return immediately; the result arrives as a notice when the agent finishes" },
+                "isolation": { "type": "string", "enum": ["worktree"], "description": "worktree: the agent works in its own git worktree (a checkout of the last commit, on its own branch), so agents that edit files at the same time do not touch each other's or yours. Its result names the branch with its changes; without changes the worktree is removed" }
+            },
+            "required": ["description", "prompt"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+    Some(match name {
+        "Agent" => from_value::<AgentInput>(input).and_then(run_agent),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct AgentInput {
     pub(crate) description: String,

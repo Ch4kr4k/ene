@@ -3,6 +3,89 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn fetch_specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "WebFetch",
+        description: "Fetch a URL, convert it into readable text, and answer a prompt about it.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "url": { "type": "string", "format": "uri" },
+                "prompt": { "type": "string" }
+            },
+            "required": ["url", "prompt"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::ReadOnly,
+    }]
+}
+
+pub(crate) fn search_specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "WebSearch",
+        description: "Search the web for current information and return cited results.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "minLength": 2 },
+                "allowed_domains": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "blocked_domains": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::ReadOnly,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "WebFetch" => call_web_fetch(enforcer, name, input),
+        "WebSearch" => call_web_search(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_web_fetch(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let web_input = from_value::<WebFetchInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run_web_fetch(web_input)
+}
+
+fn call_web_search(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let web_input = from_value::<WebSearchInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run_web_search(web_input)
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct WebFetchInput {
     pub(crate) url: String,

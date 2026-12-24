@@ -3,6 +3,30 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "ToolSearch",
+        description: "Search for deferred or specialized tools by exact name or keywords.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string" },
+                "max_results": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::ReadOnly,
+    }]
+}
+
+pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+    Some(match name {
+        "ToolSearch" => from_value::<ToolSearchInput>(input).and_then(run_tool_search),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct ToolSearchInput {
     pub(crate) query: String,

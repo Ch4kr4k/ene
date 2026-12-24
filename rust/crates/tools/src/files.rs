@@ -3,6 +3,303 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[allow(clippy::too_many_lines)]
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "read_file",
+            description: "Read a file from the workspace. Text files are returned as-is (use offset/limit for long files). Also reads documents as text: Excel and other spreadsheets (.xlsx/.xlsm/.xls/.xlsb/.ods) as tables with cell addresses (sheet, range like \"A1:D50\", formulas=true to show formulas), Word (.docx) and PowerPoint (.pptx) as markdown-style text, PDF by page (pages like \"1-10\"), and Jupyter notebooks (.ipynb) as cells with outputs.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Line to start after (0 = from the top); a line number, not a character position" },
+                    "limit": { "type": "integer", "minimum": 1, "description": "Number of lines to read" },
+                    "sheet": { "type": "string", "description": "Spreadsheets: only this sheet" },
+                    "range": { "type": "string", "description": "Spreadsheets: A1 range, e.g. A1:D50" },
+                    "formulas": { "type": "boolean", "description": "Spreadsheets: append [=FORMULA] to formula cells" },
+                    "pages": { "type": "string", "description": "PDF: page or range, e.g. 3 or 1-10 (default first 50)" }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+        ToolSpec {
+            name: "write_file",
+            description: "Create a text file in the workspace, or replace one completely. To change part of an existing file use edit_file: it sends only the change, while rewriting resends the whole file and can drop code that was there. An existing file must be read with read_file first.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "content": { "type": "string" }
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "write_docx",
+            description: "Create a Word document (.docx) from markdown: # headings, paragraphs, - bullets and 1. numbered lists (indent 2 spaces per level), **bold**, *italic*, `code`, [links](url), | tables |, ``` code blocks ```, > quotes and --- rules. Produces real Word styles (Title, Heading 1-6, List Paragraph). Overwrites the file if it exists (read it first).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "markdown": { "type": "string", "description": "Document content in markdown" },
+                    "title": { "type": "string", "description": "Optional document title (Title style, before the content)" },
+                    "page_size": { "type": "string", "enum": ["A4", "Letter"], "description": "Default A4" }
+                },
+                "required": ["path", "markdown"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "write_pptx",
+            description: "Create a PowerPoint deck (.pptx, 16:9). Optional title slide (title/subtitle), then content slides with a title and any of: bullets (prefix with 2 spaces per sub-level; **bold** spans allowed), a table (table_headers + table_rows), and an image (path to png/jpg/gif). Keep bullets short (max ~6 per slide). Overwrites the file if it exists (read it first).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "title": { "type": "string", "description": "Title slide heading (omit for no title slide)" },
+                    "subtitle": { "type": "string" },
+                    "slides": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "bullets": { "type": "array", "items": { "type": "string" } },
+                                "table_headers": { "type": "array", "items": { "type": "string" } },
+                                "table_rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
+                                "image": { "type": "string", "description": "Image file path" }
+                            },
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["path", "slides"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "write_xlsx",
+            description: "Create or update an Excel workbook (.xlsx). Opens the file if it exists (otherwise creates it), writes values to one sheet (created if missing), and saves, keeping existing formatting. Use 'cells' for individual cells ({\"A1\": \"Name\", \"B2\": 42, \"C2\": \"=SUM(B2:B10)\"}) and/or 'rows' for a block of rows starting at start_cell. Strings starting with '=' are formulas. null clears a cell. Read the workbook first if it exists.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "sheet": { "type": "string", "description": "Sheet name (default: first sheet, or Sheet1 for new files)" },
+                    "cells": { "type": "object", "description": "Map of cell address to value", "additionalProperties": {} },
+                    "rows": { "type": "array", "items": { "type": "array", "items": {} }, "description": "2D array of values" },
+                    "start_cell": { "type": "string", "description": "Top-left cell for rows (default A1)" },
+                    "bold_first_row": { "type": "boolean", "description": "Bold the first written row (header)" },
+                    "delete_sheet": { "type": "string", "description": "Name of a sheet to delete" }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "edit_file",
+            description: "Replace old_string with new_string in a workspace file: the way to change an existing file, including fixing compiler errors one at a time. new_string replaces only the matched text, not the whole file. Use write_file only for new files or when nearly every line changes. Read the file with read_file first.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "old_string": { "type": "string" },
+                    "new_string": { "type": "string" },
+                    "replace_all": { "type": "boolean" }
+                },
+                "required": ["path", "old_string", "new_string"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
+            name: "glob_search",
+            description: "Find files by glob pattern.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "pattern": { "type": "string" },
+                    "path": { "type": "string" }
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+        ToolSpec {
+            name: "grep_search",
+            description: "Search file contents with a regex pattern. Skips .git, .ene, node_modules, target, dist, .build and coverage below the searched path (search inside one by naming it as the path).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "pattern": { "type": "string" },
+                    "path": { "type": "string" },
+                    "glob": { "type": "string" },
+                    "output_mode": { "type": "string", "enum": ["content", "files_with_matches", "count"], "description": "content: matching lines; files_with_matches (default): file names only; count: matches per file" },
+                    "-B": { "type": "integer", "minimum": 0 },
+                    "-A": { "type": "integer", "minimum": 0 },
+                    "-C": { "type": "integer", "minimum": 0 },
+                    "context": { "type": "integer", "minimum": 0 },
+                    "-n": { "type": "boolean" },
+                    "-i": { "type": "boolean" },
+                    "type": { "type": "string" },
+                    "head_limit": { "type": "integer", "minimum": 1 },
+                    "offset": { "type": "integer", "minimum": 0 },
+                    "multiline": { "type": "boolean" }
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::ReadOnly,
+        },
+    ]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "read_file" => call_read_file(enforcer, name, input),
+        "write_file" => call_write_file(enforcer, name, input),
+        "write_docx" => call_write_docx(enforcer, name, input),
+        "write_pptx" => call_write_pptx(enforcer, name, input),
+        "write_xlsx" => call_write_xlsx(enforcer, name, input),
+        "edit_file" => call_edit_file(enforcer, name, input),
+        "glob_search" => call_glob_search(enforcer, name, input),
+        "grep_search" => call_grep_search(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_read_file(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let file_input: ReadFileInput = from_value(input)?;
+    let required_mode = classify_read_path_permission(&file_input.path, false);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    // Images are shown to the model instead of refused as binary.
+    let path = Path::new(&file_input.path);
+    if is_image_path(path) && path.extension().is_some_and(|ext| ext != "svg") && path.is_file() {
+        return media::image_result(path, None);
+    }
+    // Memories in use stay ranked as active.
+    runtime::touch_memory(&file_input.path);
+    run_read_file(file_input)
+}
+
+fn call_write_file(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let file_input: WriteFileInput = from_value(input)?;
+    let required_mode = classify_file_path_permission(&file_input.path, true);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    let old = std::fs::read_to_string(&file_input.path).unwrap_or_default();
+    let note = leangate::before_write(name, &file_input.path, &old, &file_input.content)?;
+    let path = file_input.path.clone();
+    let output = run_write_file(file_input)?;
+    leangate::record_edit(&path);
+    runtime::touch_memory(&path);
+    Ok(leangate::annotate(output, note))
+}
+
+fn call_write_docx(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let docx_input: WriteDocxInput = from_value(input)?;
+    let required_mode = classify_file_path_permission(&docx_input.path, true);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    run_write_docx(&docx_input)
+}
+
+fn call_write_pptx(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let pptx_input: WritePptxInput = from_value(input)?;
+    let required_mode = std::iter::once(classify_file_path_permission(&pptx_input.path, true))
+        .chain(
+            pptx_input
+                .slides
+                .iter()
+                .filter_map(|slide| slide.image.as_deref())
+                .map(|image| classify_read_path_permission(image, false)),
+        )
+        .max()
+        .unwrap_or(PermissionMode::WorkspaceWrite);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    run_write_pptx(&pptx_input)
+}
+
+fn call_write_xlsx(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let xlsx_input: WriteXlsxInput = from_value(input)?;
+    let required_mode = classify_file_path_permission(&xlsx_input.path, true);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    run_write_xlsx(&xlsx_input)
+}
+
+fn call_edit_file(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let file_input: EditFileInput = from_value(input)?;
+    let required_mode = classify_file_path_permission(&file_input.path, false);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    let note = leangate::before_write(
+        name,
+        &file_input.path,
+        &file_input.old_string,
+        &file_input.new_string,
+    )?;
+    let path = file_input.path.clone();
+    let output = run_edit_file(file_input)?;
+    leangate::record_edit(&path);
+    runtime::touch_memory(&path);
+    Ok(leangate::annotate(output, note))
+}
+
+fn call_glob_search(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let glob_input: GlobSearchInputValue = from_value(input)?;
+    let required_mode = classify_glob_permission(&glob_input);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    run_glob_search(glob_input)
+}
+
+fn call_grep_search(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let grep_input: GrepSearchInput = from_value(input)?;
+    let required_mode = classify_grep_permission(&grep_input);
+    maybe_enforce_permission_check_with_mode(enforcer, name, input, required_mode)?;
+    run_grep_search(grep_input)
+}
+
 // Models trained on other agents (Claude Code, opencode) send their
 // argument names (`file_path`, `filePath`, `oldString`, …); accept those too
 // instead of failing the call with "missing field".

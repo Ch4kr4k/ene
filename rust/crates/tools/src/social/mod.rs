@@ -24,6 +24,55 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use runtime::permission_enforcer::PermissionEnforcer;
+use runtime::PermissionMode;
+
+use super::{from_value, maybe_enforce_permission_check_with_mode, to_pretty_json, ToolSpec};
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "SocialMedia",
+        description: "Save the images and videos of an Instagram, Facebook or Pinterest post, reel, video or pin, given its link (share and short links such as pin.it and fb.watch work), or of an Instagram profile's latest posts (its link, or `@username`; `count` posts, default 6). Uses each site's own web API, so there is no need to dig image addresses out of the page. Saves into ~/Downloads/ene-social/<platform> and returns the saved paths plus `show` lines (`![…](path)`) that display the images in your reply. Public posts work without login; for others a Netscape cookie file at ~/.ene/cookies/<platform>.txt is used when present.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "url": { "type": "string", "description": "Link to the post, reel, video or pin" },
+                "dest": { "type": "string", "description": "Directory to save into; once given, later calls in this session use it too. Default ~/Downloads/ene-social/<platform>" },
+                "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Instagram profile: how many of its latest posts (default 6)" }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "SocialMedia" => call_social_media(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_social_media(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let social_input = from_value::<SocialMediaInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run(social_input).and_then(to_pretty_json)
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct SocialMediaInput {
     /// A post, reel, video or pin link (share and short links work).

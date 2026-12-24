@@ -13,6 +13,55 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use runtime::permission_enforcer::PermissionEnforcer;
+use runtime::PermissionMode;
+
+use super::{from_value, maybe_enforce_permission_check_with_mode, to_pretty_json, ToolSpec};
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "Download",
+        description: "Save a file to the user's computer: an image or document from the web (https URL), or a copy of a local file (path or file://). By default it goes into ~/Downloads under the name the server or URL gives, never overwriting (a ` (1)` suffix is added). Use it when the user asks to download or save something you showed or found. Returns the saved path.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "url": { "type": "string", "description": "https URL, file:// URL or local path of the file" },
+                "save_to": { "type": "string", "description": "Directory (ending in /) or file path to save to; default ~/Downloads" },
+                "name": { "type": "string", "description": "File name to use inside save_to" }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        }),
+        required_permission: PermissionMode::DangerFullAccess,
+    }]
+}
+
+pub(crate) fn execute(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
+    Some(match name {
+        "Download" => call_download(enforcer, name, input),
+        _ => return None,
+    })
+}
+
+fn call_download(
+    enforcer: Option<&PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Result<String, String> {
+    let download_input = from_value::<DownloadInput>(input)?;
+    maybe_enforce_permission_check_with_mode(
+        enforcer,
+        name,
+        input,
+        PermissionMode::DangerFullAccess,
+    )?;
+    run(download_input).and_then(to_pretty_json)
+}
+
 /// Largest download accepted.
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// A whole download may take this long (large files on slow links).
