@@ -378,6 +378,7 @@ impl LiveCli {
                 .enumerate()
                 .fold(menu, |menu, (index, checkpoint)| {
                     let files = match checkpoint.changed_files.len() {
+                        0 if checkpoint.before.is_empty() => "no checkpoint".to_string(),
                         0 => "no file changes".to_string(),
                         1 => "1 file".to_string(),
                         n => format!("{n} files"),

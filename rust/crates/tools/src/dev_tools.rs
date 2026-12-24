@@ -248,7 +248,7 @@ fn checkpoint(input: CheckpointInput) -> Result<String, String> {
                 .unwrap_or_else(|| "checkpoint".to_string());
             let id = snapshots
                 .snapshot(&format!("ene checkpoint: {label}"))
-                .ok_or("could not take a snapshot")?;
+                .map_err(|error| format!("could not take a snapshot: {error}"))?;
             let at = now();
             saved.push(Saved {
                 id: id.clone(),
@@ -288,7 +288,7 @@ fn checkpoint(input: CheckpointInput) -> Result<String, String> {
             let id = resolve_id(&saved, &root, input.id.as_deref())?;
             let current = snapshots
                 .snapshot("ene checkpoint: before restore")
-                .ok_or("could not snapshot the current state")?;
+                .map_err(|error| format!("could not snapshot the current state: {error}"))?;
             let actions: Vec<String> = snapshots
                 .restore(&id, &current)
                 .into_iter()

@@ -84,6 +84,7 @@ impl LiveCli {
         println!("Checkpoints (newest first)");
         for (index, cp) in stack.checkpoints.iter().rev().enumerate() {
             let files = match cp.changed_files.len() {
+                0 if cp.before.is_empty() => "no checkpoint".to_string(),
                 0 => "no file changes".to_string(),
                 1 => "1 file".to_string(),
                 n => format!("{n} files"),
@@ -105,9 +106,14 @@ impl LiveCli {
             let Some(cp) = stack.pop() else { break };
             println!("Undoing: {}", cp.label);
             match (cp.after.as_deref(), self.snapshots()) {
+                _ if cp.before.is_empty() => {
+                    println!("  no checkpoint was made for it; files left as they are");
+                }
                 (Some(after), Some(snapshots)) => {
                     let log = snapshots.restore(&cp.before, after);
-                    if log.is_empty() {
+                    if log.is_empty() && !snapshots.has(&cp.before) {
+                        println!("  its checkpoint is gone (too old); files left as they are");
+                    } else if log.is_empty() {
                         println!("  no file changes in that request");
                     }
                     for action in log {

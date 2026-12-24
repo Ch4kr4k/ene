@@ -241,12 +241,24 @@ impl Chat {
         }
         let message_index = self.runtime.session().messages.len();
         let generation = compaction_generation(self.runtime.session());
-        let Some(before) = self.snapshots().and_then(|s| s.snapshot(label)) else {
+        let Some(before) = self.snapshots().map(|s| s.snapshot(label)) else {
             return;
         };
+        let before = before.unwrap_or_else(|error| {
+            front().notice(&format!(
+                "No checkpoint for this request, /undo cannot revert it: {error}"
+            ));
+            String::new()
+        });
         let mut stack = CheckpointStack::load(&self.session.path);
         stack.begin(label, before, message_index, generation);
-        let _ = stack.save(&self.session.path);
+        self.save_checkpoints(&stack);
+    }
+
+    fn save_checkpoints(&self, stack: &CheckpointStack) {
+        if let Err(error) = stack.save(&self.session.path) {
+            front().notice(&format!("The checkpoint list could not be saved: {error}"));
+        }
     }
 
     /// Takes the "after" snapshot for the request started by `begin_checkpoint`.
@@ -257,7 +269,7 @@ impl Chat {
         let mut stack = CheckpointStack::load(&self.session.path);
         let Some(before) = stack
             .last()
-            .filter(|cp| cp.after.is_none())
+            .filter(|cp| cp.after.is_none() && !cp.before.is_empty())
             .map(|cp| cp.before.clone())
         else {
             return;
@@ -265,16 +277,25 @@ impl Chat {
         let Some(snapshots) = self.snapshots() else {
             return;
         };
-        let Some(after) = snapshots.snapshot("after request") else {
-            return;
+        let after = match snapshots.snapshot("after request") {
+            Ok(after) => after,
+            Err(error) => {
+                front().notice(&format!(
+                    "No checkpoint after this request, /undo cannot revert it: {error}"
+                ));
+                return;
+            }
         };
         let changed = snapshots
             .changed_files(&before, &after)
             .into_iter()
             .map(|(_, path)| path)
             .collect();
+        // Not waited for: the next snapshot waits for it if it is still busy.
+        let trimmed = snapshots.clone();
+        std::thread::spawn(move || trimmed.trim());
         stack.finish(after, changed);
-        let _ = stack.save(&self.session.path);
+        self.save_checkpoints(&stack);
     }
 
     /// Prefixes the prompt with notices about background jobs that exited.

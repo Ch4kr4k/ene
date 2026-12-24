@@ -7,23 +7,37 @@
 //! shell side effects) and survive restarts, and gives `/diff` a session
 //! baseline.
 //!
+//! The repo survives crashes and is shared by sessions: every write holds an
+//! OS lock ([`GitSnapshots::lock`]), what a killed git left behind is cleared
+//! under it, a damaged repo is mended or set aside ([`GitSnapshots::mend`]),
+//! and old history is dropped now and then ([`GitSnapshots::trim`]).
+//!
 //! Snapshots are disabled for huge folders, the home directory, the filesystem
 //! root, when git is not installed, or when `ENE_SNAPSHOTS=0`.
 //!
 //! Ported from the `GitSnapshots`/`CheckpointManager` pair in `AzureAiHarness`.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const MAX_FILES: usize = 20_000;
 const MAX_CHECKPOINTS: usize = 50;
+/// Snapshots kept whatever their age: a full undo list, twice over.
+const KEEP_SNAPSHOTS: usize = 4 * MAX_CHECKPOINTS;
+/// Older snapshots than this are dropped once there are more than that.
+const KEEP_DAYS: u64 = 30;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a snapshot waits for another session's.
+const LOCK_WAIT: Duration = Duration::from_secs(20);
+/// Written last when the repo is made: without it, setup did not finish.
+const READY_FILE: &str = "ene-worktree.txt";
 
 /// Directories that are never snapshotted (build output, dependencies, and
 /// ene's own session store, which changes on every turn).
@@ -163,12 +177,17 @@ impl GitSnapshots {
         if self.git(&["--version"], false, None).code != 0 {
             return Err("git is not installed".to_string());
         }
-        if self.git_dir.join("HEAD").exists() {
+        if self.git_dir.join(READY_FILE).exists() {
             return Ok(());
         }
-        if let Some(parent) = self.git_dir.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
+        let _lock = self.lock()?;
+        self.create()
+    }
+
+    /// Makes the repo, or finishes one whose setup was cut short.
+    fn create(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.git_dir).map_err(|e| e.to_string())?;
+        self.clear_git_locks();
         let git_dir = self.git_dir.to_string_lossy().into_owned();
         let init = self.git(&["init", "-q", "--bare", &git_dir], false, None);
         if init.code != 0 {
@@ -180,36 +199,122 @@ impl GitSnapshots {
             ("user.email", "ene@localhost"),
             ("gc.auto", "0"),
         ] {
-            self.git(&["config", key, value], true, None);
+            let set = self.git(&["config", key, value], true, None);
+            if set.code != 0 {
+                return Err(format!("git config failed: {}", set.stderr.trim()));
+            }
         }
         let info = self.git_dir.join("info");
         fs::create_dir_all(&info).map_err(|e| e.to_string())?;
         fs::write(info.join("exclude"), IGNORED_PATTERNS.join("\n") + "\n")
             .map_err(|e| e.to_string())?;
         fs::write(
-            self.git_dir.join("ene-worktree.txt"),
+            self.git_dir.join(READY_FILE),
             self.work_tree.to_string_lossy().as_bytes(),
         )
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        .map_err(|e| e.to_string())
     }
 
-    /// Commits the current state of the work tree. Returns the commit id.
-    #[must_use]
-    pub fn snapshot(&self, message: &str) -> Option<String> {
-        if !self.available {
-            return None;
+    /// Takes the lock every write to the repo holds, waiting for another
+    /// session's. The OS drops it when its holder dies, also in a crash.
+    fn lock(&self) -> Result<File, String> {
+        let path = self.git_dir.with_extension("lock");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let add = self.git(&["add", "-A", "--ignore-errors", "--", "."], true, None);
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err("another ene session is still saving one here".to_string())
+                }
+                Err(TryLockError::Error(e)) => return Err(e.to_string()),
+            }
+        }
+    }
+
+    /// Removes the lock files of a git that was killed; with one there, every
+    /// later git command fails. Only while [`Self::lock`] is held: the git
+    /// commands that write hold it too, so none of them is still running.
+    fn clear_git_locks(&self) {
+        for entry in walkdir::WalkDir::new(&self.git_dir)
+            .into_iter()
+            // Objects are written under other names, and there are many.
+            .filter_entry(|entry| entry.depth() != 1 || entry.file_name() != "objects")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file())
+        {
+            if entry.path().extension().is_some_and(|ext| ext == "lock") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Commits the current state of the work tree and returns the commit id,
+    /// or why it could not. A damaged repo is mended first.
+    pub fn snapshot(&self, message: &str) -> Result<String, String> {
+        if !self.available {
+            return Err(self.reason.clone().unwrap_or_default());
+        }
+        let lock = self.lock()?;
+        self.clear_git_locks();
+        let Err(first) = self.commit(message, &lock) else {
+            return self.head();
+        };
+        self.mend();
+        if self.commit(message, &lock).is_ok() {
+            return self.head();
+        }
+        // The repo is fine, something else is wrong (a full disk, say).
+        if self.is_readable("HEAD") {
+            return Err(first);
+        }
+        // Beyond mending: keep it for whoever wants to look, start a new one.
+        let aside = self.git_dir.with_extension("broken");
+        let _ = fs::remove_dir_all(&aside);
+        fs::rename(&self.git_dir, &aside).map_err(|e| format!("{first}; {e}"))?;
+        self.create()
+            .and_then(|()| self.commit(message, &lock))
+            .map_err(|_| first)?;
+        self.head()
+    }
+
+    fn head(&self) -> Result<String, String> {
+        let head = self.git(&["rev-parse", "HEAD"], true, None);
+        if head.code == 0 {
+            Ok(head.text().trim().to_string())
+        } else {
+            Err(head.stderr.trim().to_string())
+        }
+    }
+
+    fn commit(&self, message: &str, lock: &File) -> Result<(), String> {
+        let failed = |out: &GitOutput| {
+            let text = out.stderr.trim();
+            text.lines().next().unwrap_or("git failed").to_string()
+        };
+        let add = self.git_locked(&["add", "-A", "--ignore-errors", "--", "."], lock);
+        // 1: some file could not be read; the others are in.
         if add.code != 0 && add.code != 1 {
-            return None;
+            return Err(failed(&add));
         }
         let message: String = message
             .replace(['\r', '\n'], " ")
             .chars()
             .take(200)
             .collect();
-        let commit = self.git(
+        let commit = self.git_locked(
             &[
                 "commit",
                 "-q",
@@ -218,14 +323,115 @@ impl GitSnapshots {
                 "-m",
                 &message,
             ],
-            true,
-            None,
+            lock,
         );
         if commit.code != 0 {
-            return None;
+            return Err(failed(&commit));
         }
-        let head = self.git(&["rev-parse", "HEAD"], true, None);
-        (head.code == 0).then(|| head.text().trim().to_string())
+        Ok(())
+    }
+
+    /// Repairs what a power cut leaves: files that exist but are empty or cut
+    /// short. The index and empty objects are made again by the next
+    /// `git add`; the branch goes back to the newest commit that can be read,
+    /// so the older checkpoints stay usable.
+    fn mend(&self) {
+        for entry in walkdir::WalkDir::new(self.git_dir.join("objects"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file())
+        {
+            if entry.metadata().is_ok_and(|meta| meta.len() == 0) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        let _ = fs::remove_file(self.git_dir.join("index"));
+        let head = fs::read_to_string(self.git_dir.join("HEAD")).unwrap_or_default();
+        let Some(branch) = head.trim().strip_prefix("ref: ") else {
+            return;
+        };
+        if self.is_readable("HEAD") {
+            return;
+        }
+        // Each line of the log: "<old id> <new id> <who and when>\t<what>".
+        let log = fs::read(self.git_dir.join("logs/HEAD")).unwrap_or_default();
+        let good = String::from_utf8_lossy(&log)
+            .lines()
+            .rev()
+            .filter_map(|line| line.split(' ').nth(1).map(str::to_string))
+            .filter(|id| id.len() >= 40 && id.chars().all(|c| c.is_ascii_hexdigit()))
+            .find(|id| self.is_readable(id));
+        let branch = self.git_dir.join(branch);
+        let _ = match good {
+            Some(id) => fs::write(branch, id + "\n"),
+            None => fs::remove_file(branch),
+        };
+    }
+
+    /// Whether the snapshot `commit` is still there.
+    #[must_use]
+    pub fn has(&self, commit: &str) -> bool {
+        self.is_readable(commit)
+    }
+
+    /// Whether `commit` and the folders it records can be read.
+    fn is_readable(&self, commit: &str) -> bool {
+        self.git(&["ls-tree", "-r", "-t", "--name-only", commit], true, None)
+            .code
+            == 0
+    }
+
+    /// Drops snapshots older than [`KEEP_DAYS`] beyond the newest
+    /// [`KEEP_SNAPSHOTS`], and packs the rest. At most once a day, and not
+    /// while another session is saving one. The commits kept keep their ids.
+    pub fn trim(&self) {
+        self.trim_to(KEEP_SNAPSHOTS, KEEP_DAYS * DAY.as_secs());
+    }
+
+    fn trim_to(&self, keep: usize, max_age_secs: u64) {
+        let stamp = self.git_dir.join("ene-trimmed");
+        let recent = |path: &Path| {
+            let modified = fs::metadata(path).and_then(|meta| meta.modified());
+            modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < DAY))
+        };
+        if !self.available || recent(&stamp) {
+            return;
+        }
+        let Ok(lock) = self.lock() else { return };
+        if recent(&stamp) || fs::write(&stamp, "").is_err() {
+            return;
+        }
+        let log = self.git(&["log", "--format=%H %ct"], true, None);
+        if log.code != 0 {
+            return;
+        }
+        let now = now_ms() / 1000;
+        let text = log.text();
+        let oldest_kept = text
+            .lines()
+            .enumerate()
+            .take_while(|(index, line)| {
+                let at = line.split(' ').nth(1).and_then(|at| at.parse().ok());
+                *index < keep || at.is_some_and(|at: u64| now.saturating_sub(at) < max_age_secs)
+            })
+            .filter_map(|(_, line)| line.split(' ').next())
+            .last();
+        let Some(oldest_kept) = oldest_kept else {
+            return;
+        };
+        if text
+            .lines()
+            .last()
+            .is_some_and(|last| !last.starts_with(oldest_kept))
+        {
+            // git takes a commit listed here for the first one.
+            let shallow = self.git_dir.join("shallow");
+            if fs::write(&shallow, format!("{oldest_kept}\n")).is_err() {
+                return;
+            }
+        }
+        self.git_locked(&["reflog", "expire", "--expire=30.days", "--all"], &lock);
+        self.git_locked(&["gc", "-q", "--prune=now"], &lock);
     }
 
     /// True when two commits record the same tree (nothing changed between them).
@@ -323,7 +529,7 @@ impl GitSnapshots {
     pub fn diff(&self, from: &str, to: Option<&str>) -> Option<String> {
         let to = match to {
             Some(to) => to.to_string(),
-            None => self.snapshot("diff")?,
+            None => self.snapshot("diff").ok()?,
         };
         let stat = self.git(
             &["-c", "color.ui=never", "diff", "--stat", from, &to],
@@ -378,7 +584,35 @@ impl GitSnapshots {
         map
     }
 
-    fn git(&self, args: &[&str], use_repo: bool, stdin: Option<&str>) -> GitOutput {
+    /// A git command that writes to the repo. It gets the lock as its stdin,
+    /// so the lock is held until git itself ends, also when ene is killed.
+    fn git_locked(&self, args: &[&str], lock: &File) -> GitOutput {
+        match lock.try_clone() {
+            Ok(lock) => self.run_git(args, true, Stdio::from(lock), None),
+            Err(e) => GitOutput {
+                code: -1,
+                stdout: Vec::new(),
+                stderr: e.to_string(),
+            },
+        }
+    }
+
+    fn git(&self, args: &[&str], use_repo: bool, input: Option<&str>) -> GitOutput {
+        let stdin = if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        self.run_git(args, use_repo, stdin, input)
+    }
+
+    fn run_git(
+        &self,
+        args: &[&str],
+        use_repo: bool,
+        stdin: Stdio,
+        input: Option<&str>,
+    ) -> GitOutput {
         let mut command = Command::new("git");
         command.current_dir(&self.work_tree);
         if use_repo {
@@ -389,6 +623,7 @@ impl GitSnapshots {
                 "core.quotepath=false",
                 "core.fsmonitor=false",
                 "commit.gpgsign=false",
+                "maintenance.auto=false",
             ] {
                 command.args(["-c", config]);
             }
@@ -399,11 +634,7 @@ impl GitSnapshots {
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let child = match command.spawn() {
@@ -417,7 +648,7 @@ impl GitSnapshots {
             }
         };
         let mut child = child;
-        if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
             let _ = pipe.write_all(input.as_bytes());
         }
         match child.wait_with_output() {
@@ -459,6 +690,12 @@ fn count_files(root: &Path, limit: usize) -> usize {
         .count()
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// One checkpoint per user request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckpointRecord {
@@ -471,7 +708,9 @@ pub struct CheckpointRecord {
     /// Session compaction count when the request started; rewinding the
     /// conversation is only possible while this is unchanged.
     pub compaction_generation: u32,
-    /// Shadow-git commit before the request.
+    /// Shadow-git commit before the request. Empty when none could be made:
+    /// the request is listed all the same, so that `/undo` does not take the
+    /// one before it for the last.
     pub before: String,
     /// Shadow-git commit after the request.
     pub after: Option<String>,
@@ -510,7 +749,11 @@ impl CheckpointStack {
 
     pub fn save(&self, session_path: &Path) -> std::io::Result<()> {
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        fs::write(Self::sidecar_path(session_path), text)
+        // Written beside it first: a crash leaves the old list, not half of one.
+        let path = Self::sidecar_path(session_path);
+        let new = path.with_extension(format!("json.tmp-{}", std::process::id()));
+        fs::write(&new, text)?;
+        fs::rename(new, path)
     }
 
     /// Starts a checkpoint for a new request.
@@ -521,9 +764,7 @@ impl CheckpointStack {
         message_index: usize,
         compaction_generation: u32,
     ) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let now = now_ms();
         let label: String = label
             .lines()
             .next()
@@ -576,7 +817,10 @@ impl CheckpointStack {
     /// The earliest "before" snapshot of the session (baseline for `/diff`).
     #[must_use]
     pub fn session_baseline(&self) -> Option<&str> {
-        self.checkpoints.first().map(|c| c.before.as_str())
+        self.checkpoints
+            .iter()
+            .map(|c| c.before.as_str())
+            .find(|before| !before.is_empty())
     }
 }
 
@@ -669,6 +913,157 @@ mod tests {
         let diff = snapshots.diff(&before, None).expect("diff");
         assert!(diff.contains("c.txt"));
         assert!(diff.contains("+hello"));
+    }
+
+    /// Every kind of damage a crash can leave: the next snapshots work, and
+    /// what was saved before can still be undone.
+    #[test]
+    fn a_crash_does_not_stop_snapshots() {
+        if !git_available() {
+            return;
+        }
+        for damage in [
+            "index.lock",
+            "HEAD.lock",
+            "refs/heads/BRANCH.lock",
+            "empty index",
+            "cut index",
+            "empty commit",
+            "empty branch",
+            "empty blob",
+            "no ready file",
+            "no HEAD",
+        ] {
+            let (work, home, snapshots) = setup();
+            let first = snapshots.snapshot("1").expect("first");
+            fs::write(work.path().join("a.txt"), "two\n").unwrap();
+            let second = snapshots.snapshot("2").expect("second");
+            fs::write(work.path().join("a.txt"), "three\n").unwrap();
+            let third = snapshots.snapshot("3").expect("third");
+            let dir = snapshots.git_dir().to_path_buf();
+            let head = fs::read_to_string(dir.join("HEAD")).unwrap();
+            let branch = dir.join(head.trim().strip_prefix("ref: ").unwrap());
+            let object = |id: &str| dir.join("objects").join(&id[..2]).join(&id[2..]);
+            let empty = |path: PathBuf| {
+                let _ = fs::remove_file(&path);
+                fs::write(path, "").unwrap();
+            };
+            match damage {
+                "empty index" => empty(dir.join("index")),
+                "cut index" => {
+                    let index = fs::read(dir.join("index")).unwrap();
+                    fs::write(dir.join("index"), &index[..index.len() / 2]).unwrap();
+                }
+                "empty commit" => empty(object(&third)),
+                "empty branch" => empty(branch),
+                "empty blob" => empty(object(&snapshots.tree(&third)["a.txt"])),
+                "no ready file" => fs::remove_file(dir.join(READY_FILE)).unwrap(),
+                "no HEAD" => fs::remove_file(dir.join("HEAD")).unwrap(),
+                "refs/heads/BRANCH.lock" => {
+                    empty(PathBuf::from(format!("{}.lock", branch.display())))
+                }
+                lock => empty(dir.join(lock)),
+            }
+            let again = GitSnapshots::open_in(work.path(), home.path());
+            fs::write(work.path().join("a.txt"), "four\n").unwrap();
+            let fourth = again
+                .snapshot("4")
+                .unwrap_or_else(|e| panic!("{damage}: {e}"));
+            fs::write(work.path().join("a.txt"), "five\n").unwrap();
+            let fifth = again
+                .snapshot("5")
+                .unwrap_or_else(|e| panic!("{damage}: {e}"));
+            assert_eq!(again.changed_files(&fourth, &fifth).len(), 1, "{damage}");
+            assert_eq!(again.tree(&fifth).len(), 1, "{damage}");
+            if damage != "no HEAD" {
+                assert_eq!(again.changed_files(&first, &second).len(), 1, "{damage}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_repo_that_cannot_be_mended_is_set_aside() {
+        if !git_available() {
+            return;
+        }
+        let (_work, _home, snapshots) = setup();
+        snapshots.snapshot("1").expect("first");
+        let dir = snapshots.git_dir();
+        fs::write(dir.join("config"), "[core\n").unwrap();
+        snapshots.snapshot("2").expect("a new repo");
+        assert!(dir.with_extension("broken").join("config").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_healthy_repo_is_kept_when_a_snapshot_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        if !git_available() {
+            return;
+        }
+        let (work, _home, snapshots) = setup();
+        let first = snapshots.snapshot("1").expect("first");
+        let objects = snapshots.git_dir().join("objects");
+        let allow = |mode| {
+            for entry in walkdir::WalkDir::new(&objects).contents_first(true) {
+                let entry = entry.unwrap();
+                if entry.file_type().is_dir() {
+                    fs::set_permissions(entry.path(), fs::Permissions::from_mode(mode)).unwrap();
+                }
+            }
+        };
+        allow(0o555);
+        fs::write(work.path().join("a.txt"), "two\n").unwrap();
+        let failed = snapshots.snapshot("2");
+        allow(0o755);
+        // Root writes anyway.
+        if failed.is_err() {
+            assert!(!snapshots.git_dir().with_extension("broken").exists());
+        }
+        assert!(snapshots.has(&first));
+        snapshots.snapshot("3").expect("works again");
+    }
+
+    #[test]
+    fn sessions_sharing_a_project_wait_for_each_other() {
+        if !git_available() {
+            return;
+        }
+        let (_work, _home, snapshots) = setup();
+        let sessions = (0..4).map(|_| {
+            let snapshots = snapshots.clone();
+            std::thread::spawn(move || (0..5).all(|_| snapshots.snapshot("x").is_ok()))
+        });
+        let sessions = sessions.collect::<Vec<_>>();
+        assert!(sessions.into_iter().all(|session| session.join().unwrap()));
+    }
+
+    #[test]
+    fn old_snapshots_are_dropped_and_newer_ones_still_undo() {
+        if !git_available() {
+            return;
+        }
+        let (work, _home, snapshots) = setup();
+        let ids = (0..6)
+            .map(|n| {
+                fs::write(work.path().join("a.txt"), format!("{n}\n")).unwrap();
+                snapshots.snapshot("x").expect("snapshot")
+            })
+            .collect::<Vec<_>>();
+        // Young enough: all stay.
+        snapshots.trim_to(3, 3600);
+        assert!(snapshots.is_readable(&ids[0]));
+        fs::remove_file(snapshots.git_dir().join("ene-trimmed")).unwrap();
+        let _ = fs::remove_dir_all(snapshots.git_dir().join("logs"));
+        snapshots.trim_to(3, 0);
+        assert!(!snapshots.is_readable(&ids[2]));
+        assert_eq!(snapshots.changed_files(&ids[3], &ids[5]).len(), 1);
+        assert_eq!(snapshots.restore(&ids[3], &ids[5]).len(), 1);
+        assert_eq!(
+            fs::read_to_string(work.path().join("a.txt")).unwrap(),
+            "3\n"
+        );
+        snapshots.snapshot("after").expect("still works");
     }
 
     #[test]
