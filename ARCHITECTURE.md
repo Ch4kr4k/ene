@@ -725,7 +725,7 @@ file-panel slot; `voice.rs` is `/voice`, with recognition in `tools::media`.
 | Prompt history | `~/.ene/history.jsonl` |
 | Usage log | `~/.ene/usage.jsonl` (mode 0600): every model call's tokens, written by `usage_log.rs` through `api::set_usage_hook`, which `ProviderClient` calls when a reply ends or is cut short |
 | Auto memory | `~/.ene/projects/<project path, non-alphanumerics → ->/memory/` (`$ENE_CONFIG_HOME/projects/…` when set), Claude Code's format but ene's own folder (`MEMORY.md` index + one file per memory) |
-| Sessions | `.ene/sessions/` in the workspace (JSONL, resumable with `--resume`) |
+| Sessions | `.ene/sessions/<hash of the workspace path>/` in the workspace (JSONL, resumable with `--resume`), with a `.gitignore` that ignores them. After a rename `SessionStore` (`runtime/src/session_control.rs`) also takes sessions from the project's other hash folders whose recorded path is gone, and rebinds them when loaded |
 | Checkpoints | Shadow git repo `~/.ene/checkpoints/<hash>.git` whose work tree is the project; the project's own `.git` is never touched. Disabled for `$HOME`, `/`, huge folders, missing git, or `ENE_SNAPSHOTS=0` |
 | Background jobs | In memory (`runtime/src/background_jobs.rs`); output buffered up to 1 MB per job; killed when the REPL exits |
 | Project config | `.ene.json`, `.ene/settings.json`, `.ene/settings.local.json` (see [`USAGE.md`](./USAGE.md#config-file-resolution-order)); only presentation keys apply until trusted |

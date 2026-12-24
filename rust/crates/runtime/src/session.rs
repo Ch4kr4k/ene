@@ -1098,6 +1098,7 @@ fn store_images(session_path: &Path, messages: &[ConversationMessage]) {
             options.mode(0o600);
         }
         let _ = fs::create_dir_all(&folder)
+            .map(|()| session_path.parent().map_or((), keep_out_of_git))
             .and_then(|()| options.open(&partial))
             .and_then(|mut out| out.write_all(&bytes))
             .and_then(|()| fs::rename(&partial, &file));
@@ -1648,9 +1649,30 @@ fn generate_session_id() -> String {
     format!("session-{millis}-{counter}")
 }
 
+/// Gives the project's `.ene/sessions/`, which holds the session folder
+/// `folder`, a `.gitignore` that ignores everything in it: a session can
+/// contain anything the model read, and `git add .` would commit it. One that
+/// is already there is left alone.
+fn keep_out_of_git(folder: &Path) {
+    let Some(sessions) = folder.parent() else {
+        return;
+    };
+    if !sessions.ends_with(".ene/sessions") {
+        return;
+    }
+    let ignore = sessions.join(".gitignore");
+    if ignore.exists() {
+        return;
+    }
+    if let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(ignore) {
+        let _ = file.write_all(b"# Written by ene: sessions can contain secrets.\n*\n");
+    }
+}
+
 fn write_atomic(path: &Path, contents: &str) -> Result<(), SessionError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
+        keep_out_of_git(parent);
     }
     let temp_path = temporary_path_for(path);
     fs::write(&temp_path, contents)?;

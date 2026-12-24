@@ -153,6 +153,17 @@ impl SessionStore {
                 return Ok(path);
             }
         }
+        for folder in self.renamed_from_roots() {
+            for extension in [PRIMARY_SESSION_EXTENSION, LEGACY_SESSION_EXTENSION] {
+                let path = folder.join(format!("{session_id}.{extension}"));
+                if path.exists()
+                    && Session::load_from_path(&path)
+                        .is_ok_and(|session| self.validate_loaded_session(&path, &session).is_ok())
+                {
+                    return Ok(path);
+                }
+            }
+        }
         Err(SessionControlError::Format(
             format_missing_session_reference(session_id, &self.sessions_root),
         ))
@@ -163,6 +174,14 @@ impl SessionStore {
         self.collect_sessions_from_dir(&self.sessions_root, &mut sessions)?;
         if let Some(legacy_root) = self.legacy_sessions_root() {
             self.collect_sessions_from_dir(&legacy_root, &mut sessions)?;
+        }
+        for folder in self.renamed_from_roots() {
+            // A file that cannot be read names no workspace, so it is not
+            // known to be this one's.
+            let mut found = Vec::new();
+            self.collect_sessions_from_dir(&folder, &mut found)?;
+            found.retain(|summary| Session::load_from_path(&summary.path).is_ok());
+            sessions.append(&mut found);
         }
         sort_managed_sessions(&mut sessions);
         Ok(sessions)
@@ -235,6 +254,7 @@ impl SessionStore {
         let handle = self.resolve_reference(reference)?;
         let session = Session::load_from_path(&handle.path)?;
         self.validate_loaded_session(&handle.path, &session)?;
+        let session = self.adopt(&handle.path, session);
         Ok(LoadedManagedSession {
             handle: SessionHandle {
                 id: session.session_id.clone(),
@@ -280,6 +300,7 @@ impl SessionStore {
         } else {
             self.validate_loaded_session(&handle.path, &session)?;
         }
+        let session = self.adopt(&handle.path, session);
         Ok(LoadedManagedSession {
             handle: SessionHandle {
                 id: session.session_id.clone(),
@@ -318,6 +339,55 @@ impl SessionStore {
             .parent()
             .filter(|parent| parent.file_name().is_some_and(|name| name == "sessions"))
             .map(Path::to_path_buf)
+    }
+
+    /// The `.ene/sessions/` folder inside this workspace. `None` when the
+    /// store is elsewhere, or is the global one of all workspaces (ene run in
+    /// the home directory).
+    fn own_sessions_folder(&self) -> Option<PathBuf> {
+        let folder = self.legacy_sessions_root()?;
+        let own = path_is_within_workspace(&folder, &self.workspace_root)
+            && canonicalize_for_compare(&folder)
+                != canonicalize_for_compare(&global_sessions_root());
+        own.then_some(folder)
+    }
+
+    /// Session folders of this workspace under other paths: they are named
+    /// after the path, so renaming the project leaves its sessions in the
+    /// folder of the old one.
+    fn renamed_from_roots(&self) -> Vec<PathBuf> {
+        let Some(entries) = self
+            .own_sessions_folder()
+            .and_then(|folder| fs::read_dir(folder).ok())
+        else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && *path != self.sessions_root)
+            .collect()
+    }
+
+    /// Whether a session saved for the workspace `recorded` belongs to this
+    /// one: it lies in this project, and the old path is gone. When that
+    /// still exists the project was copied, and the session stays its.
+    fn was_renamed_from(&self, session_path: &Path, recorded: &Path) -> bool {
+        matches!(recorded.try_exists(), Ok(false))
+            && self
+                .own_sessions_folder()
+                .is_some_and(|folder| path_is_within_workspace(session_path, &folder))
+    }
+
+    /// Binds a session of the renamed project to its path of now, so that it
+    /// stays this project's should the old path come back.
+    fn adopt(&self, session_path: &Path, session: Session) -> Session {
+        match session.workspace_root() {
+            Some(recorded) if self.was_renamed_from(session_path, recorded) => {
+                session.with_workspace_root(self.workspace_root.clone())
+            }
+            _ => session,
+        }
     }
 
     /// Scan all known session storage locations for sessions from any workspace.
@@ -374,7 +444,9 @@ impl SessionStore {
                 format_legacy_session_missing_workspace_root(session_path, &self.workspace_root),
             ));
         };
-        if workspace_roots_match(actual, &self.workspace_root) {
+        if workspace_roots_match(actual, &self.workspace_root)
+            || self.was_renamed_from(session_path, actual)
+        {
             return Ok(());
         }
         Err(SessionControlError::WorkspaceMismatch {
@@ -1517,5 +1589,77 @@ mod tests {
         );
 
         fs::remove_dir_all(base).expect("temp dir should clean up");
+    }
+
+    /// A project folder with one saved session, then renamed.
+    fn renamed_project() -> (PathBuf, PathBuf, PathBuf, Session) {
+        let base = temp_dir();
+        let (old, new) = (base.join("old"), base.join("new"));
+        fs::create_dir_all(&old).expect("project");
+        let store = SessionStore::from_cwd(&old).expect("store");
+        let session = persist_session_via_store(&store, "before the rename");
+        fs::rename(&old, &new).expect("rename");
+        (base, old, new, session)
+    }
+
+    #[test]
+    fn a_renamed_project_keeps_its_sessions() {
+        let (base, old, new, session) = renamed_project();
+        let store = SessionStore::from_cwd(&new).expect("store");
+        let listed = store.list_sessions().expect("list");
+        assert_eq!(listed.len(), 1);
+        let loaded = store.load_session(&session.session_id).expect("by id");
+        assert_eq!(
+            loaded.session.workspace_root(),
+            Some(store.workspace_root())
+        );
+        // Saved again it is this project's, even if the old path comes back.
+        loaded
+            .session
+            .save_to_path(&loaded.handle.path)
+            .expect("save");
+        fs::create_dir_all(&old).expect("old path again");
+        assert_eq!(store.list_sessions().expect("list").len(), 1);
+        fs::remove_dir_all(base).expect("clean up");
+    }
+
+    #[test]
+    fn a_copied_project_does_not_take_the_originals_sessions() {
+        let (base, old, new, session) = renamed_project();
+        fs::create_dir_all(&old).expect("the original is still there");
+        let store = SessionStore::from_cwd(&new).expect("store");
+        assert!(store.list_sessions().expect("list").is_empty());
+        assert!(store.load_session(&session.session_id).is_err());
+        fs::remove_dir_all(base).expect("clean up");
+    }
+
+    #[test]
+    fn the_home_directory_does_not_take_sessions_of_deleted_projects() {
+        let _lock = crate::test_env_lock();
+        let (base, _old, home, session) = renamed_project();
+        let _home = EnvVarGuard::set("ENE_CONFIG_HOME", &home.join(".ene"));
+        let store = SessionStore::from_cwd(&home).expect("store");
+        assert!(store.list_sessions().expect("list").is_empty());
+        assert!(store.load_session(&session.session_id).is_err());
+        fs::remove_dir_all(base).expect("clean up");
+    }
+
+    #[test]
+    fn saved_sessions_are_ignored_by_git() {
+        let base = temp_dir();
+        fs::create_dir_all(&base).expect("project");
+        let store = SessionStore::from_cwd(&base).expect("store");
+        let session = persist_session_via_store(&store, "hello");
+        let ignore = base.join(".ene/sessions/.gitignore");
+        assert!(fs::read_to_string(&ignore)
+            .expect("written")
+            .ends_with("\n*\n"));
+        // The user's own version stays.
+        fs::write(&ignore, "").expect("emptied");
+        session
+            .save_to_path(store.create_handle(&session.session_id).path)
+            .expect("save");
+        assert_eq!(fs::read_to_string(&ignore).expect("kept"), "");
+        fs::remove_dir_all(base).expect("clean up");
     }
 }

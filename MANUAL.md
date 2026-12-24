@@ -118,6 +118,15 @@ next to it:
 
 Deleting a session deletes both.
 
+A session can contain anything the model read, so ene puts a `.gitignore` in
+`.ene/sessions/` that keeps the whole folder out of git (sessions committed
+before that stay tracked: `git rm -r --cached .ene/sessions`). To commit
+sessions on purpose, empty that file; ene does not write it again.
+
+Sessions move with the project folder: after a rename, `--resume` and
+`/session list` still find them. In a copy of a project whose original still
+exists, the original's sessions are not listed.
+
 The REPL shows a banner and the connected model, then a `>` prompt under a
 dim rule. Replies stream in as rendered markdown; each tool call shows as one
 line (`[bash] cargo test`, `[read] src/lib.rs`) followed by its output, and

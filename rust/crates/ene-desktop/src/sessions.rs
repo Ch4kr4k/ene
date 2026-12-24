@@ -165,7 +165,10 @@ fn summarize(path: &Path) -> Option<SessionSummary> {
         }
     }
     let title = title?;
-    let workspace = workspace.unwrap_or_else(|| workspace_from_path(path));
+    let workspace = match workspace {
+        Some(recorded) if !was_renamed(path, &recorded) => recorded,
+        _ => workspace_from_path(path),
+    };
     Some(SessionSummary {
         path: path.to_path_buf(),
         workspace,
@@ -175,7 +178,18 @@ fn summarize(path: &Path) -> Option<SessionSummary> {
     })
 }
 
-/// `<ws>/.ene/sessions/<fp>/<file>` -> `<ws>`, for old files without meta.
+/// Whether the project in which the session file lies had the path `recorded`
+/// before: that is gone, and the file is in a project's own `.ene/sessions`,
+/// not the global one. The same rule as `runtime::SessionStore`'s.
+fn was_renamed(path: &Path, recorded: &Path) -> bool {
+    matches!(recorded.try_exists(), Ok(false))
+        && path.ancestors().nth(2).is_some_and(|sessions| {
+            sessions.ends_with(".ene/sessions") && sessions != config_home().join("sessions")
+        })
+}
+
+/// `<ws>/.ene/sessions/<fp>/<file>` -> `<ws>`, for old files without meta and
+/// renamed projects.
 fn workspace_from_path(path: &Path) -> PathBuf {
     path.ancestors()
         .nth(4)
@@ -430,7 +444,24 @@ pub fn short_path(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_prompt, display_tool_output, relative_time};
+    use super::{clean_prompt, display_tool_output, relative_time, summarize};
+
+    #[test]
+    fn a_renamed_projects_chats_open_in_the_folder_of_now() {
+        let base = std::env::temp_dir().join(format!("ene-renamed-{}", std::process::id()));
+        let (old, new) = (base.join("old"), base.join("new"));
+        let folder = new.join(".ene/sessions/0123");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("session-1-0.jsonl");
+        let meta = serde_json::json!({"type": "session_meta", "workspace_root": old});
+        let prompt = serde_json::json!({"type": "prompt_history", "text": "hi"});
+        std::fs::write(&file, format!("{meta}\n{prompt}\n")).unwrap();
+        assert_eq!(summarize(&file).unwrap().workspace, new);
+        // The original is still there: a copy.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(summarize(&file).unwrap().workspace, old);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn prompts_lose_system_reminders() {
