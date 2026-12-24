@@ -528,25 +528,19 @@ impl LiveCli {
         let resolver = Arc::clone(&cli_executor);
         config.resolve_tool_name =
             Some(Arc::new(move |name: &str| resolver.resolve_tool_name(name)));
-        // The desktop app answers approvals itself (and remembers "always").
-        let prompter: Box<dyn runtime::PermissionPrompter + Send> = if desktop_agent::is_active() {
-            desktop_agent::prompter()
-        } else {
-            Box::new(CliPermissionPrompter::new(self.permission_mode))
-        };
-        let prompter = session_hooks::HookedPrompter::new(prompter, hooks.clone());
+        let prompter = session_hooks::HookedPrompter::new(
+            front().prompter(self.permission_mode),
+            hooks.clone(),
+        );
         config.prompter = Some(Arc::new(Mutex::new(Box::new(prompter))));
         config.executor = Some(Arc::new(move |name: &str, input: &serde_json::Value| {
             if name == "AskUserQuestion" && session_hooks::someone_is_here() {
                 let question = input.get("question").and_then(serde_json::Value::as_str);
                 session_hooks::notify(&hooks, "question", question.unwrap_or("ene has a question"));
             }
-            // In the desktop app the CLI executor asks through the app.
-            if name == "AskUserQuestion" && !desktop_agent::is_active() {
-                runtime::turn_keys::begin_tool("Waiting for your answer");
-                let answer = ask::ask_user(input);
-                runtime::turn_keys::end_tool();
-                return answer;
+            // For an app the CLI executor asks, as for any other call.
+            if name == "AskUserQuestion" && !front().is_app() {
+                return front().ask_user(input);
             }
             let input = input.to_string();
             runtime::turn_keys::begin_tool(&tool_activity_label(name, &input));

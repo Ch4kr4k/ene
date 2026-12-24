@@ -16,6 +16,7 @@ pulldown-cmark = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 resvg = "0.45"
 ene-engine = { path = "../ene-engine" }
+ene-session = { path = "../ene-session" }
 ene-web = { path = "../ene-web" }
 runtime = { path = "../runtime" }
 plugins = { path = "../plugins" }

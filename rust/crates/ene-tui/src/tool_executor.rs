@@ -339,19 +339,15 @@ impl CliToolExecutor {
         if let Some(result) = self.mcp_skill(tool_name, &value) {
             return self.report_result(tool_name, input, result);
         }
-        if tool_name == "AskUserQuestion" && desktop_agent::is_active() {
+        if tool_name == "AskUserQuestion" && front().is_app() {
             return self.report_result(
                 tool_name,
                 input,
-                desktop_agent::ask_user(&value).map_err(ToolError::new),
+                front().ask_user(&value).map_err(ToolError::new),
             );
         }
         if tool_name == "AskUserQuestion" && self.emit_output {
-            // The picker shows the question and the answer itself.
-            runtime::turn_keys::begin_tool("Waiting for your answer");
-            let result = ask::ask_user(&value).map_err(ToolError::new);
-            runtime::turn_keys::end_tool();
-            return result;
+            return front().ask_user(&value).map_err(ToolError::new);
         }
         if self.emit_output {
             runtime::turn_keys::begin_tool(&tool_activity_label(tool_name, input));

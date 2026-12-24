@@ -4,7 +4,7 @@ use runtime::{format_usd, ModelPricing, TokenUsage};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Price {
+pub enum Price {
     /// Runs on the user's own machine.
     Local,
     /// Included in the OpenCode Go subscription; what it would cost otherwise.
@@ -14,7 +14,7 @@ pub(crate) enum Price {
 }
 
 impl Price {
-    pub(crate) fn of(model: &str) -> Self {
+    pub fn of(model: &str) -> Self {
         if model.starts_with("local/") || model.starts_with("ollama/") {
             return Self::Local;
         }
@@ -28,7 +28,7 @@ impl Price {
     }
 
     /// Dollars to pay for `usage`; `None` when the price is not known.
-    pub(crate) fn dollars(self, usage: TokenUsage) -> Option<f64> {
+    pub fn dollars(self, usage: TokenUsage) -> Option<f64> {
         match self {
             Self::Local | Self::Plan(_) => Some(0.0),
             Self::Tokens(price) => Some(total(usage, price)),
@@ -36,7 +36,7 @@ impl Price {
         }
     }
 
-    pub(crate) fn describe(self, usage: TokenUsage) -> String {
+    pub fn describe(self, usage: TokenUsage) -> String {
         match self {
             Self::Local => "free (local model)".to_string(),
             Self::Plan(Some(price)) if total(usage, price) > 0.0 => format!(
@@ -60,7 +60,7 @@ impl Price {
 }
 
 /// The cost of `usage` in words. Without tokens there is nothing to look up.
-pub(crate) fn describe(model: Option<&str>, usage: TokenUsage) -> String {
+pub fn describe(model: Option<&str>, usage: TokenUsage) -> String {
     if usage.total_tokens() == 0 {
         return format_usd(0.0);
     }
@@ -73,7 +73,7 @@ fn total(usage: TokenUsage, price: ModelPricing) -> f64 {
 
 /// Adds the cost fields of the JSON reports to `report`; the amounts are
 /// `null` when the price is not known.
-pub(crate) fn add_json(report: &mut Value, model: Option<&str>, usage: TokenUsage) {
+pub fn add_json(report: &mut Value, model: Option<&str>, usage: TokenUsage) {
     let (dollars, source) = if usage.total_tokens() == 0 {
         (Some(0.0), "unused")
     } else {

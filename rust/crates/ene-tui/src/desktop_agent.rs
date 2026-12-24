@@ -91,11 +91,11 @@ fn set_current_abort(abort: Option<runtime::HookAbortSignal>) {
 }
 
 /// Shows `text` in the chat as a notice.
-pub(crate) fn notice(text: &str) {
+fn notice(text: &str) {
     emit(&json!({"ev": "notice", "text": text}));
 }
 
-pub(crate) fn is_active() -> bool {
+fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
@@ -127,7 +127,7 @@ pub(crate) fn emit_text(text: &str) {
 
 /// How far the local server has read the prompt, so the app can show
 /// progress during a cold start (about two minutes on a 32k window).
-pub(crate) fn emit_prompt_progress(done: u64, total: u64) {
+fn emit_prompt_progress(done: u64, total: u64) {
     if is_active() {
         emit(&json!({"ev": "progress", "done": done, "total": total}));
     }
@@ -149,7 +149,7 @@ pub(crate) fn emit_tool_call(id: &str, name: &str, input: &str) {
 /// A finished tool call, as the user would read it (bash output as plain
 /// text, not the JSON envelope). Results arrive in the order of the calls.
 /// Called by the CLI executor; an engine turn reports results itself.
-pub(crate) fn emit_tool_result(name: &str, output: &str, is_error: bool) {
+fn emit_tool_result(name: &str, output: &str, is_error: bool) {
     if !ENGINE_TURN.load(Ordering::SeqCst) {
         send_tool_result(name, output, is_error);
     }
@@ -248,7 +248,7 @@ fn drain_replies() {
 
 /// `AskUserQuestion` in the app: shows the question with its options and
 /// returns the answer in the same shape as the terminal picker.
-pub(crate) fn ask_user(input: &Value) -> Result<String, String> {
+fn ask_user(input: &Value) -> Result<String, String> {
     if acp::is_active() {
         // ACP has no way to ask; the model decides and says so.
         return serde_json::to_string_pretty(&json!({
@@ -308,9 +308,42 @@ pub(crate) fn ask_user(input: &Value) -> Result<String, String> {
 /// earlier in this session.
 struct DesktopPermissionPrompter;
 
-/// The app's prompter, for engine turns.
-pub(crate) fn prompter() -> Box<dyn runtime::PermissionPrompter + Send> {
-    Box::new(DesktopPermissionPrompter)
+/// The app or editor as the chat's front end.
+struct App;
+
+impl ene_session::front_end::FrontEnd for App {
+    fn is_app(&self) -> bool {
+        true
+    }
+
+    fn someone_is_here(&self) -> bool {
+        true
+    }
+
+    fn notice(&self, text: &str) {
+        notice(text);
+    }
+
+    fn message(&self, message: runtime::live_sessions::Received) {
+        notice(&crate::session_hooks::message_lines(&message).join("\n"));
+    }
+
+    /// The app answers approvals itself (and remembers "always").
+    fn prompter(&self, _mode: PermissionMode) -> Box<dyn runtime::PermissionPrompter + Send> {
+        Box::new(DesktopPermissionPrompter)
+    }
+
+    fn ask_user(&self, input: &Value) -> Result<String, String> {
+        ask_user(input)
+    }
+
+    fn tool_result(&self, name: &str, output: &str, is_error: bool) {
+        emit_tool_result(name, output, is_error);
+    }
+
+    fn prompt_progress(&self, done: u64, total: u64) {
+        emit_prompt_progress(done, total);
+    }
 }
 
 impl runtime::PermissionPrompter for DesktopPermissionPrompter {
@@ -531,6 +564,7 @@ fn run_with(
     acp_session: Option<acp::Opening>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     ACTIVE.store(true, Ordering::Relaxed);
+    ene_session::front_end::set(std::sync::Arc::new(App));
     INCOGNITO.store(incognito, Ordering::Relaxed);
     let resolved_model = resolve_repl_model(model)?;
     let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;

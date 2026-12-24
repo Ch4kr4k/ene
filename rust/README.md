@@ -215,6 +215,7 @@ rust/
     ├── plugins/            # Plugin metadata, manager, install/enable/disable surfaces
     ├── runtime/            # Session, config, permissions, MCP, prompts, snapshots, jobs, runtime loop
     ├── ene-tui/            # Command line and terminal UI (library)
+    ├── ene-session/        # One chat without a terminal (library)
     ├── rusty-claude-cli/   # The `ene` binary: thin main over ene-tui
     ├── telemetry/          # Session tracing and usage telemetry types
     └── tools/              # Built-in tools, skill resolution, tool search, agent runtime surfaces
@@ -229,6 +230,7 @@ rust/
 - **runtime** — `ConversationRuntime` (session, client, tools, compaction), turn guards, config loading, session persistence, permission policy, MCP client lifecycle, system prompt assembly, usage tracking, checkpoints (`snapshots.rs`), background jobs, turn-time key watcher (`turn_keys.rs`)
 - **rusty-claude-cli** — the `ene` binary, a thin `main` over `ene-tui`
 - **ene-tui** — REPL and line editor (`input.rs`), streaming markdown display (`render.rs`), REPL-only slash commands (`repl_commands.rs`), one-shot prompt, direct CLI subcommands, CLI argument parsing
+- **ene-session** — what the REPL, the web app and editors share of a chat: the `FrontEnd` trait, token prices, step timings, usage log
 - **documents** — reading Office files, PDFs and notebooks as text; writing `.docx`/`.pptx` and editing `.xlsx`
 - **ene-analog**, **ene-rag-service** — alternate lean agent binary and a standalone RAG service
 - **telemetry** — session trace events and supporting telemetry payloads
@@ -237,7 +239,7 @@ rust/
 ## Stats
 
 - **~124K lines** of Rust
-- **15 crates** in workspace
+- **16 crates** in workspace
 - **Binary name:** `ene`
 - **Default model:** `claude-opus-4-7`
 - **Default permissions:** `workspace-write`

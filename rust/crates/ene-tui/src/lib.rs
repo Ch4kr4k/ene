@@ -24,7 +24,6 @@ mod background;
 mod claude_commands;
 mod cli_args;
 mod command_actions;
-mod cost;
 mod desktop_agent;
 mod diff_panel;
 mod diff_view;
@@ -49,18 +48,19 @@ mod session_view;
 mod tool_executor;
 
 use cli_args::{parse_args, CliAction};
+use ene_session::{cost, step_stats, usage_log};
 use permission_prompt::CliPermissionPrompter;
 use provider_client::AnthropicRuntimeClient;
+use terminal::front;
 use tool_executor::CliToolExecutor;
 mod mermaid;
 mod render;
 mod repl_commands;
 mod setup_wizard;
-mod step_stats;
 mod syntax_themes;
 mod term_image;
+mod terminal;
 mod usage_graph;
-mod usage_log;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -405,7 +405,7 @@ type RuntimePluginStateBuildOutput = (
 fn show_prompt_progress(done: u64, total: u64) {
     runtime::turn_keys::note_prompt_progress(done, total);
     render::note_prompt_progress(done, total);
-    desktop_agent::emit_prompt_progress(done, total);
+    front().prompt_progress(done, total);
 }
 
 /// The whole `ene` program: reads the process arguments, runs the command or

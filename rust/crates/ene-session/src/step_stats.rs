@@ -47,19 +47,19 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 /// A new user turn starts.
-pub(crate) fn begin_turn() {
+pub fn begin_turn() {
     state().turn += 1;
 }
 
 /// A model request is sent.
-pub(crate) fn begin_step() {
+pub fn begin_step() {
     let mut state = state();
     state.started = Some(Instant::now());
     state.first_token = None;
 }
 
 /// Something of the reply arrived (only the first call counts).
-pub(crate) fn mark_first_token() {
+pub fn mark_first_token() {
     let mut state = state();
     if state.first_token.is_none() {
         state.first_token = state.started.map(|started| started.elapsed());
@@ -67,7 +67,7 @@ pub(crate) fn mark_first_token() {
 }
 
 /// The request finished, using `usage`.
-pub(crate) fn end_step(model: &str, usage: TokenUsage) {
+pub fn end_step(model: &str, usage: TokenUsage) {
     let mut state = state();
     let Some(started) = state.started.take() else {
         return;
@@ -89,17 +89,17 @@ pub(crate) fn end_step(model: &str, usage: TokenUsage) {
 }
 
 /// The tools of the latest step took `elapsed`.
-pub(crate) fn add_tool_time(elapsed: Duration) {
+pub fn add_tool_time(elapsed: Duration) {
     if let Some(step) = state().steps.last_mut() {
         step.tools += elapsed;
     }
 }
 
 /// Adds the time until it is dropped to the latest step's tool time.
-pub(crate) struct ToolTimer(Instant);
+pub struct ToolTimer(Instant);
 
 impl ToolTimer {
-    pub(crate) fn start() -> Self {
+    pub fn start() -> Self {
         Self(Instant::now())
     }
 }
@@ -126,7 +126,7 @@ fn seconds(duration: Duration) -> String {
 }
 
 /// The table `/stats` prints: the last turn's steps, then the session.
-pub(crate) fn report() -> String {
+pub fn report() -> String {
     let state = state();
     if state.steps.is_empty() {
         return "Speed: no model requests yet in this session.".to_string();

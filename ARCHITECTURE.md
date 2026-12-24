@@ -11,7 +11,7 @@ Line numbers below are approximate landmarks; the big files move often.
 
 ```text
 ene/
-├── rust/                 # canonical Cargo workspace (15 crates) → `ene` binary
+├── rust/                 # canonical Cargo workspace (16 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
@@ -26,6 +26,7 @@ ene/
                      rusty-claude-cli  (bin: ene, a thin main)
                             │
                          ene-tui  (REPL, rendering, input, subcommands)
+                            │  also: ene-session (one chat, no terminal), ene-engine (turns)
           ┌──────────┬──────┴──────┬───────────┬─────────┐
           ▼          ▼             ▼           ▼         ▼
         tools ──► commands      plugins       api     runtime
@@ -39,6 +40,7 @@ ene/
 |---|---|---|
 | `rusty-claude-cli` | bin `ene` | Thin `main` that calls `ene_tui::cli_main()`; holds the black-box tests |
 | `ene-tui` | lib | Argument parsing, REPL, line editor, streaming renderer, permission prompts, slash-command handlers, doctor/status/JSON surfaces |
+| `ene-session` | lib | What one chat needs without a terminal, shared by the REPL, the web app and editors: the `FrontEnd` trait (`front_end.rs`: notices, approvals, questions, tool results; implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui`), token prices, step timings and the usage log. `LiveCli` is still in `ene-tui` and moves here in steps |
 | `runtime` | lib | `ConversationRuntime` (a session with its client, tool executor, usage and compaction), the turn guards (`turn_guards`, `text_tool_calls`), sessions, config, permissions policy, prompt assembly, hooks, MCP, compaction, snapshots, background jobs, turn-time keyboard watcher |
 | `api` | lib | Provider clients (Anthropic Messages, OpenAI-compatible: OpenAI, xAI, DashScope, Ollama, local servers), SSE parsing, HTTP client/timeouts/proxies, `ApiError` |
 | `tools` | lib | The tool registry: 60 tool specs with JSON schemas and their implementations (`execute_tool`) |

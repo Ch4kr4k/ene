@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 
-Virtual Cargo workspace (resolver 2, edition 2021) housing 15 crates that compose the `ene` CLI and supporting services.
+Virtual Cargo workspace (resolver 2, edition 2021) housing 16 crates that compose the `ene` CLI and supporting services.
 
 ## STRUCTURE
 
@@ -10,6 +10,7 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 15 crates that compos
 |---|---|---|
 | `rusty-claude-cli` | bin (`ene`) | The `ene` binary: a thin `main` over `ene-tui`, plus the black-box tests. Package name ≠ binary name. |
 | `ene-tui` | lib | The command line and terminal UI: argument parsing, subcommands, REPL, rendering, input, desktop/ACP agent. |
+| `ene-session` | lib | What one chat needs without a terminal, shared by the REPL, the web app and editors: the `FrontEnd` trait (`front_end.rs`: notices, approvals, questions, tool results; implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui`), token prices, step timings and the usage log. `LiveCli` is still in `ene-tui` and moves here in steps. Nothing here may draw or read keys. |
 | `ene-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
 | `ene-rag-service` | bin | RAG service. Only crate with `[features]` (`qdrant-index`). |
 | `mock-anthropic-service` | lib+bin | Mock Anthropic Messages API. Prints `MOCK_ANTHROPIC_BASE_URL`. Dev-dep for CLI and analog tests. |
@@ -24,7 +25,7 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 15 crates that compos
 | `ene-desktop` | lib | Chat-app core behind `ene-web` (agents, sessions, store, Settings, scheduled tasks). |
 | `deprecated` | excluded | Retired code (its README lists it). Not a workspace member: never built, linted or tested. |
 
-Dependency direction: `rusty-claude-cli` → `ene-tui` → `ene-engine`/`ene-web`/tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
+Dependency direction: `rusty-claude-cli` → `ene-tui` → `ene-session`/`ene-engine`/`ene-web`/tools/commands/runtime/api/plugins. `tools` → `commands`, `documents`. `api` → `runtime`. See `../ARCHITECTURE.md` for the request lifecycle.
 
 ## WHERE TO LOOK
 

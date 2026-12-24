@@ -100,6 +100,7 @@ enum Scenario {
     PluginToolRoundtrip,
     AutoCompactTriggered,
     TokenCostReporting,
+    AskUserQuestion,
 }
 
 impl Scenario {
@@ -117,6 +118,7 @@ impl Scenario {
             "plugin_tool_roundtrip" => Some(Self::PluginToolRoundtrip),
             "auto_compact_triggered" => Some(Self::AutoCompactTriggered),
             "token_cost_reporting" => Some(Self::TokenCostReporting),
+            "ask_user_question" => Some(Self::AskUserQuestion),
             _ => None,
         }
     }
@@ -135,6 +137,7 @@ impl Scenario {
             Self::PluginToolRoundtrip => "plugin_tool_roundtrip",
             Self::AutoCompactTriggered => "auto_compact_triggered",
             Self::TokenCostReporting => "token_cost_reporting",
+            Self::AskUserQuestion => "ask_user_question",
         }
     }
 }
@@ -447,6 +450,14 @@ fn build_stream_body(request: &MessageRequest, scenario: Scenario) -> String {
                 &[r#"{"command":"printf 'should not run'","timeout":1000}"#],
             ),
         },
+        Scenario::AskUserQuestion => match latest_tool_result(request) {
+            Some((tool_output, _)) => final_text_sse(&format!("question result: {tool_output}")),
+            None => tool_use_sse(
+                "toolu_ask_user",
+                "AskUserQuestion",
+                &[r#"{"question":"Which colour?","options":["red","blue"]}"#],
+            ),
+        },
         Scenario::PluginToolRoundtrip => match latest_tool_result(request) {
             Some((tool_output, _)) => final_text_sse(&format!(
                 "plugin tool completed: {}",
@@ -607,6 +618,18 @@ fn build_message_response(request: &MessageRequest, scenario: Scenario) -> Messa
                 json!({"command": "printf 'should not run'", "timeout": 1000}),
             ),
         },
+        Scenario::AskUserQuestion => match latest_tool_result(request) {
+            Some((tool_output, _)) => text_message_response(
+                "msg_ask_user_final",
+                &format!("question result: {tool_output}"),
+            ),
+            None => tool_message_response(
+                "msg_ask_user_tool",
+                "toolu_ask_user",
+                "AskUserQuestion",
+                json!({"question": "Which colour?", "options": ["red", "blue"]}),
+            ),
+        },
         Scenario::PluginToolRoundtrip => match latest_tool_result(request) {
             Some((tool_output, _)) => text_message_response(
                 "msg_plugin_tool_final",
@@ -651,6 +674,7 @@ fn request_id_for(scenario: Scenario) -> &'static str {
         Scenario::PluginToolRoundtrip => "req_plugin_tool_roundtrip",
         Scenario::AutoCompactTriggered => "req_auto_compact_triggered",
         Scenario::TokenCostReporting => "req_token_cost_reporting",
+        Scenario::AskUserQuestion => "req_ask_user_question",
     }
 }
 

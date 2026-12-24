@@ -59,8 +59,8 @@ impl CliToolExecutor {
         result: Result<String, ToolError>,
     ) -> Result<String, ToolError> {
         match &result {
-            Ok(output) => desktop_agent::emit_tool_result(tool_name, output, false),
-            Err(error) => desktop_agent::emit_tool_result(tool_name, &error.to_string(), true),
+            Ok(output) => front().tool_result(tool_name, output, false),
+            Err(error) => front().tool_result(tool_name, &error.to_string(), true),
         }
         if self.emit_output {
             runtime::turn_keys::screen::focus_write(

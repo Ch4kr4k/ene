@@ -14,11 +14,11 @@ use serde_json::{json, Value};
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Call {
+pub struct Call {
     /// Milliseconds since 1970.
-    pub(crate) at: i64,
-    pub(crate) model: String,
-    pub(crate) usage: TokenUsage,
+    pub at: i64,
+    pub model: String,
+    pub usage: TokenUsage,
 }
 
 fn path() -> PathBuf {
@@ -26,7 +26,7 @@ fn path() -> PathBuf {
 }
 
 /// Starts logging this process's model calls.
-pub(crate) fn start() {
+pub fn start() {
     let _ = shorten(&path(), MAX_BYTES);
     api::set_usage_hook(|model, usage| {
         // Counting must never get in the way of the work.
@@ -79,7 +79,7 @@ fn shorten(path: &std::path::Path, max: u64) -> std::io::Result<()> {
 }
 
 /// Every call in the log, oldest first.
-pub(crate) fn read() -> Vec<Call> {
+pub fn read() -> Vec<Call> {
     read_from(&path())
 }
 

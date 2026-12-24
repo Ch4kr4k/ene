@@ -18,6 +18,7 @@ not by line number.
 | `resume.rs`, `resume_commands.rs` | `ene --resume` and the slash commands run against a resumed session |
 | `workspace_status.rs`, `preflight.rs`, `status.rs` | Memory files, binary provenance, boot preflight, git/tmux state; `/status` and `/sandbox` |
 | `session_hooks.rs` | SessionStart/SessionEnd/Stop/PreCompact hooks, what goes in front of a prompt, messages from other sessions |
+| `terminal.rs` | The terminal as the chat's `ene_session::front_end::FrontEnd`; `front()` is the one in use. Reach the user through it, not by asking whether the desktop agent runs |
 | `session_view.rs` | A copy of the session for commands that run during a turn |
 | `stream_json.rs` | `--output-format stream-json` |
 | `side_questions.rs` | `/btw` during a turn, instruction-file watching, time notices |
@@ -41,7 +42,7 @@ not by line number.
 | `live_engine.rs` | Turns on the engine: `engine_config`, `engine_provider` (reply budget, thinking budget, fallbacks, error wording), the REPL turn view, quiet and side-prompt turns, `after_engine_turn` (usage, auto-compaction) |
 | `tool_executor.rs` | `CliToolExecutor`: allowed-list checks, `ToolSearch` loading, MCP/plugin tools, parallel read-only batches, tool output display, `ENE_TOOL_RESULT_MAX_CHARS` cap |
 | `menus.rs` | Menus for slash commands typed without their argument. A menu row is a command line (`/effort high`) that runs like a typed one; add new choices there, not in the handlers |
-| `usage_log.rs`, `cost.rs` | The log of every model call, and what usage costs (local, plan, list price or unknown). Use `cost::describe` / `cost::add_json` wherever a cost is shown. |
+| `usage_log.rs`, `cost.rs` (in `../ene-session/src/`) | The log of every model call, and what usage costs (local, plan, list price or unknown). Use `cost::describe` / `cost::add_json` wherever a cost is shown. |
 | `usage_graph.rs` | The graphs under `/usage`: context per model call, tokens per day and per model from every saved session. |
 | `permission_prompt.rs` | `CliPermissionPrompter`: `[y]es / [a]lways … / [N]o`, session approvals keyed by `bash_approval_key` |
 | `tests.rs` | `lib.rs`'s unit tests (`mod tests;`); smaller test modules stay at the end of `lib.rs` |

@@ -25,20 +25,23 @@ pub(crate) fn take_context() -> Option<String> {
     (!context.is_empty()).then(|| format!("[SessionStart hook context]\n{}", context.join("\n")))
 }
 
-/// Shows a line about a hook: in the app as a notice, else dim on stderr
-/// (stdout may be the JSON a script reads).
+/// Shows a line about a hook.
 fn say(text: &str) {
-    if desktop_agent::is_active() {
-        desktop_agent::notice(text);
-    } else {
-        eprintln!("  {TOOL_DIM_STYLE}⎿ {text}{STYLE_RESET}");
-    }
+    front().notice(text);
 }
 
 /// Messages from other sessions the user has not been shown yet.
 static ARRIVED: Mutex<Vec<runtime::live_sessions::Received>> = Mutex::new(Vec::new());
 /// How much of a message is shown; the agent gets all of it.
 const MESSAGE_LINES: usize = 8;
+
+/// Keeps `message` for [`show_messages`].
+pub(crate) fn keep_message(message: runtime::live_sessions::Received) {
+    ARRIVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(message);
+}
 
 /// Shows the messages that arrived from other sessions; false when there
 /// are none.
@@ -61,7 +64,7 @@ pub(crate) fn show_messages() -> bool {
 
 /// `message` as shown, its first line saying whose it is. Another agent
 /// wrote it, so nothing in it may reach the terminal as a control sequence.
-fn message_lines(message: &runtime::live_sessions::Received) -> Vec<String> {
+pub(crate) fn message_lines(message: &runtime::live_sessions::Received) -> Vec<String> {
     let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
     let mut lines = vec![format!(
         "message from {} ({})",
@@ -78,8 +81,7 @@ fn message_lines(message: &runtime::live_sessions::Received) -> Vec<String> {
 
 /// Whether there is a user to answer: a terminal, or the app.
 pub(crate) fn someone_is_here() -> bool {
-    desktop_agent::is_active()
-        || (io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal())
+    front().someone_is_here()
 }
 
 /// Runs the `Notification` hooks, without waiting for them.
@@ -207,14 +209,7 @@ pub(crate) fn watch_messages() {
             thread::sleep(Duration::from_secs(1));
             for message in runtime::live_sessions::take_messages() {
                 let notice = message.notice();
-                if desktop_agent::is_active() {
-                    desktop_agent::notice(&message_lines(&message).join("\n"));
-                } else {
-                    ARRIVED
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(message);
-                }
+                front().message(message);
                 runtime::global_background_jobs().push_notice(notice);
             }
         });

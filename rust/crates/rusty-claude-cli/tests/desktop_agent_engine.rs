@@ -110,6 +110,9 @@ impl Agent {
             if event["ev"] == "permission" {
                 self.send(&json!({"cmd": "permission", "id": event["id"], "decision": decision}));
             }
+            if event["ev"] == "question" {
+                self.send(&json!({"cmd": "answer", "id": event["id"], "text": decision}));
+            }
             let done = event["ev"] == "turn_end";
             seen.push(event);
             if done {
@@ -261,4 +264,23 @@ fn desktop_agent_streams_turn_events_to_the_app() {
             assert!(roles.len() >= 4, "{engine} {scenario}: saved {roles:?}");
         }
     }
+}
+
+/// The model's question reaches the app, and the app's answer the model.
+#[test]
+fn desktop_agent_asks_the_app_the_models_question() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(MockAnthropicService::spawn()).unwrap();
+    let root = temp_dir("question");
+    let mut agent = Agent::start(&root, &server.base_url(), "read-only", "AskUserQuestion");
+    let events = agent.turn("ask_user_question", "blue");
+    let questions = of(&events, "question");
+    assert_eq!(questions.len(), 1, "{events:#?}");
+    assert_eq!(questions[0]["question"], "Which colour?");
+    assert_eq!(questions[0]["options"], json!(["red", "blue"]));
+    let results = of(&events, "tool_result");
+    assert_eq!(results.len(), 1, "{events:#?}");
+    assert!(results[0]["output"].as_str().unwrap().contains("\"blue\""));
+    assert!(text(&events).contains("answered"), "{events:#?}");
+    assert_eq!(of(&events, "turn_end")[0]["status"], "done");
 }
