@@ -3,6 +3,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
+use ene_session::approvals;
 
 pub(crate) struct CliPermissionPrompter {
     pub(crate) current_mode: PermissionMode,
@@ -19,53 +20,24 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
         &mut self,
         request: &runtime::PermissionRequest,
     ) -> runtime::PermissionPromptDecision {
-        let command = serde_json::from_str::<serde_json::Value>(&request.input)
-            .ok()
-            .and_then(|input| {
-                input
-                    .get("command")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-            });
-        // Host grants cover the complete input and cwd, never a command prefix.
-        // Ordinary `sudo emerge` session approvals cannot authorize host access.
-        let approval_key = permission_request_approval_key(request, command.as_deref());
-        if SESSION_APPROVALS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&approval_key)
-        {
+        if approvals::is_approved(request) {
             return runtime::PermissionPromptDecision::Allow;
         }
 
         // Pause the keyboard watcher before showing the question, so an
         // answer typed right away is read here instead of being queued.
         let _keys_paused = crate::turn_keys::pause();
-        let always_label = if runtime::is_host_execution_request(&request.tool_name, &request.input)
-        {
-            "this exact host command and working directory"
-        } else {
-            approval_key.split_once(':').map_or(
-                "",
-                |(tool, key)| {
-                    if key.is_empty() {
-                        tool
-                    } else {
-                        key
-                    }
-                },
-            )
-        };
+        let command = approvals::command_of(request);
+        let always_label = approvals::approval_scope(request);
+        let yes_lasts = approvals::yes_lasts(request);
         if io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal() {
             render::stop_thinking();
-            let prompt = approval_request(request, command.as_deref(), always_label);
+            let prompt = approval_request(request, command.as_deref(), &always_label);
             return match approval::ask(prompt) {
-                Ok(approval::Decision::Allow) => runtime::PermissionPromptDecision::Allow,
-                Ok(approval::Decision::AllowForSession) => {
-                    SESSION_APPROVALS
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(approval_key);
+                Ok(
+                    decision @ (approval::Decision::Allow | approval::Decision::AllowForSession),
+                ) => {
+                    approvals::approve(request, decision == approval::Decision::AllowForSession);
                     runtime::PermissionPromptDecision::Allow
                 }
                 Ok(approval::Decision::Deny(None)) => runtime::PermissionPromptDecision::Deny {
@@ -114,6 +86,9 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
         for line in subject.lines().take(20) {
             let _ = writeln!(boxed, "{yellow}  |{STYLE_RESET} {line}");
         }
+        for path in approvals::deleted_paths(request) {
+            let _ = writeln!(boxed, "{yellow}  |{STYLE_RESET} deletes {path}");
+        }
         if let Some(reason) = &request.reason {
             let _ = writeln!(
                 boxed,
@@ -122,9 +97,12 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
         }
         let _ = writeln!(boxed, "{yellow}  +--{STYLE_RESET}");
         let _ = boxed.flush();
-        eprint!(
-            "{yellow}  Allow? [y]es / [a]lways for `{always_label}` this session / [N]o: {STYLE_RESET}"
-        );
+        let choices = if yes_lasts {
+            format!("[y]es, {always_label} for this session")
+        } else {
+            format!("[y]es / [a]lways for `{always_label}` this session")
+        };
+        eprint!("{yellow}  Allow? {choices} / [N]o: {STYLE_RESET}");
         let _ = io::stderr().flush();
 
         let mut response = String::new();
@@ -140,13 +118,8 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
             }
             Ok(_) => {
                 let normalized = response.trim().to_ascii_lowercase();
-                if matches!(normalized.as_str(), "a" | "always") {
-                    SESSION_APPROVALS
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(approval_key);
-                    runtime::PermissionPromptDecision::Allow
-                } else if matches!(normalized.as_str(), "y" | "yes") {
+                if matches!(normalized.as_str(), "a" | "always" | "y" | "yes") {
+                    approvals::approve(request, normalized.starts_with('a'));
                     runtime::PermissionPromptDecision::Allow
                 } else {
                     runtime::PermissionPromptDecision::Deny {

@@ -15,6 +15,12 @@ workspace with supporting docs and compatibility fixtures.
   avoid commands that require live credentials unless the text explicitly says
   so.
 
+## Finding your way
+
+[`ARCHITECTURE.md`](./ARCHITECTURE.md) has the crate map and follows a request
+through them; [`docs/decisions.md`](./docs/decisions.md) says why the big
+choices were made. The `AGENTS.md` in each main crate lists its modules.
+
 ## Local setup
 
 ```bash
@@ -75,9 +81,9 @@ you touch shared runtime, CLI, or docs surfaces:
 
 ```bash
 cd rust
-cargo fmt --all --check
+../scripts/fmt.sh --check
 cargo test --workspace
-cargo clippy --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 For documentation and release-readiness changes, also run:

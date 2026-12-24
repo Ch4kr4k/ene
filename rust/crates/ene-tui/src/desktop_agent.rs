@@ -38,14 +38,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 
+use ene_session::approvals;
 use ene_session::front_end::{self, Activity, FrontEnd, ToolOutput};
 use serde_json::{json, Value};
 
 use crate::terminal::Terminal;
 use crate::{
-    known_context_window, permission_request_approval_key, resolve_model_alias_with_config,
-    resolve_repl_model, tool_result_for_model, AllowedToolSet, LiveCli, PermissionMode,
-    SESSION_APPROVALS,
+    known_context_window, resolve_model_alias_with_config, resolve_repl_model,
+    tool_result_for_model, AllowedToolSet, LiveCli, PermissionMode,
 };
 
 /// Set while this process runs as a desktop agent; the stream and tool hooks
@@ -419,21 +419,7 @@ impl runtime::PermissionPrompter for DesktopPermissionPrompter {
         &mut self,
         request: &runtime::PermissionRequest,
     ) -> runtime::PermissionPromptDecision {
-        let command = serde_json::from_str::<Value>(&request.input)
-            .ok()
-            .and_then(|input| {
-                input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
-        let approval_key = permission_request_approval_key(request, command.as_deref());
-        let approvals = |f: &mut dyn FnMut(&mut BTreeSet<String>) -> bool| {
-            f(&mut SESSION_APPROVALS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner))
-        };
-        if approvals(&mut |set| set.contains(&approval_key)) {
+        if approvals::is_approved(request) {
             return runtime::PermissionPromptDecision::Allow;
         }
         let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
@@ -442,16 +428,18 @@ impl runtime::PermissionPrompter for DesktopPermissionPrompter {
             "id": id,
             "tool": request.tool_name,
             "input": request.input,
-            "command": command,
+            "command": approvals::command_of(request),
             "reason": request.reason,
             "host": runtime::is_host_execution_request(&request.tool_name, &request.input),
+            "deletes": approvals::deleted_paths(request),
+            "scope": approvals::approval_scope(request),
+            "yes_lasts": approvals::yes_lasts(request),
         }));
         match wait_reply(id) {
-            Some(Reply::Permission { decision, .. }) if decision == "always" => {
-                approvals(&mut |set| set.insert(approval_key.clone()));
-                runtime::PermissionPromptDecision::Allow
-            }
-            Some(Reply::Permission { decision, .. }) if decision == "allow" => {
+            Some(Reply::Permission { decision, .. })
+                if matches!(decision.as_str(), "allow" | "always") =>
+            {
+                approvals::approve(request, decision == "always");
                 runtime::PermissionPromptDecision::Allow
             }
             _ => runtime::PermissionPromptDecision::Deny {

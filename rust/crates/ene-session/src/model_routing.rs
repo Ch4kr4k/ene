@@ -4,36 +4,6 @@ use crate::config::shortened;
 #[allow(clippy::wildcard_imports)]
 use crate::*;
 
-/// Approvals given with "always (this session)": `tool:key`, where the key is
-/// the risky command's first two words for bash and empty for other tools.
-pub static SESSION_APPROVALS: std::sync::Mutex<BTreeSet<String>> =
-    std::sync::Mutex::new(BTreeSet::new());
-
-/// What an "always" answer covers for this request.
-pub fn session_approval_key(tool_name: &str, command: Option<&str>) -> String {
-    match command {
-        Some(command) if tool_name == "bash" => {
-            format!("bash:{}", runtime::bash_approval_key(command))
-        }
-        _ => format!("{tool_name}:"),
-    }
-}
-
-pub fn permission_request_approval_key(
-    request: &runtime::PermissionRequest,
-    command: Option<&str>,
-) -> String {
-    if runtime::is_host_execution_request(&request.tool_name, &request.input) {
-        // Serialize the tuple to avoid ambiguous delimiter-based scope keys.
-        format!(
-            "host:{}",
-            serde_json::json!([std::env::current_dir().ok(), request.input])
-        )
-    } else {
-        session_approval_key(&request.tool_name, command)
-    }
-}
-
 /// The model for side tasks (compaction summaries, `/btw`): setting
 /// `auxiliaryModel`, aliases resolved, so they do not spend the main
 /// model's quota and keep working while it is rate-limited (hermes calls it

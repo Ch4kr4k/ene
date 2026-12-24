@@ -3494,44 +3494,18 @@ fn tool_results_for_the_model_are_capped_when_configured() {
 }
 
 #[test]
-fn host_approval_is_separate_and_covers_the_complete_command() {
-    let request = |command: &str, host: bool| runtime::PermissionRequest {
+fn a_host_command_is_titled_as_one() {
+    let request = runtime::PermissionRequest {
         tool_name: "bash".to_string(),
-        input: serde_json::json!({"command":command,"dangerouslyDisableSandbox":host}).to_string(),
+        input: serde_json::json!({"command": "id", "dangerouslyDisableSandbox": true}).to_string(),
         current_mode: PermissionMode::WorkspaceWrite,
         required_mode: PermissionMode::DangerFullAccess,
         reason: None,
+        by_mode: false,
     };
-    let a = request("sudo emerge --sync", true);
-    let ordinary = request("sudo emerge --sync", false);
-    let b = request("sudo emerge --sync; printf extra", true);
-    assert_ne!(
-        super::permission_request_approval_key(&a, Some("sudo emerge --sync")),
-        super::permission_request_approval_key(&ordinary, Some("sudo emerge --sync"))
-    );
-    assert_ne!(
-        super::permission_request_approval_key(&a, None),
-        super::permission_request_approval_key(&b, None)
-    );
     assert_eq!(
-        super::approval_request(&a, Some("sudo emerge --sync"), "exact command").title,
+        super::approval_request(&request, Some("id"), "exact command").title,
         "Host command (outside sandbox)"
-    );
-}
-
-#[test]
-fn session_approvals_are_scoped_to_the_risky_command() {
-    assert_eq!(
-        super::session_approval_key("bash", Some("cd /etc && sudo emerge -av vim")),
-        "bash:sudo emerge"
-    );
-    assert_ne!(
-        super::session_approval_key("bash", Some("sudo emerge --sync")),
-        super::session_approval_key("bash", Some("sudo rm -rf /var/tmp/x"))
-    );
-    assert_eq!(
-        super::session_approval_key("write_file", None),
-        "write_file:"
     );
 }
 

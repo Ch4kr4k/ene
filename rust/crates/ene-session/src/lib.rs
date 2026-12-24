@@ -16,6 +16,7 @@
     clippy::unnecessary_wraps
 )]
 
+pub mod approvals;
 pub mod background;
 pub mod chat;
 pub mod config;
@@ -77,5 +78,5 @@ use runtime::{
     Session, ToolError, ToolExecutor,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use tools::{canonical_allowed_tool_name, GlobalToolRegistry, RuntimeToolDefinition};

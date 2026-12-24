@@ -64,6 +64,7 @@ pub mod sandbox_ask;
 pub mod scheduler;
 mod session;
 pub mod session_control;
+pub mod shell_targets;
 pub mod snapshots;
 pub mod trident;
 pub use session_control::SessionStore;
@@ -200,10 +201,10 @@ pub use oauth::{
     OAuthTokenExchangeRequest, OAuthTokenSet, PkceChallengeMethod, PkceCodePair,
 };
 pub use permissions::{
-    bash_approval_key, bash_command_destructive_risk, bash_command_risk, is_file_writing_tool,
-    is_host_execution_request, PermissionContext, PermissionMode, PermissionOutcome,
-    PermissionOverride, PermissionPolicy, PermissionPromptDecision, PermissionPrompter,
-    PermissionRequest,
+    bash_approval_is_exact, bash_approval_key, bash_command_destructive_risk, bash_command_risk,
+    is_file_writing_tool, is_host_execution_request, PermissionContext, PermissionMode,
+    PermissionOutcome, PermissionOverride, PermissionPolicy, PermissionPromptDecision,
+    PermissionPrompter, PermissionRequest,
 };
 pub use plugin_lifecycle::{
     DegradedMode, DiscoveryResult, PluginHealthcheck, PluginLifecycle, PluginLifecycleEvent,

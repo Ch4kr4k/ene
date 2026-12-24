@@ -940,6 +940,9 @@ impl Web {
                     "tool": field("tool"),
                     "command": value.get("command").and_then(Value::as_str),
                     "reason": value.get("reason").and_then(Value::as_str),
+                    "deletes": value.get("deletes"),
+                    "scope": value.get("scope").and_then(Value::as_str),
+                    "yes_lasts": value.get("yes_lasts").and_then(Value::as_bool),
                 }));
                 let title = chat.title.clone();
                 self.flush();

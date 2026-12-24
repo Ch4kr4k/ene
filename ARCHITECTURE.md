@@ -813,6 +813,27 @@ commit in the shadow repo, so `/undo` and `/rewind [n]` can revert edits made
 by any tool, including shell side effects, even after a restart. `/diff` uses
 the session's first snapshot as its baseline.
 
+`runtime::snapshots` keeps the shadow repo usable across crashes and
+sessions. Every write holds an OS lock on `<hash>.lock`, which git gets as its
+stdin, so it is held until git ends even if ene is killed. Lock files git
+itself left behind are therefore stale and removed. A snapshot that fails
+mends the repo (empty objects and the index are made again, the branch goes
+back to the newest readable commit) and tries once more; an unreadable repo is
+renamed to `<hash>.broken`. `trim`, at most once a day after a request, marks
+the oldest kept commit in git's `shallow` file, so the kept commits keep their
+ids, and runs `git gc`.
+
+## Approvals
+
+`ene_session::approvals` remembers what was approved in this process and is
+shared by the terminal prompt, the web app and editors. An "always" covers a
+tool, the command words of `runtime::bash_approval_key`, or, for a command
+that destroys something, that exact command and folder. A plain "yes" lasts
+for the session only for `STEP_TOOLS`, and only when the permission mode asked
+(`PermissionRequest::by_mode`), not a rule or hook.
+`runtime::shell_targets` works out the full paths shown for deletions; it
+decides nothing.
+
 ## Background jobs
 
 `/tasks` (`repl_commands::task_rows`) lists shell jobs, sub-agents

@@ -31,7 +31,7 @@ Upstream claw-code is a general harness that mostly targets hosted APIs. This fo
 
 **Agent and runtime**
 - Content-aware bash permissions: privileged or destructive commands need approval, and every segment of a `&&`/`;` chain is checked.
-- A namespace sandbox (`unshare` user/mount/pid/ipc/uts) that keeps your real `$HOME`, so `~/...` paths work as expected.
+- A [Bubblewrap](https://github.com/containers/bubblewrap) sandbox (user, mount and process namespaces) that keeps your real `$HOME`, so `~/...` paths work as expected.
 - Consecutive read-only tool calls run in parallel.
 - Background shell jobs, plus shadow-git checkpoints of the working tree with `/undo`.
 - Reads Office, PDF and notebook files, writes `.docx`/`.pptx`, and edits `.xlsx`.
@@ -105,6 +105,7 @@ The full list is in [`MANUAL.md`](./MANUAL.md).
 
 - [`MANUAL.md`](./MANUAL.md): keys, permissions, slash commands, undo, settings, environment variables, troubleshooting
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md): crate map, request lifecycle, interrupts, sandbox, state on disk
+- [`docs/decisions.md`](./docs/decisions.md): why the big design choices were made
 - [`PROVIDERS.md`](./PROVIDERS.md): hosted and local providers
 - [`USAGE.md`](./USAGE.md): quick commands, sessions and config
 - [`rust/README.md`](./rust/README.md): workspace layout

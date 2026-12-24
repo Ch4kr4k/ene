@@ -1,0 +1,203 @@
+//! The approvals given in this session, and what each one covers.
+
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
+
+use runtime::PermissionRequest;
+use serde_json::Value;
+
+/// Kept until ene exits; shared by the turn, its sub-agents and the apps.
+static APPROVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Tools that do one job in many small calls (set a cell, click a link, type
+/// a line). Asking for each call would ask dozens of times for one task, so
+/// the first "yes" lasts for the session.
+const STEP_TOOLS: &[&str] = &["COM", "Browser", "Pty", "TaskUpdate", "TaskStop"];
+
+/// The shell command of a request, for tools that have one.
+#[must_use]
+pub fn command_of(request: &PermissionRequest) -> Option<String> {
+    let input = serde_json::from_str::<Value>(&request.input).ok()?;
+    Some(input.get("command")?.as_str()?.to_string())
+}
+
+/// Whether a plain "yes" to `request` covers the tool's later calls too.
+/// Not when a rule or hook of the user asks, which it then does every time,
+/// and not for a `Pty` call that starts a program or types a command that
+/// needs approval of its own.
+#[must_use]
+pub fn yes_lasts(request: &PermissionRequest) -> bool {
+    if !request.by_mode || !STEP_TOOLS.contains(&request.tool_name.as_str()) {
+        return false;
+    }
+    if request.tool_name != "Pty" {
+        return true;
+    }
+    let Ok(input) = serde_json::from_str::<Value>(&request.input) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    text("action") != Some("start")
+        && text("input").is_none_or(|typed| runtime::bash_command_risk(typed).is_none())
+}
+
+/// What an "always" answer to `request` covers, as remembered.
+fn always_key(request: &PermissionRequest) -> String {
+    let tool = &request.tool_name;
+    let cwd = || std::env::current_dir().ok();
+    if runtime::is_host_execution_request(tool, &request.input) {
+        // Host grants cover the complete input and folder: an ordinary
+        // `sudo emerge` approval cannot authorize host access.
+        return format!("host:{}", serde_json::json!([cwd(), request.input]));
+    }
+    match command_of(request).filter(|_| tool == "bash") {
+        // The same words name another target in another folder.
+        Some(command) if runtime::bash_approval_is_exact(&command) => {
+            format!("exact:{}", serde_json::json!([cwd(), command.trim()]))
+        }
+        Some(command) => format!("bash:{}", runtime::bash_approval_key(&command)),
+        None => format!("{tool}:"),
+    }
+}
+
+fn step_key(request: &PermissionRequest) -> String {
+    format!("steps:{}", request.tool_name)
+}
+
+/// Whether an earlier answer in this session already covers `request`.
+#[must_use]
+pub fn is_approved(request: &PermissionRequest) -> bool {
+    let approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
+    approved.contains(&always_key(request))
+        || (yes_lasts(request) && approved.contains(&step_key(request)))
+}
+
+/// Remembers a "yes" to `request`: `always` for everything
+/// [`approval_scope`] names, otherwise only what [`yes_lasts`] says.
+pub fn approve(request: &PermissionRequest, always: bool) {
+    let key = if always {
+        always_key(request)
+    } else if yes_lasts(request) {
+        step_key(request)
+    } else {
+        return;
+    };
+    APPROVED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key);
+}
+
+/// What "don't ask again" covers for `request`, in words.
+#[must_use]
+pub fn approval_scope(request: &PermissionRequest) -> String {
+    let tool = &request.tool_name;
+    if runtime::is_host_execution_request(tool, &request.input) {
+        return "this exact host command and working directory".to_string();
+    }
+    match command_of(request).filter(|_| tool == "bash") {
+        Some(command) if runtime::bash_approval_is_exact(&command) => {
+            "this exact command in this folder".to_string()
+        }
+        Some(command) => runtime::bash_approval_key(&command),
+        None => tool.clone(),
+    }
+}
+
+/// The full paths a shell command would delete, to show with the question.
+#[must_use]
+pub fn deleted_paths(request: &PermissionRequest) -> Vec<String> {
+    let Ok(cwd) = std::env::current_dir() else {
+        return Vec::new();
+    };
+    command_of(request)
+        .map(|command| runtime::shell_targets::deleted_paths(&command, &cwd))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use runtime::PermissionMode;
+    use serde_json::json;
+
+    fn request(tool: &str, input: &Value, by_mode: bool) -> PermissionRequest {
+        PermissionRequest {
+            tool_name: tool.to_string(),
+            input: input.to_string(),
+            current_mode: PermissionMode::WorkspaceWrite,
+            required_mode: PermissionMode::DangerFullAccess,
+            reason: None,
+            by_mode,
+        }
+    }
+
+    #[test]
+    fn one_yes_to_com_covers_its_later_steps() {
+        let step = |action: &str| request("COM", &json!({ "action": action }), true);
+        assert!(!is_approved(&step("create")));
+        approve(&step("create"), false);
+        assert!(is_approved(&step("set")));
+        assert!(is_approved(&step("run")));
+        // The user's own `ask` rule still asks each time.
+        assert!(!is_approved(&request(
+            "COM",
+            &json!({ "action": "set" }),
+            false
+        )));
+        assert!(!is_approved(&request("Browser", &json!({}), true)));
+    }
+
+    #[test]
+    fn a_yes_to_a_terminal_does_not_cover_new_programs_or_risky_input() {
+        let send = |text: &str| request("Pty", &json!({"action": "send", "input": text}), true);
+        approve(&send("print(1)"), false);
+        assert!(is_approved(&send("print(2)")));
+        assert!(!is_approved(&send("rm -rf ~")));
+        let start = request("Pty", &json!({"action": "start", "command": "bash"}), true);
+        assert!(!is_approved(&start));
+        approve(&start, false);
+        assert!(!is_approved(&start));
+    }
+
+    #[test]
+    fn a_yes_to_other_tools_is_for_one_call() {
+        let post = request("SocialMedia", &json!({ "action": "post" }), true);
+        approve(&post, false);
+        assert!(!is_approved(&post));
+        approve(&post, true);
+        assert!(is_approved(&post));
+    }
+
+    #[test]
+    fn always_for_a_deletion_covers_that_target_only() {
+        let bash = |command: &str| request("bash", &json!({ "command": command }), false);
+        approve(&bash("rm -rf ./approvals-test-build"), true);
+        assert!(is_approved(&bash("rm -rf ./approvals-test-build")));
+        assert!(!is_approved(&bash("rm -rf /")));
+        assert!(!is_approved(&bash("rm -rf ./approvals-test-build ~")));
+        assert_eq!(
+            approval_scope(&bash("rm -rf x")),
+            "this exact command in this folder"
+        );
+        approve(&bash("sudo approvals-tool --sync"), true);
+        assert!(is_approved(&bash("sudo approvals-tool -av vim")));
+        assert!(!is_approved(&bash("sudo approvals-tool a; rm -rf x")));
+    }
+
+    #[test]
+    fn host_approval_is_separate_and_covers_the_complete_command() {
+        let bash = |command: &str, host: bool| {
+            request(
+                "bash",
+                &json!({"command": command, "dangerouslyDisableSandbox": host}),
+                false,
+            )
+        };
+        approve(&bash("sudo approvals-host --sync", false), true);
+        assert!(!is_approved(&bash("sudo approvals-host --sync", true)));
+        approve(&bash("sudo approvals-host --sync", true), true);
+        assert!(is_approved(&bash("sudo approvals-host --sync", true)));
+        assert!(!is_approved(&bash("sudo approvals-host --sync; id", true)));
+    }
+}

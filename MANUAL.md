@@ -567,19 +567,29 @@ change is shown as a diff.
 
 - **1** (or `y`): allow this one call.
 - **2** (or `a`): allow it for the rest of the session. For bash, this covers the
-  first two words of the risky command, so approving `sudo emerge` does not
-  approve `sudo rm`, and `rm -rf` stays separate from `rm`. Targets are not
-  part of it: approving `kill 1234` covers every `kill`, `pkill llama-server`
-  every `pkill` (likewise `killall`, `shutdown`, `reboot`, `poweroff`,
-  `halt`), and a second word that is a number or a path is ignored. The
-  desktop app's **Always allow** works the same way.
+  first two words of each command that needed approval, so approving
+  `sudo emerge` does not approve `sudo tee`. A command that destroys or stops
+  something (`rm`, `kill`, `git push --force`, …) is covered only as the exact
+  same command in the same folder: approving `rm -rf build` approves no other
+  `rm -rf`. (`shutdown`, `reboot`, `poweroff` and `halt` have no target, so
+  any time or option is covered.) **Always allow** in the web app and in
+  editors works the same way.
 - **3** (or `n`, Esc): refuse. The model is told and continues.
 - **Tab**: refuse, and type what to do instead.
+- **Tools that work in many small steps** (`COM`, `Browser`, `Pty`,
+  `TaskUpdate`, `TaskStop`) ask once: their **1** reads *Yes, for the rest of
+  this session*, and there is no separate choice for always. A `Pty` call
+  that starts a program, or types a command that is itself risky (`sudo`,
+  `rm`, …), still asks. So does a call one of your `ask` rules matches.
 - **No one to answer** (stdin not a terminal and at its end: a script,
   a scheduled task, `< /dev/null`): the call is refused, and the model is
   told nobody can approve it, not to reach the same result another way, and
   to finish what it can and name the command for you to run. The prompt
   itself goes to stderr, so `--output-format json` output stays valid JSON.
+
+When a shell command deletes files, the prompt lists their full paths
+(`Deletes /home/you/project/build`), with `cd`, `~`, `..` and links worked
+out. A path that depends on a variable is shown as written and marked.
 
 You are always asked, even in `workspace-write`, for:
 
@@ -1006,6 +1016,15 @@ are left as they are.
 Snapshots are skipped in your home directory, at `/`, in very large folders,
 when git is not installed, or with `ENE_SNAPSHOTS=0`.
 
+After a crash or power cut ene repairs that repository by itself at the next
+request; older checkpoints stay usable where their data survived. One that is
+beyond repair is kept as `<hash>.broken` and a new one is started. Sessions
+open in the same project take turns. If a checkpoint cannot be made, ene says
+so, and `/undo` says that request has none.
+
+Snapshots older than 30 days are dropped, except the newest 200 of each
+project.
+
 ## 9. Background jobs
 
 The agent can start long-running commands (dev servers, watchers, long
@@ -1350,8 +1369,8 @@ executes PowerShell in the same session. One PowerShell session (Windows
 PowerShell 5.1 preferred) keeps the objects for the whole ene session. A
 call that gets no answer within 2 minutes, usually because the application
 shows a dialog, restarts the session; the applications keep running and
-`attach` reconnects. Paths must be Windows paths. It needs approval
-unless the permission mode is *bypass*. `ENE_COM_POWERSHELL` picks another
+`attach` reconnects. Paths must be Windows paths. It asks for
+approval once per session, unless the permission mode is *bypass*. `ENE_COM_POWERSHELL` picks another
 PowerShell program.
 
 ### More agent tools

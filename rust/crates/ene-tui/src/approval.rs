@@ -44,6 +44,8 @@ pub struct Request {
     pub description: Option<String>,
     /// The command, path or input summary, one entry per line.
     pub subject: Vec<String>,
+    /// Full paths a command would delete.
+    pub deletes: Vec<String>,
     /// Lines shown dimmed under the subject (why approval is needed).
     pub note: Option<String>,
     /// The change to a file, and its path (for the colours).
@@ -51,7 +53,8 @@ pub struct Request {
     /// The question, and the name in bold that ends it.
     pub question: (String, String),
     /// The second choice, and what it covers in bold, e.g. "sudo emerge".
-    pub always: (String, String),
+    /// `None` when "Yes" already lasts for the session: then there are two.
+    pub always: Option<(String, String)>,
 }
 
 struct Prompt {
@@ -63,8 +66,6 @@ struct Prompt {
     chord: bool,
 }
 
-const ROWS: usize = 3;
-
 impl Prompt {
     fn new(request: Request) -> Self {
         Self {
@@ -72,6 +73,15 @@ impl Prompt {
             cursor: 0,
             feedback: None,
             chord: false,
+        }
+    }
+
+    /// The number of choices; the last one refuses.
+    fn rows(&self) -> usize {
+        if self.request.always.is_some() {
+            3
+        } else {
+            2
         }
     }
 
@@ -95,6 +105,7 @@ impl Prompt {
             self.chord = true;
             return KeyOutcome::Continue;
         }
+        let rows = self.rows();
         if let Some(text) = &mut self.feedback {
             match key.code {
                 KeyCode::Enter => {
@@ -112,15 +123,18 @@ impl Prompt {
             return KeyOutcome::Continue;
         }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.cursor = (self.cursor + ROWS - 1) % ROWS,
-            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1) % ROWS,
+            KeyCode::Up | KeyCode::Char('k') => self.cursor = (self.cursor + rows - 1) % rows,
+            KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1) % rows,
             KeyCode::Tab => {
-                self.cursor = 2;
+                self.cursor = rows - 1;
                 self.feedback = Some(String::new());
             }
             KeyCode::Char(digit @ '1'..='3') => {
-                self.cursor = digit as usize - '1' as usize;
-                return self.select();
+                let row = digit as usize - '1' as usize;
+                if row < rows {
+                    self.cursor = row;
+                    return self.select();
+                }
             }
             // The old prompt's letters still work.
             KeyCode::Char('y') => return KeyOutcome::Done(Decision::Allow),
@@ -136,7 +150,7 @@ impl Prompt {
     fn select(&mut self) -> KeyOutcome {
         match self.cursor {
             0 => KeyOutcome::Done(Decision::Allow),
-            1 => KeyOutcome::Done(Decision::AllowForSession),
+            1 if self.rows() == 3 => KeyOutcome::Done(Decision::AllowForSession),
             _ => KeyOutcome::Done(Decision::Deny(None)),
         }
     }
@@ -195,6 +209,12 @@ impl Prompt {
             }
             lines.push(dashes);
         }
+        // Every path is shown: a hidden one could be the one that matters.
+        for path in &self.request.deletes {
+            for line in wrap_width(&format!("Deletes {path}"), inner) {
+                lines.push(paint(BOLD, &format!(" {line}")));
+            }
+        }
         if let Some(note) = &self.request.note {
             for line in wrap_width(note, inner) {
                 lines.push(paint(DIM, &format!(" {line}")));
@@ -207,10 +227,16 @@ impl Prompt {
             " {question}{}?",
             paint(BOLD, &fit(name, inner.saturating_sub(question.width() + 1)))
         ));
-        let (always, scope) = &self.request.always;
-        // `❯ 2. ` and the words before the scope.
-        let scope = fit(scope, inner.saturating_sub(always.width() + 6).max(8));
-        let labels = [("Yes", ""), (always.as_str(), scope.as_str()), ("No", "")];
+        let mut labels = vec![("Yes", String::new())];
+        if let Some((always, scope)) = &self.request.always {
+            // `❯ 2. ` and the words before the scope.
+            let scope = fit(scope, inner.saturating_sub(always.width() + 6).max(8));
+            labels.push((always, scope));
+        } else {
+            labels[0].0 = "Yes, for the rest of this session";
+        }
+        labels.push(("No", String::new()));
+        let last = labels.len() - 1;
         for (index, (label, bold)) in labels.iter().enumerate() {
             let selected = index == self.cursor;
             let style = if selected { ACCENT } else { "" };
@@ -218,7 +244,7 @@ impl Prompt {
             let number = paint(DIM, &format!("{}.", index + 1));
             let mut row = format!(" {pointer} {number} {}", paint(style, label));
             row.push_str(&paint(&format!("{style}{BOLD}"), bold));
-            if let (2, Some(text)) = (index, &self.feedback) {
+            if let Some(text) = self.feedback.as_ref().filter(|_| index == last) {
                 row.push_str(", ");
                 if text.is_empty() {
                     row.push_str(&paint("\x1b[7m", "a"));
@@ -374,12 +400,13 @@ mod tests {
             description: Some("Install slock".to_string()),
             subject: vec!["sudo emerge -av x11-misc/slock".to_string()],
             note: Some("needs danger-full-access".to_string()),
+            deletes: Vec::new(),
             diff: None,
             question: ("Do you want to proceed".to_string(), String::new()),
-            always: (
+            always: Some((
                 "Yes, and don't ask again for ".to_string(),
                 "sudo emerge".to_string(),
-            ),
+            )),
         })
     }
 
@@ -410,6 +437,22 @@ mod tests {
         assert_eq!(
             press(&mut p, KeyCode::Char('2')),
             KeyOutcome::Done(Decision::AllowForSession)
+        );
+    }
+
+    #[test]
+    fn a_yes_that_lasts_leaves_two_choices() {
+        let mut p = prompt();
+        p.request.always = None;
+        p.request.deletes = vec!["/srv/data".to_string()];
+        let text = p.lines(60, false).join("\n");
+        assert!(text.contains("1. Yes, for the rest of this session"));
+        assert!(text.contains("2. No") && !text.contains("3."));
+        assert!(text.contains("Deletes /srv/data"));
+        assert_eq!(press(&mut p, KeyCode::Char('3')), KeyOutcome::Continue);
+        assert_eq!(
+            press(&mut p, KeyCode::Char('2')),
+            KeyOutcome::Done(Decision::Deny(None))
         );
     }
 

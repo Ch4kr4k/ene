@@ -682,23 +682,45 @@ pub(super) fn translate(event: &Value) {
                 .map(|(id, _, _)| id.clone())
                 .unwrap_or_else(|| format!("call-{}", NEXT_CALL.fetch_add(1, Ordering::Relaxed)));
             let session_id = lock(&SESSION_ID).clone();
+            let deletes = event["deletes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|path| format!("Deletes {path}"))
+                .collect::<Vec<_>>();
+            // A "yes" that lasts leaves nothing for "always" to add.
+            let mut options = if event["yes_lasts"] == true {
+                vec![
+                    json!({"optionId": "allow", "name": "Allow for this session", "kind": "allow_always"}),
+                ]
+            } else {
+                vec![
+                    json!({"optionId": "allow", "name": "Allow once", "kind": "allow_once"}),
+                    json!({"optionId": "always", "name": format!("Always allow {}", field("scope")), "kind": "allow_always"}),
+                ]
+            };
+            options.push(json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"}));
+            let mut tool_call = json!({
+                "toolCallId": call,
+                "title": tool_title(name, &input),
+                "kind": tool_kind(name),
+                "rawInput": input,
+            });
+            if !deletes.is_empty() {
+                tool_call["content"] = json!([{
+                    "type": "content",
+                    "content": {"type": "text", "text": deletes.join("\n")},
+                }]);
+            }
             send(&json!({
                 "jsonrpc": "2.0",
                 "id": event.get("id"),
                 "method": "session/request_permission",
                 "params": {
                     "sessionId": session_id,
-                    "toolCall": {
-                        "toolCallId": call,
-                        "title": tool_title(name, &input),
-                        "kind": tool_kind(name),
-                        "rawInput": input,
-                    },
-                    "options": [
-                        {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
-                        {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
-                        {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
-                    ],
+                    "toolCall": tool_call,
+                    "options": options,
                 },
             }));
         }

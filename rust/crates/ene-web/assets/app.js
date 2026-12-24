@@ -858,10 +858,11 @@ function pendingCard(m) {
     return h('div', { class: 'card ask' },
       h('h4', {}, `ene wants to use ${p.tool}`),
       p.command ? h('pre', {}, p.command) : null,
+      (p.deletes || []).map((path) => h('div', {}, h('b', {}, `Deletes ${path}`))),
       p.reason ? h('div', { class: 'muted', style: { fontSize: '0.86em' } }, p.reason) : null,
       h('div', { class: 'row' },
-        h('button', { class: 'btn primary', onclick: () => decide('allow') }, 'Allow once'),
-        h('button', { class: 'btn', title: 'For the rest of this chat', onclick: () => decide('always') }, 'Always allow'),
+        h('button', { class: 'btn primary', onclick: () => decide('allow') }, p.yes_lasts ? 'Allow for this chat' : 'Allow once'),
+        p.yes_lasts ? null : h('button', { class: 'btn', title: `For the rest of this chat: ${p.scope || p.tool}`, onclick: () => decide('always') }, 'Always allow'),
         h('button', { class: 'btn danger', onclick: () => decide('deny') }, 'Deny')));
   }
   const reply = (text) => attempt(api(`/chat/${m.id}/answer`, { request: p.id, text }));

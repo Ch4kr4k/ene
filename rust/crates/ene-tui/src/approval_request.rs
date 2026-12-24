@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
+use ene_session::approvals;
 
 /// What the permission box shows for a request: a title and a preview of
 /// what the tool will do (the command, the file and its change, the query).
@@ -124,15 +125,17 @@ pub(crate) fn approval_request(
         _ => (("Do you want to proceed", String::new()), None),
     };
     let always = if diff.is_some() {
-        (
+        Some((
             "Yes, allow all edits during this session".to_string(),
             String::new(),
-        )
+        ))
+    } else if approvals::yes_lasts(request) {
+        None
     } else {
-        (
+        Some((
             "Yes, and don't ask again for ".to_string(),
             session_scope.to_string(),
-        )
+        ))
     };
     approval::Request {
         title,
@@ -142,6 +145,7 @@ pub(crate) fn approval_request(
                 .map(str::to_string)
         }),
         subject,
+        deletes: approvals::deleted_paths(request),
         diff: diff.map(|hunk| (hunk, path.unwrap_or_default().to_string())),
         note: request.reason.clone(),
         question: (question.0.to_string(), question.1),

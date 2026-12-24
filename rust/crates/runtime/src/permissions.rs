@@ -74,6 +74,9 @@ pub struct PermissionRequest {
     pub current_mode: PermissionMode,
     pub required_mode: PermissionMode,
     pub reason: Option<String>,
+    /// The permission mode alone asks. False when an `ask` or `soft_deny`
+    /// rule, a hook or the command itself asks: those ask every time.
+    pub by_mode: bool,
 }
 
 /// User-facing decision returned by a [`PermissionPrompter`].
@@ -447,6 +450,7 @@ impl PermissionPolicy {
                 .then(|| bash_command_of(input))
                 .flatten()
                 .and_then(|command| bash_risk(&command, self.root_bash_is_risky));
+            let by_mode = risk.is_none();
             let reason = Some(risk.unwrap_or_else(|| {
                 format!(
                     "tool '{tool_name}' requires approval to escalate from {} to {}",
@@ -454,12 +458,13 @@ impl PermissionPolicy {
                     required_mode.as_str()
                 )
             }));
-            return Self::prompt_or_deny(
+            return Self::ask(
                 tool_name,
                 input,
                 current_mode,
                 required_mode,
                 reason,
+                by_mode,
                 prompter,
             );
         }
@@ -514,6 +519,26 @@ impl PermissionPolicy {
         current_mode: PermissionMode,
         required_mode: PermissionMode,
         reason: Option<String>,
+        prompter: Option<&mut dyn PermissionPrompter>,
+    ) -> PermissionOutcome {
+        Self::ask(
+            tool_name,
+            input,
+            current_mode,
+            required_mode,
+            reason,
+            false,
+            prompter,
+        )
+    }
+
+    fn ask(
+        tool_name: &str,
+        input: &str,
+        current_mode: PermissionMode,
+        required_mode: PermissionMode,
+        reason: Option<String>,
+        by_mode: bool,
         mut prompter: Option<&mut dyn PermissionPrompter>,
     ) -> PermissionOutcome {
         let request = PermissionRequest {
@@ -522,6 +547,7 @@ impl PermissionPolicy {
             current_mode,
             required_mode,
             reason: reason.clone(),
+            by_mode,
         };
 
         match prompter.as_mut() {
@@ -779,41 +805,76 @@ fn risk_segments(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// Programs whose arguments only name what they act on (a process, a
-/// time): "always" covers the program, whatever the target.
-const TARGET_ONLY_PROGRAMS: &[&str] = &[
-    "kill", "pkill", "killall", "shutdown", "reboot", "poweroff", "halt",
-];
+/// Destructive programs without a target: they act on this machine.
+const MACHINE_PROGRAMS: &[&str] = &["shutdown", "reboot", "poweroff", "halt"];
 
-/// What "always allow in this session" remembers for a bash command: the
-/// first two words of the command that made it need approval (`sudo emerge`,
-/// `rm -rf`), so approving `sudo emerge` does not also approve `sudo rm`.
-/// A second word that is only a target is left out, or the key would never
-/// match again: `kill 1234`, `pkill llama-server` and `rm build/` are
-/// remembered as `kill`, `pkill` and `rm`.
+/// What "always allow in this session" remembers for a bash command.
+///
+/// A command that destroys something is remembered whole, so approving
+/// `rm -rf build` says nothing about any other `rm -rf`
+/// ([`bash_approval_is_exact`]). Otherwise it is the first two words of each
+/// command that needed approval (`sudo emerge`), so approving `sudo emerge`
+/// does not also approve `sudo tee`, alone or in the same line. A second
+/// word that is a number or a path is left out, or the key would never
+/// match again.
 #[must_use]
 pub fn bash_approval_key(command: &str) -> String {
+    if bash_approval_is_exact(command) {
+        return command.trim().to_string();
+    }
     let segments = shell_command_segments(command);
-    let risky = segments
+    let mut risky = segments
         .iter()
-        .find(|segment| bash_command_risk(segment).is_some())
-        .or_else(|| segments.first());
-    risky
-        .map(|segment| {
-            let words: Vec<&str> = segment.split_whitespace().take(2).collect();
-            match words.as_slice() {
-                [program, second]
-                    if TARGET_ONLY_PROGRAMS
-                        .contains(&program.rsplit('/').next().unwrap_or(program))
-                        || second.chars().all(|c| c.is_ascii_digit())
-                        || second.contains('/') =>
-                {
-                    (*program).to_string()
-                }
-                _ => words.join(" "),
+        .filter(|segment| bash_command_risk(segment).is_some())
+        .collect::<Vec<_>>();
+    if risky.is_empty() {
+        risky.extend(segments.first());
+    }
+    let mut keys = Vec::new();
+    for segment in risky {
+        let words = segment.split_whitespace().take(2).collect::<Vec<_>>();
+        let key = match words.as_slice() {
+            [program, second]
+                if runs_on_the_machine(program)
+                    || second.chars().all(|c| c.is_ascii_digit())
+                    || second.contains('/') =>
+            {
+                (*program).to_string()
             }
-        })
-        .unwrap_or_else(|| command.trim().to_string())
+            _ => words.join(" "),
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        command.trim().to_string()
+    } else {
+        keys.join(", ")
+    }
+}
+
+/// Whether an approval of `command` covers that exact command only: it
+/// deletes, overwrites or stops something it names.
+#[must_use]
+pub fn bash_approval_is_exact(command: &str) -> bool {
+    if bash_command_destructive_risk(command).is_none() {
+        return false;
+    }
+    let machine_only = |segment: &String| {
+        let mut words = segment.split_whitespace();
+        words
+            .find(|word| !PRIVILEGE_COMMANDS.contains(word))
+            .is_some_and(runs_on_the_machine)
+    };
+    !risk_segments(command)
+        .iter()
+        .filter(|segment| bash_command_destructive_risk(segment).is_some())
+        .all(machine_only)
+}
+
+fn runs_on_the_machine(program: &str) -> bool {
+    MACHINE_PROGRAMS.contains(&program.rsplit('/').next().unwrap_or(program))
 }
 
 /// The mode a bash command needs: full access (so the user is asked in the
@@ -2071,21 +2132,29 @@ mod tests {
             super::bash_approval_key("cd /etc && sudo emerge -av vim"),
             "sudo emerge"
         );
-        assert_eq!(super::bash_approval_key("rm -rf build/"), "rm -rf");
         assert_eq!(super::bash_approval_key("ls -la"), "ls -la");
-        // Targets are not part of the key, so "always" keeps matching.
-        assert_eq!(super::bash_approval_key("kill 1234"), "kill");
-        assert_eq!(super::bash_approval_key("kill -9 5678"), "kill");
-        assert_eq!(super::bash_approval_key("pkill llama-server"), "pkill");
+        assert_eq!(super::bash_approval_key("sudo kill -l"), "sudo kill -l");
+        // Every command that needs approval counts, not just the first.
         assert_eq!(
-            super::bash_approval_key("pkill -f 'python app.py'"),
-            "pkill"
+            super::bash_approval_key("sudo emerge vim && sudo tee /etc/x"),
+            "sudo emerge, sudo tee"
         );
-        assert_eq!(super::bash_approval_key("killall firefox"), "killall");
-        assert_eq!(super::bash_approval_key("rm build/old.o"), "rm");
-        // A privilege wrapper still keeps the program it runs.
-        assert_eq!(super::bash_approval_key("sudo kill 1234"), "sudo kill");
-        assert_eq!(super::bash_approval_key("sudo rm -rf /tmp/x"), "sudo rm");
+        // Destroying something is approved for that target only.
+        for command in [
+            "rm -rf build/",
+            "cd /tmp && rm -rf x",
+            "sudo emerge vim; sudo rm -rf /tmp/x",
+            "pkill llama-server",
+            "git push --force",
+            "bash -c 'rm -rf x'",
+            "shutdown now; rm -rf x",
+        ] {
+            assert!(super::bash_approval_is_exact(command), "{command}");
+            assert_eq!(super::bash_approval_key(command), command);
+        }
+        // The machine is the only target these have.
+        assert_eq!(super::bash_approval_key("shutdown -h +5"), "shutdown");
+        assert_eq!(super::bash_approval_key("sudo reboot"), "sudo reboot");
     }
 
     #[test]

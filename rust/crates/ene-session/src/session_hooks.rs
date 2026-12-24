@@ -128,17 +128,7 @@ impl runtime::PermissionPrompter for HookedPrompter {
         &mut self,
         request: &runtime::PermissionRequest,
     ) -> runtime::PermissionPromptDecision {
-        let command = serde_json::from_str::<Value>(&request.input)
-            .ok()
-            .and_then(|input| Some(input.get("command")?.as_str()?.to_string()));
-        let approved = SESSION_APPROVALS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&permission_request_approval_key(
-                request,
-                command.as_deref(),
-            ));
-        if approved {
+        if crate::approvals::is_approved(request) {
             return self.inner.decide(request);
         }
         let answer = self.hooks.run_permission_request(
