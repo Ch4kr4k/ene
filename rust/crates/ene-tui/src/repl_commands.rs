@@ -311,8 +311,8 @@ impl LiveCli {
                 }
             }
             (Some("view" | "show"), id) => {
-                if runtime::turn_keys::screen::active() {
-                    if !runtime::turn_keys::screen::open_tasks_view(id) {
+                if crate::turn_keys::screen::active() {
+                    if !crate::turn_keys::screen::open_tasks_view(id) {
                         eprintln!("No background job {}.", id.unwrap_or("to show"));
                     }
                     return;

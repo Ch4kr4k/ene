@@ -22,12 +22,12 @@ ene/
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| CLI subcommands | rust/crates/ene-tui/src/cli_args.rs, lib.rs | hand-rolled parser (`CliAction`, `parse_args`); dispatch in `run()` |
-| REPL loop / interrupts | rust/crates/ene-tui/src/repl.rs, live_cli.rs | run_repl, LiveCli, ignore_ctrl_c_in_repl; turn-time keys in runtime/src/turn_keys.rs |
+| CLI subcommands | rust/crates/rusty-claude-cli/src/cli_args.rs, ene-tui/src/{action,lib}.rs | hand-rolled parser (`parse_args`) makes a `CliAction`; dispatch in `ene-tui`'s `run()` |
+| REPL loop / interrupts | rust/crates/ene-tui/src/repl.rs, live_cli.rs | run_repl, LiveCli, ignore_ctrl_c_in_repl; turn-time keys in ene-tui/src/turn_keys.rs |
 | Line editor (prompt input) | rust/crates/ene-tui/src/input.rs | crossterm raw mode; menu, paste, history, Ctrl+C double-press exit |
 | Streaming renderer | rust/crates/ene-tui/src/render.rs | markdown streaming, tool lines, diffs, themes |
 | REPL-only slash commands | rust/crates/ene-tui/src/repl_commands.rs | undo/rewind, plan, effort, tasks, theme, image, copy… |
-| Esc / type-ahead during a turn | rust/crates/runtime/src/turn_keys.rs | TurnKeyWatcher, queued prompts, status line |
+| Esc / type-ahead during a turn | rust/crates/ene-tui/src/turn_keys.rs | TurnKeyWatcher, queued prompts, status line |
 | Checkpoints / background jobs | rust/crates/runtime/src/snapshots.rs, background_jobs.rs | shadow git repo; bash run_in_background registry |
 | Sessions/permissions/MCP | rust/crates/runtime/src/ | 50 flat modules; bash risk classification in permissions.rs |
 | Provider clients | rust/crates/api/src/providers/ | anthropic.rs + openai_compat.rs; timeouts in http_client.rs |
@@ -50,13 +50,13 @@ ene/
 | Engine | struct | ene-engine/src/engine.rs | — | the turn loop (Infinity runtime), guards in guards.rs/reply.rs |
 | McpServerManager | struct | runtime/src/mcp_stdio.rs:488 | 30 | MCP JSON-RPC processes |
 | HookRunner | struct | runtime/src/hooks.rs:155 | 25 | shell hook execution |
-| CliAction | enum | ene-tui/src/cli_args.rs | — | 25 subcommand variants |
+| CliAction | enum | ene-tui/src/action.rs | — | 25 subcommand variants |
 | mvp_tool_specs | fn | tools/src/lib.rs:485 | — | static 60-tool table |
 | SLASH_COMMAND_SPECS | const | commands/src/lib.rs | — | 57 slash commands |
 | LiveCli | struct | ene-tui/src/lib.rs | — | the REPL around a `Chat`; turns via live_engine.rs |
 | Chat | struct | ene-session/src/chat.rs | — | one chat: session, runtime, settings |
 | LineEditor | struct | ene-tui/src/input.rs | — | prompt input editor |
-| TurnKeyWatcher | struct | runtime/src/turn_keys.rs | — | Esc + type-ahead during a turn |
+| TurnKeyWatcher | struct | ene-tui/src/turn_keys.rs | — | Esc + type-ahead during a turn |
 
 (Refs = rg count across rust/crates; rust-analyzer references timed out during mapping.)
 

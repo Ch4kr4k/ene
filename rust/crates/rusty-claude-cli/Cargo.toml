@@ -4,20 +4,25 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The ene binary: a thin main over the ene-tui library"
+description = "The ene binary: the command line, carried out by the ene-tui library"
 
 [[bin]]
 name = "ene"
 path = "src/main.rs"
 
 [dependencies]
+commands = { path = "../commands" }
+ene-session = { path = "../ene-session" }
 ene-tui = { path = "../ene-tui" }
+ene-web = { path = "../ene-web" }
+log = "0.4"
+runtime = { path = "../runtime" }
+tools = { path = "../tools" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-runtime = { path = "../runtime" }
 mock-anthropic-service = { path = "../mock-anthropic-service" }
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread"] }

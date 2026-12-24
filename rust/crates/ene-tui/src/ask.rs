@@ -8,9 +8,9 @@
 
 use std::io::{self, IsTerminal, Write};
 
+use crate::turn_keys::screen;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use runtime::turn_keys::screen;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -453,10 +453,10 @@ pub fn ask_user(input: &Value) -> Result<String, String> {
     let input: AskInput = serde_json::from_value(input.clone())
         .map_err(|error| format!("invalid AskUserQuestion input: {error}"))?;
     let question = input.question.clone();
-    if !io::stdin().is_terminal() || !runtime::turn_keys::stdout_is_terminal() {
+    if !io::stdin().is_terminal() || !crate::turn_keys::stdout_is_terminal() {
         return Ok(no_user_result(&question));
     }
-    let _keys_paused = runtime::turn_keys::pause();
+    let _keys_paused = crate::turn_keys::pause();
     crate::render::stop_thinking();
     let answer = run_picker(Picker::new(input)).map_err(|error| error.to_string())?;
     Ok(answer_result(&question, &answer))
@@ -646,9 +646,9 @@ pub fn pick_several(question: &str, labels: &[String]) -> io::Result<Option<Vec<
 /// `sandbox.filesystem.ask` keeps closed.
 pub fn ask_sandbox_path(path: &std::path::Path, command: &str) -> runtime::sandbox_ask::PathAnswer {
     use runtime::sandbox_ask::PathAnswer;
-    if !runtime::turn_keys::watching()
+    if !crate::turn_keys::watching()
         || !io::stdin().is_terminal()
-        || !runtime::turn_keys::stdout_is_terminal()
+        || !crate::turn_keys::stdout_is_terminal()
     {
         return PathAnswer::No;
     }
@@ -782,7 +782,7 @@ fn wait_key(key: KeyEvent) -> Option<WaitKey> {
 /// Runs `f` with the turn key watcher paused (if a turn is running), so the
 /// keyboard reaches `f`.
 fn terminal_keys_paused<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let _keys_paused = runtime::turn_keys::pause();
+    let _keys_paused = crate::turn_keys::pause();
     crate::render::stop_thinking();
     f()
 }
@@ -793,13 +793,13 @@ fn terminal_keys_paused<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 /// (yes/no, a user name). `None` when cancelled, or outside a turn, where
 /// the line editor owns the keyboard.
 pub fn ask_secret(prompt: &str) -> Option<String> {
-    if !runtime::turn_keys::watching()
+    if !crate::turn_keys::watching()
         || !io::stdin().is_terminal()
-        || !runtime::turn_keys::stdout_is_terminal()
+        || !crate::turn_keys::stdout_is_terminal()
     {
         return None;
     }
-    let _keys_paused = runtime::turn_keys::pause();
+    let _keys_paused = crate::turn_keys::pause();
     crate::render::stop_thinking();
     read_input(prompt, shows_answer(prompt)).ok().flatten()
 }

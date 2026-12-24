@@ -31,7 +31,7 @@ pub(crate) fn run_repl(
     watch_instruction_files();
     ignore_ctrl_c_in_repl();
     // Lets the footer shown during a turn follow terminal resizes.
-    runtime::turn_keys::set_terminal_size_probe(|| {
+    crate::turn_keys::set_terminal_size_probe(|| {
         crossterm::terminal::size()
             .ok()
             .map(|(cols, rows)| (rows, cols))
@@ -42,18 +42,18 @@ pub(crate) fn run_repl(
     claude_commands::apply_saved_settings();
     let fullscreen = claude_commands::Fullscreen::start();
     if runtime::read_user_setting("viewMode").as_deref() == Some("focus") {
-        runtime::turn_keys::screen::set_focus(true);
+        crate::turn_keys::screen::set_focus(true);
     }
-    runtime::turn_keys::screen::set_copy_handler(repl_commands::copy_selection);
-    runtime::turn_keys::screen::set_open_handler(open_target::open);
+    crate::turn_keys::screen::set_copy_handler(repl_commands::copy_selection);
+    crate::turn_keys::screen::set_open_handler(open_target::open);
     tools::local_tools::set_mcp_waiter(mcp_wait_report);
     tools::local_tools::set_background_sessions_provider(background_session_rows);
-    runtime::turn_keys::set_side_question_handler(answer_side_question_now);
-    runtime::turn_keys::set_command_handler(run_command_during_turn);
+    crate::turn_keys::set_side_question_handler(answer_side_question_now);
+    crate::turn_keys::set_command_handler(run_command_during_turn);
     enable_side_chat();
     session_hooks::watch_messages();
-    runtime::turn_keys::set_image_paste_handler(prompt_images::paste_during_turn);
-    runtime::turn_keys::set_prompt_popup_handler(prompt_images::popup_during_turn);
+    crate::turn_keys::set_image_paste_handler(prompt_images::paste_during_turn);
+    crate::turn_keys::set_prompt_popup_handler(prompt_images::popup_during_turn);
     let mut editor =
         input::LineEditor::new("❯ ", cli.repl_completion_candidates().unwrap_or_default());
     println!();
@@ -100,10 +100,10 @@ pub(crate) fn run_repl(
         // `/btw` asked during the last turn: wait (briefly) for answers still
         // on their way, then show them. Full-screen mode prints them
         // whenever they arrive, so the prompt need not wait.
-        if !runtime::turn_keys::screen::active() {
-            runtime::turn_keys::wait_for_side_answers(Duration::from_secs(60));
+        if !crate::turn_keys::screen::active() {
+            crate::turn_keys::wait_for_side_answers(Duration::from_secs(60));
         }
-        runtime::turn_keys::print_side_answers();
+        crate::turn_keys::print_side_answers();
         cli.refresh_footer_status();
         cli.announce_session();
         if let Err(error) = cli.refresh_after_sign_in() {
@@ -113,7 +113,7 @@ pub(crate) fn run_repl(
         session_hooks::show_messages();
         cli.watch_for_idleness();
         // Prompts queued with Enter while the last reply ran go first.
-        let outcome = match runtime::turn_keys::take_queued() {
+        let outcome = match crate::turn_keys::take_queued() {
             Some(queued) => {
                 editor.echo_queued(&queued)?;
                 input::ReadOutcome::Submit(queued)
@@ -122,8 +122,8 @@ pub(crate) fn run_repl(
         };
         // Shift+Tab pressed at the prompt: the status line already shows the
         // new mode; switch to it before the input runs.
-        cli.step_reasoning_effort(runtime::turn_keys::take_effort_steps());
-        if let Err(error) = cli.cycle_permission_mode_by(runtime::turn_keys::take_mode_presses()) {
+        cli.step_reasoning_effort(crate::turn_keys::take_effort_steps());
+        if let Err(error) = cli.cycle_permission_mode_by(crate::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
         match outcome {
@@ -274,7 +274,7 @@ pub(crate) fn run_repl(
     runtime::askpass::cleanup();
     // Back on the normal screen first, or the line vanishes with ene's.
     // The conversation is not printed there: `--resume` shows it again.
-    runtime::turn_keys::screen::leave_nothing_behind();
+    crate::turn_keys::screen::leave_nothing_behind();
     drop(fullscreen);
     println!(
         "{TOOL_DIM_STYLE}Resume this session with: ene --resume {}{STYLE_RESET}",

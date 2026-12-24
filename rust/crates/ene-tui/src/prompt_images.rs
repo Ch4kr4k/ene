@@ -16,7 +16,7 @@ use crate::expand_home;
 use crate::repl_commands::{clipboard_image, image_block};
 use crate::term_image;
 
-pub(crate) const TOKEN_START: &str = runtime::turn_keys::IMAGE_TOKEN_START;
+pub(crate) const TOKEN_START: &str = crate::turn_keys::IMAGE_TOKEN_START;
 
 /// Images kept for reuse from the history; the oldest go first.
 const MAX_KEPT: usize = 20;
@@ -247,7 +247,7 @@ fn framed(rows: &[String], cols: usize) -> Vec<String> {
 
 /// The popup that shows image `number` while the cursor is on its token;
 /// `None` when it is gone or the terminal cannot draw it.
-pub(crate) fn popup(number: usize, width: usize) -> Option<runtime::turn_keys::screen::Popup> {
+pub(crate) fn popup(number: usize, width: usize) -> Option<crate::turn_keys::screen::Popup> {
     if !term_image::enabled() || width < 20 {
         return None;
     }
@@ -260,7 +260,7 @@ pub(crate) fn popup(number: usize, width: usize) -> Option<runtime::turn_keys::s
         PREVIEW_ROWS,
     )
     .ok()?;
-    Some(runtime::turn_keys::screen::Popup {
+    Some(crate::turn_keys::screen::Popup {
         setup,
         rows: framed(&rows, cols),
         cols: cols + FRAME_COLS,
@@ -272,7 +272,7 @@ pub(crate) fn popup_during_turn(
     text: &str,
     cursor: usize,
     width: usize,
-) -> Option<runtime::turn_keys::screen::Popup> {
+) -> Option<crate::turn_keys::screen::Popup> {
     let chars: Vec<char> = text.chars().collect();
     popup(number_at(&chars, cursor)?, width)
 }
@@ -291,7 +291,7 @@ pub(crate) fn message_rows(text: &str, width: usize) -> Vec<String> {
         };
         out.push(format!(
             "  {}⎿ {}\x1b[0m",
-            runtime::turn_keys::DIM_SGR,
+            crate::turn_keys::DIM_SGR,
             token(number)
         ));
         let room = width.saturating_sub(MESSAGE_INDENT + FRAME_COLS + 1);

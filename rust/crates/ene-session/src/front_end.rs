@@ -72,6 +72,10 @@ pub trait FrontEnd: Send + Sync {
     /// Signs in to an MCP server with the user's help. Whether that worked.
     fn sign_in(&self, server: &str) -> bool;
 
+    /// The side questions (`/btw`) answered so far and their answers, oldest
+    /// first.
+    fn side_exchanges(&self) -> Vec<(String, String)>;
+
     /// Asks the user for a secret; `None` when nobody answers.
     fn ask_secret(&self, prompt: &str) -> Option<String>;
 }
@@ -179,6 +183,10 @@ impl FrontEnd for Nobody {
 
     fn sign_in(&self, _server: &str) -> bool {
         false
+    }
+
+    fn side_exchanges(&self) -> Vec<(String, String)> {
+        Vec::new()
     }
 
     fn ask_secret(&self, _prompt: &str) -> Option<String> {

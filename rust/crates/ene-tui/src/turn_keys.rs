@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::HookAbortSignal;
+use runtime::HookAbortSignal;
 
 #[cfg(unix)]
 mod live;
@@ -529,7 +529,7 @@ fn footer_line(width: usize, colored: bool, in_turn: bool) -> String {
     } else {
         (footer.mode.clone(), footer.mode_sgr.clone())
     };
-    let shells = crate::global_background_jobs().running_ids().len();
+    let shells = runtime::global_background_jobs().running_ids().len();
     if shells > 0 {
         details.push(format!(
             "{shells} shell{}",
@@ -2025,7 +2025,7 @@ mod imp {
         close_command_menu, draw_status_line, live, record_type_ahead, run_typed_commands, screen,
         side, split_keys, Activity, ACTIVITY, CTRL_B, CTRL_F, MODE_PRESSES, PARKED, PAUSED,
     };
-    use crate::HookAbortSignal;
+    use runtime::HookAbortSignal;
 
     /// `stty -g` output for the terminal's settings before the watcher.
     static ORIGINAL: Mutex<Option<String>> = Mutex::new(None);

@@ -190,7 +190,7 @@ fn in_turn(show: impl FnOnce(&session_view::SessionView)) -> bool {
 
 /// Turns the `/btw` chat on.
 pub(crate) fn enable_side_chat() {
-    runtime::turn_keys::side::enable(runtime::turn_keys::side::Handlers {
+    crate::turn_keys::side::enable(crate::turn_keys::side::Handlers {
         ask: answer_side_question_now,
         act: side_chat_action,
         markdown: |text| TerminalRenderer::new().markdown_to_ansi(text),
@@ -198,8 +198,8 @@ pub(crate) fn enable_side_chat() {
 }
 
 /// Ctrl+X c/f/s in the `/btw` chat; what to say about it.
-fn side_chat_action(action: runtime::turn_keys::side::Action) -> String {
-    use runtime::turn_keys::side::{exchanges, Action};
+fn side_chat_action(action: crate::turn_keys::side::Action) -> String {
+    use crate::turn_keys::side::{exchanges, Action};
     let exchanges = exchanges();
     let Some(last) = exchanges.last() else {
         return "nothing is answered yet".to_string();
@@ -219,7 +219,7 @@ fn side_chat_action(action: runtime::turn_keys::side::Action) -> String {
             }
         }
         Action::Send => {
-            runtime::turn_keys::submit(&format!(
+            crate::turn_keys::submit(&format!(
                 "From a side question I asked (/btw), for the task:\nQ: {}\nA: {answer}",
                 last.question
             ));
@@ -235,10 +235,10 @@ pub(crate) fn answer_side_question_now(question: String) {
     std::thread::spawn(move || {
         let answer = side_answer_from_last_request(&question)
             .unwrap_or_else(|error| format!("(could not answer the side question: {error})"));
-        if runtime::turn_keys::side::enabled() {
-            runtime::turn_keys::side::answered(&question, answer);
+        if crate::turn_keys::side::enabled() {
+            crate::turn_keys::side::answered(&question, answer);
         } else {
-            runtime::turn_keys::push_side_answer(question, answer);
+            crate::turn_keys::push_side_answer(question, answer);
         }
     });
 }
@@ -248,7 +248,7 @@ impl LiveCli {
     /// now (the last request does not have the reply to it), also before the
     /// first message.
     pub(crate) fn refresh_side_context(&self) {
-        if !runtime::turn_keys::side::enabled() {
+        if !crate::turn_keys::side::enabled() {
             return;
         }
         session_view::turn_starts(self.view());

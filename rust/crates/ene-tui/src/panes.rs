@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::turn_keys::screen::{self, PanelButton, PanelRender};
 use plugins::{PluginButton, PluginPaneManifest};
-use runtime::turn_keys::screen::{self, PanelButton, PanelRender};
 use tools::workflow::{self, Run};
 
 use crate::keybindings::{Binding, Chord};
@@ -267,7 +267,7 @@ pub(crate) fn clicked(action: &str) {
 
 fn press(pane: &Pane, button: &PluginButton) {
     if let Some(prompt) = &button.prompt {
-        runtime::turn_keys::submit(prompt);
+        crate::turn_keys::submit(prompt);
         return;
     }
     let Some(command) = &button.command else {

@@ -12,8 +12,8 @@ This file provides guidance to Ene when working with code in this repository.
 - The workspace is clean under `-D warnings`; add no new lints. Unit tests of `ene-tui/src/lib.rs` and `tools/src/lib.rs` are in the sibling `tests.rs`. For quick loops use `cargo test -p <crate>` (REPL, editor and renderer tests: `cargo test -p ene-tui --lib`).
 
 ## Where things are
-- `crates/rusty-claude-cli` builds the `ene` binary, a thin `main` over `crates/ene-tui`: `lib.rs` (startup, `run()`; areas split into sibling modules, see its AGENTS.md), `input.rs` (line editor), `render.rs` (streaming markdown), `repl_commands.rs` (REPL-only slash commands).
-- `crates/ene-engine` runs every turn (Infinity runtime; guards in `guards.rs`/`reply.rs`); `crates/runtime` holds sessions (`conversation.rs`), the guard helpers (`turn_guards.rs`), permissions, prompt assembly, snapshots, background jobs and the turn-time key watcher (`turn_keys.rs`).
+- `crates/rusty-claude-cli` builds the `ene` binary: argument parsing (`cli_args.rs`) over `crates/ene-tui`: `lib.rs` (startup, `run()`; areas split into sibling modules, see its AGENTS.md), `input.rs` (line editor), `render.rs` (streaming markdown), `repl_commands.rs` (REPL-only slash commands).
+- `crates/ene-engine` runs every turn (Infinity runtime; guards in `guards.rs`/`reply.rs`); `crates/runtime` holds sessions (`conversation.rs`), the guard helpers (`turn_guards.rs`), permissions, prompt assembly, snapshots and background jobs. The turn-time key watcher is `crates/ene-tui/src/turn_keys.rs`.
 - `crates/api` holds provider clients and the HTTP layer; `crates/tools` the tool registry; `crates/documents` Office/PDF/notebook I/O.
 - See `AGENTS.md` here and in each crate, and `../ARCHITECTURE.md` for the full picture. User-facing behavior is documented in `../MANUAL.md`; keep it in sync.
 

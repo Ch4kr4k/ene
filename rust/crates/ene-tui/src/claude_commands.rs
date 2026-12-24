@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::turn_keys::screen::{self, ScreenGuard};
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::terminal;
-use runtime::turn_keys::screen::{self, ScreenGuard};
 use runtime::{ContentBlock, MessageRole};
 
 use crate::render::TerminalRenderer;
@@ -140,7 +140,7 @@ pub(crate) fn announce_finished_background() {
 
 pub(crate) fn apply_saved_settings() {
     if let Some(rows) = runtime::read_user_setting("scrollSpeed").and_then(|v| v.parse().ok()) {
-        runtime::turn_keys::set_wheel_rows(rows);
+        crate::turn_keys::set_wheel_rows(rows);
     }
     if let Some(tokens) =
         runtime::read_user_setting("autoCompactWindow").and_then(|v| parse_token_count(&v))
@@ -253,13 +253,13 @@ impl LiveCli {
     /// `/btw [question]`: a side question; without one, shows the last.
     pub(crate) fn run_btw(&mut self, question: Option<&str>) -> CommandResult {
         // On a terminal it is a chat beside the conversation.
-        if runtime::turn_keys::side::enabled() {
+        if crate::turn_keys::side::enabled() {
             match question
                 .map(str::trim)
                 .filter(|question| !question.is_empty())
             {
-                Some(question) => runtime::turn_keys::side::ask(question),
-                None => runtime::turn_keys::side::toggle(),
+                Some(question) => crate::turn_keys::side::ask(question),
+                None => crate::turn_keys::side::toggle(),
             }
             return Ok(false);
         }
@@ -630,11 +630,11 @@ impl LiveCli {
         match rows.map(str::trim).filter(|r| !r.is_empty()) {
             None => println!(
                 "Mouse wheel: {} rows a step. /scroll-speed <1-20> to change it.",
-                runtime::turn_keys::wheel_rows()
+                crate::turn_keys::wheel_rows()
             ),
             Some(value) => match value.parse::<usize>() {
                 Ok(rows) if (1..=20).contains(&rows) => {
-                    runtime::turn_keys::set_wheel_rows(rows);
+                    crate::turn_keys::set_wheel_rows(rows);
                     runtime::save_user_setting("scrollSpeed", Some(&rows.to_string()))?;
                     println!("Mouse wheel: {rows} rows a step (saved)");
                 }
@@ -646,7 +646,7 @@ impl LiveCli {
 
     /// `/color [name|default]`: the input box color; no name picks one.
     pub(crate) fn run_color(color: Option<&str>) -> CommandResult {
-        use runtime::turn_keys::{prompt_color_name, set_prompt_color, PROMPT_COLORS};
+        use crate::turn_keys::{prompt_color_name, set_prompt_color, PROMPT_COLORS};
         let name = match color.map(str::trim).filter(|c| !c.is_empty()) {
             Some(name) => name.to_string(),
             None => {
@@ -1169,12 +1169,12 @@ fn wait_unless_key(interval: Duration) -> io::Result<bool> {
                     Event::Key(key) if key.kind != KeyEventKind::Release => return Ok(false),
                     Event::Mouse(mouse) => {
                         if let crossterm::event::MouseEventKind::ScrollUp = mouse.kind {
-                            screen::scroll(runtime::turn_keys::Scroll::Up(
-                                runtime::turn_keys::wheel_rows(),
+                            screen::scroll(crate::turn_keys::Scroll::Up(
+                                crate::turn_keys::wheel_rows(),
                             ));
                         } else if let crossterm::event::MouseEventKind::ScrollDown = mouse.kind {
-                            screen::scroll(runtime::turn_keys::Scroll::Down(
-                                runtime::turn_keys::wheel_rows(),
+                            screen::scroll(crate::turn_keys::Scroll::Down(
+                                crate::turn_keys::wheel_rows(),
                             ));
                         }
                     }

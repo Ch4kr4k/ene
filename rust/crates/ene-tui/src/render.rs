@@ -398,7 +398,7 @@ const NOWRAP_END: &str = "\x1b[?7h";
 const MAX_SCROLLING_COLUMN: usize = 60;
 
 fn nowrap_start() -> &'static str {
-    if runtime::turn_keys::screen::active() {
+    if crate::turn_keys::screen::active() {
         NOWRAP_START
     } else {
         ""
@@ -406,7 +406,7 @@ fn nowrap_start() -> &'static str {
 }
 
 fn nowrap_end() -> &'static str {
-    if runtime::turn_keys::screen::active() {
+    if crate::turn_keys::screen::active() {
         NOWRAP_END
     } else {
         ""
@@ -431,8 +431,7 @@ fn hyperlinks() -> bool {
                 || is_set("VTE_VERSION")
         })
     };
-    runtime::turn_keys::screen::active()
-        || (runtime::turn_keys::stdout_is_terminal() && supported())
+    crate::turn_keys::screen::active() || (crate::turn_keys::stdout_is_terminal() && supported())
 }
 
 /// `label` as a link to `address`.
@@ -752,10 +751,10 @@ impl<W: Write> Write for MarginWriter<W> {
 /// the terminal's.
 #[must_use]
 pub fn output_cols() -> Option<usize> {
-    if !runtime::turn_keys::stdout_is_terminal() {
+    if !crate::turn_keys::stdout_is_terminal() {
         return None;
     }
-    runtime::turn_keys::screen::conversation_cols().or_else(|| {
+    crate::turn_keys::screen::conversation_cols().or_else(|| {
         crossterm::terminal::size()
             .ok()
             .map(|(cols, _)| usize::from(cols))
@@ -791,7 +790,7 @@ struct ThinkingAnimation {
 /// until [`stop_thinking`] or the next [`StopThinkingOnWrite`] output.
 pub fn start_thinking(label: &str) {
     // In the REPL the activity row at the bottom shows this instead.
-    if !runtime::turn_keys::stdout_is_terminal() || runtime::turn_keys::status_rows_active() {
+    if !crate::turn_keys::stdout_is_terminal() || crate::turn_keys::status_rows_active() {
         return;
     }
     let mut slot = THINKING
@@ -824,7 +823,7 @@ pub fn start_thinking(label: &str) {
                 let bar = (0..WIDTH)
                     .map(|index| if index == position { '=' } else { ' ' })
                     .collect::<String>();
-                let queued = runtime::turn_keys::queued_count();
+                let queued = crate::turn_keys::queued_count();
                 let queued = if queued > 0 {
                     format!(" · {queued} queued")
                 } else {
@@ -1377,12 +1376,12 @@ impl TerminalRenderer {
                     .max(1)
             })
             .collect::<Vec<_>>();
-        let available = runtime::turn_keys::stdout_is_terminal()
+        let available = crate::turn_keys::stdout_is_terminal()
             .then(output_cols)
             .flatten()
             .map(|cols| cols.saturating_sub(2 * OUTPUT_MARGIN));
         let whole = |widths: &[usize]| widths.iter().sum::<usize>() + 3 * widths.len() + 1;
-        let scrolls = runtime::turn_keys::screen::active()
+        let scrolls = crate::turn_keys::screen::active()
             && available.is_some_and(|available| whole(&natural) > available);
         let widths = if scrolls {
             // Columns of very long text still wrap, so rows stay readable.
@@ -1655,7 +1654,7 @@ impl MarkdownStreamState {
         }
         if !self.started {
             self.started = true;
-            let separator = if runtime::turn_keys::stdout_is_terminal() {
+            let separator = if crate::turn_keys::stdout_is_terminal() {
                 "\r\x1b[2K"
             } else {
                 "\n"

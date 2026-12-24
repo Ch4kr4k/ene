@@ -54,8 +54,8 @@ impl LiveCli {
         // Shell commands and sub-agents change files too.
         diff_panel::refresh();
         // Shift+Tab pressed while the turn ran: switch modes now it is over.
-        self.step_reasoning_effort(runtime::turn_keys::take_effort_steps());
-        if let Err(error) = self.cycle_permission_mode_by(runtime::turn_keys::take_mode_presses()) {
+        self.step_reasoning_effort(crate::turn_keys::take_effort_steps());
+        if let Err(error) = self.cycle_permission_mode_by(crate::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
         self.last_failed_prompt = result.is_err().then(|| input.to_string());

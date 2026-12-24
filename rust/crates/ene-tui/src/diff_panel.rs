@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use runtime::turn_keys::screen;
+use crate::turn_keys::screen;
 
 use crate::diff_view::{self, visible_width, Hunk};
 

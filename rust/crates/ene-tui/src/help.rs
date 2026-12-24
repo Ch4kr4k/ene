@@ -3,7 +3,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-pub(crate) fn render_help_topic(topic: LocalHelpTopic) -> String {
+pub fn render_help_topic(topic: LocalHelpTopic) -> String {
     match topic {
         LocalHelpTopic::Status => "Status
   Usage            ene status [--output-format <format>]

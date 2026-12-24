@@ -76,9 +76,9 @@ pub(crate) fn apply_fallback_setting(choice: &str) -> Result<String, Box<dyn std
 pub(crate) fn pick_fallback_model(
     current: Option<&str>,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let _ = runtime::turn_keys::screen::write_pane(b"\r  Fetching models \xe2\x80\xa6");
+    let _ = crate::turn_keys::screen::write_pane(b"\r  Fetching models \xe2\x80\xa6");
     let providers = cached_available_models();
-    let _ = runtime::turn_keys::screen::write_pane(b"\r\x1b[2K");
+    let _ = crate::turn_keys::screen::write_pane(b"\r\x1b[2K");
     let aliases = env::current_dir()
         .ok()
         .and_then(|cwd| ConfigLoader::default_for(&cwd).load().ok())
@@ -122,9 +122,9 @@ pub(crate) fn pick_fallback_model(
 /// ([`setup_wizard::available_models`]). `None` when cancelled.
 pub(crate) fn pick_model(current: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
     // Shown in the input pane (not the conversation) while the lists load.
-    let _ = runtime::turn_keys::screen::write_pane(b"\r  Fetching models \xe2\x80\xa6");
+    let _ = crate::turn_keys::screen::write_pane(b"\r  Fetching models \xe2\x80\xa6");
     let providers = cached_available_models();
-    let _ = runtime::turn_keys::screen::write_pane(b"\r\x1b[2K");
+    let _ = crate::turn_keys::screen::write_pane(b"\r\x1b[2K");
     let aliases = env::current_dir()
         .ok()
         .and_then(|cwd| ConfigLoader::default_for(&cwd).load().ok())

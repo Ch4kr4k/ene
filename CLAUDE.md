@@ -17,7 +17,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Python side: `python -m unittest discover -s tests` (eval, harness, session-mining and roadmap scripts).
 
 ## Repository shape
-- `rust/` contains the Rust workspace (16 crates, plus `crates/deprecated`: retired code the workspace excludes, never compiled) and the `ene` binary (crate `rusty-claude-cli`, a thin `main` over the `ene-tui` library). See `ARCHITECTURE.md` for the crate map and request lifecycle.
+- `rust/` contains the Rust workspace (16 crates, plus `crates/deprecated`: retired code the workspace excludes, never compiled) and the `ene` binary (crate `rusty-claude-cli`, which parses the arguments; the rest is the `ene-tui` library). See `ARCHITECTURE.md` for the crate map and request lifecycle.
 - The Python porting workspace (`src/`) was archived on 2026-12-12; it is in git history before that date.
 - `docs/` holds topic guides and g0XX gate verification maps; `scripts/` holds fmt, install and roadmap helpers.
 - Hierarchical `AGENTS.md` files (root, `rust/`, each main crate) carry per-area code maps and conventions; read the nearest one before editing.

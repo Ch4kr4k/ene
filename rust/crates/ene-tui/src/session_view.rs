@@ -148,7 +148,7 @@ impl SessionView {
     /// of its own; its id.
     pub(crate) fn fork_with(
         &self,
-        exchanges: &[runtime::turn_keys::side::Exchange],
+        exchanges: &[crate::turn_keys::side::Exchange],
     ) -> Result<String, Box<dyn std::error::Error>> {
         let mut forked = self.session.fork(Some("btw".to_string()));
         for exchange in exchanges {

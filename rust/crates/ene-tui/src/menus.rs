@@ -136,7 +136,7 @@ impl Menu {
 }
 
 fn interactive() -> bool {
-    io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal()
+    io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal()
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -219,11 +219,11 @@ impl LiveCli {
             }
             SlashCommand::Color { color: None } => Menu::new("Input box color").values(
                 "/color",
-                runtime::turn_keys::PROMPT_COLORS
+                crate::turn_keys::PROMPT_COLORS
                     .iter()
                     .map(|(name, _)| (*name, ""))
                     .chain([("default", "")]),
-                runtime::turn_keys::prompt_color_name(),
+                crate::turn_keys::prompt_color_name(),
             ),
             SlashCommand::Tui { mode: None } => Menu::new("View").values(
                 "/tui",
@@ -234,7 +234,7 @@ impl LiveCli {
                     ),
                     ("default", "inline, output stays in the terminal's history"),
                 ],
-                if runtime::turn_keys::screen::active() {
+                if crate::turn_keys::screen::active() {
                     "fullscreen"
                 } else {
                     "default"
@@ -244,7 +244,7 @@ impl LiveCli {
                 .values(
                     "/scroll-speed",
                     ["1", "2", "3", "5", "8", "12", "20"].map(|rows| (rows, "")),
-                    &runtime::turn_keys::wheel_rows().to_string(),
+                    &crate::turn_keys::wheel_rows().to_string(),
                 ),
             SlashCommand::Autocompact { value: None } => Menu::new(format!(
                 "Summarize older messages when the context reaches (now {} tokens)",

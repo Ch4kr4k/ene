@@ -3,6 +3,17 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// Hands the keyboard over until the returned guard is dropped.
+pub type KeyboardPause = fn() -> Box<dyn std::any::Any>;
+
+static KEYBOARD_PAUSE: std::sync::OnceLock<KeyboardPause> = std::sync::OnceLock::new();
+
+/// Installs what stops the program's own key watcher while a tool reads the
+/// keyboard. The first call counts.
+pub fn set_keyboard_pause(pause: KeyboardPause) {
+    let _ = KEYBOARD_PAUSE.set(pause);
+}
+
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn run_ask_user_question(input: AskUserQuestionInput) -> Result<String, String> {
     use std::io::{self, BufRead, Write};
@@ -17,7 +28,7 @@ pub(crate) fn run_ask_user_question(input: AskUserQuestionInput) -> Result<Strin
         }));
     }
     // The Esc watcher must not swallow the user's answer.
-    let _keys_paused = runtime::turn_keys::pause();
+    let _keys_paused = KEYBOARD_PAUSE.get().map(|pause| pause());
     let options = input.options.as_ref().map(|options| {
         options
             .iter()

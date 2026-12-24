@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 
-Library behind the `ene` binary (~25 subcommands); crate `rusty-claude-cli` is a thin `main` that calls `ene_tui::cli_main()`. Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
+Library behind the `ene` binary (~25 subcommands); crate `rusty-claude-cli` parses the arguments and calls `ene_tui::cli_main()`. Wires together api, runtime, tools, commands, plugins; terminal via crossterm/syntect (custom line editor, no rustyline). Hand-rolled arg parser (no clap).
 
 ## MODULE MAP
 
@@ -14,7 +14,7 @@ not by line number.
 
 | File | What is there |
 |---|---|
-| `lib.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `cli_main()` (error envelope only), `run()` (one flat match over `CliAction`), output-format and slash-alias parsing, model-alias and permission-mode helpers, `LiveCli`'s struct, `print_help` |
+| `lib.rs` | Provenance/model types, error taxonomy (`classify_error_kind`), `cli_main()` (error envelope only), `run()` (one flat match over `CliAction`), model-alias and permission-mode helpers, `LiveCli`'s struct, `print_help` |
 | `doctor.rs` | `ene doctor`: `check_*_health`, `DoctorReport`; setup, worker state, MCP serve |
 | `manifests.rs` | dump-manifests, bootstrap plan, `--print-system-prompt`, version |
 | `resume.rs`, `resume_commands.rs` | `ene --resume` and the slash commands run against a resumed session |
@@ -34,11 +34,12 @@ not by line number.
 | `approval_request.rs` | What an approval prompt shows for a call |
 | `mcp_sign_in.rs` | Browser sign-in and `mcp login`/`logout` |
 | `tool_display.rs` | Terminal formatting of tool calls and results |
-| `cli_args.rs` | `CliAction` and `parse_args` (the manual token loop) |
+| `action.rs`, `args.rs` | `CliAction`, what `ene` can be asked to do; what the parser in `../rusty-claude-cli/src/cli_args.rs` uses of this crate |
 | `live_turn.rs` | `LiveCli` turns: `run_turn` (checkpoint, LeanGate rounds, image check) around `run_turn_inner` (an engine turn), one-shot prompt modes, prompt-backed commands (`/bughunter`, `/commit`, `/pr`, …) |
 | `live_session.rs` | `LiveCli` state: persist/resume/clear sessions, `set_model`, `set_permissions`, `rebuild_runtime`, the status line (`refresh_footer_status`), `/session` and `/plugins` actions |
 | `live_reports.rs` | `LiveCli`'s read-only reports: `/status`, `/history`, `/sandbox`, `/cost`, `/config`, `/memory`, `/agents`, `/mcp`, `/skills`, `/plugins`, `/diff`, `/version` |
 | `live_engine.rs` | The REPL's turn on the engine and its view (`TurnView`), side-prompt turns, a resumed conversation redrawn |
+| `turn_keys.rs`, `turn_keys/` | `TurnKeyWatcher` (Esc → abort signal, type-ahead, queued prompts, scroll keys), full-screen view (`turn_keys/screen.rs` session/relay/draw thread, `turn_keys/vt.rs` cell emulator), the inline block under the output (`turn_keys/live.rs`: stdout/stderr relayed through a pipe; animated activity row + input box + status line; activity API `begin_model_request`/`note_text`/`note_reasoning`/`begin_tool`/`end_tool`), `pause()` guard for prompts that read the keyboard mid-turn. `tools` pauses it through `tools::set_keyboard_pause` |
 | `menus.rs` | Menus for slash commands typed without their argument. A menu row is a command line (`/effort high`) that runs like a typed one; add new choices there, not in the handlers |
 | `usage_graph.rs` | The graphs under `/usage`: context per model call, tokens per day and per model from every saved session. |
 | `permission_prompt.rs` | `CliPermissionPrompter`: `[y]es / [a]lways … / [N]o`, session approvals keyed by `bash_approval_key` |
@@ -73,7 +74,7 @@ any module; items, fields and methods used across modules are `pub(crate)`.
 
 - File opens with crate-wide `#![allow(...)]` suppressing 13 lints including `dead_code` and `unused_imports`. Legacy. Do NOT extend this list.
 - 9+ functions carry `#[allow(clippy::too_many_lines)]`. Tolerated, not license for more.
-- Package/bin name mismatch: the `ene` binary comes from crate `rusty-claude-cli`; its code is here. Watch for this in paths and test macros.
+- Package/bin name mismatch: the `ene` binary comes from crate `rusty-claude-cli`, which holds only argument parsing; the rest is here. Watch for this in paths and test macros.
 
 ## TESTS
 

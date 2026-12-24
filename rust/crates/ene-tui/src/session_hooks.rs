@@ -92,7 +92,7 @@ impl LiveCli {
                 break;
             }
             let abort = runtime::HookAbortSignal::new();
-            let keys = runtime::turn_keys::TurnKeyWatcher::start(abort.clone());
+            let keys = crate::turn_keys::TurnKeyWatcher::start(abort.clone());
             let reason = self.stop_hook(round > 0, Some(&abort));
             drop(keys);
             let Some(reason) = reason else { break };

@@ -1343,6 +1343,7 @@ dependencies = [
  "reqwest 0.12.28",
  "resvg",
  "runtime",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "syntect",
@@ -3566,7 +3567,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
- "unicode-width",
  "walkdir",
 ]
 
@@ -3721,11 +3721,16 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 name = "rusty-claude-cli"
 version = "0.1.3"
 dependencies = [
+ "commands",
+ "ene-session",
  "ene-tui",
+ "ene-web",
+ "log",
  "mock-anthropic-service",
  "runtime",
  "serde_json",
  "tokio",
+ "tools",
 ]
 
 [[package]]

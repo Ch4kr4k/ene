@@ -1,162 +1,19 @@
 //! Command-line parsing: the flags and subcommands of `ene` into a
-//! [`CliAction`].
+//! [`CliAction`], which the `ene-tui` library carries out.
 
-#[allow(clippy::wildcard_imports)]
-use crate::*;
+use std::env;
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CliAction {
-    /// `ene desktop-agent`: one session for the desktop app over JSON lines.
-    DesktopAgent {
-        model: String,
-        allowed_tools: Option<AllowedToolSet>,
-        permission_mode: PermissionMode,
-        resume: Option<String>,
-        /// Keep nothing on disk: the session file is removed and never saved.
-        incognito: bool,
-        allow_broad_cwd: bool,
-    },
-    /// `ene desktop`: the same as `ene --web` (the desktop window is retired).
-    Desktop,
-    /// `ene --web` / `ene web`: the chat app in a browser.
-    Web {
-        options: ene_web::WebOptions,
-    },
-    /// `ene --run-due-tasks`: the systemd timer's run of due scheduled tasks.
-    RunDueTasks,
-    DumpManifests {
-        output_format: CliOutputFormat,
-        manifests_dir: Option<PathBuf>,
-    },
-    BootstrapPlan {
-        output_format: CliOutputFormat,
-    },
-    Agents {
-        args: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    Mcp {
-        args: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    Skills {
-        args: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    Plugins {
-        action: Option<String>,
-        target: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    PrintSystemPrompt {
-        cwd: PathBuf,
-        date: String,
-        model: String,
-        output_format: CliOutputFormat,
-    },
-    Version {
-        output_format: CliOutputFormat,
-    },
-    SessionList {
-        output_format: CliOutputFormat,
-    },
-    ResumeSession {
-        session_path: PathBuf,
-        commands: Vec<String>,
-        output_format: CliOutputFormat,
-        allow_broad_cwd: bool,
-    },
-    Status {
-        model: String,
-        // #148: raw `--model` flag input (pre-alias-resolution), if any.
-        // None means no flag was supplied; env/config/default fallback is
-        // resolved inside `print_status_snapshot`.
-        model_flag_raw: Option<String>,
-        permission_mode: PermissionModeProvenance,
-        output_format: CliOutputFormat,
-        allowed_tools: Option<AllowedToolSet>,
-    },
-    Sandbox {
-        output_format: CliOutputFormat,
-    },
-    Prompt {
-        prompt: String,
-        model: String,
-        output_format: CliOutputFormat,
-        allowed_tools: Option<AllowedToolSet>,
-        permission_mode: PermissionMode,
-        compact: bool,
-        base_commit: Option<String>,
-        reasoning_effort: Option<String>,
-        allow_broad_cwd: bool,
-    },
-    Doctor {
-        output_format: CliOutputFormat,
-        permission_mode: PermissionModeProvenance,
-    },
-    /// `ene security [audit]`: see `security_audit`.
-    Security {
-        output_format: CliOutputFormat,
-        permission_mode: PermissionModeProvenance,
-    },
-    Acp {
-        output_format: CliOutputFormat,
-    },
-    /// `ene acp serve`: ene as an Agent Client Protocol agent on stdio.
-    AcpServe {
-        model: String,
-        allowed_tools: Option<AllowedToolSet>,
-        permission_mode: PermissionMode,
-    },
-    State {
-        output_format: CliOutputFormat,
-    },
-    Init {
-        output_format: CliOutputFormat,
-    },
-    /// `ene trust`: review and approve the project config files in the
-    /// current directory, whose settings are ignored until then.
-    Trust,
-    Setup {
-        output_format: CliOutputFormat,
-    },
-    // #146: `ene config` and `ene diff` are pure-local read-only
-    // introspection commands; wire them as standalone CLI subcommands.
-    Config {
-        section: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    Models {
-        action: Option<String>,
-        output_format: CliOutputFormat,
-    },
-    Diff {
-        output_format: CliOutputFormat,
-    },
-    Export {
-        session_reference: String,
-        output_path: Option<PathBuf>,
-        output_format: CliOutputFormat,
-    },
-    Repl {
-        model: String,
-        allowed_tools: Option<AllowedToolSet>,
-        permission_mode: PermissionMode,
-        base_commit: Option<String>,
-        reasoning_effort: Option<String>,
-        allow_broad_cwd: bool,
-        /// `ene --resume [session]`: continue this session.
-        resume: Option<String>,
-    },
-    HelpTopic {
-        topic: LocalHelpTopic,
-        output_format: CliOutputFormat,
-    },
-    // prompt-mode formatting is only supported for non-interactive runs
-    Help {
-        output_format: CliOutputFormat,
-    },
-}
+use commands::{
+    classify_skills_slash_command, slash_command_specs, SkillSlashDispatch, SlashCommand,
+};
+use ene_session::{resolve_model_alias_with_config, AllowedToolSet};
+use ene_tui::args::*;
+use log::debug;
+use runtime::PermissionMode;
+
+const WEB_USAGE: &str = "Usage: ene --web [--port <port>] [--host <address>] [--no-open]";
 
 #[allow(clippy::too_many_lines)]
 pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
@@ -955,7 +812,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 .collect::<Vec<_>>();
             let positional_prompt = prompt_parts.join(" ");
             let stdin_prompt = if read_stdin || positional_prompt.trim().is_empty() {
-                read_piped_stdin()
+                piped_stdin()
             } else {
                 None
             };
@@ -1049,10 +906,8 @@ Usage: ene prompt <text>  or  echo '<text>' | ene prompt".to_string());
     }
 }
 
-const WEB_USAGE: &str = "Usage: ene --web [--port <port>] [--host <address>] [--no-open]";
-
 /// `ene --web [--port N] [--host ADDR] [--no-open]`.
-pub(crate) fn parse_web_args(args: &[String]) -> Result<ene_web::WebOptions, String> {
+fn parse_web_args(args: &[String]) -> Result<ene_web::WebOptions, String> {
     let mut options = ene_web::WebOptions::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -1094,4 +949,884 @@ pub(crate) fn parse_web_args(args: &[String]) -> Result<ene_web::WebOptions, Str
         }
     }
     Ok(options)
+}
+
+const CLI_OPTION_SUGGESTIONS: &[&str] = &[
+    "--help",
+    "-h",
+    "--version",
+    "-V",
+    "--model",
+    "--output-format",
+    "--permission-mode",
+    "--cwd",
+    "--directory",
+    "-C",
+    "--skip-permissions",
+    "--dangerously-skip-permissions",
+    "--plan",
+    "--dry-run",
+    "--allowedTools",
+    "--allowed-tools",
+    "--resume",
+    "--acp",
+    "-acp",
+    "--web",
+    "--print",
+    "--compact",
+    "--base-commit",
+    "-p",
+];
+
+fn allowed_tools_missing_error() -> String {
+    "missing_argument: --allowedTools requires a tool list before subcommands or flags.\nUsage: --allowedTools <tool-name>[,<tool-name>...]  e.g. --allowedTools read,glob".to_string()
+}
+
+fn apply_output_format_flag(
+    selection: &mut OutputFormatSelection,
+    value: &str,
+) -> Result<CliOutputFormat, String> {
+    let parsed = CliOutputFormat::parse(value)?;
+    if selection.source == OutputFormatSource::Flag {
+        let previous = selection
+            .raw
+            .clone()
+            .unwrap_or_else(|| selection.format.as_str().to_string());
+        eprintln!("warning: --output-format specified multiple times; using last value '{value}'");
+        selection.overridden.push(previous);
+    }
+    selection.format = parsed;
+    selection.source = OutputFormatSource::Flag;
+    selection.raw = Some(value.to_string());
+    set_current_output_format_selection(selection);
+    Ok(parsed)
+}
+
+fn bare_slash_command_guidance(command_name: &str) -> Option<String> {
+    if matches!(
+        command_name,
+        "dump-manifests"
+            | "bootstrap-plan"
+            | "agents"
+            | "mcp"
+            | "plugin"
+            | "plugins"
+            | "marketplace"
+            | "skills"
+            | "system-prompt"
+            | "init"
+            | "prompt"
+            | "export"
+    ) {
+        return None;
+    }
+    let slash_command = slash_command_specs()
+        .iter()
+        // #772: check both spec.name and spec.aliases for command-line invocations
+        .find(|spec| spec.name == command_name || spec.aliases.contains(&command_name))?;
+    let canonical_name = slash_command.name;
+    // #745: newline before remediation text so split_error_hint populates hint field
+    let guidance = if slash_command.resume_supported {
+        format!(
+            "`ene {command_name}` is a slash command.\nUse `ene --resume SESSION.jsonl /{canonical_name}` or start `ene` and run `/{canonical_name}`."
+        )
+    } else {
+        format!(
+            "`ene {command_name}` is a slash command.\nStart `ene` and run `/{canonical_name}` inside the REPL."
+        )
+    };
+    // #772: help text still mentions the alias, but the remediation shows canonical form
+    Some(guidance)
+}
+
+fn cli_has_output_format_flag(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .any(|arg| arg == "--output-format" || arg.starts_with("--output-format="))
+}
+
+fn common_prefix_len(left: &str, right: &str) -> usize {
+    left.chars()
+        .zip(right.chars())
+        .take_while(|(l, r)| l == r)
+        .count()
+}
+
+fn compact_interactive_only_error() -> String {
+    // #749: newline before remediation so split_error_hint populates hint field
+    "interactive_only: `ene compact` is an interactive/session command.\nStart `ene` and run `/compact`, or use `ene --resume SESSION.jsonl /compact` to compact an existing session."
+        .to_string()
+}
+
+fn compact_missing_argument_error() -> String {
+    "missing_argument: --compact requires prompt text, piped stdin, or a subcommand. argument: prompt or subcommand\nUsage: ene --compact <prompt>  or  echo '<prompt>' | ene --compact"
+        .to_string()
+}
+
+fn format_unknown_direct_slash_command(name: &str) -> String {
+    // #827: prefix with classifier-friendly token so classify_error_kind
+    // returns "unknown_slash_command" instead of the opaque fallback.
+    let mut message =
+        format!("unknown_slash_command: unknown slash command outside the REPL: /{name}");
+    if let Some(suggestions) = render_suggestion_line("Did you mean", &suggest_slash_commands(name))
+    {
+        message.push('\n');
+        message.push_str(&suggestions);
+    }
+    if let Some(note) = omc_compatibility_note_for_unknown_slash_command(name) {
+        message.push('\n');
+        message.push_str(note);
+    }
+    message.push_str("\nRun `ene --help` for CLI usage, or start `ene` and use /help.");
+    message
+}
+
+fn format_unknown_option(option: &str) -> String {
+    if option == "--" {
+        return "end_of_flags: `--` terminates flag parsing. Pass literal prompt text after it, for example `ene -- \"-literal prompt\"`.\nRun `ene --help` for usage.".to_string();
+    }
+    let mut message = format!("unknown option: {option}");
+    if let Some(suggestion) = suggest_closest_term(option, CLI_OPTION_SUGGESTIONS) {
+        message.push_str("\nDid you mean ");
+        message.push_str(suggestion);
+        message.push('?');
+    }
+    message.push_str("\nRun `ene --help` for usage.");
+    message
+}
+
+fn is_help_flag(value: &str) -> bool {
+    matches!(value, "--help" | "-h")
+}
+
+fn is_known_top_level_subcommand(value: &str) -> bool {
+    matches!(
+        value,
+        "help"
+            | "version"
+            | "status"
+            | "sandbox"
+            | "doctor"
+            | "state"
+            | "dump-manifests"
+            | "bootstrap-plan"
+            | "agents"
+            | "agent"
+            | "mcp"
+            | "skills"
+            | "skill"
+            | "plugins"
+            | "plugin"
+            | "marketplace"
+            | "system-prompt"
+            | "acp"
+            | "init"
+            | "export"
+            | "prompt"
+            | "resume"
+            | "session"
+            | "compact"
+            | "config"
+            | "model"
+            | "models"
+            | "settings"
+            | "diff"
+            | "web"
+            | "desktop"
+    )
+}
+
+fn is_registered_cli_flag_token(value: &str) -> bool {
+    let flag = value.split_once('=').map_or(value, |(flag, _)| flag);
+    CLI_OPTION_SUGGESTIONS.contains(&flag)
+}
+
+fn join_optional_args(args: &[String]) -> Option<String> {
+    let joined = args.join(" ");
+    let trimmed = joined.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn looks_like_subcommand_typo(input: &str) -> bool {
+    !input.is_empty()
+        && input
+            .chars()
+            .all(|ch| ch.is_ascii_alphabetic() || ch == '-')
+}
+
+fn normalize_allowed_tools(values: &[String]) -> Result<Option<AllowedToolSet>, String> {
+    if values.is_empty() {
+        return Ok(None);
+    }
+    current_tool_registry()?.normalize_allowed_tools(values)
+}
+
+fn output_format_selection_from_env() -> Result<OutputFormatSelection, String> {
+    match env::var("ENE_OUTPUT_FORMAT") {
+        Ok(raw) if !raw.trim().is_empty() => Ok(OutputFormatSelection {
+            format: CliOutputFormat::parse(&raw)?,
+            source: OutputFormatSource::Env,
+            raw: Some(raw),
+            overridden: Vec::new(),
+        }),
+        _ => Ok(OutputFormatSelection::default()),
+    }
+}
+
+fn parse_acp_args(args: &[String], output_format: CliOutputFormat) -> Result<CliAction, String> {
+    match args {
+        [] => Ok(CliAction::Acp { output_format }),
+        _ => Err(String::from(
+            "unsupported_acp_invocation: unsupported ACP invocation.\nUse `ene acp` for its status or `ene acp serve` to run the agent for an editor; other ACP subcommands are unsupported.",
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
+fn parse_direct_slash_cli_action(
+    rest: &[String],
+    model: String,
+    output_format: CliOutputFormat,
+    allowed_tools: Option<AllowedToolSet>,
+    permission_mode: PermissionModeProvenance,
+    compact: bool,
+    base_commit: Option<String>,
+    reasoning_effort: Option<String>,
+    allow_broad_cwd: bool,
+) -> Result<CliAction, String> {
+    let raw = rest.join(" ");
+    match SlashCommand::parse(&raw) {
+        Ok(Some(SlashCommand::Help)) => Ok(CliAction::Help { output_format }),
+        Ok(Some(SlashCommand::Status)) => Ok(CliAction::Status {
+            model,
+            model_flag_raw: None,
+            permission_mode,
+            output_format,
+            allowed_tools,
+        }),
+        Ok(Some(SlashCommand::Sandbox)) => Ok(CliAction::Sandbox { output_format }),
+        Ok(Some(SlashCommand::Diff { .. })) => Ok(CliAction::Diff { output_format }),
+        Ok(Some(SlashCommand::Version)) => Ok(CliAction::Version { output_format }),
+        Ok(Some(SlashCommand::Doctor)) => Ok(CliAction::Doctor {
+            output_format,
+            permission_mode,
+        }),
+        Ok(Some(SlashCommand::Agents { args })) => Ok(CliAction::Agents {
+            args,
+            output_format,
+        }),
+        Ok(Some(SlashCommand::Mcp { action, target })) => Ok(CliAction::Mcp {
+            args: match (action, target) {
+                (None, None) => None,
+                (Some(action), None) => Some(action),
+                (Some(action), Some(target)) => Some(format!("{action} {target}")),
+                (None, Some(target)) => Some(target),
+            },
+            output_format,
+        }),
+        Ok(Some(SlashCommand::Skills { args })) => {
+            match classify_skills_slash_command(args.as_deref()) {
+                SkillSlashDispatch::Invoke(prompt) => Ok(CliAction::Prompt {
+                    prompt,
+                    model,
+                    output_format,
+                    allowed_tools,
+                    permission_mode: permission_mode.mode,
+                    compact,
+                    base_commit,
+                    reasoning_effort: reasoning_effort.clone(),
+                    allow_broad_cwd,
+                }),
+                SkillSlashDispatch::Local => Ok(CliAction::Skills {
+                    args,
+                    output_format,
+                }),
+            }
+        }
+        Ok(Some(SlashCommand::Unknown(name))) => {
+            // #828: /approve and /deny are valid REPL-only slash commands that
+            // are not SlashCommand enum variants (they require an active tool
+            // call in the REPL to be meaningful). Emit interactive_only so
+            // machine consumers see the correct error_kind instead of
+            // unknown_slash_command.
+            if matches!(name.as_str(), "approve" | "yes" | "y" | "deny" | "no" | "n") {
+                Err(format!(
+                    "interactive_only: /{name} requires an active tool call in the REPL.\nStart `ene` and use /{name} to approve or deny a pending tool execution."
+                ))
+            } else {
+                Err(format_unknown_direct_slash_command(&name))
+            }
+        }
+        Ok(Some(command)) => Err({
+            let _ = command;
+            let command_name = &rest[0];
+            // #829: only suggest --resume when the command is actually
+            // resume-safe. Non-resume-safe commands (e.g. /commit, /pr)
+            // previously suggested --resume, which just re-triggered
+            // interactive_only on a second invocation.
+            let bare_name = command_name.trim_start_matches('/');
+            let is_resume_safe = commands::resume_supported_slash_commands()
+                .iter()
+                .any(|spec| spec.name == bare_name);
+            if is_resume_safe {
+                format!(
+                    // #738: newline before remediation so split_error_hint populates hint field
+                    "interactive_only: slash command {command_name} requires a live session.\nStart `ene` and run it there, or use `ene --resume SESSION.jsonl {command_name}` / `ene --resume {latest} {command_name}`.",
+                    latest = LATEST_SESSION_REFERENCE,
+                )
+            } else {
+                format!(
+                    "interactive_only: slash command {command_name} requires a live REPL session.\nStart `ene` and run it there."
+                )
+            }
+        }),
+        Ok(None) => Err(format!("unknown subcommand: {}", rest[0])),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn parse_dump_manifests_args(
+    args: &[String],
+    output_format: CliOutputFormat,
+) -> Result<CliAction, String> {
+    let mut manifests_dir: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--manifests-dir" {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: ene dump-manifests --manifests-dir <path> [--output-format json]"))?;
+            manifests_dir = Some(PathBuf::from(value));
+            index += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--manifests-dir=") {
+            if value.is_empty() {
+                // #786: empty --manifests-dir= is also a missing value
+                return Err(String::from("missing_flag_value: --manifests-dir requires a path.\nUsage: ene dump-manifests --manifests-dir <path> [--output-format json]"));
+            }
+            manifests_dir = Some(PathBuf::from(value));
+            index += 1;
+            continue;
+        }
+        return Err(format!("unknown_option: unknown dump-manifests option: {arg}.\nRun `ene dump-manifests --help` for usage."));
+    }
+
+    Ok(CliAction::DumpManifests {
+        output_format,
+        manifests_dir,
+    })
+}
+
+pub(crate) fn parse_export_args(
+    args: &[String],
+    output_format: CliOutputFormat,
+) -> Result<CliAction, String> {
+    let mut session_reference = LATEST_SESSION_REFERENCE.to_string();
+    let mut output_path: Option<PathBuf> = None;
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "--session" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "missing_flag_value: missing value for --session.\nUsage: --session <session-id>".to_string())?;
+                session_reference.clone_from(value);
+                index += 2;
+            }
+            flag if flag.starts_with("--session=") => {
+                session_reference = flag[10..].to_string();
+                index += 1;
+            }
+            "--output" | "-o" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| format!("missing_flag_value: missing value for {}.\nUsage: ene export [PATH] [--session SESSION] [--output PATH]", args[index]))?;
+                output_path = Some(PathBuf::from(value));
+                index += 2;
+            }
+            flag if flag.starts_with("--output=") => {
+                output_path = Some(PathBuf::from(&flag[9..]));
+                index += 1;
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("unknown_option: unknown export option: {other}.\nRun `ene export --help` for usage."));
+            }
+            other if output_path.is_none() => {
+                output_path = Some(PathBuf::from(other));
+                index += 1;
+            }
+            other => {
+                // #784: use typed prefix so classify_error_kind returns unexpected_extra_args
+                return Err(format!("unexpected_extra_args: unexpected export argument: {other}.\nUsage: ene export [PATH] [--session SESSION] [--output PATH]"));
+            }
+        }
+    }
+
+    Ok(CliAction::Export {
+        session_reference,
+        output_path,
+        output_format,
+    })
+}
+
+fn parse_local_help_action(
+    rest: &[String],
+    output_format: CliOutputFormat,
+) -> Option<Result<CliAction, String>> {
+    if rest.is_empty() {
+        return None;
+    }
+    if !rest.iter().any(|a| is_help_flag(a)) {
+        return None;
+    }
+
+    let topic = match rest[0].as_str() {
+        "status" => LocalHelpTopic::Status,
+        "sandbox" => LocalHelpTopic::Sandbox,
+        "doctor" => LocalHelpTopic::Doctor,
+        "acp" => LocalHelpTopic::Acp,
+        "init" => LocalHelpTopic::Init,
+        "setup" => LocalHelpTopic::Setup,
+        "state" => LocalHelpTopic::State,
+        "export" => LocalHelpTopic::Export,
+        "version" => LocalHelpTopic::Version,
+        "system-prompt" => LocalHelpTopic::SystemPrompt,
+        "dump-manifests" => LocalHelpTopic::DumpManifests,
+        "bootstrap-plan" => LocalHelpTopic::BootstrapPlan,
+        "resume" | "--resume" => LocalHelpTopic::Resume,
+        "session" => LocalHelpTopic::Session,
+        "compact" => LocalHelpTopic::Compact,
+        "model" | "models" => LocalHelpTopic::Model,
+        "settings" => LocalHelpTopic::Settings,
+        _ => return None,
+    };
+    let has_non_help = rest[1..].iter().any(|a| !is_help_flag(a));
+    if has_non_help {
+        return None;
+    }
+    Some(Ok(CliAction::HelpTopic {
+        topic,
+        output_format,
+    }))
+}
+
+fn parse_permission_mode_arg(value: &str) -> Result<PermissionMode, String> {
+    normalize_permission_mode(value)
+        .ok_or_else(|| {
+            format!(
+                "invalid_permission_mode: unsupported permission mode '{value}'.\nUsage: --permission-mode read-only|workspace-write|danger-full-access"
+            )
+        })
+        .map(permission_mode_from_label)
+}
+
+fn parse_resume_args(
+    args: &[String],
+    output_format: CliOutputFormat,
+    allow_broad_cwd: bool,
+) -> Result<CliAction, String> {
+    let (session_path, command_tokens): (PathBuf, &[String]) = match args.first() {
+        None => (PathBuf::from(LATEST_SESSION_REFERENCE), &[]),
+        Some(first) if looks_like_slash_command_token(first) => {
+            (PathBuf::from(LATEST_SESSION_REFERENCE), args)
+        }
+        Some(first) => (PathBuf::from(first), &args[1..]),
+    };
+    let mut commands = Vec::new();
+    let mut current_command = String::new();
+
+    for token in command_tokens {
+        if token.trim_start().starts_with('/') {
+            if resume_command_can_absorb_token(&current_command, token) {
+                current_command.push(' ');
+                current_command.push_str(token);
+                continue;
+            }
+            if !current_command.is_empty() {
+                commands.push(current_command);
+            }
+            current_command = String::from(token.as_str());
+            continue;
+        }
+
+        if current_command.is_empty() {
+            // #768: typed prefix + \n hint so split_error_hint() extracts hint into JSON envelope
+            return Err(format!(
+                "invalid_resume_argument: `{token}` is not a slash command.\nUsage: ene --resume <session-id|latest> /<slash-command>  (e.g. /compact, /status)"
+            ));
+        }
+
+        current_command.push(' ');
+        current_command.push_str(token);
+    }
+
+    if !current_command.is_empty() {
+        commands.push(current_command);
+    }
+
+    Ok(CliAction::ResumeSession {
+        session_path,
+        commands,
+        output_format,
+        allow_broad_cwd,
+    })
+}
+
+fn parse_single_word_command_alias(
+    rest: &[String],
+    model: &str,
+    // #148: raw --model flag input for status provenance. None = no flag.
+    model_flag_raw: Option<&str>,
+    permission_mode_override: Option<PermissionMode>,
+    output_format: CliOutputFormat,
+    allowed_tools: Option<AllowedToolSet>,
+) -> Option<Result<CliAction, String>> {
+    if rest.is_empty() {
+        return None;
+    }
+
+    // Diagnostic verbs (help, version, status, sandbox, doctor, state) accept only the verb itself
+    // or --help / -h as a suffix. Any other suffix args are unrecognized.
+    let verb = &rest[0];
+    // `ene security` and `ene security audit`: the same read-only audit.
+    if verb == "security" && (rest.len() == 1 || (rest.len() == 2 && rest[1] == "audit")) {
+        return Some(Ok(CliAction::Security {
+            output_format,
+            permission_mode: permission_mode_override
+                .map(PermissionModeProvenance::from_flag)
+                .unwrap_or_else(permission_mode_provenance_for_current_dir),
+        }));
+    }
+    let is_diagnostic = matches!(
+        verb.as_str(),
+        "help" | "version" | "status" | "sandbox" | "doctor" | "setup" | "state"
+    );
+
+    if is_diagnostic && rest.len() > 1 {
+        // Diagnostic verb with trailing args: reject unrecognized suffix
+        let all_extra_are_help = rest[1..].iter().all(|a| is_help_flag(a));
+        if all_extra_are_help {
+            // "doctor --help -h" is valid, routed to parse_local_help_action() instead
+            return None;
+        }
+        // #720: `ene help <topic>` — when the verb is "help" and exactly one
+        // non-flag argument follows, try to route to the topic's handler.
+        if verb == "help" && rest.len() == 2 {
+            let topic_name = rest[1].as_str();
+            let topic = match topic_name {
+                "status" => Some(LocalHelpTopic::Status),
+                "sandbox" => Some(LocalHelpTopic::Sandbox),
+                "doctor" => Some(LocalHelpTopic::Doctor),
+                "acp" => Some(LocalHelpTopic::Acp),
+                "init" => Some(LocalHelpTopic::Init),
+                "setup" => Some(LocalHelpTopic::Setup),
+                "state" => Some(LocalHelpTopic::State),
+                "export" => Some(LocalHelpTopic::Export),
+                "version" => Some(LocalHelpTopic::Version),
+                "system-prompt" => Some(LocalHelpTopic::SystemPrompt),
+                "dump-manifests" => Some(LocalHelpTopic::DumpManifests),
+                "bootstrap-plan" => Some(LocalHelpTopic::BootstrapPlan),
+                "resume" => Some(LocalHelpTopic::Resume),
+                "session" => Some(LocalHelpTopic::Session),
+                "compact" => Some(LocalHelpTopic::Compact),
+                "agents" | "agent" => Some(LocalHelpTopic::Agents),
+                "skills" | "skill" => Some(LocalHelpTopic::Skills),
+                "plugins" | "plugin" | "marketplace" => Some(LocalHelpTopic::Plugins),
+                "mcp" => Some(LocalHelpTopic::Mcp),
+                "config" => Some(LocalHelpTopic::Config),
+                "model" | "models" => Some(LocalHelpTopic::Model),
+                "settings" => Some(LocalHelpTopic::Settings),
+                "diff" => Some(LocalHelpTopic::Diff),
+                _ => None,
+            };
+            if let Some(t) = topic {
+                return Some(Ok(CliAction::HelpTopic {
+                    topic: t,
+                    output_format,
+                }));
+            }
+            // Unknown topic: fall through to generic help.
+            return Some(Ok(CliAction::Help { output_format }));
+        }
+        // Unrecognized suffix like "--json"
+        let mut msg = format!(
+            "unrecognized argument `{}` for subcommand `{}`",
+            rest[1], verb
+        );
+        // #152: common mistake — users type `--json` expecting JSON output.
+        // Hint at the correct flag so they don't have to re-read --help.
+        if rest[1] == "--json" {
+            msg.push_str("\nDid you mean `--output-format json`?");
+        } else {
+            // #752: generic fallback hint so cli_parse errors always have non-null hint
+            msg.push_str(&format!("\nRun `ene {} --help` for usage.", verb));
+        }
+        return Some(Err(msg));
+    }
+
+    // #720: `ene help <topic>` — when `help` is the verb and a topic follows,
+    // try to route to the topic's help handler instead of erroring.
+    if rest.len() == 2 && rest[0] == "help" {
+        let topic_name = rest[1].as_str();
+        let topic = match topic_name {
+            "status" => Some(LocalHelpTopic::Status),
+            "sandbox" => Some(LocalHelpTopic::Sandbox),
+            "doctor" => Some(LocalHelpTopic::Doctor),
+            "acp" => Some(LocalHelpTopic::Acp),
+            "init" => Some(LocalHelpTopic::Init),
+            "setup" => Some(LocalHelpTopic::Setup),
+            "state" => Some(LocalHelpTopic::State),
+            "export" => Some(LocalHelpTopic::Export),
+            "version" => Some(LocalHelpTopic::Version),
+            "system-prompt" => Some(LocalHelpTopic::SystemPrompt),
+            "dump-manifests" => Some(LocalHelpTopic::DumpManifests),
+            "bootstrap-plan" => Some(LocalHelpTopic::BootstrapPlan),
+            "resume" => Some(LocalHelpTopic::Resume),
+            "session" => Some(LocalHelpTopic::Session),
+            "compact" => Some(LocalHelpTopic::Compact),
+            "agents" | "agent" => Some(LocalHelpTopic::Agents),
+            "skills" | "skill" => Some(LocalHelpTopic::Skills),
+            "plugins" | "plugin" | "marketplace" => Some(LocalHelpTopic::Plugins),
+            "mcp" => Some(LocalHelpTopic::Mcp),
+            "config" => Some(LocalHelpTopic::Config),
+            "model" | "models" => Some(LocalHelpTopic::Model),
+            "settings" => Some(LocalHelpTopic::Settings),
+            "diff" => Some(LocalHelpTopic::Diff),
+            _ => None,
+        };
+        if let Some(t) = topic {
+            return Some(Ok(CliAction::HelpTopic {
+                topic: t,
+                output_format,
+            }));
+        }
+        // Unknown topic falls through to the generic help action.
+        return Some(Ok(CliAction::Help { output_format }));
+    }
+
+    // #453: fire guard for multi-word CLI subcommands too (ene cost list, ene model list, etc.)
+    // For slash commands that are commonly used as prompts (explain, cost, tokens, etc.),
+    // only fire the guard when there's exactly one token.
+    if rest.is_empty() {
+        return None;
+    }
+    // Known CLI subcommands that don't accept additional arguments
+    const CLI_SUBCOMMANDS: &[&str] = &[
+        "help", "version", "status", "sandbox", "doctor", "state", "config", "diff",
+    ];
+    if rest.len() > 1 && !CLI_SUBCOMMANDS.contains(&rest[0].as_str()) {
+        return None;
+    }
+
+    match rest[0].as_str() {
+        "help" => Some(Ok(CliAction::Help { output_format })),
+        "version" => Some(Ok(CliAction::Version { output_format })),
+        "status" => Some(Ok(CliAction::Status {
+            model: model.to_string(),
+            model_flag_raw: model_flag_raw.map(str::to_string), // #148
+            permission_mode: permission_mode_override
+                .map(PermissionModeProvenance::from_flag)
+                .unwrap_or_else(permission_mode_provenance_for_current_dir),
+            output_format,
+            allowed_tools,
+        })),
+        "sandbox" => Some(Ok(CliAction::Sandbox { output_format })),
+        "doctor" => Some(Ok(CliAction::Doctor {
+            output_format,
+            permission_mode: permission_mode_override
+                .map(PermissionModeProvenance::from_flag)
+                .unwrap_or_else(permission_mode_provenance_for_current_dir),
+        })),
+        "setup" => Some(Ok(CliAction::Setup { output_format })),
+        "state" => Some(Ok(CliAction::State { output_format })),
+        // #146/#808: let `config`, `settings` and `diff` fall through to
+        // parse_subcommand where they are wired as pure-local introspection,
+        // instead of producing the "is a slash command" guidance (`/settings`
+        // is also a REPL alias of `/config`). Zero-arg cases reach
+        // parse_subcommand too via this None.
+        "config" | "settings" | "diff" => None,
+        other => bare_slash_command_guidance(other).map(Err),
+    }
+}
+
+fn parse_system_prompt_args(
+    args: &[String],
+    model: String,
+    output_format: CliOutputFormat,
+) -> Result<CliAction, String> {
+    let mut cwd = env::current_dir().map_err(|error| error.to_string())?;
+    let mut date = DEFAULT_DATE.to_string();
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "--cwd" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    "missing_flag_value: missing value for --cwd.\nUsage: --cwd <path>".to_string()
+                })?;
+                cwd = PathBuf::from(value);
+                // #99: validate --cwd path exists and is a directory
+                if !cwd.exists() {
+                    return Err(format!(
+                        "invalid_cwd: path '{value}' does not exist.\nUsage: ene system-prompt --cwd <existing-directory>"
+                    ));
+                }
+                if !cwd.is_dir() {
+                    return Err(format!(
+                        "invalid_cwd: path '{value}' is not a directory.\nUsage: ene system-prompt --cwd <existing-directory>"
+                    ));
+                }
+                index += 2;
+            }
+            "--date" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    "missing_flag_value: missing value for --date.\nUsage: --date <YYYY-MM-DD>"
+                        .to_string()
+                })?;
+                // #99: validate --date is a plausible date string (no newlines, reasonable length)
+                if value.contains('\n') || value.contains('\r') {
+                    return Err("invalid_flag_value: --date value contains invalid characters.\nUsage: --date <YYYY-MM-DD>".to_string());
+                }
+                if value.len() > 20 {
+                    return Err(format!(
+                        "invalid_flag_value: --date value is too long ({len} chars, expected YYYY-MM-DD).\nUsage: --date <YYYY-MM-DD>",
+                        len = value.len()
+                    ));
+                }
+                date.clone_from(value);
+                index += 2;
+            }
+
+            other => {
+                // #152: hint `--output-format json` when user types `--json`.
+                // #790: use unknown_option: prefix + \n hint so classify_error_kind returns
+                // unknown_option and split_error_hint extracts the remediation text.
+                let hint = if other == "--json" {
+                    "Did you mean `--output-format json`? Usage: ene system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
+                } else {
+                    "Usage: ene system-prompt [--cwd <dir>] [--date <YYYY-MM-DD>] [--output-format text|json]".to_string()
+                };
+                return Err(format!(
+                    "unknown_option: unknown system-prompt option: {other}.\n{hint}"
+                ));
+            }
+        }
+    }
+
+    Ok(CliAction::PrintSystemPrompt {
+        cwd,
+        date,
+        model,
+        output_format,
+    })
+}
+
+fn removed_auth_surface_error(command_name: &str) -> String {
+    // #765: two-line format so split_error_hint() extracts hint into JSON envelope
+    format!(
+        "`ene {command_name}` has been removed.\nSet ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN instead."
+    )
+}
+
+/// Whether a bare `ene --resume` opens the REPL: only with a terminal to
+/// type in. Parse tests (often run from a terminal) keep the one-shot form.
+fn resume_opens_repl() -> bool {
+    !cfg!(test) && io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+fn should_reject_unknown_option_like(value: &str) -> bool {
+    is_registered_cli_flag_token(value)
+        || (value.starts_with("--")
+            && suggest_closest_term(value, CLI_OPTION_SUGGESTIONS).is_some())
+}
+
+fn suggest_closest_term<'a>(input: &str, candidates: &'a [&'a str]) -> Option<&'a str> {
+    ranked_suggestions(input, candidates).into_iter().next()
+}
+
+fn suggest_similar_subcommand(input: &str) -> Option<Vec<String>> {
+    const KNOWN_SUBCOMMANDS: &[&str] = &[
+        "help",
+        "version",
+        "status",
+        "sandbox",
+        "doctor",
+        "setup",
+        "state",
+        "dump-manifests",
+        "bootstrap-plan",
+        "agents",
+        "mcp",
+        "skills",
+        "system-prompt",
+        "acp",
+        "init",
+        "export",
+        "prompt",
+        "list",
+    ];
+
+    let normalized_input = input.to_ascii_lowercase();
+    let mut ranked = KNOWN_SUBCOMMANDS
+        .iter()
+        .filter_map(|candidate| {
+            let normalized_candidate = candidate.to_ascii_lowercase();
+            let distance = levenshtein_distance(&normalized_input, &normalized_candidate);
+            let prefix_match = common_prefix_len(&normalized_input, &normalized_candidate) >= 4;
+            let substring_match = normalized_candidate.contains(&normalized_input)
+                || normalized_input.contains(&normalized_candidate);
+            ((distance <= 2) || prefix_match || substring_match).then_some((distance, *candidate))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| left.cmp(right).then_with(|| left.1.cmp(right.1)));
+    ranked.dedup_by(|left, right| left.1 == right.1);
+    let suggestions = ranked
+        .into_iter()
+        .map(|(_, candidate)| candidate.to_string())
+        .take(3)
+        .collect::<Vec<_>>();
+    (!suggestions.is_empty()).then_some(suggestions)
+}
+
+fn unexpected_diff_args_error(extra: &[String]) -> String {
+    format!(
+        "unexpected extra arguments after `ene diff`: {}\nUsage: ene diff",
+        extra.join(" ")
+    )
+}
+
+fn looks_like_slash_command_token(token: &str) -> bool {
+    let trimmed = token.trim_start();
+    let Some(name) = trimmed.strip_prefix('/').and_then(|value| {
+        value
+            .split_whitespace()
+            .next()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }) else {
+        return false;
+    };
+
+    slash_command_specs()
+        .iter()
+        .any(|spec| spec.name == name || spec.aliases.contains(&name))
+}
+
+fn resume_command_can_absorb_token(current_command: &str, token: &str) -> bool {
+    matches!(
+        SlashCommand::parse(current_command),
+        Ok(Some(SlashCommand::Export { path: None }))
+    ) && !looks_like_slash_command_token(token)
+}
+
+/// The piped stdin, except in tests: under a runner that leaves stdin open
+/// (a CI job, an agent's background shell) the read never ends.
+fn piped_stdin() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    read_piped_stdin()
 }

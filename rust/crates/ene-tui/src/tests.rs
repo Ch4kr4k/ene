@@ -24,21 +24,21 @@ use super::{
     format_pr_report, format_resume_report, format_status_report, format_tool_call_start,
     format_tool_result, format_ultraplan_report, format_unknown_slash_command,
     format_unknown_slash_command_message, format_user_visible_api_error, merge_prompt_with_stdin,
-    normalize_permission_mode, parse_args, parse_export_args, parse_git_status_branch,
-    parse_git_status_metadata_for, parse_git_workspace_summary, parse_history_count,
-    permission_policy, print_help_to, render_config_report, render_diff_report,
-    render_diff_report_for, render_diff_summary_for, render_full, render_help_topic,
-    render_help_topic_json, render_memory_report, render_prompt_history_report, render_repl_help,
-    render_resume_usage, render_session_list, render_session_markdown, resolve_model_alias,
-    resolve_model_alias_with_config, resolve_repl_model, resolve_session_reference,
-    resume_supported_slash_commands, run_resume_command, short_tool_id,
-    slash_command_completion_candidates_with_sessions, split_error_hint, status_context,
-    status_json_value, summarize_tool_payload_for_markdown, try_resolve_bare_skill_prompt,
-    validate_no_args, with_plan_mode_section, write_mcp_server_fixture, CliAction, CliOutputFormat,
-    CliToolExecutor, GitOperation, GitWorkspaceSummary, InternalPromptProgressEvent,
-    InternalPromptProgressState, LiveCli, LocalHelpTopic, PermissionModeProvenance,
-    PromptHistoryEntry, SessionLifecycleKind, SessionLifecycleSummary, SlashCommand, StatusUsage,
-    TmuxPaneSnapshot, DEFAULT_MODEL, LATEST_SESSION_REFERENCE, PLAN_MODE_SECTION, STUB_COMMANDS,
+    normalize_permission_mode, parse_git_status_branch, parse_git_status_metadata_for,
+    parse_git_workspace_summary, parse_history_count, permission_policy, print_help_to,
+    render_config_report, render_diff_report, render_diff_report_for, render_diff_summary_for,
+    render_full, render_help_topic, render_help_topic_json, render_memory_report,
+    render_prompt_history_report, render_repl_help, render_resume_usage, render_session_list,
+    render_session_markdown, resolve_model_alias, resolve_model_alias_with_config,
+    resolve_repl_model, resolve_session_reference, resume_supported_slash_commands,
+    run_resume_command, short_tool_id, slash_command_completion_candidates_with_sessions,
+    split_error_hint, status_context, status_json_value, summarize_tool_payload_for_markdown,
+    try_resolve_bare_skill_prompt, validate_no_args, with_plan_mode_section,
+    write_mcp_server_fixture, CliAction, CliOutputFormat, CliToolExecutor, GitOperation,
+    GitWorkspaceSummary, InternalPromptProgressEvent, InternalPromptProgressState, LiveCli,
+    LocalHelpTopic, PermissionModeProvenance, PromptHistoryEntry, SessionLifecycleKind,
+    SessionLifecycleSummary, SlashCommand, StatusUsage, TmuxPaneSnapshot, DEFAULT_MODEL,
+    LATEST_SESSION_REFERENCE, PLAN_MODE_SECTION, STUB_COMMANDS,
 };
 use api::{ApiError, MessageResponse, OutputContentBlock, Usage};
 use plugins::{
@@ -346,53 +346,6 @@ fn env_lock() -> crate::test_lock::Guard {
     crate::test_lock::lock()
 }
 
-/// An empty home and config home and an empty project folder as the
-/// current directory while it lives, so the developer's own settings
-/// (`~/.ene`, `~/.ene.json`, `~/.config/ene`) and the repository's
-/// cannot change what a test parses. Holds the test lock.
-struct CleanConfig {
-    _lock: crate::test_lock::Guard,
-    root: PathBuf,
-    previous_cwd: PathBuf,
-    home: Option<std::ffi::OsString>,
-    config_home: Option<std::ffi::OsString>,
-}
-
-impl CleanConfig {
-    fn enter() -> Self {
-        let lock = env_lock();
-        let root = temp_dir();
-        let home = root.join("home");
-        let project = root.join("project");
-        fs::create_dir_all(home.join(".ene")).expect("clean home");
-        fs::create_dir_all(&project).expect("clean project");
-        let guard = Self {
-            _lock: lock,
-            previous_cwd: std::env::current_dir().expect("cwd"),
-            home: std::env::var_os("HOME"),
-            config_home: std::env::var_os("ENE_CONFIG_HOME"),
-            root,
-        };
-        std::env::set_var("HOME", &home);
-        std::env::set_var("ENE_CONFIG_HOME", home.join(".ene"));
-        std::env::set_current_dir(&project).expect("enter clean project");
-        guard
-    }
-}
-
-impl Drop for CleanConfig {
-    fn drop(&mut self) {
-        let _ = std::env::set_current_dir(&self.previous_cwd);
-        for (name, value) in [("HOME", &self.home), ("ENE_CONFIG_HOME", &self.config_home)] {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
-        }
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 fn with_current_dir<T>(cwd: &Path, f: impl FnOnce() -> T) -> T {
     let _guard = env_lock();
     let previous = std::env::current_dir().expect("cwd should load");
@@ -457,25 +410,6 @@ fn write_plugin_fixture(root: &Path, name: &str, include_hooks: bool, include_li
         )
         .expect("write plugin manifest");
 }
-#[test]
-fn defaults_to_repl_when_no_args() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    assert_eq!(
-        parse_args(&[]).expect("args should parse"),
-        CliAction::Repl {
-            model: DEFAULT_MODEL.to_string(),
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-            resume: None,
-        }
-    );
-}
-
 #[test]
 fn default_permission_mode_uses_project_config_when_env_is_unset() {
     let _guard = env_lock();
@@ -586,32 +520,6 @@ fn resolve_cli_auth_source_ignores_saved_oauth_credentials() {
 }
 
 #[test]
-fn parses_prompt_subcommand() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec![
-        "prompt".to_string(),
-        "hello".to_string(),
-        "world".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::Prompt {
-            prompt: "hello world".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
 fn merge_prompt_with_stdin_returns_prompt_unchanged_when_no_pipe() {
     // given
     let prompt = "Review this";
@@ -673,187 +581,6 @@ fn merge_prompt_with_stdin_returns_pipe_when_prompt_is_empty() {
 
     // then
     assert_eq!(merged, "standalone body");
-}
-
-#[test]
-fn parses_bare_prompt_and_json_output_flag() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec![
-        "--output-format=json".to_string(),
-        "--model".to_string(),
-        "opus".to_string(),
-        "explain".to_string(),
-        "this".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::Prompt {
-            prompt: "explain this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
-            output_format: CliOutputFormat::Json,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_dash_prefixed_prompt_text_434() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-
-    assert_eq!(
-        parse_args(&["--".to_string(), "-prompt-with-dash".to_string()])
-            .expect("-- should terminate flag parsing"),
-        CliAction::Prompt {
-            prompt: "-prompt-with-dash".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-
-    assert_eq!(
-        parse_args(&["-not-a-flag".to_string()])
-            .expect("unknown dash-prefixed shorthand prompt should parse as prompt text"),
-        CliAction::Prompt {
-            prompt: "-not-a-flag".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-
-    assert_eq!(
-        parse_args(&["--bogus-flag-like".to_string(), "literal".to_string()])
-            .expect("unknown double-dash text should stay eligible for prompt shorthand"),
-        CliAction::Prompt {
-            prompt: "--bogus-flag-like literal".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-
-    assert!(parse_args(&["--".to_string()]).is_ok());
-
-    let error = parse_args(&["--resum".to_string()])
-        .expect_err("nearby real flags should still be rejected as unknown options");
-    assert!(error.contains("unknown option: --resum"));
-    assert!(error.contains("Did you mean --resume?"));
-}
-
-#[test]
-fn parses_compact_flag_for_prompt_mode() {
-    let _clean = CleanConfig::enter();
-    // given a bare prompt invocation that includes the --compact flag
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec![
-        "--compact".to_string(),
-        "summarize".to_string(),
-        "this".to_string(),
-    ];
-
-    // when parse_args interprets the flag
-    let parsed = parse_args(&args).expect("args should parse");
-
-    // then compact mode is propagated and other defaults stay unchanged
-    assert_eq!(
-        parsed,
-        CliAction::Prompt {
-            prompt: "summarize this".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: true,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&["--compact".to_string(), "hello".to_string()])
-            .expect("compact single-word prompt should parse"),
-        CliAction::Prompt {
-            prompt: "hello".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: true,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn prompt_subcommand_defaults_compact_to_false() {
-    // given a `prompt` subcommand invocation without --compact
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec!["prompt".to_string(), "hello".to_string()];
-
-    // when parse_args runs
-    let parsed = parse_args(&args).expect("args should parse");
-
-    // then compact stays false (opt-in flag)
-    match parsed {
-        CliAction::Prompt { compact, .. } => assert!(!compact),
-        other => panic!("expected Prompt action, got {other:?}"),
-    }
-}
-
-#[test]
-fn resolves_model_aliases_in_args() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec![
-        "--model".to_string(),
-        "opus".to_string(),
-        "explain".to_string(),
-        "this".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::Prompt {
-            prompt: "explain this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
 }
 
 #[test]
@@ -935,627 +662,6 @@ fn user_defined_aliases_resolve_before_provider_dispatch() {
 }
 
 #[test]
-fn parses_version_flags_without_initializing_prompt_mode() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&["--version".to_string()]).expect("args should parse"),
-        CliAction::Version {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["-V".to_string()]).expect("args should parse"),
-        CliAction::Version {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_permission_mode_flag() {
-    let _guard = env_lock();
-    let args = vec!["--permission-mode=read-only".to_string()];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::Repl {
-            model: DEFAULT_MODEL.to_string(),
-            allowed_tools: None,
-            permission_mode: PermissionMode::ReadOnly,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-            resume: None,
-        }
-    );
-}
-
-#[test]
-fn dangerously_skip_permissions_flag_forces_danger_full_access_in_repl() {
-    let _guard = env_lock();
-    std::env::set_var("RUSTY_CLAUDE_PERMISSION_MODE", "read-only");
-    let args = vec!["--dangerously-skip-permissions".to_string()];
-    let parsed = parse_args(&args).expect("args should parse");
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-
-    assert_eq!(
-        parsed,
-        CliAction::Repl {
-            model: DEFAULT_MODEL.to_string(),
-            allowed_tools: None,
-            permission_mode: PermissionMode::DangerFullAccess,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-            resume: None,
-        }
-    );
-}
-
-#[test]
-fn plan_and_dry_run_flags_force_read_only_and_add_the_plan_prompt() {
-    let _guard = env_lock();
-    for flag in ["--plan", "--dry-run"] {
-        let parsed = parse_args(&[flag.to_string()]).expect("args should parse");
-        assert!(
-            matches!(
-                parsed,
-                CliAction::Repl {
-                    permission_mode: PermissionMode::ReadOnly,
-                    ..
-                }
-            ),
-            "{flag}: {parsed:?}"
-        );
-    }
-
-    let base = vec!["base".to_string()];
-    let planned = with_plan_mode_section(base.clone(), PermissionMode::ReadOnly);
-    assert_eq!(planned.last().map(String::as_str), Some(PLAN_MODE_SECTION));
-    // Rebuilding the runtime again does not add it twice.
-    assert_eq!(
-        with_plan_mode_section(planned.clone(), PermissionMode::ReadOnly),
-        planned
-    );
-    assert_eq!(
-        with_plan_mode_section(base.clone(), PermissionMode::WorkspaceWrite),
-        base
-    );
-}
-
-#[test]
-fn dangerously_skip_permissions_flag_applies_to_prompt_subcommand() {
-    let _guard = env_lock();
-    std::env::set_var("RUSTY_CLAUDE_PERMISSION_MODE", "read-only");
-    let args = vec![
-        "--dangerously-skip-permissions".to_string(),
-        "prompt".to_string(),
-        "do".to_string(),
-        "the".to_string(),
-        "thing".to_string(),
-    ];
-    let parsed = parse_args(&args).expect("args should parse");
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-
-    assert_eq!(
-        parsed,
-        CliAction::Prompt {
-            prompt: "do the thing".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::DangerFullAccess,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_allowed_tools_flags_with_aliases_and_lists() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec![
-        "--allowedTools".to_string(),
-        "read,glob".to_string(),
-        "--allowed-tools=write_file".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::Repl {
-            model: DEFAULT_MODEL.to_string(),
-            allowed_tools: Some(
-                ["glob_search", "read_file", "write_file"]
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            ),
-            permission_mode: PermissionMode::WorkspaceWrite,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-            resume: None,
-        }
-    );
-}
-
-#[test]
-fn rejects_allowed_tools_followed_by_subcommand_or_flag_432() {
-    let _env_guard = env_lock();
-    let _cwd_guard = cwd_guard();
-    for args in [
-        vec!["--allowedTools".to_string(), "status".to_string()],
-        vec![
-            "--allowedTools".to_string(),
-            "status".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ],
-        vec!["--allowedTools".to_string(), "--output-format".to_string()],
-        vec!["--allowedTools=".to_string()],
-    ] {
-        let error = parse_args(&args).expect_err("allowedTools missing value should reject");
-        assert!(
-            error.starts_with("missing_argument: --allowedTools requires a tool list"),
-            "unexpected error for {args:?}: {error}"
-        );
-    }
-}
-
-#[test]
-fn rejects_unknown_allowed_tools() {
-    let _env_guard = env_lock();
-    let _cwd_guard = cwd_guard();
-    let error = parse_args(&["--allowedTools".to_string(), "teleport".to_string()])
-        .expect_err("tool should be rejected");
-    assert!(error.starts_with("invalid_tool_name:"));
-    assert!(error.contains("unsupported tool in --allowedTools: teleport"));
-    assert!(error.contains("Available: "));
-    assert!(error.contains("web_fetch"));
-    assert!(error.contains("Aliases: "));
-    assert!(error.contains("WebFetch=web_fetch"));
-}
-
-#[test]
-fn rejects_empty_allowed_tools_flag() {
-    let _env_guard = env_lock();
-    let _cwd_guard = cwd_guard();
-    for raw in ["", ",,"] {
-        let error = parse_args(&["--allowedTools".to_string(), raw.to_string()])
-            .expect_err("empty allowedTools should be rejected");
-        assert!(
-            error.contains("--allowedTools was provided with no usable tool names"),
-            "unexpected error for {raw:?}: {error}"
-        );
-    }
-}
-
-#[test]
-fn parses_system_prompt_options() {
-    let _guard = env_lock();
-    // given: system-prompt options for cwd and date
-    let args = vec![
-        "system-prompt".to_string(),
-        "--cwd".to_string(),
-        "/tmp".to_string(),
-        "--date".to_string(),
-        "2026-04-01".to_string(),
-    ];
-
-    // when: parsing the direct system-prompt command
-    let action = parse_args(&args).expect("args should parse");
-
-    // then: the action carries prompt options and default model
-    assert_eq!(
-        action,
-        CliAction::PrintSystemPrompt {
-            cwd: PathBuf::from("/tmp"),
-            date: "2026-04-01".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_global_model_for_system_prompt() {
-    let _guard = env_lock();
-    // given: a global OpenAI-compatible model before system-prompt
-    let args = vec![
-        "--model".to_string(),
-        "openai/gpt-4.1-mini".to_string(),
-        "system-prompt".to_string(),
-    ];
-
-    // when: parsing the CLI arguments
-    let action = parse_args(&args).expect("args should parse");
-
-    // then: the system-prompt action carries the selected model
-    match action {
-        CliAction::PrintSystemPrompt { model, .. } => {
-            assert_eq!(model, "openai/gpt-4.1-mini");
-        }
-        other => panic!("expected PrintSystemPrompt, got {other:?}"),
-    }
-}
-
-#[test]
-fn login_and_logout_subcommands_point_to_the_repl_commands() {
-    let _clean = CleanConfig::enter();
-    let login = parse_args(&["login".to_string()]).expect_err("login is a REPL command");
-    assert!(login.contains("/login"), "{login}");
-    let logout = parse_args(&["logout".to_string()]).expect_err("logout is a REPL command");
-    assert!(logout.contains("/logout"), "{logout}");
-    assert_eq!(
-        parse_args(&["doctor".to_string()]).expect("doctor should parse"),
-        CliAction::Doctor {
-            output_format: CliOutputFormat::Text,
-            permission_mode: PermissionModeProvenance::default_fallback(),
-        }
-    );
-    assert_eq!(
-        parse_args(&["state".to_string()]).expect("state should parse"),
-        CliAction::State {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "state".to_string(),
-            "--output-format".to_string(),
-            "json".to_string()
-        ])
-        .expect("state --output-format json should parse"),
-        CliAction::State {
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    assert_eq!(
-        parse_args(&["init".to_string()]).expect("init should parse"),
-        CliAction::Init {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["agents".to_string()]).expect("agents should parse"),
-        CliAction::Agents {
-            args: None,
-            output_format: CliOutputFormat::Text
-        }
-    );
-    assert_eq!(
-        parse_args(&["mcp".to_string()]).expect("mcp should parse"),
-        CliAction::Mcp {
-            args: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["skills".to_string()]).expect("skills should parse"),
-        CliAction::Skills {
-            args: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "skills".to_string(),
-            "help".to_string(),
-            "overview".to_string()
-        ])
-        .expect("skills help overview should invoke"),
-        CliAction::Prompt {
-            prompt: "$help overview".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: crate::default_permission_mode(),
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&["agents".to_string(), "--help".to_string()])
-            .expect("agents help should parse"),
-        CliAction::Agents {
-            args: Some("--help".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    // #145: `plugins` must parse as CliAction::Plugins (not fall through
-    // to the prompt path, which would hit the Anthropic API for a purely
-    // local introspection command).
-    assert_eq!(
-        parse_args(&["plugins".to_string()]).expect("plugins should parse"),
-        CliAction::Plugins {
-            action: None,
-            target: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["plugins".to_string(), "list".to_string()])
-            .expect("plugins list should parse"),
-        CliAction::Plugins {
-            action: Some("list".to_string()),
-            target: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "plugins".to_string(),
-            "enable".to_string(),
-            "example-bundled".to_string(),
-        ])
-        .expect("plugins enable <target> should parse"),
-        CliAction::Plugins {
-            action: Some("enable".to_string()),
-            target: Some("example-bundled".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "plugins".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ])
-        .expect("plugins --output-format json should parse"),
-        CliAction::Plugins {
-            action: None,
-            target: None,
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    for alias in ["plugin", "marketplace"] {
-        assert_eq!(
-            parse_args(&[alias.to_string()]).expect("plugin alias should parse"),
-            CliAction::Plugins {
-                action: None,
-                target: None,
-                output_format: CliOutputFormat::Text,
-            },
-            "{alias} should route to local plugin handling, not Prompt"
-        );
-        assert_eq!(
-            parse_args(&[alias.to_string(), "list".to_string()])
-                .expect("plugin alias list should parse"),
-            CliAction::Plugins {
-                action: Some("list".to_string()),
-                target: None,
-                output_format: CliOutputFormat::Text,
-            },
-            "{alias} list should route to local plugin handling, not Prompt"
-        );
-        assert_eq!(
-            parse_args(&[
-                alias.to_string(),
-                "install".to_string(),
-                "./fixtures/plugin-demo".to_string(),
-            ])
-            .expect("plugin alias install should parse"),
-            CliAction::Plugins {
-                action: Some("install".to_string()),
-                target: Some("./fixtures/plugin-demo".to_string()),
-                output_format: CliOutputFormat::Text,
-            },
-            "{alias} install should route to local plugin handling, not Prompt"
-        );
-    }
-    // #146: `config` and `diff` must parse as standalone CLI actions,
-    // not fall through to the "is a slash command" error. Both are
-    // pure-local read-only introspection.
-    assert_eq!(
-        parse_args(&["config".to_string()]).expect("config should parse"),
-        CliAction::Config {
-            section: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["config".to_string(), "env".to_string()]).expect("config env should parse"),
-        CliAction::Config {
-            section: Some("env".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "config".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ])
-        .expect("config --output-format json should parse"),
-        CliAction::Config {
-            section: None,
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    assert_eq!(
-        parse_args(&["diff".to_string()]).expect("diff should parse"),
-        CliAction::Diff {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "diff".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ])
-        .expect("diff --output-format json should parse"),
-        CliAction::Diff {
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    // #147: empty / whitespace-only positional args must be rejected
-    // with a specific error instead of falling through to the prompt
-    // path (where they surface a misleading "missing Anthropic
-    // credentials" error or burn API tokens on an empty prompt).
-    let empty_err =
-        parse_args(&["".to_string()]).expect_err("empty positional arg should be rejected");
-    assert!(
-        empty_err.starts_with("empty prompt:"),
-        "empty-arg error should be specific, got: {empty_err}"
-    );
-    let whitespace_err = parse_args(&["   ".to_string()])
-        .expect_err("whitespace-only positional arg should be rejected");
-    assert!(
-        whitespace_err.starts_with("empty prompt:"),
-        "whitespace-only error should be specific, got: {whitespace_err}"
-    );
-    let multi_empty_err = parse_args(&["".to_string(), "".to_string()])
-        .expect_err("multiple empty positional args should be rejected");
-    assert!(
-        multi_empty_err.starts_with("empty prompt:"),
-        "multi-empty error should be specific, got: {multi_empty_err}"
-    );
-    // Typo guard from #108 must still take precedence for non-empty
-    // single-word non-prompt-looking inputs.
-    let typo_err = parse_args(&["sttaus".to_string()])
-        .expect_err("typo'd subcommand should be caught by #108 guard");
-    assert!(
-        typo_err.contains("unknown subcommand:"),
-        "typo guard should fire for 'sttaus', got: {typo_err}"
-    );
-    // #148: `--model` flag must be captured as model_flag_raw so status
-    // JSON can report provenance (source: flag, raw: <user-input>).
-    match parse_args(&[
-        "--model".to_string(),
-        "sonnet".to_string(),
-        "status".to_string(),
-    ])
-    .expect("--model sonnet status should parse")
-    {
-        CliAction::Status {
-            model,
-            model_flag_raw,
-            ..
-        } => {
-            assert_eq!(
-                model, "anthropic/claude-sonnet-4-6",
-                "sonnet alias should resolve"
-            );
-            assert_eq!(
-                model_flag_raw.as_deref(),
-                Some("sonnet"),
-                "raw flag input should be preserved"
-            );
-        }
-        other => panic!("expected CliAction::Status, got: {other:?}"),
-    }
-    // --model= form should also capture raw.
-    match parse_args(&[
-        "--model=anthropic/claude-opus-4-6".to_string(),
-        "status".to_string(),
-    ])
-    .expect("--model=... status should parse")
-    {
-        CliAction::Status {
-            model,
-            model_flag_raw,
-            ..
-        } => {
-            assert_eq!(model, "anthropic/claude-opus-4-6");
-            assert_eq!(
-                model_flag_raw.as_deref(),
-                Some("anthropic/claude-opus-4-6"),
-                "--model= form should also preserve raw input"
-            );
-        }
-        other => panic!("expected CliAction::Status, got: {other:?}"),
-    }
-    match parse_args(&["--model=claude-opus-4-6".to_string(), "status".to_string()])
-        .expect("bare Anthropic model should parse")
-    {
-        CliAction::Status {
-            model,
-            model_flag_raw,
-            ..
-        } => {
-            assert_eq!(model, "claude-opus-4-6");
-            assert_eq!(model_flag_raw.as_deref(), Some("claude-opus-4-6"));
-        }
-        other => panic!("expected CliAction::Status, got: {other:?}"),
-    }
-}
-
-#[test]
-fn dump_manifests_subcommand_accepts_explicit_manifest_dir() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&[
-            "dump-manifests".to_string(),
-            "--manifests-dir".to_string(),
-            "/tmp/upstream".to_string(),
-        ])
-        .expect("dump-manifests should parse"),
-        CliAction::DumpManifests {
-            output_format: CliOutputFormat::Text,
-            manifests_dir: Some(PathBuf::from("/tmp/upstream")),
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "dump-manifests".to_string(),
-            "--manifests-dir=/tmp/upstream".to_string()
-        ])
-        .expect("inline dump-manifests flag should parse"),
-        CliAction::DumpManifests {
-            output_format: CliOutputFormat::Text,
-            manifests_dir: Some(PathBuf::from("/tmp/upstream")),
-        }
-    );
-}
-
-#[test]
-fn parses_acp_command_surfaces() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&["acp".to_string()]).expect("acp should parse"),
-        CliAction::Acp {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    // `serve` runs the agent.
-    assert!(matches!(
-        parse_args(&["acp".to_string(), "serve".to_string()]).expect("acp serve should parse"),
-        CliAction::AcpServe { .. }
-    ));
-    assert_eq!(
-        parse_args(&["--acp".to_string()]).expect("--acp should parse"),
-        CliAction::Acp {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["-acp".to_string()]).expect("-acp should parse"),
-        CliAction::Acp {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "acp".to_string(),
-            "--output-format".to_string(),
-            "json".to_string()
-        ])
-        .expect("acp json should parse"),
-        CliAction::Acp {
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    let unsupported = parse_args(&["acp".to_string(), "start".to_string()])
-        .expect_err("unknown ACP subcommand should fail with a typed contract");
-    assert!(unsupported.contains("unsupported ACP invocation"));
-}
-
-#[test]
 fn acp_status_json_describes_the_serve_command() {
     let value = acp_status_json();
     assert_eq!(value["schema_version"], "1.0");
@@ -1572,106 +678,6 @@ fn acp_status_json_describes_the_serve_command() {
         value["contracts"]["unsupported_invocation_kind"],
         "unsupported_acp_invocation"
     );
-}
-
-#[test]
-fn local_command_help_flags_stay_on_the_local_parser_path() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&["status".to_string(), "--help".to_string()])
-            .expect("status help should parse"),
-        CliAction::HelpTopic {
-            topic: LocalHelpTopic::Status,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["sandbox".to_string(), "-h".to_string()]).expect("sandbox help should parse"),
-        CliAction::HelpTopic {
-            topic: LocalHelpTopic::Sandbox,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["doctor".to_string(), "--help".to_string()])
-            .expect("doctor help should parse"),
-        CliAction::HelpTopic {
-            topic: LocalHelpTopic::Doctor,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["acp".to_string(), "--help".to_string()]).expect("acp help should parse"),
-        CliAction::HelpTopic {
-            topic: LocalHelpTopic::Acp,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn subcommand_help_flag_has_one_contract_across_all_subcommands_141() {
-    let _guard = env_lock();
-    // #141: every documented subcommand must resolve `<subcommand> --help`
-    // to a subcommand-specific help topic, never to global help, never to
-    // an "unknown option" error, never to the subcommand's primary output.
-    let cases: &[(&str, LocalHelpTopic)] = &[
-        ("status", LocalHelpTopic::Status),
-        ("sandbox", LocalHelpTopic::Sandbox),
-        ("doctor", LocalHelpTopic::Doctor),
-        ("acp", LocalHelpTopic::Acp),
-        ("init", LocalHelpTopic::Init),
-        ("state", LocalHelpTopic::State),
-        ("export", LocalHelpTopic::Export),
-        ("version", LocalHelpTopic::Version),
-        ("system-prompt", LocalHelpTopic::SystemPrompt),
-        ("dump-manifests", LocalHelpTopic::DumpManifests),
-        ("bootstrap-plan", LocalHelpTopic::BootstrapPlan),
-    ];
-    for (subcommand, expected_topic) in cases {
-        for flag in ["--help", "-h"] {
-            let parsed =
-                parse_args(&[subcommand.to_string(), flag.to_string()]).unwrap_or_else(|error| {
-                    panic!("`{subcommand} {flag}` should parse as help but errored: {error}")
-                });
-            assert_eq!(
-                parsed,
-                CliAction::HelpTopic {
-                    topic: *expected_topic,
-                    output_format: CliOutputFormat::Text,
-                },
-                "`{subcommand} {flag}` should resolve to HelpTopic({expected_topic:?})"
-            );
-        }
-        let json_parsed = parse_args(&[
-            subcommand.to_string(),
-            "--help".to_string(),
-            "--output-format".to_string(),
-            "json".to_string(),
-        ])
-        .unwrap_or_else(|error| {
-            panic!("`{subcommand} --help --output-format json` should parse: {error}")
-        });
-        assert_eq!(
-            json_parsed,
-            CliAction::HelpTopic {
-                topic: *expected_topic,
-                output_format: CliOutputFormat::Json,
-            },
-            "`{subcommand} --help --output-format json` should preserve json output format"
-        );
-        // And the rendered help must actually mention the subcommand name
-        // (or its canonical title) so users know they got the right help.
-        let rendered = render_help_topic(*expected_topic);
-        assert!(
-            !rendered.is_empty(),
-            "{subcommand} help text should not be empty"
-        );
-        assert!(
-            rendered.contains("Usage"),
-            "{subcommand} help text should contain a Usage line"
-        );
-    }
 }
 
 #[test]
@@ -1981,128 +987,6 @@ fn state_error_surfaces_actionable_worker_commands_139() {
 }
 
 #[test]
-fn parses_single_word_command_aliases_without_falling_back_to_prompt_mode() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    assert_eq!(
-        parse_args(&["help".to_string()]).expect("help should parse"),
-        CliAction::Help {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["version".to_string()]).expect("version should parse"),
-        CliAction::Version {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["status".to_string()]).expect("status should parse"),
-        CliAction::Status {
-            model: DEFAULT_MODEL.to_string(),
-            model_flag_raw: None, // #148: no --model flag passed
-            permission_mode: PermissionModeProvenance::default_fallback(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-        }
-    );
-    assert_eq!(
-        parse_args(&["sandbox".to_string()]).expect("sandbox should parse"),
-        CliAction::Sandbox {
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    // #152: `--json` on diagnostic verbs should hint the correct flag.
-    let err = parse_args(&["doctor".to_string(), "--json".to_string()])
-        .expect_err("`doctor --json` should fail with hint");
-    assert!(
-        err.contains("unrecognized argument `--json` for subcommand `doctor`"),
-        "error should name the verb: {err}"
-    );
-    assert!(
-        err.contains("Did you mean `--output-format json`?"),
-        "error should hint the correct flag: {err}"
-    );
-    // Other unrecognized args should NOT trigger the --json hint.
-    let err_other = parse_args(&["doctor".to_string(), "garbage".to_string()])
-        .expect_err("`doctor garbage` should fail without --json hint");
-    assert!(
-        !err_other.contains("--output-format json"),
-        "unrelated args should not trigger --json hint: {err_other}"
-    );
-    // #424: bare canonical GPT model ids should parse and route via provider
-    // detection instead of forcing the local-only `openai/` routing prefix.
-    match parse_args(&[
-        "prompt".to_string(),
-        "test".to_string(),
-        "--model".to_string(),
-        "gpt-4".to_string(),
-    ])
-    .expect("`--model gpt-4` should parse as a bare OpenAI model")
-    {
-        CliAction::Prompt { model, .. } => assert_eq!(model, "gpt-4"),
-        other => panic!("expected CliAction::Prompt, got: {other:?}"),
-    }
-    let err_qwen = parse_args(&[
-        "prompt".to_string(),
-        "test".to_string(),
-        "--model".to_string(),
-        "qwen-plus".to_string(),
-    ])
-    .expect_err("`--model qwen-plus` should fail with DashScope hint");
-    assert!(
-        err_qwen.contains("Did you mean `qwen/qwen-plus`?"),
-        "Qwen model error should hint qwen/ prefix: {err_qwen}"
-    );
-    assert!(
-        err_qwen.contains("DASHSCOPE_API_KEY"),
-        "Qwen model error should mention env var: {err_qwen}"
-    );
-    // Unrelated invalid model should NOT get a hint
-    let err_garbage = parse_args(&[
-        "prompt".to_string(),
-        "test".to_string(),
-        "--model".to_string(),
-        "asdfgh".to_string(),
-    ])
-    .expect_err("`--model asdfgh` should fail");
-    assert!(
-        !err_garbage.contains("Did you mean"),
-        "Unrelated model errors should not get a hint: {err_garbage}"
-    );
-
-    let original_openai_base_url = std::env::var_os("OPENAI_BASE_URL");
-    std::env::set_var("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1");
-    match parse_args(&[
-        "prompt".to_string(),
-        "test".to_string(),
-        "--model".to_string(),
-        "qwen2.5-coder:7b".to_string(),
-    ])
-    .expect("Ollama-style tag should parse when OPENAI_BASE_URL is set")
-    {
-        CliAction::Prompt { model, .. } => assert_eq!(model, "qwen2.5-coder:7b"),
-        other => panic!("expected CliAction::Prompt, got: {other:?}"),
-    }
-    match parse_args(&[
-        "prompt".to_string(),
-        "test".to_string(),
-        "--model".to_string(),
-        "local/Qwen/Qwen3.6-27B-FP8".to_string(),
-    ])
-    .expect("local/ slash-containing model should parse")
-    {
-        CliAction::Prompt { model, .. } => assert_eq!(model, "local/Qwen/Qwen3.6-27B-FP8"),
-        other => panic!("expected CliAction::Prompt, got: {other:?}"),
-    }
-    match original_openai_base_url {
-        Some(value) => std::env::set_var("OPENAI_BASE_URL", value),
-        None => std::env::remove_var("OPENAI_BASE_URL"),
-    }
-}
-
-#[test]
 fn classify_error_kind_returns_correct_discriminants() {
     // #77: error kind classification for JSON error payloads
     assert_eq!(
@@ -2362,171 +1246,6 @@ fn split_error_hint_separates_reason_from_runbook() {
 }
 
 #[test]
-fn parses_bare_export_subcommand_targeting_latest_session() {
-    // given
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    let args = vec!["export".to_string()];
-
-    // when
-    let parsed = parse_args(&args).expect("bare export should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: LATEST_SESSION_REFERENCE.to_string(),
-            output_path: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_export_subcommand_with_positional_output_path() {
-    let _guard = env_lock();
-    // given
-    let args = vec!["export".to_string(), "conversation.md".to_string()];
-
-    // when
-    let parsed = parse_args(&args).expect("export with path should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: LATEST_SESSION_REFERENCE.to_string(),
-            output_path: Some(PathBuf::from("conversation.md")),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_export_subcommand_with_session_and_output_flags() {
-    let _guard = env_lock();
-    // given
-    let args = vec![
-        "export".to_string(),
-        "--session".to_string(),
-        "session-alpha".to_string(),
-        "--output".to_string(),
-        "/tmp/share.md".to_string(),
-    ];
-
-    // when
-    let parsed = parse_args(&args).expect("export flags should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: "session-alpha".to_string(),
-            output_path: Some(PathBuf::from("/tmp/share.md")),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_export_subcommand_with_inline_flag_values() {
-    let _guard = env_lock();
-    // given
-    let args = vec![
-        "export".to_string(),
-        "--session=session-beta".to_string(),
-        "--output=/tmp/beta.md".to_string(),
-    ];
-
-    // when
-    let parsed = parse_args(&args).expect("export inline flags should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: "session-beta".to_string(),
-            output_path: Some(PathBuf::from("/tmp/beta.md")),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
-fn parses_export_subcommand_with_json_output_format() {
-    let _guard = env_lock();
-    // given
-    let args = vec![
-        "--output-format=json".to_string(),
-        "export".to_string(),
-        "/tmp/notes.md".to_string(),
-    ];
-
-    // when
-    let parsed = parse_args(&args).expect("json export should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: LATEST_SESSION_REFERENCE.to_string(),
-            output_path: Some(PathBuf::from("/tmp/notes.md")),
-            output_format: CliOutputFormat::Json,
-        }
-    );
-}
-
-#[test]
-fn rejects_unknown_export_options_with_helpful_message() {
-    let _guard = env_lock();
-    // given
-    let args = vec!["export".to_string(), "--bogus".to_string()];
-
-    // when
-    let error = parse_args(&args).expect_err("unknown export option should fail");
-
-    // then
-    assert!(error.contains("unknown export option: --bogus"));
-}
-
-#[test]
-fn rejects_export_with_extra_positional_after_path() {
-    let _guard = env_lock();
-    // given
-    let args = vec![
-        "export".to_string(),
-        "first.md".to_string(),
-        "second.md".to_string(),
-    ];
-
-    // when
-    let error = parse_args(&args).expect_err("multiple positionals should fail");
-
-    // then
-    assert!(error.contains("unexpected export argument: second.md"));
-}
-
-#[test]
-fn parse_export_args_helper_defaults_to_latest_reference_and_no_output() {
-    // given
-    let args: Vec<String> = vec![];
-
-    // when
-    let parsed =
-        parse_export_args(&args, CliOutputFormat::Text).expect("empty export args should parse");
-
-    // then
-    assert_eq!(
-        parsed,
-        CliAction::Export {
-            session_reference: LATEST_SESSION_REFERENCE.to_string(),
-            output_path: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-}
-
-#[test]
 fn render_session_markdown_includes_header_and_summarized_tool_calls() {
     // given
     let mut session = Session::new();
@@ -2638,357 +1357,11 @@ fn short_tool_id_truncates_long_identifiers_with_ellipsis() {
 }
 
 #[test]
-fn parses_json_output_for_mcp_and_skills_commands() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&["--output-format=json".to_string(), "mcp".to_string()])
-            .expect("json mcp should parse"),
-        CliAction::Mcp {
-            args: None,
-            output_format: CliOutputFormat::Json,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "--output-format=json".to_string(),
-            "/skills".to_string(),
-            "help".to_string(),
-        ])
-        .expect("json /skills help should parse"),
-        CliAction::Skills {
-            args: Some("help".to_string()),
-            output_format: CliOutputFormat::Json,
-        }
-    );
-}
-
-#[test]
-fn single_word_slash_command_names_return_guidance_instead_of_hitting_prompt_mode() {
-    let _guard = env_lock();
-    let error = parse_args(&["cost".to_string()]).expect_err("cost should return guidance");
-    assert!(error.contains("slash command"));
-    assert!(error.contains("/cost"));
-}
-
-#[test]
-fn multi_word_prompt_still_uses_shorthand_prompt_mode() {
-    let _guard = env_lock();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    // Input is ["--model", "opus", "please", "debug", "this"] so the joined
-    // prompt shorthand must stay a normal multi-word prompt while still
-    // honoring alias validation at parse time.
-    assert_eq!(
-        parse_args(&[
-            "--model".to_string(),
-            "opus".to_string(),
-            "please".to_string(),
-            "debug".to_string(),
-            "this".to_string(),
-        ])
-        .expect("prompt shorthand should still work"),
-        CliAction::Prompt {
-            prompt: "please debug this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: crate::default_permission_mode(),
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_direct_agents_mcp_and_skills_slash_commands() {
-    let _clean = CleanConfig::enter();
-    let _guard = env_lock();
-    let _cwd_guard = cwd_guard();
-    std::env::remove_var("RUSTY_CLAUDE_PERMISSION_MODE");
-    assert_eq!(
-        parse_args(&["/agents".to_string()]).expect("/agents should parse"),
-        CliAction::Agents {
-            args: None,
-            output_format: CliOutputFormat::Text
-        }
-    );
-    assert_eq!(
-        parse_args(&["/mcp".to_string(), "show".to_string(), "demo".to_string()])
-            .expect("/mcp show demo should parse"),
-        CliAction::Mcp {
-            args: Some("show demo".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/skills".to_string()]).expect("/skills should parse"),
-        CliAction::Skills {
-            args: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/skill".to_string()]).expect("/skill should parse"),
-        CliAction::Skills {
-            args: None,
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/skills".to_string(), "help".to_string()])
-            .expect("/skills help should parse"),
-        CliAction::Skills {
-            args: Some("help".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/skill".to_string(), "list".to_string()]).expect("/skill list should parse"),
-        CliAction::Skills {
-            args: Some("list".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "/skills".to_string(),
-            "help".to_string(),
-            "overview".to_string()
-        ])
-        .expect("/skills help overview should invoke"),
-        CliAction::Prompt {
-            prompt: "$help overview".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: crate::default_permission_mode(),
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&[
-            "/skills".to_string(),
-            "install".to_string(),
-            "./fixtures/help-skill".to_string(),
-        ])
-        .expect("/skills install should parse"),
-        CliAction::Skills {
-            args: Some("install ./fixtures/help-skill".to_string()),
-            output_format: CliOutputFormat::Text,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/skills".to_string(), "/test".to_string()])
-            .expect("/skills /test should normalize to a single skill prompt prefix"),
-        CliAction::Prompt {
-            prompt: "$test".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: crate::default_permission_mode(),
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&["/status".to_string()]).expect("/status should parse as local status"),
-        CliAction::Status {
-            model: DEFAULT_MODEL.to_string(),
-            model_flag_raw: None,
-            permission_mode: PermissionModeProvenance::default_fallback(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-        }
-    );
-}
-
-#[test]
-fn direct_slash_commands_surface_shared_validation_errors() {
-    let _guard = env_lock();
-    let compact_error = parse_args(&["/compact".to_string(), "now".to_string()])
-        .expect_err("invalid /compact shape should be rejected");
-    assert!(compact_error.contains("Unexpected arguments for /compact."));
-    assert!(compact_error.contains("Usage            /compact"));
-
-    let plugins_error = parse_args(&[
-        "/plugins".to_string(),
-        "list".to_string(),
-        "extra".to_string(),
-    ])
-    .expect_err("invalid /plugins list shape should be rejected");
-    assert!(plugins_error.contains("Usage: /plugin list"));
-    assert!(plugins_error.contains("Aliases          /plugins, /marketplace"));
-
-    for alias in ["/plugin", "/plugins", "/marketplace"] {
-        let error = parse_args(&[alias.to_string()])
-            .expect_err("valid plugin slash aliases are local/interactive, never prompts");
-        // #829: prefix changed from "interactive-only" to "interactive_only:"
-        assert!(
-            error.contains("interactive_only:") || error.contains("interactive-only"),
-            "{alias} should reject as an interactive plugin command outside the REPL, got: {error}"
-        );
-    }
-}
-
-#[test]
 fn formats_unknown_slash_command_with_suggestions() {
     let report = format_unknown_slash_command_message("statsu");
     assert!(report.contains("unknown slash command: /statsu"));
     assert!(report.contains("Did you mean"));
     assert!(report.contains("Use /help"));
-}
-
-#[test]
-fn typoed_doctor_subcommand_returns_did_you_mean_error() {
-    let _guard = env_lock();
-    let error = parse_args(&["doctorr".to_string()]).expect_err("doctorr should error");
-    assert!(error.contains("unknown subcommand: doctorr."));
-    assert!(error.contains("Did you mean"));
-    assert!(error.contains("doctor"));
-}
-
-#[test]
-fn typoed_skills_subcommand_returns_did_you_mean_error() {
-    let _guard = env_lock();
-    let error = parse_args(&["skilsl".to_string()]).expect_err("skilsl should error");
-    assert!(error.contains("unknown subcommand: skilsl."));
-    assert!(error.contains("skills"));
-}
-
-#[test]
-fn unsupported_skills_actions_return_typed_error_683() {
-    let _guard = env_lock();
-    let error = parse_args(&["skills".to_string(), "add".to_string()])
-        .expect_err("skills add should error");
-    assert!(
-        error.contains("unsupported skills action"),
-        "skills add should contain 'unsupported skills action', got: {error}"
-    );
-    assert_eq!(
-        classify_error_kind(&error),
-        "unsupported_skills_action",
-        "skills add should classify as unsupported_skills_action, got: {error}"
-    );
-
-    for action in ["remove", "uninstall", "delete"] {
-        assert_eq!(
-                parse_args(&["skills".to_string(), action.to_string()])
-                    .unwrap_or_else(|_| panic!("skills {action} should parse")),
-                CliAction::Skills {
-                    args: Some(action.to_string()),
-                    output_format: CliOutputFormat::Text,
-                },
-                "skills {action} should route locally so missing targets are handled without credentials"
-            );
-    }
-}
-
-#[test]
-fn typoed_status_subcommand_returns_did_you_mean_error() {
-    let _guard = env_lock();
-    let error = parse_args(&["statuss".to_string()]).expect_err("statuss should error");
-    assert!(error.contains("unknown subcommand: statuss."));
-    assert!(error.contains("status"));
-}
-
-#[test]
-fn typoed_export_subcommand_returns_did_you_mean_error() {
-    let _guard = env_lock();
-    let error = parse_args(&["exporrt".to_string()]).expect_err("exporrt should error");
-    assert!(error.contains("unknown subcommand: exporrt."));
-    assert!(error.contains("Did you mean"));
-    assert!(error.contains("export"));
-}
-
-#[test]
-fn typoed_mcp_subcommand_returns_did_you_mean_error() {
-    let _guard = env_lock();
-    let error = parse_args(&["mcpp".to_string()]).expect_err("mcpp should error");
-    assert!(error.contains("unknown subcommand: mcpp."));
-    assert!(error.contains("mcp"));
-}
-
-#[test]
-fn multi_word_prompt_still_bypasses_subcommand_typo_guard() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&[
-            "hello".to_string(),
-            "world".to_string(),
-            "this".to_string(),
-            "is".to_string(),
-            "a".to_string(),
-            "prompt".to_string(),
-        ])
-        .expect("multi-word prompt should still parse"),
-        CliAction::Prompt {
-            prompt: "hello world this is a prompt".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: crate::default_permission_mode(),
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn prompt_subcommand_allows_literal_typo_word() {
-    let _clean = CleanConfig::enter();
-    assert_eq!(
-        parse_args(&["prompt".to_string(), "doctorr".to_string()])
-            .expect("explicit prompt subcommand should allow literal typo word"),
-        CliAction::Prompt {
-            prompt: "doctorr".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn punctuation_bearing_single_token_still_dispatches_to_prompt() {
-    let _clean = CleanConfig::enter();
-    // #140: Guard against test pollution — isolate cwd + env so this test
-    // doesn't pick up a stale .ene/settings.json from other tests that
-    // may have set `permissionMode: acceptEdits` in a shared cwd.
-    let _guard = env_lock();
-    let root = temp_dir();
-    let cwd = root.join("project");
-    std::fs::create_dir_all(&cwd).expect("project dir should exist");
-    let result = with_current_dir(&cwd, || {
-        parse_args(&["PARITY_SCENARIO:bash_permission_prompt_approved".to_string()])
-            .expect("scenario token should still dispatch to prompt")
-    });
-    assert_eq!(
-        result,
-        CliAction::Prompt {
-            prompt: "PARITY_SCENARIO:bash_permission_prompt_approved".to_string(),
-            model: DEFAULT_MODEL.to_string(),
-            output_format: CliOutputFormat::Text,
-            allowed_tools: None,
-            permission_mode: PermissionMode::WorkspaceWrite,
-            compact: false,
-            base_commit: None,
-            reasoning_effort: None,
-            allow_broad_cwd: false,
-        }
-    );
 }
 
 #[test]
@@ -2999,129 +1372,6 @@ fn formats_namespaced_omc_slash_command_with_contract_guidance() {
     assert!(report.contains("plugin slash commands"));
     assert!(report.contains("statusline"));
     assert!(report.contains("session hooks"));
-}
-
-#[test]
-fn parses_resume_flag_with_slash_command() {
-    let _guard = env_lock();
-    let args = vec![
-        "--resume".to_string(),
-        "session.jsonl".to_string(),
-        "/compact".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("session.jsonl"),
-            commands: vec!["/compact".to_string()],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_resume_flag_without_path_as_latest_session() {
-    let _guard = env_lock();
-    assert_eq!(
-        parse_args(&["--resume".to_string()]).expect("args should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("latest"),
-            commands: vec![],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
-    assert_eq!(
-        parse_args(&["--resume".to_string(), "/status".to_string()])
-            .expect("resume shortcut should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("latest"),
-            commands: vec!["/status".to_string()],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_resume_flag_with_multiple_slash_commands() {
-    let _guard = env_lock();
-    let args = vec![
-        "--resume".to_string(),
-        "session.jsonl".to_string(),
-        "/status".to_string(),
-        "/compact".to_string(),
-        "/cost".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("session.jsonl"),
-            commands: vec![
-                "/status".to_string(),
-                "/compact".to_string(),
-                "/cost".to_string(),
-            ],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn rejects_unknown_options_with_helpful_guidance() {
-    let _guard = env_lock();
-    let error = parse_args(&["--resum".to_string()]).expect_err("unknown option should fail");
-    assert!(error.contains("unknown option: --resum"));
-    assert!(error.contains("Did you mean --resume?"));
-    assert!(error.contains("ene --help"));
-}
-
-#[test]
-fn parses_resume_flag_with_slash_command_arguments() {
-    let _guard = env_lock();
-    let args = vec![
-        "--resume".to_string(),
-        "session.jsonl".to_string(),
-        "/export".to_string(),
-        "notes.txt".to_string(),
-        "/clear".to_string(),
-        "--confirm".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("session.jsonl"),
-            commands: vec![
-                "/export notes.txt".to_string(),
-                "/clear --confirm".to_string(),
-            ],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
-}
-
-#[test]
-fn parses_resume_flag_with_absolute_export_path() {
-    let _guard = env_lock();
-    let args = vec![
-        "--resume".to_string(),
-        "session.jsonl".to_string(),
-        "/export".to_string(),
-        "/tmp/notes.txt".to_string(),
-        "/status".to_string(),
-    ];
-    assert_eq!(
-        parse_args(&args).expect("args should parse"),
-        CliAction::ResumeSession {
-            session_path: PathBuf::from("session.jsonl"),
-            commands: vec!["/export /tmp/notes.txt".to_string(), "/status".to_string()],
-            output_format: CliOutputFormat::Text,
-            allow_broad_cwd: false,
-        }
-    );
 }
 
 #[test]
@@ -5583,6 +3833,260 @@ fn build_runtime_plugin_state_merges_plugin_hooks_into_runtime_features() {
 }
 
 #[test]
+fn build_runtime_plugin_state_surfaces_unsupported_mcp_servers_structurally() {
+    let config_home = temp_dir();
+    let workspace = temp_dir();
+    fs::create_dir_all(&config_home).expect("config home");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::write(
+        config_home.join("settings.json"),
+        r#"{
+              "mcpServers": {
+                "remote": {
+                  "type": "ws",
+                  "url": "wss://example.test/mcp"
+                }
+              }
+            }"#,
+    )
+    .expect("write mcp settings");
+
+    let loader = ConfigLoader::new(&workspace, &config_home);
+    let runtime_config = loader.load().expect("runtime config should load");
+    let state = build_runtime_plugin_state_with_loader(&workspace, &loader, &runtime_config)
+        .expect("runtime plugin state should load");
+    let mut executor = CliToolExecutor::new(
+        None,
+        false,
+        state.tool_registry.clone(),
+        state.mcp_state.clone(),
+    );
+
+    let search_output = executor
+        .execute("ToolSearch", r#"{"query":"remote","max_results":5}"#)
+        .expect("tool search should execute");
+    let search_json: serde_json::Value =
+        serde_json::from_str(&search_output).expect("search output should be json");
+    assert_eq!(search_json["pending_mcp_servers"][0], "remote");
+    assert_eq!(
+        search_json["mcp_degraded"]["failed_servers"][0]["server_name"],
+        "remote"
+    );
+    assert_eq!(
+        search_json["mcp_degraded"]["failed_servers"][0]["phase"],
+        "server_registration"
+    );
+    assert_eq!(
+        search_json["mcp_degraded"]["failed_servers"][0]["error"]["context"]["transport"],
+        "ws"
+    );
+
+    let _ = fs::remove_dir_all(config_home);
+    let _ = fs::remove_dir_all(workspace);
+}
+
+#[test]
+fn build_runtime_runs_plugin_lifecycle_init_and_shutdown() {
+    // Serialize access to process-wide env vars so parallel tests that
+    // set/remove ANTHROPIC_API_KEY do not race with this test.
+    let _guard = env_lock();
+    let config_home = temp_dir();
+    // Inject a dummy API key so runtime construction succeeds without real credentials.
+    // This test only exercises plugin lifecycle (init/shutdown), never calls the API.
+    std::env::set_var("ANTHROPIC_API_KEY", "test-dummy-key-for-plugin-lifecycle");
+    let workspace = temp_dir();
+    let source_root = temp_dir();
+    fs::create_dir_all(&config_home).expect("config home");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::create_dir_all(&source_root).expect("source root");
+    write_plugin_fixture(&source_root, "lifecycle-runtime-demo", false, true);
+
+    let mut manager = PluginManager::new(PluginManagerConfig::new(&config_home));
+    let install = manager
+        .install(source_root.to_str().expect("utf8 source path"))
+        .expect("plugin install should succeed");
+    let log_path = install.install_path.join("lifecycle.log");
+    let loader = ConfigLoader::new(&workspace, &config_home);
+    let runtime_config = loader.load().expect("runtime config should load");
+    let runtime_plugin_state =
+        build_runtime_plugin_state_with_loader(&workspace, &loader, &runtime_config)
+            .expect("plugin state should load");
+    let mut runtime = build_runtime_with_plugin_state(
+        Session::new(),
+        "runtime-plugin-lifecycle",
+        DEFAULT_MODEL.to_string(),
+        false,
+        None,
+        PermissionMode::DangerFullAccess,
+        runtime_plugin_state,
+    )
+    .expect("runtime should build");
+
+    assert_eq!(
+        fs::read_to_string(&log_path).expect("init log should exist"),
+        "init\n"
+    );
+
+    runtime
+        .shutdown_plugins()
+        .expect("plugin shutdown should succeed");
+
+    assert_eq!(
+        fs::read_to_string(&log_path).expect("shutdown log should exist"),
+        "init\nshutdown\n"
+    );
+
+    let _ = fs::remove_dir_all(config_home);
+    let _ = fs::remove_dir_all(workspace);
+    let _ = fs::remove_dir_all(source_root);
+    std::env::remove_var("ANTHROPIC_API_KEY");
+}
+
+#[test]
+fn stub_commands_absent_from_repl_completions() {
+    let candidates =
+        slash_command_completion_candidates_with_sessions("claude-3-5-sonnet", None, vec![]);
+    for stub in STUB_COMMANDS {
+        let with_slash = format!("/{stub}");
+        assert!(
+            !candidates.contains(&with_slash),
+            "stub command {with_slash} should not appear in REPL completions"
+        );
+    }
+}
+
+#[test]
+fn stub_commands_absent_from_resume_safe_help() {
+    let mut help = Vec::new();
+    print_help_to(&mut help).expect("help should render");
+    let help = String::from_utf8(help).expect("help should be utf8");
+    let resume_line = help
+        .lines()
+        .find(|line| line.starts_with("Resume-safe commands:"))
+        .expect("resume-safe command line should exist");
+    let resume_roots = resume_line
+        .trim_start_matches("Resume-safe commands:")
+        .split(',')
+        .filter_map(|entry| entry.trim().strip_prefix('/'))
+        .filter_map(|entry| entry.split_whitespace().next())
+        .collect::<Vec<_>>();
+
+    for stub in STUB_COMMANDS {
+        assert!(
+            !resume_roots.contains(stub),
+            "stub command /{stub} should not appear in resume-safe command list"
+        );
+    }
+
+    assert!(resume_roots.contains(&"status"));
+}
+
+#[test]
+fn diff_roots_list_each_repository_of_a_multi_repo_folder_once() {
+    let root = std::env::temp_dir().join(format!("ene-diff-roots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for name in ["api", "web"] {
+        let repo = root.join(name);
+        std::fs::create_dir_all(&repo).expect("repo dir");
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .expect("git init");
+        assert!(status.success());
+    }
+    std::fs::create_dir_all(root.join("notes")).expect("plain dir");
+
+    let roots = crate::live_reports::diff_roots(&root, &[root.join("web")]);
+    let labels = roots
+        .iter()
+        .map(|(label, _)| label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, vec!["api", "web"]);
+
+    let inside = crate::live_reports::diff_roots(&root.join("api"), &[]);
+    assert_eq!(inside.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn completion_offers_values_from_argument_hints() {
+    assert_eq!(
+        crate::tool_display::hint_values(Some("[low|medium|high]")),
+        vec!["low", "medium", "high"]
+    );
+    assert!(crate::tool_display::hint_values(Some("<path>")).is_empty());
+    assert_eq!(
+        crate::tool_display::hint_values(Some("[list|show <name>|edit [user|auto]|a=b ...|model]")),
+        vec!["list", "show", "edit", "edit user", "edit auto"]
+    );
+    let candidates = slash_command_completion_candidates_with_sessions("sonnet", None, Vec::new());
+    for expected in [
+        "/effort high",
+        "/tui fullscreen",
+        "/color blue",
+        "/advisor off",
+    ] {
+        assert!(
+            candidates.iter().any(|c| c == expected),
+            "missing {expected}"
+        );
+    }
+}
+
+#[test]
+fn mcp_add_json_writes_the_server_into_the_scope_file() {
+    let dir = std::env::temp_dir().join(format!("ene-mcp-add-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let message = crate::live_reports::mcp_add_json(
+        r#" github {"command": "gh-mcp", "args": ["--stdio"]}"#,
+        &dir,
+        || unreachable!(),
+    )
+    .expect("add");
+    assert!(message.starts_with("Added"));
+    let message = crate::live_reports::mcp_add_json(" --scope project docs -", &dir, || {
+        Ok(r#"{"url": "https://example.com/mcp"}"#.to_string())
+    })
+    .expect("add from stdin");
+    assert!(message.contains("settings.json"));
+    let local: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(".ene/settings.local.json")).expect("local"),
+    )
+    .expect("json");
+    assert_eq!(local["mcpServers"]["github"]["args"][0], "--stdio");
+    assert!(crate::live_reports::mcp_add_json(" bad {}", &dir, || unreachable!()).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_prompts_become_skills_with_arguments() {
+    let list = serde_json::json!({"prompts": [
+        {"name": "review", "description": "Review a PR", "arguments": [{"name": "pr"}, {"name": "focus"}]},
+        {"name": "standup"}
+    ]});
+    let skills = crate::mcp_state::parse_prompt_list("github", &list);
+    assert_eq!(skills[0].qualified(), "github:review");
+    assert_eq!(skills[0].arguments, vec!["pr", "focus"]);
+    let names = skills[0].arguments.clone();
+    let pairs = crate::mcp_state::prompt_arguments(&names, "pr=12 focus=auth");
+    assert_eq!(pairs["pr"], "12");
+    let whole = crate::mcp_state::prompt_arguments(&names, "12 and the auth code");
+    assert_eq!(whole["pr"], "12 and the auth code");
+    let text = crate::mcp_state::prompt_text(&serde_json::json!({"messages": [
+        {"role": "user", "content": {"type": "text", "text": "Review PR 12"}}
+    ]}));
+    assert_eq!(text, "Review PR 12");
+}
+
+#[test]
+fn tool_results_without_image_lines_draw_no_images() {
+    assert!(crate::tool_display::tool_result_images("{\"ok\": true}").is_none());
+    assert!(crate::tool_display::tool_result_images("ene-image:   ").is_none());
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn build_runtime_plugin_state_discovers_mcp_tools_and_surfaces_pending_servers() {
     let config_home = temp_dir();
@@ -5698,334 +4202,4 @@ fn build_runtime_plugin_state_discovers_mcp_tools_and_surfaces_pending_servers()
 
     let _ = fs::remove_dir_all(config_home);
     let _ = fs::remove_dir_all(workspace);
-}
-
-#[test]
-fn build_runtime_plugin_state_surfaces_unsupported_mcp_servers_structurally() {
-    let config_home = temp_dir();
-    let workspace = temp_dir();
-    fs::create_dir_all(&config_home).expect("config home");
-    fs::create_dir_all(&workspace).expect("workspace");
-    fs::write(
-        config_home.join("settings.json"),
-        r#"{
-              "mcpServers": {
-                "remote": {
-                  "type": "ws",
-                  "url": "wss://example.test/mcp"
-                }
-              }
-            }"#,
-    )
-    .expect("write mcp settings");
-
-    let loader = ConfigLoader::new(&workspace, &config_home);
-    let runtime_config = loader.load().expect("runtime config should load");
-    let state = build_runtime_plugin_state_with_loader(&workspace, &loader, &runtime_config)
-        .expect("runtime plugin state should load");
-    let mut executor = CliToolExecutor::new(
-        None,
-        false,
-        state.tool_registry.clone(),
-        state.mcp_state.clone(),
-    );
-
-    let search_output = executor
-        .execute("ToolSearch", r#"{"query":"remote","max_results":5}"#)
-        .expect("tool search should execute");
-    let search_json: serde_json::Value =
-        serde_json::from_str(&search_output).expect("search output should be json");
-    assert_eq!(search_json["pending_mcp_servers"][0], "remote");
-    assert_eq!(
-        search_json["mcp_degraded"]["failed_servers"][0]["server_name"],
-        "remote"
-    );
-    assert_eq!(
-        search_json["mcp_degraded"]["failed_servers"][0]["phase"],
-        "server_registration"
-    );
-    assert_eq!(
-        search_json["mcp_degraded"]["failed_servers"][0]["error"]["context"]["transport"],
-        "ws"
-    );
-
-    let _ = fs::remove_dir_all(config_home);
-    let _ = fs::remove_dir_all(workspace);
-}
-
-#[test]
-fn build_runtime_runs_plugin_lifecycle_init_and_shutdown() {
-    // Serialize access to process-wide env vars so parallel tests that
-    // set/remove ANTHROPIC_API_KEY do not race with this test.
-    let _guard = env_lock();
-    let config_home = temp_dir();
-    // Inject a dummy API key so runtime construction succeeds without real credentials.
-    // This test only exercises plugin lifecycle (init/shutdown), never calls the API.
-    std::env::set_var("ANTHROPIC_API_KEY", "test-dummy-key-for-plugin-lifecycle");
-    let workspace = temp_dir();
-    let source_root = temp_dir();
-    fs::create_dir_all(&config_home).expect("config home");
-    fs::create_dir_all(&workspace).expect("workspace");
-    fs::create_dir_all(&source_root).expect("source root");
-    write_plugin_fixture(&source_root, "lifecycle-runtime-demo", false, true);
-
-    let mut manager = PluginManager::new(PluginManagerConfig::new(&config_home));
-    let install = manager
-        .install(source_root.to_str().expect("utf8 source path"))
-        .expect("plugin install should succeed");
-    let log_path = install.install_path.join("lifecycle.log");
-    let loader = ConfigLoader::new(&workspace, &config_home);
-    let runtime_config = loader.load().expect("runtime config should load");
-    let runtime_plugin_state =
-        build_runtime_plugin_state_with_loader(&workspace, &loader, &runtime_config)
-            .expect("plugin state should load");
-    let mut runtime = build_runtime_with_plugin_state(
-        Session::new(),
-        "runtime-plugin-lifecycle",
-        DEFAULT_MODEL.to_string(),
-        false,
-        None,
-        PermissionMode::DangerFullAccess,
-        runtime_plugin_state,
-    )
-    .expect("runtime should build");
-
-    assert_eq!(
-        fs::read_to_string(&log_path).expect("init log should exist"),
-        "init\n"
-    );
-
-    runtime
-        .shutdown_plugins()
-        .expect("plugin shutdown should succeed");
-
-    assert_eq!(
-        fs::read_to_string(&log_path).expect("shutdown log should exist"),
-        "init\nshutdown\n"
-    );
-
-    let _ = fs::remove_dir_all(config_home);
-    let _ = fs::remove_dir_all(workspace);
-    let _ = fs::remove_dir_all(source_root);
-    std::env::remove_var("ANTHROPIC_API_KEY");
-}
-
-#[test]
-fn rejects_invalid_reasoning_effort_value() {
-    let _guard = env_lock();
-    let err = parse_args(&[
-        "--reasoning-effort".to_string(),
-        "turbo".to_string(),
-        "prompt".to_string(),
-        "hello".to_string(),
-    ])
-    .unwrap_err();
-    assert!(
-        err.contains("invalid value for --reasoning-effort"),
-        "unexpected error: {err}"
-    );
-    assert!(err.contains("turbo"), "unexpected error: {err}");
-}
-
-#[test]
-fn accepts_valid_reasoning_effort_values() {
-    let _guard = env_lock();
-    for value in ["low", "medium", "high"] {
-        let result = parse_args(&[
-            "--reasoning-effort".to_string(),
-            value.to_string(),
-            "prompt".to_string(),
-            "hello".to_string(),
-        ]);
-        assert!(
-            result.is_ok(),
-            "--reasoning-effort {value} should be accepted, got: {result:?}"
-        );
-        if let Ok(CliAction::Prompt {
-            reasoning_effort, ..
-        }) = result
-        {
-            assert_eq!(reasoning_effort.as_deref(), Some(value));
-        }
-    }
-}
-
-#[test]
-fn stub_commands_absent_from_repl_completions() {
-    let candidates =
-        slash_command_completion_candidates_with_sessions("claude-3-5-sonnet", None, vec![]);
-    for stub in STUB_COMMANDS {
-        let with_slash = format!("/{stub}");
-        assert!(
-            !candidates.contains(&with_slash),
-            "stub command {with_slash} should not appear in REPL completions"
-        );
-    }
-}
-
-#[test]
-fn stub_commands_absent_from_resume_safe_help() {
-    let mut help = Vec::new();
-    print_help_to(&mut help).expect("help should render");
-    let help = String::from_utf8(help).expect("help should be utf8");
-    let resume_line = help
-        .lines()
-        .find(|line| line.starts_with("Resume-safe commands:"))
-        .expect("resume-safe command line should exist");
-    let resume_roots = resume_line
-        .trim_start_matches("Resume-safe commands:")
-        .split(',')
-        .filter_map(|entry| entry.trim().strip_prefix('/'))
-        .filter_map(|entry| entry.split_whitespace().next())
-        .collect::<Vec<_>>();
-
-    for stub in STUB_COMMANDS {
-        assert!(
-            !resume_roots.contains(stub),
-            "stub command /{stub} should not appear in resume-safe command list"
-        );
-    }
-
-    assert!(resume_roots.contains(&"status"));
-}
-
-#[test]
-fn web_flag_and_subcommand_parse_their_options() {
-    let args = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
-    match parse_args(&args(&["--web"])).expect("--web parses") {
-        CliAction::Web { options } => assert_eq!(options, ene_web::WebOptions::default()),
-        other => panic!("expected web, got {other:?}"),
-    }
-    match parse_args(&args(&[
-        "web",
-        "--port",
-        "9000",
-        "--host",
-        "0.0.0.0",
-        "--no-open",
-    ]))
-    .expect("web options parse")
-    {
-        CliAction::Web { options } => {
-            assert_eq!(options.port, Some(9000));
-            assert!(options.host.is_unspecified());
-            assert!(!options.open);
-        }
-        other => panic!("expected web, got {other:?}"),
-    }
-    match parse_args(&args(&["--web", "--port=8800"])).expect("inline value parses") {
-        CliAction::Web { options } => assert_eq!(options.port, Some(8800)),
-        other => panic!("expected web, got {other:?}"),
-    }
-    assert!(parse_args(&args(&["--web", "--port", "nope"])).is_err());
-    assert!(parse_args(&args(&["--web", "--bogus"])).is_err());
-    assert_eq!(
-        parse_args(&args(&["--run-due-tasks"])).expect("timer flag parses"),
-        CliAction::RunDueTasks
-    );
-}
-
-#[test]
-fn diff_roots_list_each_repository_of_a_multi_repo_folder_once() {
-    let root = std::env::temp_dir().join(format!("ene-diff-roots-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for name in ["api", "web"] {
-        let repo = root.join(name);
-        std::fs::create_dir_all(&repo).expect("repo dir");
-        let status = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&repo)
-            .status()
-            .expect("git init");
-        assert!(status.success());
-    }
-    std::fs::create_dir_all(root.join("notes")).expect("plain dir");
-
-    let roots = crate::live_reports::diff_roots(&root, &[root.join("web")]);
-    let labels = roots
-        .iter()
-        .map(|(label, _)| label.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(labels, vec!["api", "web"]);
-
-    let inside = crate::live_reports::diff_roots(&root.join("api"), &[]);
-    assert_eq!(inside.len(), 1);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn completion_offers_values_from_argument_hints() {
-    assert_eq!(
-        crate::tool_display::hint_values(Some("[low|medium|high]")),
-        vec!["low", "medium", "high"]
-    );
-    assert!(crate::tool_display::hint_values(Some("<path>")).is_empty());
-    assert_eq!(
-        crate::tool_display::hint_values(Some("[list|show <name>|edit [user|auto]|a=b ...|model]")),
-        vec!["list", "show", "edit", "edit user", "edit auto"]
-    );
-    let candidates = slash_command_completion_candidates_with_sessions("sonnet", None, Vec::new());
-    for expected in [
-        "/effort high",
-        "/tui fullscreen",
-        "/color blue",
-        "/advisor off",
-    ] {
-        assert!(
-            candidates.iter().any(|c| c == expected),
-            "missing {expected}"
-        );
-    }
-}
-
-#[test]
-fn mcp_add_json_writes_the_server_into_the_scope_file() {
-    let dir = std::env::temp_dir().join(format!("ene-mcp-add-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
-    let message = crate::live_reports::mcp_add_json(
-        r#" github {"command": "gh-mcp", "args": ["--stdio"]}"#,
-        &dir,
-        || unreachable!(),
-    )
-    .expect("add");
-    assert!(message.starts_with("Added"));
-    let message = crate::live_reports::mcp_add_json(" --scope project docs -", &dir, || {
-        Ok(r#"{"url": "https://example.com/mcp"}"#.to_string())
-    })
-    .expect("add from stdin");
-    assert!(message.contains("settings.json"));
-    let local: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join(".ene/settings.local.json")).expect("local"),
-    )
-    .expect("json");
-    assert_eq!(local["mcpServers"]["github"]["args"][0], "--stdio");
-    assert!(crate::live_reports::mcp_add_json(" bad {}", &dir, || unreachable!()).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn mcp_prompts_become_skills_with_arguments() {
-    let list = serde_json::json!({"prompts": [
-        {"name": "review", "description": "Review a PR", "arguments": [{"name": "pr"}, {"name": "focus"}]},
-        {"name": "standup"}
-    ]});
-    let skills = crate::mcp_state::parse_prompt_list("github", &list);
-    assert_eq!(skills[0].qualified(), "github:review");
-    assert_eq!(skills[0].arguments, vec!["pr", "focus"]);
-    let names = skills[0].arguments.clone();
-    let pairs = crate::mcp_state::prompt_arguments(&names, "pr=12 focus=auth");
-    assert_eq!(pairs["pr"], "12");
-    let whole = crate::mcp_state::prompt_arguments(&names, "12 and the auth code");
-    assert_eq!(whole["pr"], "12 and the auth code");
-    let text = crate::mcp_state::prompt_text(&serde_json::json!({"messages": [
-        {"role": "user", "content": {"type": "text", "text": "Review PR 12"}}
-    ]}));
-    assert_eq!(text, "Review PR 12");
-}
-
-#[test]
-fn tool_results_without_image_lines_draw_no_images() {
-    assert!(crate::tool_display::tool_result_images("{\"ok\": true}").is_none());
-    assert!(crate::tool_display::tool_result_images("ene-image:   ").is_none());
 }

@@ -40,7 +40,7 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
 
         // Pause the keyboard watcher before showing the question, so an
         // answer typed right away is read here instead of being queued.
-        let _keys_paused = runtime::turn_keys::pause();
+        let _keys_paused = crate::turn_keys::pause();
         let always_label = if runtime::is_host_execution_request(&request.tool_name, &request.input)
         {
             "this exact host command and working directory"
@@ -56,7 +56,7 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
                 },
             )
         };
-        if io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal() {
+        if io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal() {
             render::stop_thinking();
             let prompt = approval_request(request, command.as_deref(), always_label);
             return match approval::ask(prompt) {

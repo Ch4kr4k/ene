@@ -8,7 +8,7 @@ Virtual Cargo workspace (resolver 2, edition 2021) housing 16 crates that compos
 
 | Crate | Kind | Purpose |
 |---|---|---|
-| `rusty-claude-cli` | bin (`ene`) | The `ene` binary: a thin `main` over `ene-tui`, plus the black-box tests. Package name ≠ binary name. |
+| `rusty-claude-cli` | bin (`ene`) | The `ene` binary: argument parsing (`cli_args.rs`) over `ene-tui`, plus the black-box tests. Package name ≠ binary name. |
 | `ene-tui` | lib | The command line and terminal UI: argument parsing, subcommands, REPL, rendering, input, desktop/ACP agent. |
 | `ene-session` | lib | One chat without a terminal, shared by the REPL, the web app and editors: `Chat` (`chat.rs`: session, runtime, settings), its turns (`turns.rs`), tool execution and what the model gets back, MCP state, hooks, fallbacks, system prompt. It reaches the user only through the `FrontEnd` trait (`front_end.rs`), implemented by `terminal.rs` and `desktop_agent.rs` in `ene-tui` |
 | `ene-analog` | lib+bin | Alternate entry point; depends on api + runtime only. |
@@ -43,7 +43,7 @@ Workspace lints (all crates opt in via `[lints] workspace = true`):
 
 No `rustfmt.toml` or `clippy.toml`. Stock defaults only.
 
-TUI rule: formatting fns take `&mut impl Write` where practical. The REPL editor (`input.rs`), streaming renderer (`render.rs`) and turn status line (`runtime/src/turn_keys.rs`) do write ANSI sequences directly; keep new terminal code within those modules.
+TUI rule: formatting fns take `&mut impl Write` where practical. The REPL editor (`input.rs`), streaming renderer (`render.rs`) and turn status line (`turn_keys.rs`) do write ANSI sequences directly; keep new terminal code within those modules.
 
 Library crates don't carry the `ene-` prefix. Binary crates do (except legacy `rusty-claude-cli`).
 

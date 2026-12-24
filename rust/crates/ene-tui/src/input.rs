@@ -28,13 +28,13 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use crate::turn_keys::{screen, side, Scroll};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
     KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEventKind,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::{execute, terminal};
-use runtime::turn_keys::{screen, side, Scroll};
 
 use crate::keybindings::{Binding, Chord};
 use crate::prompt_images;
@@ -189,11 +189,11 @@ impl LineEditor {
         self.completions = normalize_completions(completions);
         self.commands = menu_commands(&self.completions);
         // The same `/` menu while typing during a reply.
-        runtime::turn_keys::set_command_menu(self.commands.clone());
+        crate::turn_keys::set_command_menu(self.commands.clone());
     }
 
     pub fn read_line(&mut self) -> io::Result<ReadOutcome> {
-        if !io::stdin().is_terminal() || !runtime::turn_keys::stdout_is_terminal() {
+        if !io::stdin().is_terminal() || !crate::turn_keys::stdout_is_terminal() {
             return self.read_line_fallback();
         }
         if !cfg!(test) {
@@ -221,7 +221,7 @@ impl LineEditor {
             old_rows: 1,
             ..EditState::default()
         };
-        let type_ahead = runtime::turn_keys::take_type_ahead();
+        let type_ahead = crate::turn_keys::take_type_ahead();
         self.insert_text(type_ahead.trim_end_matches('\n'));
         if let Some(draft) = self.draft.take() {
             self.insert_text(&draft);
@@ -257,7 +257,7 @@ impl LineEditor {
                 crate::session_hooks::waited(waiting_since.elapsed());
                 // A pane's button sent something: it runs next, and what is
                 // typed comes back after it.
-                if runtime::turn_keys::queued_count() > 0 && self.state.search.is_none() {
+                if crate::turn_keys::queued_count() > 0 && self.state.search.is_none() {
                     let typed = self.state.expanded_text();
                     self.draft = (!typed.trim().is_empty()).then_some(typed);
                     self.erase()?;
@@ -771,11 +771,11 @@ impl LineEditor {
             // Shift+Tab: the next permission mode. Only the status line under
             // the box changes; the draft and the cursor stay. The REPL switches
             // the mode when this prompt returns (turn_keys::take_mode_presses).
-            KeyCode::BackTab => runtime::turn_keys::note_idle_mode_press(),
+            KeyCode::BackTab => crate::turn_keys::note_idle_mode_press(),
             // Shift+Up/Down: more or less reasoning effort, shown in the
             // status line and applied the same way.
-            KeyCode::Up if shift && !ctrl && !alt => runtime::turn_keys::note_effort_step(1),
-            KeyCode::Down if shift && !ctrl && !alt => runtime::turn_keys::note_effort_step(-1),
+            KeyCode::Up if shift && !ctrl && !alt => crate::turn_keys::note_effort_step(1),
+            KeyCode::Down if shift && !ctrl && !alt => crate::turn_keys::note_effort_step(-1),
             // Ctrl+_ (which terminals also send as Ctrl+7 or Ctrl+/) and
             // Ctrl+Z take back the last change.
             KeyCode::Char('_' | '-' | '/' | '7' | 'z') if ctrl => state.undo(),
@@ -941,7 +941,7 @@ impl LineEditor {
             .map(|(offset, &index)| {
                 let (name, description) = &self.commands[index];
                 let selected = state.menu_top + offset == state.menu_index;
-                let line = runtime::turn_keys::menu_row(name, description, selected);
+                let line = crate::turn_keys::menu_row(name, description, selected);
                 (truncate_to_width(&line, width - 1), selected)
             })
             .collect::<Vec<_>>();
@@ -1024,15 +1024,15 @@ impl LineEditor {
         }
         for (line, selected) in self.menu_lines(width) {
             let style = if selected {
-                runtime::turn_keys::ACCENT_SGR
+                crate::turn_keys::ACCENT_SGR
             } else {
-                runtime::turn_keys::DIM_SGR
+                crate::turn_keys::DIM_SGR
             };
             out.push_str(&paint(colored, style, &line));
             out.push_str("\r\n\x1b[K");
             head_rows += 1;
         }
-        out.push_str(&runtime::turn_keys::rule_line(width, colored));
+        out.push_str(&crate::turn_keys::rule_line(width, colored));
         out.push_str("\r\n\x1b[K");
         head_rows += 1;
 
@@ -1088,9 +1088,9 @@ impl LineEditor {
         }
         // The box's bottom rule, then the status line.
         out.push_str("\r\n\x1b[K");
-        out.push_str(&runtime::turn_keys::rule_line(width, colored));
+        out.push_str(&crate::turn_keys::rule_line(width, colored));
         out.push_str("\r\n\x1b[K");
-        out.push_str(&runtime::turn_keys::footer_status_line(width, colored));
+        out.push_str(&crate::turn_keys::footer_status_line(width, colored));
         end_row += 2;
 
         let (mut cursor_row, mut cursor_col) =
@@ -1523,7 +1523,7 @@ impl Style {
     fn sgr(self) -> &'static str {
         match self {
             Self::Plain => "\x1b[0m",
-            Self::Command => runtime::turn_keys::COMMAND_SGR,
+            Self::Command => crate::turn_keys::COMMAND_SGR,
             Self::Mention => "\x1b[0;34m",
             Self::Code => "\x1b[0;32m",
             Self::Bold => "\x1b[0;1m",
@@ -1558,7 +1558,7 @@ fn highlight(buf: &[char]) -> Vec<Style> {
         }
         line_start = line_end + 1;
     }
-    let command = runtime::turn_keys::command_len(buf);
+    let command = crate::turn_keys::command_len(buf);
     styles[..command].fill(Style::Command);
     styles
 }
@@ -1691,7 +1691,7 @@ pub(crate) fn submitted_rows(prompt: &str, text: &str, width: usize, colored: bo
             // A slash command keeps the colour it was typed in.
             let chars: Vec<char> = line.chars().collect();
             let command = if index == 0 {
-                runtime::turn_keys::command_len(&chars)
+                crate::turn_keys::command_len(&chars)
             } else {
                 0
             };
@@ -1706,7 +1706,7 @@ pub(crate) fn submitted_rows(prompt: &str, text: &str, width: usize, colored: bo
             };
             rows.push(format!(
                 "{background}{}{mark}{foreground}{line}{}\x1b[0m",
-                runtime::turn_keys::DIM_SGR,
+                crate::turn_keys::DIM_SGR,
                 " ".repeat(width.saturating_sub(used))
             ));
         } else {
@@ -1719,7 +1719,7 @@ pub(crate) fn submitted_rows(prompt: &str, text: &str, width: usize, colored: bo
 
 /// The `❯` in the session's `/color`.
 fn prompt_style() -> String {
-    runtime::turn_keys::prompt_mark_sgr()
+    crate::turn_keys::prompt_mark_sgr()
 }
 
 /// `text` in lines of at most `width` columns, broken at spaces where there
@@ -1843,7 +1843,7 @@ fn sideways_wheel(event: &Event) -> Option<(isize, usize, usize)> {
     let Event::Mouse(mouse) = event else {
         return None;
     };
-    let step = runtime::turn_keys::SIDEWAYS_COLS;
+    let step = crate::turn_keys::SIDEWAYS_COLS;
     let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
     let cols = match mouse.kind {
         MouseEventKind::ScrollLeft => -step,
@@ -1859,8 +1859,8 @@ fn sideways_wheel(event: &Event) -> Option<(isize, usize, usize)> {
 fn scroll_for(event: &Event) -> Option<Scroll> {
     match event {
         Event::Mouse(mouse) => match mouse.kind {
-            MouseEventKind::ScrollUp => Some(Scroll::Up(runtime::turn_keys::wheel_rows())),
-            MouseEventKind::ScrollDown => Some(Scroll::Down(runtime::turn_keys::wheel_rows())),
+            MouseEventKind::ScrollUp => Some(Scroll::Up(crate::turn_keys::wheel_rows())),
+            MouseEventKind::ScrollDown => Some(Scroll::Down(crate::turn_keys::wheel_rows())),
             _ => None,
         },
         Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -1892,7 +1892,7 @@ impl TerminalModeGuard {
         let keyboard_enhanced = *SUPPORTS_ENHANCEMENT
             .get_or_init(|| terminal::supports_keyboard_enhancement().unwrap_or(false));
         // The turn's key watcher uses it too, for Ctrl+Enter.
-        runtime::turn_keys::set_keyboard_enhancement(keyboard_enhanced);
+        crate::turn_keys::set_keyboard_enhancement(keyboard_enhanced);
         if keyboard_enhanced {
             let _ = execute!(
                 stdout,
@@ -2156,7 +2156,7 @@ mod tests {
 
     #[test]
     fn shift_tab_keeps_the_prompt_open_and_counts_the_press() {
-        let _ = runtime::turn_keys::take_mode_presses();
+        let _ = crate::turn_keys::take_mode_presses();
         let mut editor = editor();
         type_text(&mut editor, "half typed");
         assert_eq!(
@@ -2165,7 +2165,7 @@ mod tests {
         );
         press(&mut editor, KeyCode::BackTab, KeyModifiers::SHIFT);
         assert_eq!(editor.state.buf.iter().collect::<String>(), "half typed");
-        assert_eq!(runtime::turn_keys::take_mode_presses(), 2);
+        assert_eq!(crate::turn_keys::take_mode_presses(), 2);
     }
 
     #[test]

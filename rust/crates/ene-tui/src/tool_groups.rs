@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
-use runtime::turn_keys::screen;
+use crate::turn_keys::screen;
 
 use crate::render::MarginWriter;
 use crate::tool_display::{

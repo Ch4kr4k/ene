@@ -40,6 +40,8 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", default-features = false, features = ["fs"] }
+# Safe dup/dup2 for passing the turn's output through the live block.
+rustix = { version = "1", features = ["stdio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Reads the Wayland clipboard where `wl-paste` is not installed (containers).

@@ -204,7 +204,7 @@ pub(crate) fn focus_tool_summary(name: &str, input: &str, ok: bool) -> String {
 pub(crate) fn format_tool_call_start(name: &str, input: &str) -> String {
     let (label, mut detail) = tool_call_parts(name, input);
     let title = tool_display_title(label);
-    if matches!(label, "read" | "write" | "edit") && runtime::turn_keys::screen::active() {
+    if matches!(label, "read" | "write" | "edit") && crate::turn_keys::screen::active() {
         let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
         detail = file_link(&extract_tool_path(&parsed), &detail);
     }
@@ -1014,7 +1014,7 @@ pub(crate) const EXPAND_HINT: &str = "(ctrl+o to expand)";
 /// mode, or when nothing was cut, just the short form.
 pub(crate) fn foldable(render: impl Fn() -> String) -> (String, Option<String>) {
     let brief = render();
-    if !runtime::turn_keys::screen::active() {
+    if !crate::turn_keys::screen::active() {
         return (brief, None);
     }
     let full = render_full(render);
@@ -1043,7 +1043,7 @@ pub(crate) fn write_fold(
     full: Option<&str>,
     live: bool,
 ) -> io::Result<()> {
-    use runtime::turn_keys::screen;
+    use crate::turn_keys::screen;
     let Some(full) = full else {
         writeln!(out, "{brief}")?;
         return out.flush();

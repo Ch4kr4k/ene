@@ -49,12 +49,12 @@ impl LiveCli {
         config.compact_at = self.compact_at(recovery);
         config.hook_progress = Some(Arc::new(show_hook_progress));
         let history = self.runtime.session().messages.clone();
-        runtime::turn_keys::set_activity_color(&render::activity_color(render::current_theme()));
+        crate::turn_keys::set_activity_color(&render::activity_color(render::current_theme()));
         let abort = runtime::HookAbortSignal::new();
-        let key_watcher = runtime::turn_keys::TurnKeyWatcher::start(abort.clone());
+        let key_watcher = crate::turn_keys::TurnKeyWatcher::start(abort.clone());
         let control = TurnControl {
             abort: Some(abort),
-            queued_prompts: Some(Box::new(runtime::turn_keys::take_queued_for_running_turn)),
+            queued_prompts: Some(Box::new(crate::turn_keys::take_queued_for_running_turn)),
             attachments: self.pending_attachments.clone(),
             // One root thread id per session keeps the system prompt the same
             // from turn to turn, so a local server's prompt cache holds.
@@ -76,7 +76,7 @@ impl LiveCli {
             .run_turn_blocking(&history, input, control, |event| view.show(event));
         view.flush();
         view.group.finish();
-        runtime::turn_keys::set_live_threads(0);
+        crate::turn_keys::set_live_threads(0);
         drop(key_watcher);
         render::stop_thinking();
         let outcome = match result {
@@ -435,7 +435,7 @@ impl TurnView {
                     } else {
                         self.live_children.remove(thread);
                     }
-                    runtime::turn_keys::set_live_threads(self.live_children.len());
+                    crate::turn_keys::set_live_threads(self.live_children.len());
                 }
             }
             EngineEvent::Tool(ToolActivity::Started { .. }) => {}
@@ -459,7 +459,7 @@ impl TurnView {
                     diff_panel::refresh();
                 }
                 // `/btw` answers that came in while the tool ran.
-                runtime::turn_keys::print_side_answers();
+                crate::turn_keys::print_side_answers();
                 render::start_thinking("thinking");
             }
         }
@@ -504,7 +504,7 @@ impl TurnView {
         match event {
             AgentEvent::CompletionStarted => {
                 step_stats::begin_step();
-                runtime::turn_keys::begin_model_request();
+                crate::turn_keys::begin_model_request();
                 render::start_thinking("thinking");
                 self.streaming = false;
                 session_view::note_writing(0);
@@ -512,12 +512,12 @@ impl TurnView {
             AgentEvent::ThinkingChunk { text } => {
                 step_stats::mark_first_token();
                 session_view::note_writing(text.chars().count());
-                runtime::turn_keys::note_reasoning(text.chars().count());
+                crate::turn_keys::note_reasoning(text.chars().count());
             }
             AgentEvent::TextChunk { text } => {
                 step_stats::mark_first_token();
                 session_view::note_writing(text.chars().count());
-                runtime::turn_keys::note_text(text.chars().count());
+                crate::turn_keys::note_text(text.chars().count());
                 if !self.streaming {
                     self.streaming = true;
                     render::stop_thinking();

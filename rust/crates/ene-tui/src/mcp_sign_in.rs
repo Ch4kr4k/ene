@@ -6,7 +6,7 @@ use crate::*;
 /// Signs in to `server` in the browser when a user is there. Whether that
 /// worked.
 pub(crate) fn browser_sign_in(server: &str) -> bool {
-    if !runtime::turn_keys::watching() || !io::stdin().is_terminal() {
+    if !crate::turn_keys::watching() || !io::stdin().is_terminal() {
         return false;
     }
     let Ok((url, oauth)) = mcp_sign_in_target(server) else {

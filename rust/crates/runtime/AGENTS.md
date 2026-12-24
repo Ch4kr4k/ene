@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 
-Core crate of `ene`: session persistence, permissions, prompt assembly, MCP plumbing, tool-facing file ops, turn guards (the turn loop itself is `ene-engine`). 50 flat modules in src/, ~330 pub symbols, ~170 re-exported flat from lib.rs.
+Core crate of `ene`: session persistence, permissions, prompt assembly, MCP plumbing, tool-facing file ops, turn guards (the turn loop itself is `ene-engine`). 49 flat modules in src/, ~330 pub symbols, ~170 re-exported flat from lib.rs.
 
 ## WHERE TO LOOK
 
@@ -20,7 +20,6 @@ Core crate of `ene`: session persistence, permissions, prompt assembly, MCP plum
 | memory | memory.rs, memory_recall.rs, memory_provenance.rs, learning.rs, learning_queue.rs | Project and shared folders, recall per prompt, quarantine, reviews |
 | other sessions | live_sessions.rs, scheduler.rs | Messages between running sessions; cron tasks that outlive one |
 | checkpoints/jobs | snapshots.rs, background_jobs.rs | `GitSnapshots`/`CheckpointStack` (shadow git repo under config home), `global_background_jobs()` registry for `bash(run_in_background)` |
-| turn input | turn_keys.rs | `TurnKeyWatcher` (Esc → abort signal, type-ahead, queued prompts, scroll keys), full-screen view (`turn_keys/screen.rs` session/relay/draw thread, `turn_keys/vt.rs` cell emulator), the inline block under the output (`turn_keys/live.rs`: stdout/stderr relayed through a pipe; animated activity row + input box + status line; activity API `begin_model_request`/`note_text`/`note_reasoning`/`begin_tool`/`end_tool`), `pause()` guard for prompts that read the keyboard mid-turn |
 | misc | json.rs, sse.rs, g004_conformance.rs, green_contract.rs, recovery_recipes.rs, report_schema.rs, trident.rs | Report v1 + redaction |
 
 Largest files by line count: config.rs (3894), mcp_stdio.rs (2969), lane_events.rs (2561), worker_boot.rs (2441), session.rs (1961); conversation.rs is 576.

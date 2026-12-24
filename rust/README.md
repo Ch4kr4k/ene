@@ -216,7 +216,7 @@ rust/
     ├── runtime/            # Session, config, permissions, MCP, prompts, snapshots, jobs, runtime loop
     ├── ene-tui/            # Command line and terminal UI (library)
     ├── ene-session/        # One chat without a terminal (library)
-    ├── rusty-claude-cli/   # The `ene` binary: thin main over ene-tui
+    ├── rusty-claude-cli/   # The `ene` binary: argument parsing
     ├── telemetry/          # Session tracing and usage telemetry types
     └── tools/              # Built-in tools, skill resolution, tool search, agent runtime surfaces
 ```
@@ -227,8 +227,8 @@ rust/
 - **commands** — slash command definitions, parsing, help text generation, JSON/text command rendering
 - **mock-anthropic-service** — deterministic `/v1/messages` mock for CLI parity tests and local harness runs
 - **plugins** — plugin metadata, install/enable/disable/update flows, plugin tool definitions, hook integration surfaces
-- **runtime** — `ConversationRuntime` (session, client, tools, compaction), turn guards, config loading, session persistence, permission policy, MCP client lifecycle, system prompt assembly, usage tracking, checkpoints (`snapshots.rs`), background jobs, turn-time key watcher (`turn_keys.rs`)
-- **rusty-claude-cli** — the `ene` binary, a thin `main` over `ene-tui`
+- **runtime** — `ConversationRuntime` (session, client, tools, compaction), turn guards, config loading, session persistence, permission policy, MCP client lifecycle, system prompt assembly, usage tracking, checkpoints (`snapshots.rs`), background jobs
+- **rusty-claude-cli** — the `ene` binary: argument parsing over `ene-tui`
 - **ene-tui** — REPL and line editor (`input.rs`), streaming markdown display (`render.rs`), REPL-only slash commands (`repl_commands.rs`), one-shot prompt, direct CLI subcommands, CLI argument parsing
 - **ene-session** — one chat without a terminal (`Chat`, turns, tools, MCP, hooks), shared by the REPL, the web app and editors
 - **documents** — reading Office files, PDFs and notebooks as text; writing `.docx`/`.pptx` and editing `.xlsx`

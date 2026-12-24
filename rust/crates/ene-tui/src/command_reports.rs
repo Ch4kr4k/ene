@@ -615,7 +615,7 @@ pub(crate) fn init_json_value(
     })
 }
 
-pub(crate) fn normalize_permission_mode(mode: &str) -> Option<&'static str> {
+pub fn normalize_permission_mode(mode: &str) -> Option<&'static str> {
     match mode.trim() {
         "default" | "plan" | "read-only" => Some("read-only"),
         "acceptEdits" | "auto" | "workspace-write" => Some("workspace-write"),

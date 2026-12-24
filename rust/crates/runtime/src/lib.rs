@@ -66,7 +66,6 @@ mod session;
 pub mod session_control;
 pub mod snapshots;
 pub mod trident;
-pub mod turn_keys;
 pub use session_control::SessionStore;
 mod sse;
 pub mod stale_base;

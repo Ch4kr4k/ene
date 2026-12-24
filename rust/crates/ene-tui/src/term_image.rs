@@ -145,7 +145,7 @@ pub fn enabled() -> bool {
                     || env::var_os("KITTY_WINDOW_ID").is_some())
         }
     });
-    supported && runtime::turn_keys::stdout_is_terminal()
+    supported && crate::turn_keys::stdout_is_terminal()
 }
 
 /// What shows the image at `url` at most `max_cols` wide: the escapes that

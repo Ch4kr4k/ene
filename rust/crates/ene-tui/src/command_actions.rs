@@ -172,7 +172,7 @@ fn edit_file(path: &Path) -> Result<()> {
     }
     // The editor is the user's command; the filename is passed separately,
     // never interpolated into shell syntax.
-    let _pause = runtime::turn_keys::pause();
+    let _pause = crate::turn_keys::pause();
     let _screen = crate::claude_commands::external_terminal();
     #[cfg(not(windows))]
     let status = Command::new("sh")

@@ -8,9 +8,9 @@
 
 use std::io::{self, Write};
 
+use crate::turn_keys::screen;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use runtime::turn_keys::screen;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::diff_view;
@@ -144,8 +144,8 @@ impl Prompt {
     /// The prompt's screen lines, `width` columns wide.
     fn lines(&self, width: usize, colored: bool) -> Vec<String> {
         const BOLD: &str = "\x1b[1m";
-        const ACCENT: &str = runtime::turn_keys::ACCENT_SGR;
-        const DIM: &str = runtime::turn_keys::DIM_SGR;
+        const ACCENT: &str = crate::turn_keys::ACCENT_SGR;
+        const DIM: &str = crate::turn_keys::DIM_SGR;
         let paint = |style: &str, text: &str| {
             if colored && !style.is_empty() && !text.is_empty() {
                 format!("{style}{text}\x1b[0m")

@@ -41,11 +41,8 @@ pub fn side_answer_from_last_request(question: &str) -> Result<String, String> {
         });
     }
     // A follow-up knows the side questions before it.
-    for exchange in runtime::turn_keys::side::exchanges() {
-        for (role, text) in [
-            ("user", exchange.question),
-            ("assistant", exchange.answer.unwrap_or_default()),
-        ] {
+    for (asked, answer) in front().side_exchanges() {
+        for (role, text) in [("user", asked), ("assistant", answer)] {
             request.messages.push(InputMessage {
                 role: role.to_string(),
                 content: vec![InputContentBlock::Text { text }],

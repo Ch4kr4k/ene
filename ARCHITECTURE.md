@@ -23,7 +23,7 @@ ene/
 ## Crates
 
 ```text
-                     rusty-claude-cli  (bin: ene, a thin main)
+                     rusty-claude-cli  (bin: ene, argument parsing)
                             │
                          ene-tui  (REPL, rendering, input, subcommands)
                             │  also: ene-session (one chat, no terminal), ene-engine (turns)
@@ -65,7 +65,7 @@ Dependency rules that matter:
 
 | File | Role |
 |---|---|
-| `lib.rs` (~3.5k lines) | `cli_main()` is only the error envelope; `run()` dispatches the `CliAction` enum built by `parse_args` (`cli_args.rs`). Each area has a module (`doctor.rs`, `status.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `main.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli` wraps an `ene_session::Chat`, and its methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). In `ene-session`, `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
+| `lib.rs` (~3.5k lines) | `cli_main()` is only the error envelope; `run()` dispatches the `CliAction` enum (`action.rs`) that the binary's `parse_args` (`rusty-claude-cli/src/cli_args.rs`) builds with the helpers listed in `args.rs`. Each area has a module (`doctor.rs`, `status.rs`, `tool_display.rs`, …; see the crate's AGENTS.md), re-exported from `lib.rs`. `run_repl` (`repl.rs`) and `LiveCli` (`live_cli.rs`) drive the interactive session; `LiveCli` wraps an `ene_session::Chat`, and its methods are split into `live_turn.rs` (turns), `live_session.rs` (session/model/permission state) and `live_reports.rs` (read-only reports). In `ene-session`, `AnthropicRuntimeClient` (`provider_client.rs`) adapts `api` to the runtime's `ApiClient` trait; `CliToolExecutor` (`tool_executor.rs`) adapts `tools`; `CliPermissionPrompter` (`permission_prompt.rs`) asks the user. Unit tests are in `tests.rs`. |
 | `input.rs` | Raw-mode line editor (crossterm): markdown highlighting, multi-line input, paste placeholders, `/` command menu, tab completion, persistent history, Ctrl+C handling |
 | `render.rs` | Streaming markdown renderer (word-by-word text, syntax-highlighted code via syntect, buffered tables), tool-call lines, diffs, the "thinking" animation, themes |
 | `repl_commands.rs` | REPL-only commands: checkpoints (`/undo`, `/rewind`), `/plan`, `/effort`, `/usage`, `/context`, `/tasks`, `/files`, `/copy`, `/paste`, `/image`, `/theme`, `/retry`, `/add-dir`, `/rename`, prompt-backed review commands |
@@ -249,7 +249,7 @@ Key points:
   turn-long relay that erases it, writes the output and draws it again.
   Prompts that read the keyboard mid-turn hold `turn_keys::pause()`, which
   hands the pane (or the space under the output) to them. Code that asks
-  whether stdout is a terminal uses `turn_keys::stdout_is_terminal()`. `runtime::turn_keys` keeps the activity state (`begin_model_request`,
+  whether stdout is a terminal uses `turn_keys::stdout_is_terminal()`. `ene-tui`'s `turn_keys` keeps the activity state (`begin_model_request`,
   `note_text`, `note_reasoning`, `begin_tool`/`end_tool`, called from the
   stream loop and the tool executor) and redraws it every 0.1 s from the
   key-watcher thread. Labels: Thinking, Writing, Working (silent mid-reply;
@@ -260,7 +260,7 @@ Key points:
   sides, measures visible width (ANSI- and Unicode-aware), and repeats the
   indent, bullet indent or `|`/`!` gutter on wrapped lines. Off a terminal it
   passes bytes through unchanged.
-- **Type-ahead.** While a turn runs, `runtime::turn_keys` puts the terminal in
+- **Type-ahead.** While a turn runs, `ene-tui`'s `turn_keys` puts the terminal in
   no-echo mode and reads keys: a line finished with Enter is queued and
   delivered to the model before its next step; unfinished text is pre-filled
   at the next prompt. A status line at the bottom shows what is being typed.
@@ -378,7 +378,7 @@ Key points:
 
 ## Interrupts: Esc and Ctrl+C
 
-One `HookAbortSignal` per turn: `TurnKeyWatcher` (`runtime/src/turn_keys.rs`)
+One `HookAbortSignal` per turn: `TurnKeyWatcher` (`ene-tui/src/turn_keys.rs`)
 sets it when Esc or Ctrl+C is pressed during the turn (the desktop app's Stop
 sets it through `desktop_agent`). The engine's control loop sees it, shuts
 the agent system down (running completions are interrupted and their

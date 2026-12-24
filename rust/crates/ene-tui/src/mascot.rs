@@ -116,7 +116,7 @@ pub(crate) fn still(beside: &[String]) -> String {
 
 /// Starts the animation on the [`still`] frame that is printed next.
 pub(crate) fn animate() {
-    use runtime::turn_keys::screen;
+    use crate::turn_keys::screen;
     // Only a full screen can pass the pictures on to the terminal.
     if !screen::active() {
         return;

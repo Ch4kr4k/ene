@@ -403,6 +403,10 @@ impl FrontEnd for App {
         Terminal.sign_in(server)
     }
 
+    fn side_exchanges(&self) -> Vec<(String, String)> {
+        Terminal.side_exchanges()
+    }
+
     fn ask_secret(&self, prompt: &str) -> Option<String> {
         Terminal.ask_secret(prompt)
     }
@@ -486,7 +490,7 @@ fn spawn_command_reader(commands: mpsc::Sender<Command>, replies: mpsc::Sender<R
                         };
                         emit(&json!({"ev": "info", "text": message}));
                         true
-                    } else if let Some(question) = runtime::turn_keys::btw_question(&text) {
+                    } else if let Some(question) = crate::turn_keys::btw_question(&text) {
                         // A side question: answered at once, beside any
                         // running turn, and not added to the conversation.
                         let question = question.to_string();
@@ -501,7 +505,7 @@ fn spawn_command_reader(commands: mpsc::Sender<Command>, replies: mpsc::Sender<R
                     } else if TURN_RUNNING.load(Ordering::SeqCst) {
                         // Sent while the agent works: it reaches the model
                         // before its next step, as in the terminal.
-                        runtime::turn_keys::queue_for_running_turn(&text);
+                        crate::turn_keys::queue_for_running_turn(&text);
                         emit(&json!({"ev": "queued", "text": text}));
                         true
                     } else {
@@ -743,7 +747,7 @@ fn run_with(
                 TURN_RUNNING.store(true, Ordering::SeqCst);
                 cli.run_desktop_turn(&text);
                 // Messages sent after the turn's last step run next.
-                while let Some(queued) = runtime::turn_keys::take_queued() {
+                while let Some(queued) = crate::turn_keys::take_queued() {
                     cli.run_desktop_turn(&queued);
                 }
                 TURN_RUNNING.store(false, Ordering::SeqCst);
@@ -1078,7 +1082,7 @@ impl LiveCli {
         ENGINE_TURN.store(true, Ordering::SeqCst);
         let control = ene_engine::TurnControl {
             abort: Some(abort),
-            queued_prompts: Some(Box::new(runtime::turn_keys::take_queued_for_running_turn)),
+            queued_prompts: Some(Box::new(crate::turn_keys::take_queued_for_running_turn)),
             attachments: crate::repl_commands::attached_images(input),
             // One root thread id per session keeps a local server's prompt
             // cache from turn to turn.

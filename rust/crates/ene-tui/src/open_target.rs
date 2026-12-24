@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use runtime::turn_keys::screen::{self, Target, ViewerContent};
+use crate::turn_keys::screen::{self, Target, ViewerContent};
 
 use crate::{diff_view, term_image};
 

@@ -359,7 +359,7 @@ struct State {
 #[must_use]
 pub fn enabled() -> bool {
     std::env::var("ENE_FULLSCREEN").map_or_else(
-        |_| crate::read_user_setting("tui").as_deref() != Some("default"),
+        |_| runtime::read_user_setting("tui").as_deref() != Some("default"),
         |value| {
             !matches!(
                 value.trim().to_ascii_lowercase().as_str(),
@@ -968,12 +968,12 @@ pub fn open_tasks_view(id: Option<&str>) -> bool {
 }
 
 fn pick_task(id: Option<&str>) -> Option<String> {
-    let jobs = crate::global_background_jobs().list();
+    let jobs = runtime::global_background_jobs().list();
     match id {
         Some(id) => jobs.iter().any(|job| job.id == id).then(|| id.to_string()),
         None => jobs
             .iter()
-            .find(|job| job.state == crate::JobState::Running)
+            .find(|job| job.state == runtime::JobState::Running)
             .or_else(|| jobs.last())
             .map(|job| job.id.clone()),
     }
@@ -1336,7 +1336,7 @@ fn background_job_named(line: &str) -> Option<String> {
         .chars()
         .take_while(char::is_ascii_alphanumeric)
         .collect();
-    crate::global_background_jobs()
+    runtime::global_background_jobs()
         .list()
         .iter()
         .any(|job| job.id == id)
@@ -1667,7 +1667,7 @@ impl State {
         let Some(view) = &mut self.tasks_view else {
             return;
         };
-        let jobs = crate::global_background_jobs().list();
+        let jobs = runtime::global_background_jobs().list();
         if jobs.is_empty() {
             return;
         }
@@ -1683,14 +1683,14 @@ impl State {
         let Some(view) = self.tasks_view.as_mut() else {
             return Vec::new();
         };
-        let jobs = crate::global_background_jobs().list();
+        let jobs = runtime::global_background_jobs().list();
         let position = jobs.iter().position(|job| job.id == view.id);
-        let Some((job, output)) = crate::global_background_jobs().peek(&view.id, TASK_VIEW_BYTES)
+        let Some((job, output)) = runtime::global_background_jobs().peek(&view.id, TASK_VIEW_BYTES)
         else {
             self.tasks_view = None;
             return self.conversation_rows(height, cols);
         };
-        let running = job.state == crate::JobState::Running;
+        let running = job.state == runtime::JobState::Running;
         // Header: what runs, then the buttons at the right edge.
         let close = " ✕ ";
         let stop = if running { " stop " } else { "" };
@@ -2518,7 +2518,7 @@ impl State {
                     self.tasks_view = None;
                 } else if hit(self.layout.view_stop) {
                     if let Some(view) = &self.tasks_view {
-                        let _ = crate::global_background_jobs().kill(&view.id);
+                        let _ = runtime::global_background_jobs().kill(&view.id);
                     }
                 }
                 // The view's text is not selectable.
@@ -3137,11 +3137,11 @@ mod tests {
     fn the_tasks_view_shows_a_jobs_output_until_closed() {
         let mut command = std::process::Command::new("sh");
         command.args(["-c", "echo first line; echo second line"]);
-        let id = crate::global_background_jobs()
+        let id = runtime::global_background_jobs()
             .start(command, "echo two lines")
             .expect("job starts");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while crate::global_background_jobs()
+        while runtime::global_background_jobs()
             .peek(&id, 1000)
             .is_some_and(|(_, output)| !output.contains("second line"))
             && std::time::Instant::now() < deadline
@@ -3205,6 +3205,8 @@ mod tests {
 
     #[test]
     fn a_click_opens_links_addresses_and_existing_files() {
+        // Other tests change the working directory.
+        let _guard = crate::test_lock::lock();
         let mut state = State::new();
         state.feed(b"read \x1b]8;;https://example.com/docs\x1b\\the docs\x1b]8;;\x1b\\ now\n");
         state.feed(b"or https://example.com/plain.\n");

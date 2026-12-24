@@ -28,7 +28,7 @@ impl LiveCli {
         model: Option<String>,
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let model = match model {
-            None if io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal() => {
+            None if io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal() => {
                 pick_model(&self.model)?
             }
             model => model,
@@ -95,7 +95,7 @@ impl LiveCli {
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let current = fallback_models_for("").into_iter().next();
         let choice = match model {
-            None if io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal() => {
+            None if io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal() => {
                 pick_fallback_model(current.as_deref())?
             }
             None => {
@@ -216,7 +216,7 @@ impl LiveCli {
         };
         // Sub-agents without an explicit model use the session's model.
         tools::set_default_agent_model(&self.model);
-        runtime::turn_keys::set_footer_status(runtime::turn_keys::FooterStatus {
+        crate::turn_keys::set_footer_status(crate::turn_keys::FooterStatus {
             mode: format!("{mode} (shift+tab to cycle)"),
             mode_sgr: if render::current_theme() == render::ThemeName::None {
                 String::new()
@@ -288,7 +288,7 @@ impl LiveCli {
             self.permission_mode,
         )?;
         self.replace_runtime(runtime)?;
-        runtime::turn_keys::screen::clear_conversation();
+        crate::turn_keys::screen::clear_conversation();
         Ok(())
     }
 
@@ -334,7 +334,7 @@ impl LiveCli {
         session_path: Option<String>,
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let session_path = match session_path {
-            None if io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal() => {
+            None if io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal() => {
                 pick_session_to_resume(&self.session.id)?
             }
             path => path,

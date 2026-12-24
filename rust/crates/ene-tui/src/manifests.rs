@@ -3,30 +3,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-pub(crate) fn resume_command_can_absorb_token(current_command: &str, token: &str) -> bool {
-    matches!(
-        SlashCommand::parse(current_command),
-        Ok(Some(SlashCommand::Export { path: None }))
-    ) && !looks_like_slash_command_token(token)
-}
-
-pub(crate) fn looks_like_slash_command_token(token: &str) -> bool {
-    let trimmed = token.trim_start();
-    let Some(name) = trimmed.strip_prefix('/').and_then(|value| {
-        value
-            .split_whitespace()
-            .next()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    }) else {
-        return false;
-    };
-
-    slash_command_specs()
-        .iter()
-        .any(|spec| spec.name == name || spec.aliases.contains(&name))
-}
-
 pub(crate) fn dump_manifests(
     manifests_dir: Option<&Path>,
     output_format: CliOutputFormat,

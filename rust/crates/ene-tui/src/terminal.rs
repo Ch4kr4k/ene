@@ -19,7 +19,7 @@ impl FrontEnd for Terminal {
     }
 
     fn someone_is_here(&self) -> bool {
-        io::stdin().is_terminal() && runtime::turn_keys::stdout_is_terminal()
+        io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal()
     }
 
     /// Dim on stderr: stdout may be the JSON a script reads.
@@ -38,9 +38,9 @@ impl FrontEnd for Terminal {
 
     /// The picker shows the question and the answer itself.
     fn ask_user(&self, input: &Value) -> Result<String, String> {
-        runtime::turn_keys::begin_tool("Waiting for your answer");
+        crate::turn_keys::begin_tool("Waiting for your answer");
         let answer = ask::ask_user(input);
-        runtime::turn_keys::end_tool();
+        crate::turn_keys::end_tool();
         answer
     }
 
@@ -70,14 +70,14 @@ impl FrontEnd for Terminal {
     fn activity(&self, activity: Activity<'_>) {
         match activity {
             Activity::Tool { name, input } => {
-                runtime::turn_keys::begin_tool(&tool_display::tool_activity_label(name, input));
+                crate::turn_keys::begin_tool(&tool_display::tool_activity_label(name, input));
             }
-            Activity::Named(what) => runtime::turn_keys::begin_tool(what),
+            Activity::Named(what) => crate::turn_keys::begin_tool(what),
         }
     }
 
     fn activity_done(&self) {
-        runtime::turn_keys::end_tool();
+        crate::turn_keys::end_tool();
     }
 
     fn show_tool_output(&self, output: ToolOutput<'_>) {
@@ -87,7 +87,7 @@ impl FrontEnd for Terminal {
         };
         match output {
             ToolOutput::Summary { name, input, ok } => {
-                runtime::turn_keys::screen::focus_write(
+                crate::turn_keys::screen::focus_write(
                     format!("{}\r\n", focus_tool_summary(name, input, ok)).as_bytes(),
                 );
             }
@@ -112,7 +112,7 @@ impl FrontEnd for Terminal {
     }
 
     fn learned(&self) {
-        if runtime::turn_keys::screen::active() {
+        if crate::turn_keys::screen::active() {
             print_learning_notices();
         }
     }
@@ -127,6 +127,13 @@ impl FrontEnd for Terminal {
 
     fn sign_in(&self, server: &str) -> bool {
         crate::browser_sign_in(server)
+    }
+
+    fn side_exchanges(&self) -> Vec<(String, String)> {
+        crate::turn_keys::side::exchanges()
+            .into_iter()
+            .map(|exchange| (exchange.question, exchange.answer.unwrap_or_default()))
+            .collect()
     }
 
     fn ask_secret(&self, prompt: &str) -> Option<String> {

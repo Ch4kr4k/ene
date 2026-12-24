@@ -13,9 +13,9 @@ use crate::ask::{self, Pick};
 pub(crate) fn answer(question: &Question) -> Reply {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     // Outside a turn the line editor has the keyboard.
-    if !runtime::turn_keys::watching()
+    if !crate::turn_keys::watching()
         || !io::stdin().is_terminal()
-        || !runtime::turn_keys::stdout_is_terminal()
+        || !crate::turn_keys::stdout_is_terminal()
     {
         return Reply::Cancel;
     }

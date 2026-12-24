@@ -712,6 +712,8 @@ mod tests {
     fn ask_paths_cannot_be_opened_even_in_the_workspace() {
         use super::{bubblewrap_command, SandboxRequest};
         use std::fs;
+        // The sandbox uses `ENE_CONFIG_HOME`, which other tests change.
+        let _guard = crate::test_env_lock();
         let dir = std::env::temp_dir().join(format!("ene-ask-{}", std::process::id()));
         fs::create_dir_all(dir.join("keys")).expect("dir");
         fs::write(dir.join(".env"), "TOKEN").expect("file");

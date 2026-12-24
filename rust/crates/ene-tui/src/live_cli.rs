@@ -73,7 +73,7 @@ impl LiveCli {
             return;
         }
         let now = self.reasoning_effort.clone().unwrap_or_default();
-        self.set_reasoning_effort(Some(runtime::turn_keys::effort_after(&now, steps)));
+        self.set_reasoning_effort(Some(crate::turn_keys::effort_after(&now, steps)));
         self.refresh_footer_status();
     }
 
@@ -83,7 +83,7 @@ impl LiveCli {
             |path| path.display().to_string(),
         );
         let provider = provider_label(detect_provider_kind(&self.model));
-        let dim = runtime::turn_keys::DIM_SGR;
+        let dim = crate::turn_keys::DIM_SGR;
         // The mascot, and beside it the name and version, then what it
         // runs with.
         let beside = [
