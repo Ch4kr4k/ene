@@ -1109,8 +1109,8 @@ fn parses_single_word_command_aliases_without_falling_back_to_prompt_mode() {
     ])
     .expect_err("`--model qwen-plus` should fail with DashScope hint");
     assert!(
-        err_qwen.contains("Did you mean `qwen/qwen-plus`?"),
-        "Qwen model error should hint qwen/ prefix: {err_qwen}"
+        err_qwen.contains("Did you mean `dashscope/qwen-plus`?"),
+        "Qwen model error should hint the dashscope/ prefix: {err_qwen}"
     );
     assert!(
         err_qwen.contains("DASHSCOPE_API_KEY"),

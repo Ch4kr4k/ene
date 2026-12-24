@@ -132,6 +132,7 @@ pub fn turn_client(
     session_id: &str,
 ) -> Result<ApiProviderClient, Box<dyn std::error::Error>> {
     let resolved_model = api::resolve_model_alias(model);
+    api::check_model_route(&resolved_model)?;
     let client = match detect_provider_kind(&resolved_model) {
         ProviderKind::Anthropic => {
             let auth = resolve_cli_auth_source()?;

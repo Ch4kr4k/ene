@@ -126,10 +126,14 @@ fn provider_choices() -> Vec<ProviderChoice> {
             key_env: "DASHSCOPE_API_KEY",
             url_env: "DASHSCOPE_BASE_URL",
             default_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            model_prefix: "",
-            suggested_models: &["qwen/qwen-plus", "qwen/qwen-max", "kimi/kimi-k2.5"],
+            model_prefix: "dashscope/",
+            suggested_models: &[
+                "dashscope/qwen-plus",
+                "dashscope/qwen-max",
+                "dashscope/kimi-k2.5",
+            ],
             key_optional: false,
-            note: Some("Model ids are used as qwen/<id> or kimi/<id>."),
+            note: None,
         },
         ProviderChoice {
             label: "Local or custom OpenAI-compatible server (llama.cpp, Ollama, vLLM, LM Studio)",
@@ -514,9 +518,6 @@ fn load_current() -> (RuntimeProviderConfig, Option<String>) {
 /// The provider a model name routes to, among the `/login` choices.
 fn kind_for_model(model: &str, choices: &[ProviderChoice]) -> Option<&'static str> {
     let model = model.trim().to_ascii_lowercase();
-    if model.starts_with("qwen/") || model.starts_with("kimi/") {
-        return Some("dashscope");
-    }
     if let Some(choice) = choices
         .iter()
         .find(|choice| !choice.model_prefix.is_empty() && model.starts_with(choice.model_prefix))
@@ -750,12 +751,7 @@ pub fn available_models() -> Vec<(&'static str, Vec<String>)> {
 }
 
 fn model_name_for(choice: &ProviderChoice, id: &str) -> String {
-    match choice.kind {
-        // DashScope routes by model family.
-        "dashscope" if id.starts_with("kimi") => format!("kimi/{id}"),
-        "dashscope" => format!("qwen/{id}"),
-        _ => format!("{}{id}", choice.model_prefix),
-    }
+    format!("{}{id}", choice.model_prefix)
 }
 
 /// Longer lists are filtered by typing; OpenRouter alone offers hundreds.
@@ -985,11 +981,11 @@ mod tests {
         );
         assert_eq!(
             model_name_for(&choice("dashscope"), "kimi-k2.5"),
-            "kimi/kimi-k2.5"
+            "dashscope/kimi-k2.5"
         );
         assert_eq!(
             model_name_for(&choice("dashscope"), "qwen-max"),
-            "qwen/qwen-max"
+            "dashscope/qwen-max"
         );
         assert_eq!(model_name_for(&choice("local"), "qwen3"), "local/qwen3");
         assert_eq!(prefixed_model(&choice("zai"), "glm-4.6"), "zai/glm-4.6");
@@ -1023,7 +1019,7 @@ mod tests {
             kind("nvidia/qwen/qwen3-coder-480b-a35b-instruct"),
             Some("nvidia")
         );
-        assert_eq!(kind("qwen/qwen-plus"), Some("dashscope"));
+        assert_eq!(kind("dashscope/qwen-plus"), Some("dashscope"));
         assert_eq!(kind("gpt-5.4"), Some("openai"));
         assert_eq!(kind("anthropic/claude-opus-4-7"), Some("anthropic"));
         assert_eq!(kind("something-else"), None);

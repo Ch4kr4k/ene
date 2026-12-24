@@ -587,8 +587,12 @@ pub fn switch_to_fallback(
         .filter(|fallback| !skip.contains(fallback))
     {
         runtime::model_server::ensure_for_model(&fallback);
-        let Ok(client) = ApiProviderClient::from_model_with_anthropic_auth(&fallback, None) else {
-            continue;
+        let client = match ApiProviderClient::from_model_with_anthropic_auth(&fallback, None) {
+            Ok(client) => client,
+            Err(error) => {
+                front().log(&format!("fallback model {fallback} skipped: {error}"));
+                continue;
+            }
         };
         if announce {
             let reason: String = reason

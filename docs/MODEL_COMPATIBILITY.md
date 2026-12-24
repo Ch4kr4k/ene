@@ -125,9 +125,9 @@ let max_tokens_key = if wire_model.starts_with("gpt-5") {
 
 ### Qwen and Kimi Models (DashScope Routing)
 
-**Affected models:** All models with `qwen` or `kimi` prefixes, including `qwen/`, `qwen-`, `kimi/`, and `kimi-` forms.
+**Affected models:** Models named `dashscope/<model>`. `qwen/`, `qwen-`, `kimi/` and `kimi-` names are refused: they do not say whether the model is local or hosted.
 
-**Behavior:** Routed to DashScope (`https://dashscope.aliyuncs.com/compatible-mode/v1`) rather than ambient-credential fallback providers. Known routing prefixes are stripped before sending the wire model.
+**Behavior:** Routed to DashScope (`https://dashscope.aliyuncs.com/compatible-mode/v1`). Known routing prefixes are stripped before sending the wire model.
 
 **Rationale:** Qwen and Kimi compatible-mode models are hosted through Alibaba Cloud's DashScope service, not OpenAI or Anthropic.
 

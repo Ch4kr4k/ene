@@ -173,3 +173,9 @@ tested against local test servers only.
   report or queued message is ever lost, look at that rule first.
 - The shared estimates (`runtime::tokens`) are not noticeable in use; they
   are there so that a mismatch like the image one is less likely to return.
+
+## Typed events for the web app and editors (idea, 2026-12-24)
+
+- [ ] Replace the hand-built JSON events between `ene-desktop`, `ene-web` and
+  the ACP editors with one shared enum. Small benefit, not a separate
+  protocol crate for the whole program.

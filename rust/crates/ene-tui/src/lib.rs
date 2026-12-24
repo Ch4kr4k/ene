@@ -1594,10 +1594,14 @@ pub fn validate_model_syntax(model: &str) -> Result<(), String> {
             err_msg.push_str("\nFor a local Ollama model, set `OPENAI_BASE_URL=http://127.0.0.1:11434/v1` before using tagged names like `");
             err_msg.push_str(trimmed);
             err_msg.push_str("`.");
-        } else if trimmed.starts_with("qwen") {
-            err_msg.push_str("\nDid you mean `qwen/");
+        } else if trimmed.starts_with("qwen") || trimmed.starts_with("kimi") {
+            err_msg.push_str("\nDid you mean `dashscope/");
             err_msg.push_str(trimmed);
-            err_msg.push_str("`? (Requires DASHSCOPE_API_KEY env var)");
+            err_msg.push_str(
+                "`? (Requires DASHSCOPE_API_KEY env var) For a model on your local server: `local/",
+            );
+            err_msg.push_str(trimmed);
+            err_msg.push('`');
         } else if trimmed.starts_with("grok") {
             err_msg.push_str("\nDid you mean `xai/");
             err_msg.push_str(trimmed);
@@ -1605,7 +1609,7 @@ pub fn validate_model_syntax(model: &str) -> Result<(), String> {
         }
         return Err(err_msg);
     }
-    Ok(())
+    api::check_model_route(trimmed).map_err(|error| error.to_string())
 }
 
 fn is_bare_provider_model(model: &str) -> bool {

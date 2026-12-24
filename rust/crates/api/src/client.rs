@@ -46,6 +46,7 @@ impl ProviderClient {
         anthropic_auth: Option<AuthSource>,
     ) -> Result<Self, ApiError> {
         let resolved_model = providers::resolve_model_alias(model);
+        providers::check_model_route(&resolved_model)?;
         match providers::detect_provider_kind(&resolved_model) {
             ProviderKind::Anthropic => Ok(Self::Anthropic(match anthropic_auth {
                 Some(auth) => AnthropicClient::from_auth(auth),
@@ -63,7 +64,7 @@ impl ProviderClient {
                             .expect("from_ollama_env always returns Some"),
                     ))
                 } else {
-                    // DashScope models (qwen-*) also return ProviderKind::OpenAi because they
+                    // `dashscope/` models also return ProviderKind::OpenAi because they
                     // speak the OpenAI wire format, but they need the DashScope config which
                     // reads DASHSCOPE_API_KEY and points at dashscope.aliyuncs.com.
                     if resolved_model.starts_with("local/") {
@@ -310,7 +311,7 @@ mod tests {
         let _dashscope = EnvVarGuard::set("DASHSCOPE_API_KEY", Some("test-dashscope-key"));
         let _openai = EnvVarGuard::set("OPENAI_API_KEY", None);
 
-        let client = ProviderClient::from_model("qwen-plus");
+        let client = ProviderClient::from_model("dashscope/qwen-plus");
 
         // Must succeed (not fail with "missing OPENAI_API_KEY")
         assert!(

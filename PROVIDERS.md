@@ -18,11 +18,17 @@ For every request, `ene` picks a provider in this order:
    | `claude`, or alias `opus` / `sonnet` / `haiku` | Anthropic | `ANTHROPIC_API_KEY` |
    | `gpt-` or `openai/` | OpenAI (or the gateway in `OPENAI_BASE_URL`) | `OPENAI_API_KEY` |
    | `local/` | Any OpenAI-compatible server in `OPENAI_BASE_URL` (prefix removed before sending) | `OPENAI_API_KEY` |
-   | `qwen/`, `kimi/` | Alibaba DashScope | `DASHSCOPE_API_KEY` |
+   | `dashscope/` | Alibaba DashScope | `DASHSCOPE_API_KEY` |
    | `xai/` | xAI | `XAI_API_KEY` |
 
-3. Any other name: whichever key is set, checking Anthropic, then OpenAI,
-   then xAI.
+   The hosted providers of section 4 and your `customProviders` have their
+   own prefixes in the same way.
+
+3. A bare name with a `.` or `:` (`llama3.2`, `qwen3:8b`) goes to the server in
+   `OPENAI_BASE_URL`, when that is set.
+4. Any other name is refused and nothing is sent. `qwen/…`, `kimi/…` and
+   `meta-llama/…` say who made the model, not where it runs: write
+   `local/…`, `dashscope/…` or `openrouter/…`.
 
 Because the model name decides, you can keep **all** your keys exported at
 once. They don't conflict.
@@ -202,11 +208,13 @@ env -u OLLAMA_HOST ~/.local/lib/ene/ene --model xai/grok-3
 
 ### Alibaba DashScope (Qwen, Kimi)
 
-Use the `qwen/` or `kimi/` prefix (bare `qwen-plus` is rejected):
+Use the `dashscope/` prefix. (`qwen/…` and `kimi/…` went to DashScope before
+2026-12-24; they are refused now, since they also look like local models. Change
+them to `dashscope/…` in your settings.)
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/ene/ene --model qwen/qwen-plus
-env -u OLLAMA_HOST ~/.local/lib/ene/ene --model kimi/kimi-k2.5
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model dashscope/qwen-plus
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model dashscope/kimi-k2.5
 ```
 
 ### Any other OpenAI-compatible service (Together, Fireworks, a remote vLLM, LM Studio…)
@@ -411,5 +419,5 @@ The cost shown for local models is not meaningful (it uses Claude prices).
 | `model 'claude-…' not found` (404) | `OLLAMA_HOST` is set, so it went to Ollama | Use `ene-claude` or `env -u OLLAMA_HOST …` |
 | `401 Invalid bearer token` | `sk-ant-…` key placed in `ANTHROPIC_AUTH_TOKEN` | Move it to `ANTHROPIC_API_KEY` |
 | `401` / `invalid api key` from OpenAI or a gateway | Wrong key, or `OPENAI_BASE_URL` points at a different service | Check both; unset `OPENAI_BASE_URL` for OpenAI itself |
-| Request went to Anthropic instead of your gateway | Model name has no routing prefix and `ANTHROPIC_API_KEY` is set | Use `local/<model>` or `openai/<model>` |
-| `invalid model syntax` | Bare local name without `OLLAMA_HOST`, or a bare `grok…` / `qwen-…` / `kimi` name | Use the `ene` wrapper for local models; `xai/…`, `qwen/…`, `kimi/…` for cloud ones |
+| `ene knows no provider …` / `… does not say where the model runs` | The part before the `/` is not a provider (`qwen/…`, `kimi/…`, `meta-llama/…`) | Use `local/<model>`, `dashscope/<model>` or `openrouter/<vendor>/<model>` |
+| `invalid model syntax` | Bare local name without `OLLAMA_HOST`, or a bare `grok…` / `qwen-…` / `kimi` name | Use the `ene` wrapper for local models; `xai/…`, `dashscope/…` for cloud ones |

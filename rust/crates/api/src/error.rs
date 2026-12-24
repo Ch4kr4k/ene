@@ -43,6 +43,8 @@ pub enum ApiError {
     },
     ExpiredOAuthToken,
     Auth(String),
+    /// The model name does not say which provider it is for.
+    UnknownModelRoute(String),
     InvalidApiKeyEnv(VarError),
     Http(reqwest::Error),
     Io(std::io::Error),
@@ -161,6 +163,7 @@ impl ApiError {
             | Self::ContextWindowExceeded { .. }
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
+            | Self::UnknownModelRoute(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Io(_)
             | Self::Json { .. }
@@ -179,6 +182,7 @@ impl ApiError {
             | Self::ContextWindowExceeded { .. }
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
+            | Self::UnknownModelRoute(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -211,6 +215,7 @@ impl ApiError {
             }
             Self::InvalidApiKeyEnv(_) | Self::Io(_) | Self::Json { .. } => "runtime_io",
             Self::RequestBodySizeExceeded { .. } => "request_size",
+            Self::UnknownModelRoute(_) => "invalid_model",
         }
     }
 
@@ -228,6 +233,7 @@ impl ApiError {
             | Self::ContextWindowExceeded { .. }
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
+            | Self::UnknownModelRoute(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -258,6 +264,7 @@ impl ApiError {
             Self::MissingCredentials { .. }
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
+            | Self::UnknownModelRoute(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -321,6 +328,7 @@ impl Display for ApiError {
                 )
             }
             Self::Auth(message) => write!(f, "auth error: {message}"),
+            Self::UnknownModelRoute(message) => f.write_str(message),
             Self::InvalidApiKeyEnv(error) => {
                 write!(f, "failed to read credential environment variable: {error}")
             }

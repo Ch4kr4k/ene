@@ -159,7 +159,7 @@ Remove-Item Env:\OPENAI_API_KEY -ErrorAction SilentlyContinue
 Remove-Item Env:\ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
 $env:DASHSCOPE_API_KEY = "sk-REPLACE_ME"
 
-.\target\debug\ene.exe --model "qwen-plus" prompt "reply with ready"
+.\target\debug\ene.exe --model "dashscope/qwen-plus" prompt "reply with ready"
 ```
 
 ## Windows and WSL notifications

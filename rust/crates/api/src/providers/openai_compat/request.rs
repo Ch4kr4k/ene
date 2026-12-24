@@ -69,7 +69,7 @@ pub(super) fn strip_routing_prefix(model: &str) -> &str {
         // not if "/" appears in the middle of the model name for other reasons.
         if matches!(
             prefix,
-            "openai" | "xai" | "grok" | "qwen" | "kimi" | "local"
+            "openai" | "xai" | "grok" | "dashscope" | "qwen" | "kimi" | "local"
         ) {
             &model[pos + 1..]
         } else {
@@ -140,7 +140,10 @@ pub(super) fn wire_model_for_base_url<'a>(
         return Cow::Borrowed(model);
     }
 
-    if matches!(lowered_prefix.as_str(), "xai" | "grok" | "qwen" | "kimi") {
+    if matches!(
+        lowered_prefix.as_str(),
+        "xai" | "grok" | "dashscope" | "qwen" | "kimi"
+    ) {
         return Cow::Borrowed(&model[pos + 1..]);
     }
     if lowered_prefix == "local" {

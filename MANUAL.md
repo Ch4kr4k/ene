@@ -1877,7 +1877,7 @@ file works as a template.
 
 | Key | Value (default) | What it does |
 |---|---|---|
-| `model` | model or alias | Model ene starts with; `/model` saves it |
+| `model` | model or alias | Model ene starts with; `/model` saves it. The part before the first `/` must name a provider (`local/`, `dashscope/`, `openrouter/`, …): `qwen/…`, `kimi/…` and other vendor names are refused, see `PROVIDERS.md` |
 | `fastModel` | model (null) | Model for fast mode (`/fast`) |
 | `subagentModel` | model (null = main model) | Model for sub-agents |
 | `auxiliaryModel` | model (null = main model) | Side tasks: summaries, `/btw`, `/recap`, learning |

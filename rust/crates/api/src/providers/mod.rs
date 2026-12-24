@@ -148,15 +148,6 @@ const MODEL_REGISTRY: &[(&str, ProviderMetadata)] = &[
             default_base_url: openai_compat::DEFAULT_XAI_BASE_URL,
         },
     ),
-    (
-        "kimi",
-        ProviderMetadata {
-            provider: ProviderKind::OpenAi,
-            auth_env: "DASHSCOPE_API_KEY",
-            base_url_env: "DASHSCOPE_BASE_URL",
-            default_base_url: openai_compat::DEFAULT_DASHSCOPE_BASE_URL,
-        },
-    ),
 ];
 
 #[must_use]
@@ -179,10 +170,7 @@ pub fn resolve_model_alias(model: &str) -> String {
                     "grok-2" => "grok-2",
                     _ => trimmed,
                 },
-                ProviderKind::OpenAi => match *alias {
-                    "kimi" => "kimi-k2.5",
-                    _ => trimmed,
-                },
+                ProviderKind::OpenAi => trimmed,
             })
         })
         .map_or_else(|| trimmed.to_string(), ToOwned::to_owned)
@@ -229,22 +217,10 @@ pub fn metadata_for_model(model: &str) -> Option<ProviderMetadata> {
             default_base_url: openai_compat::DEFAULT_OPENAI_BASE_URL,
         });
     }
-    // Alibaba DashScope compatible-mode endpoint. Routes qwen/* and bare
-    // qwen-* model names (qwen-max, qwen-plus, qwen-turbo, qwen-qwq, etc.)
-    // to the OpenAI-compat client pointed at DashScope's /compatible-mode/v1.
-    // Uses the OpenAi provider kind because DashScope speaks the OpenAI REST
-    // shape — only the base URL and auth env var differ.
-    if canonical.starts_with("qwen/") || canonical.starts_with("qwen-") {
-        return Some(ProviderMetadata {
-            provider: ProviderKind::OpenAi,
-            auth_env: "DASHSCOPE_API_KEY",
-            base_url_env: "DASHSCOPE_BASE_URL",
-            default_base_url: openai_compat::DEFAULT_DASHSCOPE_BASE_URL,
-        });
-    }
-    // Kimi models (kimi-k2.5, kimi-k1.5, etc.) via DashScope compatible-mode.
-    // Routes kimi/* and kimi-* model names to DashScope endpoint.
-    if canonical.starts_with("kimi/") || canonical.starts_with("kimi-") {
+    // Alibaba DashScope speaks the OpenAI REST shape; only the base URL and
+    // the key differ. `qwen/` and `kimi/` used to route here too, which sent
+    // prompts meant for a local Qwen to a cloud: see `check_model_route`.
+    if canonical.starts_with("dashscope/") {
         return Some(ProviderMetadata {
             provider: ProviderKind::OpenAi,
             auth_env: "DASHSCOPE_API_KEY",
@@ -325,6 +301,16 @@ fn looks_like_local_openai_model(model: &str) -> bool {
     model.contains(':') || model.contains('.')
 }
 
+/// Whether an unknown name is one for the server in `OPENAI_BASE_URL`: an
+/// Ollama-style tag (`llama3.2`, `qwen2.5-coder:7b`), not `vendor/model`.
+fn goes_to_openai_base_url(model: &str) -> bool {
+    std::env::var_os("OPENAI_BASE_URL").is_some()
+        && !model.contains('/')
+        && looks_like_local_openai_model(model)
+}
+
+/// The protocol `model` is spoken to with. For a name that says no provider
+/// this is only a label: [`check_model_route`] refuses to send to it.
 #[must_use]
 pub fn detect_provider_kind(model: &str) -> ProviderKind {
     // OLLAMA_HOST takes priority: if set, route all models through the local
@@ -336,29 +322,49 @@ pub fn detect_provider_kind(model: &str) -> ProviderKind {
     if let Some(metadata) = metadata_for_model(&resolved_model) {
         return metadata.provider;
     }
-    // When OPENAI_BASE_URL is set and the unknown model name looks like a
-    // local server tag (for example `llama3.2` or `qwen2.5-coder:7b`), prefer
-    // the OpenAI-compatible endpoint over ambient Anthropic credentials.
-    if std::env::var_os("OPENAI_BASE_URL").is_some()
-        && looks_like_local_openai_model(&resolved_model)
-    {
-        return ProviderKind::OpenAi;
-    }
-    if anthropic::has_auth_from_env_or_saved().unwrap_or(false) {
-        return ProviderKind::Anthropic;
-    }
-    if openai_compat::has_api_key("OPENAI_API_KEY") {
-        return ProviderKind::OpenAi;
-    }
-    if openai_compat::has_api_key("XAI_API_KEY") {
-        return ProviderKind::Xai;
-    }
-    // Last resort: if OPENAI_BASE_URL is set without OPENAI_API_KEY (some
-    // local providers like Ollama don't require auth), still route there.
-    if std::env::var_os("OPENAI_BASE_URL").is_some() {
+    if goes_to_openai_base_url(&resolved_model) {
         return ProviderKind::OpenAi;
     }
     ProviderKind::Anthropic
+}
+
+/// Refuses a model name that does not say which provider it is for. ene used
+/// to guess (by family, then by whichever key was set), so a prompt meant
+/// for a local model could go to a cloud service.
+///
+/// # Errors
+///
+/// [`ApiError::UnknownModelRoute`], saying which names would work.
+pub fn check_model_route(model: &str) -> Result<(), ApiError> {
+    if std::env::var_os("OLLAMA_HOST").is_some() {
+        return Ok(());
+    }
+    let resolved = resolve_model_alias(model);
+    if metadata_for_model(&resolved).is_some() || goes_to_openai_base_url(&resolved) {
+        return Ok(());
+    }
+    let lowered = resolved.to_ascii_lowercase();
+    let family = lowered.starts_with("qwen") || lowered.starts_with("kimi");
+    let advice = match resolved.split_once('/') {
+        Some((prefix, name)) if matches!(prefix.to_ascii_lowercase().as_str(), "qwen" | "kimi") => {
+            format!(
+                "`{prefix}/` does not say where the model runs. Use `dashscope/{name}` for Alibaba DashScope, or `local/` and the name your local server gives it."
+            )
+        }
+        Some(_) if metadata_for_model(&lowered).is_some() => {
+            format!("Did you mean `{lowered}`?")
+        }
+        Some((prefix, _)) => format!(
+            "ene knows no provider `{prefix}`. Use `local/{resolved}` for a model on your local server, `openrouter/{resolved}` for one on OpenRouter, or set the provider up (`/login`, or `customProviders` as in PROVIDERS.md)."
+        ),
+        None if family => format!(
+            "Use `dashscope/{resolved}` for Alibaba DashScope, or `local/{resolved}` for your local server."
+        ),
+        None => "Expected provider/model (e.g., anthropic/claude-opus-4-7, local/qwen3)".to_string(),
+    };
+    Err(ApiError::UnknownModelRoute(format!(
+        "invalid model syntax: '{resolved}'.\n{advice}"
+    )))
 }
 
 #[must_use]
@@ -543,7 +549,7 @@ const FOREIGN_PROVIDER_ENV_VARS: &[(&str, &str, &str)] = &[
     (
         "DASHSCOPE_API_KEY",
         "Alibaba DashScope",
-        "prefix your model name with `qwen/` or `qwen-` (e.g. `--model qwen-plus`) so prefix routing selects the DashScope backend",
+        "prefix your model name with `dashscope/` (e.g. `--model dashscope/qwen-plus`) to use the DashScope backend",
     ),
 ];
 
@@ -793,33 +799,57 @@ mod tests {
     }
 
     #[test]
-    fn qwen_prefix_routes_to_dashscope_not_anthropic() {
-        // User request from Discord #clawcode-get-help: web3g wants to use
-        // Qwen 3.6 Plus via native Alibaba DashScope API (not OpenRouter,
-        // which has lower rate limits). metadata_for_model must route
-        // qwen/* and bare qwen-* to the OpenAi provider kind pointed at
-        // the DashScope compatible-mode endpoint, regardless of whether
-        // ANTHROPIC_API_KEY is present in the environment.
-        let meta = super::metadata_for_model("qwen/qwen-max")
-            .expect("qwen/ prefix must resolve to DashScope metadata");
-        assert_eq!(meta.provider, ProviderKind::OpenAi);
-        assert_eq!(meta.auth_env, "DASHSCOPE_API_KEY");
-        assert_eq!(meta.base_url_env, "DASHSCOPE_BASE_URL");
-        assert!(meta.default_base_url.contains("dashscope.aliyuncs.com"));
+    fn dashscope_prefix_routes_to_dashscope() {
+        for model in ["dashscope/qwen-max", "dashscope/kimi-k2.5"] {
+            let meta = super::metadata_for_model(model).expect(model);
+            assert_eq!(meta.provider, ProviderKind::OpenAi);
+            assert_eq!(meta.auth_env, "DASHSCOPE_API_KEY");
+            assert_eq!(meta.base_url_env, "DASHSCOPE_BASE_URL");
+            assert!(meta.default_base_url.contains("dashscope.aliyuncs.com"));
+        }
+    }
 
-        // Bare qwen- prefix also routes
-        let meta2 = super::metadata_for_model("qwen-plus")
-            .expect("qwen- prefix must resolve to DashScope metadata");
-        assert_eq!(meta2.provider, ProviderKind::OpenAi);
-        assert_eq!(meta2.auth_env, "DASHSCOPE_API_KEY");
-
-        // detect_provider_kind must agree even if ANTHROPIC_API_KEY is set
-        let kind = detect_provider_kind("qwen/qwen3-coder");
-        assert_eq!(
-            kind,
-            ProviderKind::OpenAi,
-            "qwen/ prefix must win over auth-sniffer order"
-        );
+    /// Whatever keys are set, a name that says no provider goes nowhere.
+    #[test]
+    fn a_model_without_a_known_provider_is_refused() {
+        let _lock = env_lock();
+        let _ollama = EnvVarGuard::set("OLLAMA_HOST", None);
+        let _anthropic = EnvVarGuard::set("ANTHROPIC_API_KEY", Some("sk-ant-test"));
+        let _dashscope = EnvVarGuard::set("DASHSCOPE_API_KEY", Some("sk-dash-test"));
+        let _openai = EnvVarGuard::set("OPENAI_API_KEY", Some("sk-test"));
+        let _base = EnvVarGuard::set("OPENAI_BASE_URL", Some("http://127.0.0.1:9/v1"));
+        for (model, advice) in [
+            ("qwen/qwen3-35b", "`dashscope/qwen3-35b`"),
+            ("Qwen/Qwen3.6-35B", "`dashscope/Qwen3.6-35B`"),
+            ("kimi/kimi-k2.5", "`dashscope/kimi-k2.5`"),
+            ("qwen-plus", "`dashscope/qwen-plus`"),
+            ("kimi", "`dashscope/kimi`"),
+            ("meta-llama/llama-3.3", "`local/meta-llama/llama-3.3`"),
+            ("Local/qwen3", "Did you mean `local/qwen3`"),
+            ("some-model", "Expected provider/model"),
+        ] {
+            let error = super::check_model_route(model)
+                .expect_err(model)
+                .to_string();
+            assert!(error.contains(advice), "{model}: {error}");
+            assert!(
+                crate::ProviderClient::from_model(model).is_err(),
+                "{model} got a client"
+            );
+        }
+        for model in [
+            "local/qwen/qwen3-35b",
+            "dashscope/qwen-plus",
+            "anthropic/claude-opus-4-7",
+            "opus",
+            "gpt-5.4",
+            "openrouter/qwen/qwen3-coder",
+            "qwen2.5-coder:7b",
+        ] {
+            super::check_model_route(model).expect(model);
+        }
+        let _ollama = EnvVarGuard::set("OLLAMA_HOST", Some("http://127.0.0.1:9"));
+        super::check_model_route("qwen/qwen3-35b").expect("everything goes to Ollama");
     }
 
     #[test]
@@ -829,34 +859,6 @@ mod tests {
         assert_eq!(meta.provider, ProviderKind::Xai);
         assert_eq!(meta.auth_env, "XAI_API_KEY");
         assert_eq!(detect_provider_kind("xai/grok-3-mini"), ProviderKind::Xai);
-    }
-
-    #[test]
-    fn kimi_prefix_routes_to_dashscope() {
-        // Kimi models via DashScope (kimi-k2.5, kimi-k1.5, etc.)
-        let meta = super::metadata_for_model("kimi-k2.5")
-            .expect("kimi-k2.5 must resolve to DashScope metadata");
-        assert_eq!(meta.auth_env, "DASHSCOPE_API_KEY");
-        assert_eq!(meta.base_url_env, "DASHSCOPE_BASE_URL");
-        assert!(meta.default_base_url.contains("dashscope.aliyuncs.com"));
-        assert_eq!(meta.provider, ProviderKind::OpenAi);
-
-        // With provider prefix
-        let meta2 = super::metadata_for_model("kimi/kimi-k2.5")
-            .expect("kimi/kimi-k2.5 must resolve to DashScope metadata");
-        assert_eq!(meta2.auth_env, "DASHSCOPE_API_KEY");
-        assert_eq!(meta2.provider, ProviderKind::OpenAi);
-
-        // Different kimi variants
-        let meta3 = super::metadata_for_model("kimi-k1.5")
-            .expect("kimi-k1.5 must resolve to DashScope metadata");
-        assert_eq!(meta3.auth_env, "DASHSCOPE_API_KEY");
-    }
-
-    #[test]
-    fn kimi_alias_resolves_to_kimi_k2_5() {
-        assert_eq!(super::resolve_model_alias("kimi"), "kimi-k2.5");
-        assert_eq!(super::resolve_model_alias("KIMI"), "kimi-k2.5"); // case insensitive
     }
 
     #[test]
@@ -1114,26 +1116,10 @@ mod tests {
         assert_eq!(k25_limit.context_window_tokens, 256_000);
 
         // kimi-k1.5
-        let k15_limit =
-            model_token_limit("kimi-k1.5").expect("kimi-k1.5 should have token limit metadata");
+        let k15_limit = model_token_limit("dashscope/kimi-k1.5")
+            .expect("kimi-k1.5 should have token limit metadata");
         assert_eq!(k15_limit.max_output_tokens, 16_384);
         assert_eq!(k15_limit.context_window_tokens, 256_000);
-    }
-
-    #[test]
-    fn kimi_alias_resolves_to_kimi_k25_token_limits() {
-        // The "kimi" alias resolves to "kimi-k2.5" via resolve_model_alias()
-        let alias_limit =
-            model_token_limit("kimi").expect("kimi alias should resolve to kimi-k2.5 limits");
-        let direct_limit = model_token_limit("kimi-k2.5").expect("kimi-k2.5 should have limits");
-        assert_eq!(
-            alias_limit.max_output_tokens,
-            direct_limit.max_output_tokens
-        );
-        assert_eq!(
-            alias_limit.context_window_tokens,
-            direct_limit.context_window_tokens
-        );
     }
 
     #[test]
@@ -1497,10 +1483,4 @@ NO_EQUALS_LINE
             "OPENAI_BASE_URL should win over Anthropic fallback for unknown models"
         );
     }
-
-    // NOTE: a "OPENAI_BASE_URL without OPENAI_API_KEY" test is omitted
-    // because workspace-parallel test binaries can race on process env
-    // (env_lock only protects within a single binary). The detection logic
-    // is covered: OPENAI_BASE_URL alone routes to OpenAi as a last-resort
-    // fallback in detect_provider_kind().
 }

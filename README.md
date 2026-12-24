@@ -77,7 +77,7 @@ Or set the model once in `~/.ene/settings.json`:
 ```
 
 > [!TIP]
-> Avoid a `qwen/` prefix in the model alias. ene routes that prefix to DashScope instead of your local server.
+> Start a local model's name with `local/`. ene refuses `qwen/…` and other names that do not say where the model runs.
 
 Hosted providers still work: Anthropic, OpenAI, OpenRouter, xAI and DashScope. See [`PROVIDERS.md`](./PROVIDERS.md).
 

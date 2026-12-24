@@ -408,7 +408,9 @@ input box when a reply is stopped.
 ## Providers and the network layer
 
 `api::ProviderClient` picks a backend from the model name and environment
-(`ANTHROPIC_*`, `OPENAI_*`, `XAI_API_KEY`, `OLLAMA_HOST`, DashScope prefixes).
+(`ANTHROPIC_*`, `OPENAI_*`, `XAI_API_KEY`, `OLLAMA_HOST`, `DASHSCOPE_*`). A model name that says no provider is
+refused (`api::check_model_route`); ene does not guess from the keys that
+are set.
 Both backends stream SSE into a common `StreamEvent` type.
 
 `OpenAiCompatClient::route` decides per request where an `opencode/` model
