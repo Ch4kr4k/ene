@@ -27,7 +27,7 @@ fn result_token_budget() -> usize {
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|chars| *chars > 0)
         .map_or(DEFAULT_RESULT_TOKEN_BUDGET, |chars| {
-            (chars / 4).max(MAX_IMAGE_TOKENS)
+            crate::tokens::text(chars).max(MAX_IMAGE_TOKENS)
         })
 }
 
@@ -86,7 +86,7 @@ pub fn attach_tool_images(message: &mut ConversationMessage) {
         .blocks
         .iter()
         .map(|block| match block {
-            ContentBlock::ToolResult { output, .. } => output.len() / 4,
+            ContentBlock::ToolResult { output, .. } => crate::tokens::text(output.len()),
             _ => 0,
         })
         .sum();

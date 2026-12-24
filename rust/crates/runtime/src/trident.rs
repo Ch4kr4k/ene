@@ -93,7 +93,7 @@ pub fn trident_compact_session(
     trident_config: &TridentConfig,
 ) -> CompactionResult {
     let original_count = session.messages.len();
-    let original_tokens: usize = session.messages.iter().map(estimate_message_tokens).sum();
+    let original_tokens: usize = session.messages.iter().map(crate::tokens::message).sum();
 
     let mut stats = TridentStats {
         original_message_count: original_count,
@@ -129,7 +129,7 @@ pub fn trident_compact_session(
 
     stats.final_message_count = messages.len();
 
-    let final_tokens: usize = messages.iter().map(estimate_message_tokens).sum();
+    let final_tokens: usize = messages.iter().map(crate::tokens::message).sum();
     stats.tokens_saved_estimate = original_tokens.saturating_sub(final_tokens);
 
     let mut trident_session = session.clone();
@@ -209,8 +209,8 @@ fn stage1_supersede(messages: &[ConversationMessage]) -> (Vec<ConversationMessag
     (kept, superseded_count)
 }
 
-/// Size an attached image counts as, in characters (~1,500 tokens).
-const IMAGE_CHAR_EQUIVALENT: usize = 6_000;
+/// Size an attached image counts as, in characters of text.
+const IMAGE_CHAR_EQUIVALENT: usize = crate::tokens::IMAGE * 4;
 
 fn extract_file_operation(block: &ContentBlock) -> Option<(String, FileOp)> {
     match block {
@@ -640,22 +640,6 @@ fn generate_cluster_summary(messages: &[&ConversationMessage]) -> String {
 // =============================================================================
 // Utilities
 // =============================================================================
-
-fn estimate_message_tokens(message: &ConversationMessage) -> usize {
-    message
-        .blocks
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text } => text.len() / 4 + 1,
-            ContentBlock::ToolUse { name, input, .. } => (name.len() + input.len()) / 4 + 1,
-            ContentBlock::ToolResult {
-                tool_name, output, ..
-            } => (tool_name.len() + output.len()) / 4 + 1,
-            ContentBlock::Thinking { thinking, .. } => thinking.len() / 4 + 1,
-            ContentBlock::Image { .. } => IMAGE_CHAR_EQUIVALENT / 4,
-        })
-        .sum()
-}
 
 fn truncate_text(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {

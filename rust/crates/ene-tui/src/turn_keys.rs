@@ -788,7 +788,7 @@ impl Activity {
     fn render(&self, now: Instant) -> (String, String) {
         let (label, note) = self.label(now);
         let mut details = vec![format_duration(now - self.turn_started)];
-        let tokens = self.chars / 4;
+        let tokens = runtime::tokens::text(self.chars);
         if tokens > 0 {
             details.push(format!("↓ {} tokens", format_count(tokens)));
         }

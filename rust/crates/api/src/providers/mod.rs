@@ -6,7 +6,7 @@ use std::pin::Pin;
 use serde::Serialize;
 
 use crate::error::ApiError;
-use crate::types::{MessageRequest, MessageResponse};
+use crate::types::{InputContentBlock, MessageRequest, MessageResponse};
 
 pub mod anthropic;
 pub mod catalog;
@@ -497,17 +497,32 @@ pub(crate) fn fits_with_room(request: &MessageRequest, window: u32) -> bool {
 }
 
 fn estimate_message_request_input_tokens(request: &MessageRequest) -> u32 {
-    let mut estimate = estimate_serialized_tokens(&request.messages);
-    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.system));
-    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tools));
-    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tool_choice));
+    let images = request
+        .messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|block| match block {
+            InputContentBlock::Image { source } => Some(source.data.len()),
+            _ => None,
+        });
+    let (count, data_bytes) = images.fold((0, 0), |(count, sum), bytes| (count + 1, sum + bytes));
+    let mut estimate = estimate_serialized_tokens(&request.messages, data_bytes)
+        .saturating_add(saturating_u32(count * runtime::tokens::IMAGE));
+    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.system, 0));
+    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tools, 0));
+    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tool_choice, 0));
     estimate
 }
 
-fn estimate_serialized_tokens<T: Serialize>(value: &T) -> u32 {
-    serde_json::to_vec(value)
-        .ok()
-        .map_or(0, |bytes| (bytes.len() / 4 + 1) as u32)
+/// The tokens of `value` as JSON, without `not_text` bytes of it.
+fn estimate_serialized_tokens<T: Serialize>(value: &T, not_text: usize) -> u32 {
+    serde_json::to_vec(value).map_or(0, |json| {
+        saturating_u32(runtime::tokens::text(json.len().saturating_sub(not_text)) + 1)
+    })
+}
+
+fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 /// Env var names used by other provider backends. When Anthropic auth
@@ -1036,6 +1051,36 @@ mod tests {
             }
             other => panic!("expected context-window preflight failure, got {other:?}"),
         }
+    }
+
+    /// Providers charge an image by its size in pixels, not by the length of
+    /// its base64 data.
+    #[test]
+    fn preflight_does_not_count_image_data_as_text() {
+        let image = |bytes: usize| InputContentBlock::Image {
+            source: crate::types::ImageSource::base64("image/png", "A".repeat(bytes)),
+        };
+        let request = |content| MessageRequest {
+            model: "claude-haiku-4-5".to_string(),
+            max_tokens: 64_000,
+            messages: vec![InputMessage {
+                role: "user".to_string(),
+                content,
+            }],
+            ..Default::default()
+        };
+
+        let small = super::estimate_message_request_input_tokens(&request(vec![image(4)]));
+        let large = request(vec![image(4_000_000), image(4_000_000)]);
+        preflight_message_request(&large).expect("two large screenshots fit a 200k window");
+        assert!(small >= 1_500, "an image still costs something: {small}");
+        assert!(super::estimate_message_request_input_tokens(&large) < 2 * small);
+
+        let text = InputContentBlock::Text {
+            text: "x".repeat(600_000),
+        };
+        preflight_message_request(&request(vec![image(4), text]))
+            .expect_err("text beside an image is still counted");
     }
 
     #[test]

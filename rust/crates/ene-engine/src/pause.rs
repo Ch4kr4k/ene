@@ -68,8 +68,7 @@ impl ContextPause {
 }
 
 /// Roughly what the messages after the last reply add: the provider has not
-/// counted them yet. Tool output (code, listings, hex) runs to about three
-/// characters a token.
+/// counted them yet.
 fn new_input_tokens(history: &[Message]) -> u64 {
     let chars: usize = history
         .iter()
@@ -92,8 +91,8 @@ fn new_input_tokens(history: &[Message]) -> u64 {
             UserContent::Image(_) => IMAGE_CHARS,
         })
         .sum();
-    (chars / 3) as u64
+    runtime::tokens::dense(chars) as u64
 }
 
-/// An image as characters of text (about 1,500 tokens).
-const IMAGE_CHARS: usize = 4_500;
+/// An image as characters of dense text.
+const IMAGE_CHARS: usize = runtime::tokens::IMAGE * runtime::tokens::DENSE_CHARS;

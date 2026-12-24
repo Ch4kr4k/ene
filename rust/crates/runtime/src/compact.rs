@@ -34,7 +34,7 @@ pub struct CompactionResult {
 /// Roughly estimates the token footprint of the current session transcript.
 #[must_use]
 pub fn estimate_session_tokens(session: &Session) -> usize {
-    session.messages.iter().map(estimate_message_tokens).sum()
+    session.messages.iter().map(crate::tokens::message).sum()
 }
 
 /// Returns `true` when the session exceeds the configured compaction budget.
@@ -46,7 +46,7 @@ pub fn should_compact(session: &Session, config: CompactionConfig) -> bool {
     compactable.len() > config.preserve_recent_messages
         && compactable
             .iter()
-            .map(estimate_message_tokens)
+            .map(crate::tokens::message)
             .sum::<usize>()
             >= config.max_estimated_tokens
 }
@@ -728,9 +728,6 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Rough token cost of one attached image.
-const IMAGE_TOKEN_ESTIMATE: usize = 1_500;
-
 fn summarize_block(block: &ContentBlock) -> String {
     let raw = match block {
         ContentBlock::Text { text } => text.clone(),
@@ -913,26 +910,6 @@ fn truncate_summary(content: &str, max_chars: usize) -> String {
     let mut truncated = content.chars().take(max_chars).collect::<String>();
     truncated.push('…');
     truncated
-}
-
-fn estimate_message_tokens(message: &ConversationMessage) -> usize {
-    message
-        .blocks
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text } => text.len() / 4 + 1,
-            ContentBlock::ToolUse { name, input, .. } => (name.len() + input.len()) / 4 + 1,
-            ContentBlock::ToolResult {
-                tool_name, output, ..
-            } => (tool_name.len() + output.len()) / 4 + 1,
-            ContentBlock::Thinking {
-                thinking,
-                signature,
-            } => thinking.len() / 4 + signature.as_ref().map_or(0, |value| value.len() / 4 + 1),
-            // Vision input costs roughly this much regardless of encoded size.
-            ContentBlock::Image { .. } => IMAGE_TOKEN_ESTIMATE,
-        })
-        .sum()
 }
 
 fn extract_tag_block(content: &str, tag: &str) -> Option<String> {

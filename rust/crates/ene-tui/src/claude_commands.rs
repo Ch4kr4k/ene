@@ -783,7 +783,7 @@ impl LiveCli {
                     .and_then(|path| fs::read_to_string(path).ok())
                     .map_or(0, |text| text.chars().count());
                 let used = uses.get(&name).copied().unwrap_or(0);
-                (name, chars / 4, used)
+                (name, runtime::tokens::text(chars), used)
             })
             .collect();
         rows.sort_by_key(|row| std::cmp::Reverse(row.1));

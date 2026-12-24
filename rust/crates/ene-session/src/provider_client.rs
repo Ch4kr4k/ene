@@ -96,15 +96,13 @@ fn local_compaction_summary_enabled() -> bool {
 /// `transcript` cut to fit a `window`-token context with `system` and a
 /// `max_tokens` reply. The earlier summary at its head and the newest
 /// messages are kept; the oldest messages after the summary go first.
-/// Counts about 3 characters per token, on the safe side for code and logs.
 fn fit_transcript(transcript: &str, system: &str, window: u32, max_tokens: u32) -> String {
-    const CHARS_PER_TOKEN: usize = 3;
     const MARGIN_TOKENS: usize = 1_024;
     let budget_tokens = (window as usize)
         .saturating_sub(max_tokens as usize)
-        .saturating_sub(system.chars().count() / CHARS_PER_TOKEN)
+        .saturating_sub(runtime::tokens::dense(system.chars().count()))
         .saturating_sub(MARGIN_TOKENS);
-    let budget = budget_tokens * CHARS_PER_TOKEN;
+    let budget = budget_tokens * runtime::tokens::DENSE_CHARS;
     let total = transcript.chars().count();
     if total <= budget {
         return transcript.to_string();

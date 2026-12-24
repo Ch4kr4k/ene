@@ -298,6 +298,12 @@ Key points:
   test-only `TestingPermission`) never reach a model. The system prompt
   names the loaded settings files but no
   longer includes the merged settings.
+- **Token estimates.** What a provider has not counted is estimated in
+  `runtime::tokens` only: `text` (4 bytes a token), `dense` (3, on the safe
+  side, where something must fit) and `IMAGE` (by pixels, never by the
+  length of the base64 data). Limits belong to the model and are worked out
+  in `ene-session` (`known_context_window`, `reply_budget`,
+  `effective_auto_compaction_threshold`).
 - **Model-sized limits.** Auto-compaction triggers at the model's window
   minus its reply budget and a margin for every model whose window is known
   (`window_auto_compaction_threshold`), not only local ones. Hosted models
