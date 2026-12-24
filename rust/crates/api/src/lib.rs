@@ -8,8 +8,11 @@ mod http_client;
 mod json_repair;
 mod prompt_cache;
 mod providers;
+mod retry;
 mod sse;
 mod types;
+
+pub use retry::set_retry_notice;
 
 pub use client::{
     oauth_token_is_expired, read_base_url, read_xai_base_url, resolve_saved_oauth_token,

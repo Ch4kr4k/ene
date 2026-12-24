@@ -183,7 +183,11 @@ Key points:
   newest two (`reply::prepare_history`). The OpenAI-compatible request moves
   such image messages after the whole run of tool results, so parallel tool
   calls stay paired. The `Browser` tool uses this for
-  screenshots. A model that takes no
+  screenshots. Every image, from a tool or a user, goes through
+  `tool_images::for_model`: a large one is made smaller, a BMP becomes a PNG
+  and a damaged one is named in the text instead, because a provider refuses
+  the whole conversation for one bad image. If one refuses an image all the
+  same, that request is sent again with it as text. A model that takes no
   images (the models.dev catalog's `modalities.input`, or a provider that
   refused one: OpenRouter's "No endpoints found that support image input",
   llama-server without `mmproj`) gets each image as text: `visionModel`'s
@@ -734,7 +738,7 @@ file-panel slot; `voice.rs` is `/voice`, with recognition in `tools::media`.
 | What | Where |
 |---|---|
 | User config home | `$ENE_CONFIG_HOME`, else `~/.ene/` |
-| User settings (theme, provider, …) | `~/.ene/settings.json` (mode 0600) |
+| User settings (theme, provider, …) | `~/.ene/settings.json` (mode 0600); written in one step (`runtime::write_atomically`), and never when what is there cannot be read (`settings_to_change`) |
 | Account sign-ins (OpenCode) | `~/.ene/credentials.json` (mode 0600). `api/src/providers/opencode.rs` runs the OAuth device flow and reads the token per request; refresh tokens work once, so refreshes hold `credentials.lock` across ene processes |
 | Prompt history | `~/.ene/history.jsonl` |
 | Usage log | `~/.ene/usage.jsonl` (mode 0600): every model call's tokens, written by `usage_log.rs` through `api::set_usage_hook`, which `ProviderClient` calls when a reply ends or is cut short |

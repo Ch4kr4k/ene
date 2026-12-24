@@ -20,9 +20,6 @@ use serde_json::{json, Value};
 
 use super::{to_pretty_json, ToolSpec};
 
-/// Images larger than this are not attached (matches `tool_images`).
-const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
-
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
@@ -159,9 +156,6 @@ fn local_image(source: &str) -> Result<PathBuf, String> {
             return Err(format!("download failed: HTTP {}", response.status()));
         }
         let bytes = response.bytes().map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err("the image is larger than 8 MB".to_string());
-        }
         let kind =
             sniff(&bytes).ok_or("the URL did not return a png, jpeg, gif, webp or bmp image")?;
         let dir = std::env::temp_dir().join("ene-vision");
@@ -177,13 +171,6 @@ fn local_image(source: &str) -> Result<PathBuf, String> {
 /// The tool result that shows `path` to the model.
 pub(crate) fn image_result(path: &Path, question: Option<&str>) -> Result<String, String> {
     let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if metadata.len() > MAX_IMAGE_BYTES {
-        return Err(format!(
-            "{} is {} MB; images over 8 MB are not attached. Shrink it first (e.g. `magick in.png -resize 50% out.png` or ffmpeg).",
-            path.display(),
-            metadata.len() / (1024 * 1024)
-        ));
-    }
     let mut head = vec![0_u8; 64 * 1024];
     let read = std::io::Read::read(
         &mut std::fs::File::open(path).map_err(|error| error.to_string())?,
@@ -197,6 +184,8 @@ pub(crate) fn image_result(path: &Path, question: Option<&str>) -> Result<String
             path.display()
         )
     })?;
+    runtime::tool_images::read_for_model(path)
+        .map_err(|why| format!("{} cannot be shown: {why}", path.display()))?;
     let info = json!({
         "image": path.display().to_string(),
         "format": format,

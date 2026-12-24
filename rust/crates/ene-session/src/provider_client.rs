@@ -131,6 +131,7 @@ pub fn turn_client(
     model: &str,
     session_id: &str,
 ) -> Result<ApiProviderClient, Box<dyn std::error::Error>> {
+    api::set_retry_notice(|text| crate::front_end::front().log(text));
     let resolved_model = api::resolve_model_alias(model);
     api::check_model_route(&resolved_model)?;
     let client = match detect_provider_kind(&resolved_model) {

@@ -177,6 +177,11 @@ where
         self.usage_tracker.record(usage);
     }
 
+    /// What the last request filled of the context window (the status line).
+    pub fn set_context_tokens(&mut self, tokens: Option<u32>) {
+        self.usage_tracker.set_context_tokens(tokens);
+    }
+
     #[must_use]
     pub fn compact(&self, config: CompactionConfig) -> CompactionResult {
         compact_session(&self.session, config)

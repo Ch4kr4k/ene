@@ -111,10 +111,15 @@ fn store_path() -> PathBuf {
 
 impl Store {
     pub fn load() -> Self {
-        let mut store: Self = fs::read_to_string(store_path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let path = store_path();
+        let mut store = match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| {
+                // The next save would replace it: keep what is in it.
+                let _ = fs::rename(&path, path.with_extension("json.broken"));
+                Self::default()
+            }),
+            Err(_) => Self::default(),
+        };
         store.workspaces.extend(ene_recorded_workspaces());
         for project in &store.projects {
             store.workspaces.insert(project.path.clone());
@@ -124,11 +129,9 @@ impl Store {
 
     pub fn save(&self) {
         if let Ok(text) = serde_json::to_string_pretty(self) {
-            let path = store_path();
-            if let Some(dir) = path.parent() {
-                let _ = fs::create_dir_all(dir);
+            if let Err(error) = runtime::write_atomically(&store_path(), &(text + "\n")) {
+                eprintln!("ene: the app's chats and settings could not be saved: {error}");
             }
-            let _ = fs::write(path, text + "\n");
         }
     }
 

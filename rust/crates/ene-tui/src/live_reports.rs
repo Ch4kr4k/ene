@@ -515,22 +515,17 @@ pub(crate) fn mcp_add_json(
         "user" => runtime::default_config_home().join("settings.json"),
         other => return Err(format!("unknown scope `{other}`; {USAGE}").into()),
     };
-    let mut root: serde_json::Value = fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut root = runtime::settings_to_change(&path)?;
     let servers = root
-        .as_object_mut()
-        .ok_or("settings must be a JSON object")?
         .entry("mcpServers")
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or("mcpServers must be a JSON object")?;
     let replaced = servers.insert(name.clone(), server).is_some();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&root)?))?;
+    runtime::write_atomically(
+        &path,
+        &format!("{}\n", serde_json::to_string_pretty(&root)?),
+    )?;
     Ok(format!(
         "{} MCP server `{name}` in {}.",
         if replaced { "Replaced" } else { "Added" },

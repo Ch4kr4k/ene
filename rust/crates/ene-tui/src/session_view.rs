@@ -22,6 +22,8 @@ pub(crate) struct SessionView {
     system_prompt: Vec<String>,
     allowed_tools: Option<AllowedToolSet>,
     prompt_history: Vec<PromptHistoryEntry>,
+    /// See [`runtime::UsageTracker::context_tokens`].
+    context_tokens: Option<u32>,
     /// Usage of the calls since the copy was made.
     since: Vec<TokenUsage>,
     /// Characters received of the reply being written now.
@@ -73,6 +75,7 @@ impl LiveCli {
             system_prompt: self.effective_system_prompt(),
             allowed_tools: self.allowed_tools.clone(),
             prompt_history: self.prompt_history.clone(),
+            context_tokens: self.runtime.usage().context_tokens(),
             since: Vec::new(),
             writing: None,
         }
@@ -87,6 +90,14 @@ impl SessionView {
             .filter_map(|message| message.usage)
             .chain(self.since.iter().copied())
             .collect()
+    }
+
+    /// Everything the next request would send, estimated.
+    pub(crate) fn estimated_context(&self) -> usize {
+        context_breakdown(&self.system_prompt, &self.tools(), &self.session)
+            .iter()
+            .map(|(_, tokens, _)| *tokens)
+            .sum()
     }
 
     /// What the call running now has used so far, estimated: what goes in
@@ -104,10 +115,7 @@ impl SessionView {
             .iter()
             .map(|tokens| *tokens as usize)
             .sum(),
-            None => context_breakdown(&self.system_prompt, &self.tools(), &self.session)
-                .iter()
-                .map(|(_, tokens, _)| *tokens)
-                .sum(),
+            None => self.estimated_context(),
         };
         Some((sent, out))
     }
@@ -166,8 +174,8 @@ impl SessionView {
     /// `/context`: what fills the context window.
     pub(crate) fn context(&self) {
         let session = &self.session;
-        let estimated = estimate_session_tokens(session);
-        let window = api::model_token_limit(&self.model).map(|limit| limit.context_window_tokens);
+        let estimated = self.estimated_context();
+        let window = crate::known_context_window(&self.model);
         println!("Context");
         println!("  Messages         {}", session.messages.len());
         match window {
@@ -177,6 +185,9 @@ impl SessionView {
                 println!("  Estimated tokens ~{estimated} of {window} ({percent:.1}%)");
             }
             None => println!("  Estimated tokens ~{estimated} (context window unknown)"),
+        }
+        if let Some(tokens) = self.context_tokens {
+            println!("  Last request     {tokens} tokens (counted by the provider)");
         }
         println!("  Compactions      {}", compaction_generation(session));
         if let Some(threshold) = crate::window_auto_compaction_threshold(&self.model) {
@@ -206,7 +217,7 @@ impl SessionView {
         let _whole = io::stdout().lock();
         println!("Usage");
         println!("  Model            {}", self.model);
-        println!("  API calls        {}", tracker.turns());
+        println!("  Turns            {}", tracker.turns());
         println!("  Input tokens     {}", total.input_tokens);
         println!("  Output tokens    {}", total.output_tokens);
         println!("  Cache create     {}", total.cache_creation_input_tokens);
@@ -218,7 +229,7 @@ impl SessionView {
             println!("  Cache hit rate   {hit:.1}%");
         }
         println!(
-            "  Last call        {} in / {} out",
+            "  Last turn        {} in / {} out",
             last.input_tokens, last.output_tokens
         );
         if let Some((sent, out)) = running {

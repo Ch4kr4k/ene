@@ -5,8 +5,8 @@
 # ~/.config/llama-gpu/models.ini, and each request loads the model it names,
 # so ene's `/model local/<name>` switches models. Only one model is loaded at a
 # time (--models-max 1); a switch unloads the other one first.
-# The default model id must match "model" in ~/.ene/settings.json; avoid a
-# "qwen/" prefix in ene, which routes to DashScope instead of this server.
+# The default model id must match "model" in ~/.ene/settings.json; in ene
+# its name starts with "local/".
 # Kept in the repo as scripts/wrappers/llama-gpu (models: llama-models.ini);
 # install with scripts/install-wrappers.sh. A running server keeps its
 # settings: after changing them, `systemctl --user restart llama-gpu`.

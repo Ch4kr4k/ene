@@ -8,7 +8,7 @@
 //!
 //! - `{"cmd":"prompt","text":"..."}` runs a turn; during one it is queued
 //!   (a terminal slash command such as `/undo` or `/compact` runs as in the
-//!   REPL instead, its output sent as a `notice`)
+//!   REPL instead, after the running turn, its output sent as a `notice`)
 //!   for the model's next step (`queued` event), and `/btw <question>` is
 //!   answered at once without entering the conversation (`btw` event)
 //! - `{"cmd":"cancel"}` stops the running turn (like Esc in the REPL)
@@ -492,6 +492,16 @@ fn spawn_command_reader(commands: mpsc::Sender<Command>, replies: mpsc::Sender<R
                             emit(&json!({"ev": "btw", "question": question, "answer": answer}));
                         });
                         true
+                    } else if TURN_RUNNING.load(Ordering::SeqCst)
+                        && desktop_slash_command(&text).is_some()
+                    {
+                        // A command, not words for the model: it runs when
+                        // the turn is over.
+                        emit(&json!({
+                            "ev": "info",
+                            "text": format!("{} runs when this turn is over", text.trim()),
+                        }));
+                        commands.send(Command::Prompt(text)).is_ok()
                     } else if TURN_RUNNING.load(Ordering::SeqCst) {
                         // Sent while the agent works: it reaches the model
                         // before its next step, as in the terminal.
@@ -718,6 +728,10 @@ fn run_with(
         let command = match command_rx.recv_timeout(std::time::Duration::from_millis(500)) {
             Ok(command) => command,
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Queued in the moment the last turn ended.
+                if let Some(queued) = crate::turn_keys::take_queued() {
+                    run_turns(&mut cli, &queued);
+                }
                 // A background job finished or a monitor saw something while
                 // the chat was idle: let the agent react, as the REPL does.
                 if runtime::global_background_jobs().has_notices() {
@@ -734,13 +748,7 @@ fn run_with(
                 acp::finish_prompt();
             }
             Command::Prompt(text) => {
-                TURN_RUNNING.store(true, Ordering::SeqCst);
-                cli.run_desktop_turn(&text);
-                // Messages sent after the turn's last step run next.
-                while let Some(queued) = crate::turn_keys::take_queued() {
-                    cli.run_desktop_turn(&queued);
-                }
-                TURN_RUNNING.store(false, Ordering::SeqCst);
+                run_turns(&mut cli, &text);
                 acp::finish_prompt();
             }
             Command::Model(model) => {
@@ -759,6 +767,16 @@ fn run_with(
     runtime::global_background_jobs().kill_all();
     cli.runtime.shutdown_plugins()?;
     Ok(())
+}
+
+/// A turn, and one for each message sent after its last step.
+fn run_turns(cli: &mut LiveCli, text: &str) {
+    TURN_RUNNING.store(true, Ordering::SeqCst);
+    cli.run_desktop_turn(text);
+    while let Some(queued) = crate::turn_keys::take_queued() {
+        cli.run_desktop_turn(&queued);
+    }
+    TURN_RUNNING.store(false, Ordering::SeqCst);
 }
 
 /// Tells the app which background shells and monitors are running, each
@@ -1152,7 +1170,7 @@ impl LiveCli {
 
     /// How full the context window is, for the app's status bar.
     fn emit_context(&self) {
-        let tokens = runtime::estimate_session_tokens(self.runtime.session());
+        let tokens = self.context_in_use();
         emit(&json!({
             "ev": "context",
             "tokens": tokens,

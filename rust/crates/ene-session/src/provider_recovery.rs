@@ -43,7 +43,8 @@ pub fn image_text() -> ene_engine::ImageText {
             if refused {
                 note_no_images(model);
             }
-            refused
+            // A bad image is left out, but the model may still get others.
+            refused || is_bad_image(error)
         }),
         convert: Arc::new(images_as_text),
     }
@@ -102,6 +103,24 @@ pub fn is_image_refusal(error: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+/// An error saying one of the request's images cannot be used. It stays in
+/// the conversation, so without this every later message would fail too.
+pub fn is_bad_image(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    [
+        "could not process image",
+        "unable to process input image",
+        "image or video data is invalid",
+        "invalid image",
+        "invalid_image",
+        "failed to load image",
+        "unsupported image",
+        "image exceeds",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 /// A stall that ene gave up on — the model sent nothing for the whole
 /// stall window twice in a row (see [`crate::watch`]). On an image request
 /// that is the best signal we get that a model which advertises no "no image
@@ -141,11 +160,11 @@ pub fn images_as_text(model: &str, messages: &mut [InputMessage]) {
 fn image_note(model: &str, description: Option<&str>) -> String {
     match description {
         Some(description) => format!(
-            "[An image was attached here; {model} takes no images, so this is a description \
+            "[An image was attached here; {model} could not take it, so this is a description \
              of it by another model:]\n{description}"
         ),
         None => format!(
-            "[An image was attached here, but {model} takes no images, so it was left out. \
+            "[An image was attached here, but {model} could not take it, so it was left out. \
              Work from the text of the tool result; ene can describe images when \
              `visionModel` is set in settings to a model that reads them.]"
         ),
@@ -219,6 +238,17 @@ fn describe_image(runtime: &tokio::runtime::Runtime, source: &ImageSource) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_bad_image_does_not_end_images_for_the_model() {
+        let model = "openrouter/test-bad-image-model";
+        let refused = image_text().refused;
+        let error = "api returned 400 Bad Request: Upstream request failed: [400101] The image \
+                     or video data is invalid. Please check the file, URL, or base64 encoding.";
+        assert!(refused(model, error));
+        assert!(sends_images(model));
+        assert!(!refused(model, "400 Bad Request: invalid tool schema"));
+    }
 
     #[test]
     fn a_402_naming_an_affordable_budget_lowers_it() {

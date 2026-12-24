@@ -749,11 +749,7 @@ impl CheckpointStack {
 
     pub fn save(&self, session_path: &Path) -> std::io::Result<()> {
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        // Written beside it first: a crash leaves the old list, not half of one.
-        let path = Self::sidecar_path(session_path);
-        let new = path.with_extension(format!("json.tmp-{}", std::process::id()));
-        fs::write(&new, text)?;
-        fs::rename(new, path)
+        crate::write_atomically(&Self::sidecar_path(session_path), &text)
     }
 
     /// Starts a checkpoint for a new request.

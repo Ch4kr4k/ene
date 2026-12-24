@@ -481,9 +481,6 @@ impl LiveCli {
     }
 }
 
-/// Anthropic rejects images larger than this.
-const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
-
 /// Media type from the file's magic bytes.
 fn sniff_image_media_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
@@ -496,18 +493,11 @@ fn sniff_image_media_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 pub(crate) fn image_block(bytes: &[u8], source: &str) -> Result<ContentBlock, String> {
-    let media_type = sniff_image_media_type(bytes)
-        .ok_or_else(|| format!("{source} is not a PNG, JPEG, GIF or WebP image"))?;
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(format!(
-            "{source} is {:.1} MB; the limit is {} MB",
-            bytes.len() as f64 / 1_048_576.0,
-            MAX_IMAGE_BYTES / 1_048_576
-        ));
-    }
+    let (media_type, bytes) = runtime::tool_images::for_model(bytes.to_vec())
+        .map_err(|why| format!("{source} cannot be sent: {why}"))?;
     Ok(ContentBlock::Image {
         media_type: media_type.to_string(),
-        data: base64_encode(bytes),
+        data: base64_encode(&bytes),
         source: source.to_string(),
     })
 }
@@ -1290,9 +1280,20 @@ mod tests {
         assert!(!stack.contains("--stack"));
     }
 
+    fn tiny_png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
     #[test]
     fn image_block_sniffs_type_and_rejects_non_images() {
-        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let png = tiny_png();
         let ContentBlock::Image {
             media_type, data, ..
         } = image_block(&png, "x.png").unwrap()
@@ -1302,8 +1303,8 @@ mod tests {
         assert_eq!(media_type, "image/png");
         assert_eq!(data, base64_encode(&png));
         assert!(image_block(b"plain text", "x.txt").is_err());
-        let big = [&png[..], &vec![0; MAX_IMAGE_BYTES][..]].concat();
-        assert!(image_block(&big, "big.png").unwrap_err().contains("limit"));
+        let cut = &png[..png.len() / 2];
+        assert!(image_block(cut, "cut.png").unwrap_err().contains("damaged"));
     }
 
     #[test]
@@ -1311,7 +1312,7 @@ mod tests {
         let dir = env::temp_dir().join(format!("ene-attach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("a.png");
-        std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+        std::fs::write(&png, tiny_png()).unwrap();
         let text = dir.join("b.txt");
         std::fs::write(&text, "hello").unwrap();
         let message = format!(

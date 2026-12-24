@@ -10,8 +10,14 @@ use crate::session::{ContentBlock, ConversationMessage, MessageRole};
 pub const TOOL_IMAGE_MARKER: &str = "ene-image: ";
 /// Tool images kept in the conversation; older ones are dropped.
 pub const KEEP_TOOL_IMAGES: usize = 2;
-/// Larger files are not attached.
-const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Larger files are not read as images.
+pub const MAX_IMAGE_FILE_BYTES: u64 = 50 * 1024 * 1024;
+/// Images above this are made smaller before they are sent to a model.
+const SEND_BYTES: usize = 3_500_000;
+/// Longest side sent as it is; Anthropic refuses longer ones.
+const SEND_SIDE: u32 = 8_000;
+/// Longest side of an image made smaller, in pixels.
+const SMALLER_SIDE: u32 = 2_000;
 /// Estimated tokens one tool result may carry, text and images together
 /// (after deepseek-harness's shared spill budget): a result naming many
 /// screenshots no longer sends them all. `ENE_TOOL_RESULT_MAX_CHARS`
@@ -69,6 +75,62 @@ fn image_size(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// The image as providers take it, with its media type: a large one (a 4K
+/// screenshot) is made smaller, a BMP becomes a PNG, others stay as they
+/// are. An error for what is no image or is damaged: a provider refuses the
+/// whole request for one, and every later one of the conversation too.
+pub fn for_model(bytes: Vec<u8>) -> Result<(&'static str, Vec<u8>), String> {
+    let sendable = media_type(&bytes);
+    if sendable.is_none() && !bytes.starts_with(b"BM") {
+        return Err("it is not a PNG, JPEG, GIF, WebP or BMP image".to_string());
+    }
+    let mut image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("the image is damaged or incomplete ({error})"))?;
+    let side = image.width().max(image.height());
+    let small = bytes.len() <= SEND_BYTES && side <= SEND_SIDE;
+    if let (Some(media_type), true) = (sendable, small) {
+        return Ok((media_type, bytes));
+    }
+    if side > SMALLER_SIDE {
+        image = image.resize(
+            SMALLER_SIDE,
+            SMALLER_SIDE,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let encode = |image: &image::DynamicImage, format| {
+        let mut out = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut out), format)
+            .map_err(|error| format!("the image could not be converted: {error}"))?;
+        Ok::<_, String>(out)
+    };
+    // Text stays sharp in a PNG; a photo gets too large as one.
+    if small {
+        let png = encode(&image, image::ImageFormat::Png)?;
+        if png.len() <= SEND_BYTES {
+            return Ok(("image/png", png));
+        }
+    }
+    let rgb = image::DynamicImage::ImageRgb8(image.to_rgb8());
+    Ok(("image/jpeg", encode(&rgb, image::ImageFormat::Jpeg)?))
+}
+
+/// The image in the file at `path`, as [`for_model`] makes it.
+pub fn read_for_model(path: &std::path::Path) -> Result<(&'static str, Vec<u8>), String> {
+    let size = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > MAX_IMAGE_FILE_BYTES {
+        return Err(format!(
+            "it is {} MB; the limit is {} MB",
+            size / 1_048_576,
+            MAX_IMAGE_FILE_BYTES / 1_048_576
+        ));
+    }
+    for_model(std::fs::read(path).map_err(|error| error.to_string())?)
+}
+
 /// Attaches the images that `message`'s tool output names.
 pub fn attach_tool_images(message: &mut ConversationMessage) {
     let paths: Vec<String> = message
@@ -93,16 +155,15 @@ pub fn attach_tool_images(message: &mut ConversationMessage) {
     // The first image always goes; later ones while the budget lasts.
     let mut room = result_token_budget().saturating_sub(text_tokens);
     let mut left_out = Vec::new();
+    let mut unusable = Vec::new();
     for path in paths {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
+        let (media_type, bytes) = match read_for_model(std::path::Path::new(&path)) {
+            Ok(image) => image,
+            Err(why) => {
+                unusable.push(format!("{path}: {why}"));
+                continue;
+            }
         };
-        let Some(media_type) = media_type(&bytes) else {
-            continue;
-        };
-        if bytes.len() > MAX_IMAGE_BYTES {
-            continue;
-        }
         let cost = image_tokens(&bytes);
         let attached = message
             .blocks
@@ -119,19 +180,24 @@ pub fn attach_tool_images(message: &mut ConversationMessage) {
             source: path,
         });
     }
+    let mut notes = String::new();
+    for why in unusable {
+        notes.push_str(&format!("\n[Image not attached: {why}]"));
+    }
     if !left_out.is_empty() {
-        if let Some(ContentBlock::ToolResult { output, .. }) = message
-            .blocks
-            .iter_mut()
-            .find(|block| matches!(block, ContentBlock::ToolResult { .. }))
-        {
-            output.push_str(&format!(
-                "\n[{} more image(s) not attached: over this result's size budget. To see one, \
-                 read it with read_file: {}]",
-                left_out.len(),
-                left_out.join(", ")
-            ));
-        }
+        notes.push_str(&format!(
+            "\n[{} more image(s) not attached: over this result's size budget. To see one, \
+             read it with read_file: {}]",
+            left_out.len(),
+            left_out.join(", ")
+        ));
+    }
+    if let Some(ContentBlock::ToolResult { output, .. }) = message
+        .blocks
+        .iter_mut()
+        .find(|block| matches!(block, ContentBlock::ToolResult { .. }))
+    {
+        output.push_str(&notes);
     }
 }
 
@@ -217,15 +283,51 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{attach_tool_images, base64, drop_old_tool_images, image_size, TOOL_IMAGE_MARKER};
+    use super::{
+        attach_tool_images, base64, drop_old_tool_images, for_model, image_size, TOOL_IMAGE_MARKER,
+    };
     use crate::session::{ContentBlock, ConversationMessage};
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
-        bytes.extend_from_slice(b"IHDR");
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
+    fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(width, height)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+            .unwrap();
         bytes
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        picture(width, height, image::ImageFormat::Png)
+    }
+
+    #[test]
+    fn images_are_made_fit_for_providers() {
+        let small = png(30, 20);
+        assert_eq!(for_model(small.clone()).unwrap(), ("image/png", small));
+        let bmp = picture(30, 20, image::ImageFormat::Bmp);
+        let (kind, bytes) = for_model(bmp).unwrap();
+        assert_eq!((kind, image_size(&bytes)), ("image/png", Some((30, 20))));
+        // 6 MB, and longer than any provider takes.
+        let large = picture(9_000, 220, image::ImageFormat::Bmp);
+        let (kind, bytes) = for_model(large).unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(image_size(&bytes), Some((2_000, 49)));
+    }
+
+    #[test]
+    fn a_damaged_image_is_named_and_not_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.png");
+        let whole = png(300, 200);
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        let output = format!("{TOOL_IMAGE_MARKER}{}", path.display());
+        let mut message = ConversationMessage::tool_result("t", "read_file", output, false);
+        attach_tool_images(&mut message);
+        assert_eq!(images(&message), 0);
+        let ContentBlock::ToolResult { output, .. } = &message.blocks[0] else {
+            panic!("tool result first");
+        };
+        assert!(output.contains("damaged or incomplete"), "{output}");
     }
 
     #[test]
@@ -269,7 +371,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ene-tool-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("shot.png");
-        std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+        std::fs::write(&png, self::png(4, 4)).unwrap();
         let output = format!(
             "{{\"ok\":true}}\n{TOOL_IMAGE_MARKER}{}\n{TOOL_IMAGE_MARKER}/missing.png",
             png.display()

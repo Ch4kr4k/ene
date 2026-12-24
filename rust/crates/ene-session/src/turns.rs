@@ -277,10 +277,15 @@ impl Chat {
         {
             rt.record_usage(usage);
         }
+        rt.set_context_tokens((context > 0).then_some(context));
         if !compacts {
             return None;
         }
-        rt.auto_compact(input, context)
+        let event = rt.auto_compact(input, context);
+        if event.is_some() {
+            rt.set_context_tokens(None);
+        }
+        event
     }
 
     /// One turn on the engine with nothing drawn (`-p --output-format

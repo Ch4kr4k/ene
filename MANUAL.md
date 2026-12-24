@@ -1300,7 +1300,9 @@ or dropping an image file's path does the same (not in a `!command` or
 up in a frame at the lower right while the cursor is on its token, and a sent
 message shows its images below it, each framed under `⎿ [Image #1]`. Backspace removes a token, and its
 image is then not sent. Ctrl+V and the popup also work while a reply is running; a message
-with an image waits for the reply to end. Images over 3.5 MB are made smaller.
+with an image waits for the reply to end. Large images, however they
+get there (tools and the web app too), are made smaller, and a damaged one is
+left out with a message.
 On Wayland the clipboard is read with `wl-paste` when it is installed, else
 directly, so this also works in a distrobox/toolbox container that shares the
 host's Wayland socket. X11 needs `xclip`. When nothing can be pasted, ene says
@@ -1630,7 +1632,8 @@ Every model gets the everyday tools (shell, files, search, web, `Browser`,
 list, questions, skills, sub-agents) with their full description. The other
 specialised tools are listed by name, with a one-line summary, in
 `ToolSearch`; the model loads one with `ToolSearch` (`select:GitBlame`) when it
-needs it, and it then stays loaded for the session, as in Claude Code. This
+needs it, and it then stays loaded for the session, as in Claude Code. An MCP
+server with more than ten tools is one line with their names. This
 keeps each request about 15k tokens smaller and the model's choice of tools
 short. `ENE_DEFER_TOOLS=0` sends every description.
 
@@ -2115,6 +2118,8 @@ learn across sessions:
   `modelServers.local.stopOnExit` it stops again when ene exits. A session that
   falls back to a local model uses the launcher's short tool list. With a
   fallback set, a failing provider is retried twice instead of eight times.
+  ene says so when it waits 4 seconds or more before a retry. A local server
+  that nothing listens on is given up after three tries (a few seconds).
 - **`visionModel`**: a model that reads images, e.g. the local
   `"local/qwen4-35b-a3b-uncensored"` (llama-gpu loads its `mmproj`, as for the desktop's
   Attach) or `"openrouter/nvidia/nemotron-3.5-super-vl:free"`. When the model in use

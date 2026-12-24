@@ -1931,7 +1931,7 @@ fn load_history(path: &Path) -> Vec<String> {
             .filter_map(|entry| serde_json::to_string(entry).ok())
             .map(|line| line + "\n")
             .collect::<String>();
-        let _ = fs::write(path, compacted);
+        let _ = runtime::write_atomically(path, &compacted);
     }
     keep
 }

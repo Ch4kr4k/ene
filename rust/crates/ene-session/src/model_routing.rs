@@ -287,24 +287,7 @@ pub fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefin
     if deferred.is_empty() {
         return sent;
     }
-    let listed = deferred
-        .iter()
-        .map(|tool| {
-            let summary = tool
-                .description
-                .as_deref()
-                .unwrap_or("")
-                .split(['.', ':', '('])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .chars()
-                .take(70)
-                .collect::<String>();
-            format!("- {}: {summary}", tool.name)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let listed = deferred_listing(&deferred);
     sent.retain(|tool| tool.name != "ToolSearch");
     sent.push(ToolDefinition {
         name: "ToolSearch".to_string(),
@@ -324,6 +307,54 @@ pub fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefin
         }),
     });
     sent
+}
+
+/// An MCP server with more tools than this is listed by their names alone.
+const MCP_TOOLS_DESCRIBED: usize = 10;
+
+/// The unloaded tools, one a line with what each does. A large MCP server
+/// gets one line with its tools' names: a few servers have hundreds, whose
+/// summaries were a third of the prompt, sent with every request.
+/// `ToolSearch` finds them by their full descriptions all the same.
+fn deferred_listing(deferred: &[ToolDefinition]) -> String {
+    let server = |name: &str| {
+        let (server, _) = name.strip_prefix("mcp__")?.split_once("__")?;
+        Some(format!("mcp__{server}__"))
+    };
+    let mut servers = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    for tool in deferred {
+        if let Some(prefix) = server(&tool.name) {
+            let name = &tool.name[prefix.len()..];
+            servers.entry(prefix).or_default().push(name);
+        }
+    }
+    servers.retain(|_, names| names.len() > MCP_TOOLS_DESCRIBED);
+    let mut lines = Vec::new();
+    for tool in deferred {
+        if server(&tool.name).is_some_and(|prefix| servers.contains_key(&prefix)) {
+            continue;
+        }
+        let summary = tool
+            .description
+            .as_deref()
+            .unwrap_or("")
+            .split(['.', ':', '('])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(70)
+            .collect::<String>();
+        lines.push(format!("- {}: {summary}", tool.name));
+    }
+    for (prefix, names) in servers {
+        lines.push(format!(
+            "- {} tools whose names start with {prefix}: {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    lines.join("\n")
 }
 
 /// How long the main session stays on its fallback model before trying the
@@ -726,4 +757,24 @@ pub fn collect_prompt_cache_events(summary: &runtime::TurnSummary) -> Vec<serde_
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_mcp_server_is_listed_by_names() {
+        let tool = |name: String| ToolDefinition {
+            name,
+            description: Some("Reads one thing. More about it".to_string()),
+            input_schema: json!({}),
+        };
+        let mut tools = vec![tool("mcp__wiki__search".to_string())];
+        tools.extend((0..11).map(|n| tool(format!("mcp__big_one__get_{n}"))));
+        let listing = deferred_listing(&tools);
+        assert_eq!(listing.lines().count(), 2, "{listing}");
+        assert!(listing.starts_with("- mcp__wiki__search: Reads one thing\n"));
+        assert!(listing.contains("11 tools whose names start with mcp__big_one__: get_0, get_1,"));
+    }
 }

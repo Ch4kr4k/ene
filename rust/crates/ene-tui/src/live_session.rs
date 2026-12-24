@@ -180,20 +180,21 @@ impl LiveCli {
         Ok(())
     }
 
+    /// The tokens the conversation fills of the context window: as the
+    /// provider counted the last request, else (a resumed or just compacted
+    /// session) estimated, with the system prompt and tools it is sent with.
+    pub(crate) fn context_in_use(&self) -> usize {
+        self.runtime
+            .usage()
+            .context_tokens()
+            .map_or_else(|| self.view().estimated_context(), |tokens| tokens as usize)
+    }
+
     /// Fills the status line under the input box: the permission mode, the
     /// model and how much of the context window the conversation uses.
     pub(crate) fn refresh_footer_status(&self) {
         let (mode, mode_sgr) = permission_mode_indicator(self.permission_mode.as_str());
-        let usage = self.runtime.usage().current_turn_usage();
-        let last_request = usage.input_tokens
-            + usage.cache_creation_input_tokens
-            + usage.cache_read_input_tokens
-            + usage.output_tokens;
-        let used = if last_request > 0 {
-            last_request as usize
-        } else {
-            self.runtime.estimated_tokens()
-        };
+        let used = self.context_in_use();
         // Unknown hosted models show only the tokens used.
         let window = known_context_window(&self.model).map(|window| window as usize);
         let short = |tokens: usize| {

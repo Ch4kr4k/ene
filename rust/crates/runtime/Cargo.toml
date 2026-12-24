@@ -9,6 +9,7 @@ publish.workspace = true
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glob = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 regex = "1"
 # Only for the MCP Streamable HTTP transport (mcp_http.rs).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

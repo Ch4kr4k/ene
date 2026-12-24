@@ -418,7 +418,10 @@ impl OpenAiCompatClient {
                 Err(error) => return Err(error),
             };
 
-            if attempts > self.max_retries {
+            let local = request::is_local_openai_compatible_base_url(route.base_url);
+            if attempts > self.max_retries
+                || crate::retry::is_hopeless(local, attempts, &retryable_error)
+            {
                 break retryable_error;
             }
 
@@ -427,6 +430,7 @@ impl OpenAiCompatClient {
             } else {
                 self.jittered_backoff_for_attempt(attempts)?
             };
+            crate::retry::announce(delay, attempts, self.max_retries, &retryable_error);
             tokio::time::sleep(delay).await;
         };
 

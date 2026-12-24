@@ -88,10 +88,9 @@ impl Entry {
     }
 
     fn save(&self) -> std::io::Result<()> {
-        fs::create_dir_all(dir())?;
-        fs::write(
-            Self::path(&self.id),
-            serde_json::to_string_pretty(&self.to_json()).unwrap_or_default(),
+        runtime::write_atomically(
+            &Self::path(&self.id),
+            &serde_json::to_string_pretty(&self.to_json())?,
         )
     }
 

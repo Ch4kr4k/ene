@@ -168,6 +168,7 @@ pub fn format_usd(amount: f64) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageTracker {
     latest_turn: TokenUsage,
+    context_tokens: Option<u32>,
     cumulative: TokenUsage,
     turns: u32,
 }
@@ -203,6 +204,18 @@ impl UsageTracker {
         self.latest_turn
     }
 
+    /// What the conversation filled of the context window at the turn's last
+    /// request. Not the turn's usage, which counts it once per request.
+    /// `None` when not known (a resumed or just compacted session).
+    #[must_use]
+    pub fn context_tokens(&self) -> Option<u32> {
+        self.context_tokens
+    }
+
+    pub fn set_context_tokens(&mut self, tokens: Option<u32>) {
+        self.context_tokens = tokens;
+    }
+
     #[must_use]
     pub fn cumulative_usage(&self) -> TokenUsage {
         self.cumulative
@@ -218,6 +231,18 @@ impl UsageTracker {
 mod tests {
     use super::{format_usd, pricing_for_model, TokenUsage, UsageTracker};
     use crate::session::{ContentBlock, ConversationMessage, MessageRole, Session};
+
+    #[test]
+    fn context_is_not_the_usage_of_a_turn_of_many_requests() {
+        let mut tracker = UsageTracker::new();
+        tracker.record(TokenUsage {
+            input_tokens: 130_000,
+            ..TokenUsage::default()
+        });
+        assert_eq!(tracker.context_tokens(), None);
+        tracker.set_context_tokens(Some(26_000));
+        assert_eq!(tracker.context_tokens(), Some(26_000));
+    }
 
     #[test]
     fn tracks_true_cumulative_usage() {

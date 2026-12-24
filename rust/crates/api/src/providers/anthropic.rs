@@ -476,6 +476,9 @@ impl AnthropicClient {
             } else {
                 self.jittered_backoff_for_attempt(attempts)?
             };
+            if let Some(error) = &last_error {
+                crate::retry::announce(delay, attempts, self.max_retries, error);
+            }
             tokio::time::sleep(delay).await;
         }
 

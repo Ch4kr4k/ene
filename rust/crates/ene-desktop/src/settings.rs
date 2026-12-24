@@ -271,14 +271,15 @@ fn read_settings() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// The settings to change and write back; an error when the file is broken,
+/// so that writing does not replace what is in it.
+fn settings_to_change() -> Result<Map<String, Value>, String> {
+    runtime::settings_to_change(&settings_path()).map_err(|error| error.to_string())
+}
+
 fn write_settings(settings: &Map<String, Value>) -> Result<(), String> {
     let text = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
-    let path = settings_path();
-    // Keep the previous file, in case an edit goes wrong.
-    if path.exists() {
-        let _ = fs::copy(&path, path.with_extension("json.bak"));
-    }
-    fs::write(&path, text + "\n").map_err(|error| error.to_string())
+    runtime::write_atomically(&settings_path(), &(text + "\n")).map_err(|error| error.to_string())
 }
 
 // ------------------------------------------------------------- MCP servers
@@ -361,7 +362,7 @@ pub fn add_mcp(name: &str, target: &str, env: &str) -> Result<(), String> {
         }
         config
     };
-    let mut settings = read_settings();
+    let mut settings = settings_to_change()?;
     let servers = settings
         .entry("mcpServers")
         .or_insert_with(|| Value::Object(Map::new()));
@@ -373,7 +374,7 @@ pub fn add_mcp(name: &str, target: &str, env: &str) -> Result<(), String> {
 }
 
 pub fn remove_mcp(name: &str) -> Result<(), String> {
-    let mut settings = read_settings();
+    let mut settings = settings_to_change()?;
     if let Some(Value::Object(servers)) = settings.get_mut("mcpServers") {
         servers.remove(name);
         if servers.is_empty() {
@@ -479,7 +480,7 @@ pub fn denied_tools() -> Vec<String> {
 }
 
 pub fn set_tool_enabled(tool: &str, enabled: bool) -> Result<(), String> {
-    let mut settings = read_settings();
+    let mut settings = settings_to_change()?;
     let permissions = settings
         .entry("permissions")
         .or_insert_with(|| Value::Object(Map::new()));

@@ -883,11 +883,7 @@ fn prompt_fast_model(
 const SAME_AS_MAIN: &str = "Same as the main model";
 
 fn load_current_settings_field(field: &str) -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let settings_path = std::path::Path::new(&home).join(".ene/settings.json");
-    let content = std::fs::read_to_string(&settings_path).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&content).ok()?;
-    json.get(field)?.as_str().map(ToString::to_string)
+    runtime::read_user_setting(field)
 }
 
 pub(crate) fn save_settings_field(
@@ -902,39 +898,11 @@ pub(crate) fn save_settings_value(
     field: &str,
     value: serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let home = std::env::var("HOME")?;
-    let settings_dir = std::path::Path::new(&home).join(".ene");
-    let settings_path = settings_dir.join("settings.json");
-
-    let mut settings: serde_json::Value = if settings_path.exists() {
-        let content = std::fs::read_to_string(&settings_path)?;
-        serde_json::from_str(&content)?
-    } else {
-        serde_json::json!({})
-    };
-
-    if let Some(obj) = settings.as_object_mut() {
-        obj.insert(field.to_string(), value);
-    }
-
-    std::fs::create_dir_all(&settings_dir)?;
-    std::fs::write(&settings_path, serde_json::to_string_pretty(&settings)?)?;
-    Ok(())
+    Ok(runtime::save_user_setting_value(field, value)?)
 }
 
 fn remove_settings_field(field: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let home = std::env::var("HOME")?;
-    let settings_path = std::path::Path::new(&home).join(".ene/settings.json");
-    let Ok(content) = std::fs::read_to_string(&settings_path) else {
-        return Ok(());
-    };
-    let mut settings: serde_json::Value = serde_json::from_str(&content)?;
-    if let Some(obj) = settings.as_object_mut() {
-        if obj.remove(field).is_some() {
-            std::fs::write(&settings_path, serde_json::to_string_pretty(&settings)?)?;
-        }
-    }
-    Ok(())
+    Ok(runtime::remove_user_setting(field)?)
 }
 
 #[cfg(test)]

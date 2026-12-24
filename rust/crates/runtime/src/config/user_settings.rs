@@ -49,7 +49,7 @@ pub fn save_user_provider_settings(
     fs::create_dir_all(&config_home).map_err(ConfigError::Io)?;
     let settings_path = config_home.join("settings.json");
 
-    let mut root = read_settings_root(&settings_path);
+    let mut root = settings_to_change(&settings_path)?;
 
     let mut provider = serde_json::Map::new();
     provider.insert(
@@ -90,13 +90,23 @@ pub fn save_user_provider_settings(
     Ok(())
 }
 
+/// Remove one top-level key from `~/.ene/settings.json`, if it is there.
+pub fn remove_user_setting(key: &str) -> Result<(), ConfigError> {
+    let settings_path = default_config_home().join("settings.json");
+    let mut root = settings_to_change(&settings_path)?;
+    if root.remove(key).is_none() {
+        return Ok(());
+    }
+    write_settings_root(&settings_path, &root)
+}
+
 /// Set (or with `None`, remove) one top-level string key in the user-level
 /// `~/.ene/settings.json`, preserving every other key.
 pub fn save_user_setting(key: &str, value: Option<&str>) -> Result<(), ConfigError> {
     let config_home = default_config_home();
     fs::create_dir_all(&config_home).map_err(ConfigError::Io)?;
     let settings_path = config_home.join("settings.json");
-    let mut root = read_settings_root(&settings_path);
+    let mut root = settings_to_change(&settings_path)?;
     match value {
         Some(value) => {
             root.insert(
@@ -117,7 +127,7 @@ pub fn save_user_setting_value(key: &str, value: serde_json::Value) -> Result<()
     let config_home = default_config_home();
     fs::create_dir_all(&config_home).map_err(ConfigError::Io)?;
     let settings_path = config_home.join("settings.json");
-    let mut root = read_settings_root(&settings_path);
+    let mut root = settings_to_change(&settings_path)?;
     root.insert(key.to_string(), value);
     write_settings_root(&settings_path, &root)
 }
@@ -148,7 +158,7 @@ pub fn clear_user_provider_settings() -> Result<(), ConfigError> {
         return Ok(());
     }
 
-    let mut root = read_settings_root(&settings_path);
+    let mut root = settings_to_change(&settings_path)?;
     if root.remove("provider").is_none() {
         return Ok(());
     }
@@ -171,14 +181,64 @@ pub(super) fn read_settings_root(path: &Path) -> serde_json::Map<String, serde_j
     }
 }
 
+/// The settings in `path`, to change and write back. An error when the file
+/// is there but cannot be read as settings (a stray comma): writing then
+/// would replace everything in it with the one changed value.
+pub fn settings_to_change(
+    path: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, ConfigError> {
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(ConfigError::Io(error)),
+    };
+    if contents.trim().is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    let unusable = |why: String| {
+        ConfigError::Parse(format!(
+            "{} was not changed, because it is not valid: {why}. Fix it first",
+            path.display()
+        ))
+    };
+    // Loading them allows a comma after the last entry, so changing does too.
+    let parsed = serde_json::from_str(&contents).or_else(|error| {
+        crate::json::JsonValue::parse(&contents)
+            .ok()
+            .and_then(|value| serde_json::from_str(&value.render()).ok())
+            .ok_or(error)
+    });
+    match parsed {
+        Ok(serde_json::Value::Object(root)) => Ok(root),
+        Ok(_) => Err(unusable("it must be a JSON object".to_string())),
+        Err(error) => Err(unusable(error.to_string())),
+    }
+}
+
 pub(super) fn write_settings_root(
     path: &Path,
     root: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), ConfigError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(ConfigError::Io)?;
-    }
     let rendered = serde_json::to_string_pretty(&serde_json::Value::Object(root.clone()))
         .map_err(|e| ConfigError::Parse(e.to_string()))?;
-    fs::write(path, format!("{rendered}\n")).map_err(ConfigError::Io)
+    crate::write_atomically(path, &format!("{rendered}\n")).map_err(ConfigError::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_with_a_typo_are_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(settings_to_change(&path).unwrap().is_empty());
+        fs::write(&path, r#"{"theme": "dark"}"#).unwrap();
+        assert_eq!(settings_to_change(&path).unwrap().len(), 1);
+        fs::write(&path, r#"{"theme": "dark", "model": "m",}"#).unwrap();
+        assert_eq!(settings_to_change(&path).unwrap().len(), 2);
+        fs::write(&path, r#"{"theme": "dark" "model": "m"}"#).unwrap();
+        let error = settings_to_change(&path).unwrap_err().to_string();
+        assert!(error.contains("was not changed"), "{error}");
+    }
 }

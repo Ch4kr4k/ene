@@ -73,6 +73,22 @@ pub(crate) fn deferred_tool_specs() -> Vec<ToolSpec> {
         .collect()
 }
 
+/// The MCP tool called `wanted` by its server (`list_documents` for
+/// `mcp__rea__list_documents`), when only one server has such a tool.
+fn only_mcp_tool_named<'a>(
+    wanted: &str,
+    specs: &'a [SearchableToolSpec],
+) -> Option<&'a SearchableToolSpec> {
+    let mut named = specs.iter().filter(|spec| {
+        spec.name
+            .strip_prefix("mcp__")
+            .and_then(|rest| rest.split_once("__"))
+            .is_some_and(|(_, name)| canonical_tool_token(name) == wanted)
+    });
+    let first = named.next()?;
+    named.next().is_none().then_some(first)
+}
+
 pub(crate) fn search_tool_specs(
     query: &str,
     max_results: usize,
@@ -89,6 +105,7 @@ pub(crate) fn search_tool_specs(
                 specs
                     .iter()
                     .find(|spec| canonical_tool_token(&spec.name) == wanted)
+                    .or_else(|| only_mcp_tool_named(&wanted, specs))
                     .map(|spec| spec.name.clone())
             })
             .take(max_results)
@@ -182,4 +199,23 @@ pub(crate) fn canonical_tool_token(value: &str) -> String {
         canonical = stripped.to_string();
     }
     canonical
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_takes_an_mcp_tools_own_name_when_it_is_the_only_one() {
+        let specs = ["mcp__a__list_docs", "mcp__a__search", "mcp__b__search"].map(|name| {
+            SearchableToolSpec {
+                name: name.to_string(),
+                description: String::new(),
+            }
+        });
+        let select = |query: &str| search_tool_specs(query, 5, &specs);
+        assert_eq!(select("select:list_docs"), ["mcp__a__list_docs"]);
+        assert!(select("select:search").is_empty());
+        assert_eq!(select("select:mcp__b__search"), ["mcp__b__search"]);
+    }
 }

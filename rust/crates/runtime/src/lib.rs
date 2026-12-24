@@ -6,6 +6,7 @@
 
 mod approval_tokens;
 pub mod askpass;
+pub mod atomic_file;
 pub mod background_jobs;
 mod bash;
 pub mod bash_validation;
@@ -106,6 +107,7 @@ pub use approval_tokens::{
     ApprovalDelegationHop, ApprovalScope, ApprovalTokenAudit, ApprovalTokenError,
     ApprovalTokenGrant, ApprovalTokenLedger, ApprovalTokenStatus,
 };
+pub use atomic_file::write_atomically;
 pub use background_jobs::{global_background_jobs, BackgroundJobs, JobRead, JobState, JobSummary};
 pub use bash::{
     current_turn_abort, execute_bash, shell_program, turn_aborted, BashCommandInput,
@@ -124,17 +126,17 @@ pub use compact::{
 pub use config::{
     claude_config_home, clear_user_provider_settings, default_config_home, hold_untrusted_warnings,
     keep_config_home_private, read_user_setting, read_user_setting_value,
-    release_untrusted_warnings, save_user_provider_settings, save_user_setting,
-    save_user_setting_value, set_session_mcp_servers, suppress_config_warnings_for_json_mode,
-    ApiTimeoutConfig, ConfigEntry, ConfigError, ConfigFileReport, ConfigFileStatus,
-    ConfigInspection, ConfigLoader, ConfigSource, HookOnFailure, McpConfigCollection,
-    McpInvalidServerConfig, McpManagedProxyServerConfig, McpOAuthConfig, McpRemoteServerConfig,
-    McpSdkServerConfig, McpServerConfig, McpStdioServerConfig, McpTransport,
-    McpWebSocketServerConfig, OAuthConfig, ProviderFallbackConfig, ResolvedPermissionMode,
-    RulesImportConfig, RuntimeConfig, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig,
-    RuntimeInvalidHookConfig, RuntimePermissionRuleConfig, RuntimePluginConfig,
-    RuntimeProviderConfig, ScopedMcpServerConfig, UntrustedConfigFile, ENE_SETTINGS_SCHEMA_NAME,
-    SESSION_HOOK_EVENTS,
+    release_untrusted_warnings, remove_user_setting, save_user_provider_settings,
+    save_user_setting, save_user_setting_value, set_session_mcp_servers, settings_to_change,
+    suppress_config_warnings_for_json_mode, ApiTimeoutConfig, ConfigEntry, ConfigError,
+    ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource,
+    HookOnFailure, McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig,
+    McpOAuthConfig, McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig,
+    McpStdioServerConfig, McpTransport, McpWebSocketServerConfig, OAuthConfig,
+    ProviderFallbackConfig, ResolvedPermissionMode, RulesImportConfig, RuntimeConfig,
+    RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig, RuntimeInvalidHookConfig,
+    RuntimePermissionRuleConfig, RuntimePluginConfig, RuntimeProviderConfig, ScopedMcpServerConfig,
+    UntrustedConfigFile, ENE_SETTINGS_SCHEMA_NAME, SESSION_HOOK_EVENTS,
 };
 pub use config_validate::{
     check_unsupported_format, format_diagnostics, validate_config_file, ConfigDiagnostic,

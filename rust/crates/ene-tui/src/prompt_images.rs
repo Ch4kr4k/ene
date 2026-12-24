@@ -79,7 +79,6 @@ fn token(number: usize) -> String {
 
 /// Keeps an image and returns the token that stands for it.
 pub(crate) fn attach(bytes: Vec<u8>, source: &str) -> Result<String, String> {
-    let bytes = term_image::shrink_for_upload(bytes);
     let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     let number = store.last_number + 1;
     let block = image_block(&bytes, &format!("Image #{number}, {source}"))?;

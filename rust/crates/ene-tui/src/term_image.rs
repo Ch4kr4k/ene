@@ -189,34 +189,6 @@ pub fn show_unnamed(
     show_with(key, max_cols, max_rows, || Ok(bytes.to_vec())).map(|(image, _)| image)
 }
 
-/// Images above this are made smaller before they are sent to a model.
-const UPLOAD_BYTES: usize = 3_500_000;
-/// Longest side of an image made smaller, in pixels.
-const UPLOAD_SIDE: u32 = 2000;
-
-/// A large image (a 4K screenshot) as a JPEG providers accept; others, and
-/// what cannot be read, are returned as they are.
-pub fn shrink_for_upload(bytes: Vec<u8>) -> Vec<u8> {
-    if bytes.len() <= UPLOAD_BYTES {
-        return bytes;
-    }
-    let Ok(image) = image::load_from_memory(&bytes) else {
-        return bytes;
-    };
-    let image = if image.width().max(image.height()) > UPLOAD_SIDE {
-        image.resize(UPLOAD_SIDE, UPLOAD_SIDE, FilterType::Triangle)
-    } else {
-        image
-    };
-    let mut jpeg = Vec::new();
-    match DynamicImage::ImageRgb8(image.to_rgb8())
-        .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
-    {
-        Ok(()) => jpeg,
-        Err(_) => bytes,
-    }
-}
-
 fn show_with(
     url: &str,
     max_cols: usize,
