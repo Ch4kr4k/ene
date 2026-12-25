@@ -582,7 +582,7 @@ change is shown as a diff.
   same way.
 - **3** (or `n`, Esc): refuse. The model is told and continues.
 - **Tab**: refuse, and type what to do instead.
-- **Tools that work in many small steps** (`COM`, `Browser`, `Pty`,
+- **Tools that work in many small steps** (`Browser`, `Pty`,
   `TaskUpdate`, `TaskStop`) ask once: their **1** reads *Yes, for the rest of
   this session*, and there is no separate choice for always. A `Pty` call
   that starts a program, or types a command that is itself risky (`sudo`,
@@ -1363,29 +1363,6 @@ runs its own Chrome with the profile `~/.ene/browser` (Chrome refuses
 remote control of your everyday profile); logins made there are kept.
 `ENE_BROWSER_PORT` (default 9222), `ENE_BROWSER` and
 `ENE_BROWSER_PROFILE` change the port, program and profile.
-
-### Automating Windows applications (COM)
-
-On Windows (or in WSL, through the Windows `powershell.exe`), the **COM**
-tool drives applications through COM automation: Word, Excel, PowerPoint,
-Outlook, Access, Visio, and anything else with a ProgID, such as
-`Shell.Application`, `WScript.Shell`, WMI (`WbemScripting.SWbemLocator`),
-the Task Scheduler (`Schedule.Service`), Photoshop or AutoCAD. Ask for things
-like "open report.xlsx, total column C and save it as a PDF" or "draft an
-Outlook mail to …".
-
-The agent starts or attaches to an application under a name (`excel`), then
-reads and sets properties and calls methods on it (`ActiveSheet.Range("A1:C3")
-.Value2`, `Documents.Open`). Ranges come back as rows, and rows sent back
-fill a range. `inspect` lists an object's members so the model can find its
-way around an unfamiliar API, `progids` lists what is registered, and `run`
-executes PowerShell in the same session. One PowerShell session (Windows
-PowerShell 5.1 preferred) keeps the objects for the whole ene session. A
-call that gets no answer within 2 minutes, usually because the application
-shows a dialog, restarts the session; the applications keep running and
-`attach` reconnects. Paths must be Windows paths. It asks for
-approval once per session, unless the permission mode is *bypass*. `ENE_COM_POWERSHELL` picks another
-PowerShell program.
 
 ### More agent tools
 

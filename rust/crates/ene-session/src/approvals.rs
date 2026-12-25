@@ -9,10 +9,10 @@ use serde_json::Value;
 /// Kept until ene exits; shared by the turn, its sub-agents and the apps.
 static APPROVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Tools that do one job in many small calls (set a cell, click a link, type
-/// a line). Asking for each call would ask dozens of times for one task, so
-/// the first "yes" lasts for the session.
-const STEP_TOOLS: &[&str] = &["COM", "Browser", "Pty", "TaskUpdate", "TaskStop"];
+/// Tools that do one job in many small calls (click a link, type a line).
+/// Asking for each call would ask dozens of times for one task, so the first
+/// "yes" lasts for the session.
+const STEP_TOOLS: &[&str] = &["Browser", "Pty", "TaskUpdate", "TaskStop"];
 
 /// The shell command of a request, for tools that have one.
 #[must_use]
@@ -169,19 +169,19 @@ mod tests {
     }
 
     #[test]
-    fn one_yes_to_com_covers_its_later_steps() {
-        let step = |action: &str| request("COM", &json!({ "action": action }), true);
-        assert!(!is_approved(&step("create")));
-        approve(&step("create"), false);
-        assert!(is_approved(&step("set")));
-        assert!(is_approved(&step("run")));
+    fn one_yes_to_the_browser_covers_its_later_steps() {
+        let step = |action: &str| request("Browser", &json!({ "action": action }), true);
+        assert!(!is_approved(&step("open")));
+        approve(&step("open"), false);
+        assert!(is_approved(&step("click")));
+        assert!(is_approved(&step("type")));
         // The user's own `ask` rule still asks each time.
         assert!(!is_approved(&request(
-            "COM",
-            &json!({ "action": "set" }),
+            "Browser",
+            &json!({ "action": "click" }),
             false
         )));
-        assert!(!is_approved(&request("Browser", &json!({}), true)));
+        assert!(!is_approved(&request("TaskStop", &json!({}), true)));
     }
 
     #[test]

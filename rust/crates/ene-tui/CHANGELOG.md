@@ -7,11 +7,11 @@
 **You may need to change something**
 
 - `qwen/<model>` and `kimi/<model>` no longer go to Alibaba DashScope: write `dashscope/<model>`. A model name that no provider claims is refused before anything is sent; it used to go to whichever provider had a key.
-- The iced desktop window and the X11 tool are retired; `ene --web` is the app. Their code is in `rust/crates/deprecated`, never compiled.
+- The iced desktop window and the X11 and COM tools are retired; `ene --web` is the app. Their code is in `rust/crates/deprecated`, never compiled.
 
 **Approvals**
 
-- COM, Browser, Pty, TaskUpdate and TaskStop ask once per session. Starting a program in Pty, or typing a risky command, still asks.
+- Browser, Pty, TaskUpdate and TaskStop ask once per session. Starting a program in Pty, or typing a risky command, still asks.
 - "Don't ask again" for PowerShell and Monitor covers that exact command, job or address, not the whole tool.
 - "Don't ask again" for `rm` and other destructive commands covers that exact command in that folder only, and the prompt lists the full paths that would be deleted.
 

@@ -97,7 +97,6 @@ In ene's registry but not in the source table. All `yes` (implemented and workin
 |`image_generate`|Text to image: an OpenAI-compatible images API (`ENE_IMAGE_API_URL`) or a local stable-diffusion.cpp `sd` (`ENE_SD_MODEL`). Implemented; no backend is set up on this machine yet, so it currently explains what to install.|workspace-write|opus|
 |`text_to_speech`|Speech: an OpenAI-compatible API (`ENE_TTS_API_URL`), piper (`ENE_PIPER_MODEL`) or espeak-ng; saves audio and can play it. Implemented; no engine is installed on this machine yet (`emerge app-accessibility/espeak-ng` is the quickest).|workspace-write|opus|
 |`Browser`|Drives a Chromium browser: open, click, type, read, screenshots.|full access|ene, opus|
-|`COM`|Serial ports: list, read, write.|full access|ene, opus|
 |`Download`|Saves files from the web into `~/Downloads`.|full access|ene, opus|
 |`write_docx`, `write_pptx`, `write_xlsx`|Write Word, PowerPoint and Excel files.|workspace-write|ene|
 |`GitStatus`, `GitDiff`, `GitLog`, `GitShow`, `GitBlame`|Read-only git. Commits, branches, push and the rest go through `bash` (git directly), with the commit/push checks in the system prompt.|read-only|ene|

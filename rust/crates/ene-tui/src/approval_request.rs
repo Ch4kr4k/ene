@@ -48,10 +48,6 @@ pub(crate) fn approval_request(
             "Fetch".to_string(),
             vec![field("url").unwrap_or("?").to_string()],
         ),
-        ("com" | "COM", _) => (
-            "Automate a Windows application (COM)".to_string(),
-            vec![com_summary(&request.input)],
-        ),
         ("download" | "Download", _) => (
             "Download".to_string(),
             vec![

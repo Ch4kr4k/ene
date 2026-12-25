@@ -2,6 +2,7 @@
 //! (`exclude` in `rust/Cargo.toml`), so nothing here is built, linted or
 //! tested with ene. See README.md.
 
+pub mod com;
 pub mod compat_harness;
 pub mod lane_completion;
 pub mod lane_tracking;

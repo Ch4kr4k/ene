@@ -32,7 +32,7 @@ between them without changing callers.
 | `mcp_tools.rs` | MCP resources, tools and sign-in, RemoteTrigger, TestingPermission |
 | `git_tools.rs` | GitStatus, GitDiff, GitLog, GitShow, GitBlame |
 | `tests.rs` | unit tests (`mod tests;`) |
-| other modules | one per tool or service: `apply_patch`, `browser`, `com`, `download`, `social`, `lsp_tool`, `github`, `huggingface`, `code_search`, `pty_tool`, … |
+| other modules | one per tool or service: `apply_patch`, `browser`, `download`, `social`, `lsp_tool`, `github`, `huggingface`, `code_search`, `pty_tool`, … |
 
 ## ADDING A TOOL
 

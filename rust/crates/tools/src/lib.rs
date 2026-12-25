@@ -33,7 +33,6 @@ mod browser;
 #[cfg(unix)]
 mod code_exec;
 mod code_search;
-mod com;
 mod dev_tools;
 mod download;
 mod external_agent;
@@ -530,7 +529,6 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         files::specs(),
         web::fetch_specs(),
         browser::specs(),
-        com::specs(),
         download::specs(),
         social::specs(),
         web::search_specs(),
@@ -598,7 +596,6 @@ fn execute_tool_with_enforcer(
         .or_else(|| apply_patch::execute(enforcer, name, input))
         .or_else(|| web::execute(enforcer, name, input))
         .or_else(|| browser::execute(enforcer, name, input))
-        .or_else(|| com::execute(enforcer, name, input))
         .or_else(|| download::execute(enforcer, name, input))
         .or_else(|| social::execute(enforcer, name, input))
         .or_else(|| todo_skill::execute(name, input))

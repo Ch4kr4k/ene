@@ -245,26 +245,6 @@ fn short_path(path: &str) -> String {
         )
 }
 
-/// One line for a COM call: action, object, ProgID and member path, or the
-/// script it runs.
-pub(crate) fn com_summary(input: &str) -> String {
-    let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
-    let field = |key: &str| parsed.get(key).and_then(serde_json::Value::as_str);
-    let mut parts = vec![field("action").unwrap_or("?").to_string()];
-    if let Some(object) = field("object") {
-        parts.push(match field("path") {
-            Some(path) => format!("{object}.{path}"),
-            None => object.to_string(),
-        });
-    }
-    for key in ["prog_id", "filter", "script"] {
-        if let Some(value) = field(key) {
-            parts.push(truncate_for_summary(value, 120));
-        }
-    }
-    parts.join(" ")
-}
-
 /// One line for an X11 call: its action and what it acts on.
 pub(crate) fn x11_summary(input: &str) -> String {
     let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
@@ -357,7 +337,6 @@ pub(crate) fn tool_call_parts<'a>(name: &'a str, input: &str) -> (&'a str, Strin
                 .to_string(),
         ),
         "X11" | "x11" => ("x11", x11_summary(input)),
-        "COM" | "com" => ("com", com_summary(input)),
         "Download" | "download" => (
             "download",
             parsed

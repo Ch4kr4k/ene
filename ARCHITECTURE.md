@@ -193,12 +193,6 @@ Key points:
   llama-server without `mmproj`) gets each image as text: `visionModel`'s
   description or a note (`provider_recovery::images_as_text`, called by
   the engine provider's `with_image_text`).
-- **COM automation.** `tools/src/com.rs` keeps one PowerShell process per
-  ene session (started with `-EncodedCommand`, `-STA`), so COM objects
-  survive between calls. Each call sends a JSON line with base64 PowerShell
-  generated from the action; the host runs it in the global scope and
-  answers with a marked JSON line (2-D arrays as rows, COM objects
-  summarised). Timeouts kill and restart the process.
 - **Inline images.** `ene-tui/src/term_image.rs` draws `![alt](url)`
   in kitty/Ghostty with Unicode placeholders: the PNG (decoded and scaled
   with `image`, SVG rasterised with `resvg`) is sent once as a quiet virtual
@@ -809,8 +803,9 @@ disk. The agent adds a system-prompt section telling the model it can show
 images with Markdown and that commands have no terminal.
 
 Retired code lives in `rust/crates/deprecated`, which `rust/Cargo.toml`
-excludes from the workspace: the iced desktop window, the `X11` tool and
-code nothing called. Nothing there is compiled, linted or tested; its README lists what is in it and why.
+excludes from the workspace: the iced desktop window, the `X11` and
+`COM` tools and code nothing called. Nothing there is compiled, linted or
+tested; its README lists what is in it and why.
 
 ## Checkpoints and undo
 

@@ -354,7 +354,7 @@ pub fn tool_summary(name: &str, input: &str) -> String {
         "web_fetch" | "WebFetch" | "Download" | "download" => pick(&["url"]),
         "web_search" | "WebSearch" => pick(&["query"]),
         "Agent" => pick(&["description", "prompt"]),
-        "X11" | "x11" | "COM" | "com" => pick(&["action"]),
+        "X11" | "x11" => pick(&["action"]),
         _ => None,
     }
     .unwrap_or_else(|| input.to_string());

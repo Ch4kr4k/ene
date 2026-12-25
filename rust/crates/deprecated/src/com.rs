@@ -20,61 +20,53 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use runtime::permission_enforcer::PermissionEnforcer;
-use runtime::PermissionMode;
+/// What the model was told about the `COM` tool (it required
+/// `PermissionMode::DangerFullAccess`).
+pub const DESCRIPTION: &str = "Automate Windows applications through COM (Windows or WSL only): Word, Excel, PowerPoint, Outlook, Access, Visio, and anything with a ProgID (Shell.Application, WScript.Shell, WbemScripting.SWbemLocator, Schedule.Service, …). Objects live in one PowerShell session under names you choose. Actions: `create` (object, prog_id, visible default true) starts an app; `attach` (object, prog_id) connects to a running one; `get` (object, path) reads a property, e.g. path `ActiveWorkbook.Name` or `ActiveSheet.Range(\"A1:C3\").Value2` (2-D values come back as rows); `set` (object, path, value; rows like [[1,\"a\"],[2,\"b\"]] become a 2-D array for ranges); `call` (object, path of a method, args), e.g. `Documents.Open` with [\"C:\\\\x.docx\"]; `inspect` (object, path) lists members and signatures, use it to learn an API; `objects`; `release` (object, quit); `progids` (filter) lists registered ProgIDs; `run` (script) runs PowerShell in the session, objects are $global:<name>. Use collection.Item(1) for indexes. Windows paths only.";
 
-use super::{from_value, maybe_enforce_permission_check_with_mode, to_pretty_json, ToolSpec};
-
-pub(crate) fn specs() -> Vec<ToolSpec> {
-    vec![ToolSpec {
-        name: "COM",
-        description: "Automate Windows applications through COM (Windows or WSL only): Word, Excel, PowerPoint, Outlook, Access, Visio, and anything with a ProgID (Shell.Application, WScript.Shell, WbemScripting.SWbemLocator, Schedule.Service, …). Objects live in one PowerShell session under names you choose. Actions: `create` (object, prog_id, visible default true) starts an app; `attach` (object, prog_id) connects to a running one; `get` (object, path) reads a property, e.g. path `ActiveWorkbook.Name` or `ActiveSheet.Range(\"A1:C3\").Value2` (2-D values come back as rows); `set` (object, path, value; rows like [[1,\"a\"],[2,\"b\"]] become a 2-D array for ranges); `call` (object, path of a method, args), e.g. `Documents.Open` with [\"C:\\\\x.docx\"]; `inspect` (object, path) lists members and signatures, use it to learn an API; `objects`; `release` (object, quit); `progids` (filter) lists registered ProgIDs; `run` (script) runs PowerShell in the session, objects are $global:<name>. Use collection.Item(1) for indexes. Windows paths only.",
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "action": { "type": "string", "enum": ["create", "attach", "get", "set", "call", "inspect", "objects", "release", "progids", "run"] },
-                "object": { "type": "string", "description": "Name of the object in the session, e.g. excel" },
-                "prog_id": { "type": "string" },
-                "path": { "type": "string" },
-                "value": {},
-                "args": { "type": "array" },
-                "visible": { "type": "boolean" },
-                "quit": { "type": "boolean" },
-                "script": { "type": "string" },
-                "filter": { "type": "string" },
-                "timeout": { "type": "integer", "minimum": 1, "description": "Seconds (default 120)" }
-            },
-            "required": ["action"],
-            "additionalProperties": false
-        }),
-        required_permission: PermissionMode::DangerFullAccess,
-    }]
-}
-
-pub(crate) fn execute(
-    enforcer: Option<&PermissionEnforcer>,
-    name: &str,
-    input: &Value,
-) -> Option<Result<String, String>> {
-    Some(match name {
-        "COM" => call_com(enforcer, name, input),
-        _ => return None,
+/// The tool's input schema. `tools` ran a call as `com::run(input)`.
+#[must_use]
+pub fn input_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": ["create", "attach", "get", "set", "call", "inspect", "objects", "release", "progids", "run"] },
+            "object": { "type": "string", "description": "Name of the object in the session, e.g. excel" },
+            "prog_id": { "type": "string" },
+            "path": { "type": "string" },
+            "value": {},
+            "args": { "type": "array" },
+            "visible": { "type": "boolean" },
+            "quit": { "type": "boolean" },
+            "script": { "type": "string" },
+            "filter": { "type": "string" },
+            "timeout": { "type": "integer", "minimum": 1, "description": "Seconds (default 120)" }
+        },
+        "required": ["action"],
+        "additionalProperties": false
     })
 }
 
-fn call_com(
-    enforcer: Option<&PermissionEnforcer>,
-    name: &str,
-    input: &Value,
-) -> Result<String, String> {
-    let com_input = from_value::<ComInput>(input)?;
-    maybe_enforce_permission_check_with_mode(
-        enforcer,
-        name,
-        input,
-        PermissionMode::DangerFullAccess,
-    )?;
-    run(com_input).and_then(to_pretty_json)
+/// One line for a COM call: action, object, ProgID and member path, or the
+/// script it runs. The terminal showed it on the tool line and in the approval
+/// box "Automate a Windows application (COM)" (`ene-tui`).
+#[must_use]
+pub fn com_summary(input: &str) -> String {
+    let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+    let field = |key: &str| parsed.get(key).and_then(serde_json::Value::as_str);
+    let mut parts = vec![field("action").unwrap_or("?").to_string()];
+    if let Some(object) = field("object") {
+        parts.push(match field("path") {
+            Some(path) => format!("{object}.{path}"),
+            None => object.to_string(),
+        });
+    }
+    for key in ["prog_id", "filter", "script"] {
+        if let Some(value) = field(key) {
+            parts.push(value.chars().take(120).collect());
+        }
+    }
+    parts.join(" ")
 }
 
 /// Starts the line that carries a result; other output is the script's own.
@@ -206,7 +198,7 @@ while ($true) {
 "#;
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ComInput {
+pub struct ComInput {
     action: String,
     /// The object's name in the session, e.g. `excel`.
     #[serde(alias = "name", alias = "handle")]
@@ -233,7 +225,7 @@ pub(crate) struct ComInput {
     timeout: Option<u64>,
 }
 
-pub(crate) fn run(input: ComInput) -> Result<Value, String> {
+pub fn run(input: ComInput) -> Result<Value, String> {
     let code = script_for(&input)?;
     let timeout = input.timeout.map_or(DEFAULT_TIMEOUT, |seconds| {
         Duration::from_secs(seconds.clamp(1, 1800))
