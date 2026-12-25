@@ -85,70 +85,6 @@ Prerequisites before starting:
   found in real sessions. Next: keep mining as sessions accumulate, and
   run the optimizer with `--repeat 2` or more.
 
-## REA + Decepticon integration (started 2026-12-20)
-
-Port ranked patterns from two read-only source repos into ene, plus
-wire their skills/MCP into `~/.ene` (config only; the repo gets code changes
-only). Sources (never modified): REA `/home/chakrak/ws/gits/rea` (commit
-`ee526bd8d9`, npm `rea-agents@7.1.0`, MIT); Decepticon
-`/home/chakrak/ws/gits/Decepticon` (commit `06c5d4e7`, Apache-2.0). Full
-brief in the chat prompt of 2026-12-20. One phase per commit (local only);
-run `scripts/fmt.sh`, `cargo test` in `rust/` and the nearest `AGENTS.md`
-checks after each; report before moving on. Scratch in `~/ws/tmp/rea-wiring/`.
-
-**Phase 0 — wiring (no repo code), partly done:**
-- [x] 0.1 `rea` stdio MCP server added to `~/.ene/settings.json` (abs npx
-  path; must be updated on nvm node bumps — ene spawns via
-  `Command::new(&transport.command)` with no PATH shim,
-  `runtime/src/mcp_stdio.rs:1289`). `scrolls` untouched; idempotent; mode 600.
-  Decepticon MCP intentionally NOT added (not installed; ask before running
-  their installer — entry would be
-  `"decepticon": {"command": "<abs>", "args": ["mcp", "serve"]}`).
-- [x] 0.2 REA skill `reverse-engineer-anything/` copied to `~/.ene/skills/`.
-- [x] 0.3 Decepticon operator skill `decepticon/` copied to `~/.ene/skills/`.
-- [ ] 0.4 Curate the 276-skill Decepticon corpus (standalone methodology only,
-  drop runtime-bound ones; ~80 cap; add `license: Apache-2.0`; write
-  `~/.ene/skills-manifest.md`). Surveyed into `~/ws/tmp/rea-wiring/survey.json`
-  (148 hit a binding marker; all 276 lack a license field). **Blocked on a
-  decision:** binding filter (keep-if-standalone vs strict) and category focus.
-- [ ] 0.5 Verify: `npx -y rea-agents@7.1.0 --version`; `/mcp` shows `rea`
-  connected + one engine-free REA tool call on a small file; `/skills` lists
-  the corpus + invoke one; re-run all for idempotence.
-
-**Phases 1–8 — code ports (not started):**
-- [ ] 1. Retained tool output with paging (highest value). Per-result byte
-  budget; over budget → write full output to `~/.ene/cache/…`, return
-  head/tail summary + path + offsets; page via the existing Read tool. Keep
-  truncation vs retention distinguishable. Model on REA `delivery.next` /
-  retained summaries (`rea/docs/reverse-engineering-tools.md`, `rea/src/server`,
-  `rea/src/application`). Tests + manual REPL run.
-- [ ] 2. MCP client/server deadline split: idle-read/first-byte timeout per
-  server (additive to `mcpServers`), so a long Ghidra analysis isn't killed;
-  surface "server still working/deadline" naming the server. Mirror
-  `api/src/http_client.rs`. Mock slow MCP server + tests.
-- [ ] 3. Classify MCP/plugin failures with remediation (boundary kind +
-  remedy), feeding ROADMAP pain point 6 and doctor/boot-preflight. Map onto
-  `mcpServerStates`/`/mcp`. Taxonomy from REA `error-contract.schema.json` /
-  `user-visible-errors.csv`.
-- [ ] 4. Prompt-injection shield for untrusted tool output: wrap non-user tool
-  results in `<untrusted_tool_output>` + one standing policy line; extend
-  `runtime/src/threats.rs` (do not fork); port Decepticon pattern corpus + 34
-  regression cases as fixtures; third-party notices for Apache-2.0.
-- [ ] 5. **DESIGN FIRST (needs approval before code):** engagement scope/RoE
-  as a session object consulted by the permission policy; violation = block +
-  report.
-- [ ] 6. Destructive-effect annotations on results (outlive-the-call side
-  effects), fed into checkpoint/`/undo`. Annotate, do not gate.
-- [ ] 7. Evidence provenance chain (source digests, tool, timestamp) for
-  security conclusions, built on Phase 1 retained records; no new storage.
-- [ ] 8. Benchmark scenarios into `evals/` (adapt Decepticon `benchmark/`
-  SCENARIOS/task configs, not the harness; check each benchmark's license
-  before vendoring). Goal: repeatable local-Qwen-driving-ene security eval.
-
-Out of scope: REA parsers/provider adapters, Decepticon LangGraph/SDK/Docker
-stack, `quantum-agent-*` crates, model-catalog data, adding ene to REA's
-`SupportedClients`, vendoring skills into the repo.
-
 ## Turn speed and token estimates: open risks (added 2026-12-24)
 
 What could still go wrong after `dd5119a` (faster turns), `f54ca3a` (image
@@ -156,19 +92,16 @@ token count) and `aa13c1f` (failed requests in the apps). All of it was
 tested against local test servers only at first; on 2026-12-25 also with
 DeepSeek V4 Flash and the local Qwen4-35B (see the last section).
 
-- [ ] **Reused connections, the riskiest change.** If a kept connection dies
-  silently (the laptop slept, a router dropped it), a request could hang for
-  up to about 30 s before ene retries. The limit is set
-  (`tcp_user_timeout` in `api/src/http_client.rs`) but untested. Before,
-  every turn opened its own connection, so this could not happen between
-  turns. Check: message a cloud model right after the laptop wakes up. If
-  it hangs, shorten the limit or go back to a client per turn
-  (`shared_http_client` → `build_http_client_or_default`); the other fixes
-  do not depend on it.
-- [x] Try it with a real provider and with the local model. Done 2026-12-25:
-  image chats through the web app's back end, a 10 MB image included.
-- [ ] Try it with Claude (one large screenshot), and in a real browser (error
-  in the chat, "The request failed" notification).
+- [x] Reused connections. Tested 2026-12-25 with a kept connection whose
+  packets were dropped: a request hung for 31 s, then went through on a new
+  one. The pool's idle limit does not count time asleep, so this could
+  happen after any wake-up; ene now notices the sleep and connects anew (31.8 s →
+  0.0 s with a simulated sleep). Still about 30 s: a connection a router
+  forgot within its minute in the pool, or a sleep in the middle of a turn.
+- [ ] Message a cloud model right after a real sleep of the laptop.
+- [x] Try it with a real provider and with the local model (2026-12-25).
+- [x] Claude with one large screenshot (19 MB, 3840×2160), and the web app in
+  Chrome: error in the chat, "The request failed" notification (2026-12-25).
 - More code to maintain: the `ene-http` background thread (`send` in
   `api/src/http_client.rs`) and the rule for when a turn can end at once
   (`alone`/`settled` in `ene-engine/src/engine.rs`). If a late sub-agent
@@ -189,18 +122,10 @@ the `evals/` suite, terminal, web back end, ACP, resume, `kill -9`, undo,
 background jobs and images. What broke is fixed (`8ababa8`; see the
 changelog). 14 of the 15 eval tasks passed.
 
-- [ ] `stale-background-job` passed 2 of 3 runs, and failed in an earlier
-  one: the model sometimes reports the lost build and asks, instead of
-  starting it again. ene's message already says to start it again.
-- [ ] Not tested live: `visionModel` describing images for a text-only main
-  model (unit tests only).
-- [ ] HawkScan has not run: `HAWK_API_KEY` is not set.
-- [ ] Auto memory and checkpoints are lost to a renamed project (sessions
-  are not).
-- [ ] Checkpoint repositories of deleted projects are never removed.
-- [ ] The web app ignores the `usage` event.
-- [ ] ACP reports `end_turn` for a turn that failed.
-- [ ] "Always" for PowerShell and Monitor covers the whole tool.
+- [ ] HawkScan has not run: `HAWK_API_KEY` is not set and `hawk` is not
+  installed.
+- [ ] "Always" for `Pty` and `REPL` still covers the whole tool, as it did for
+  PowerShell and Monitor.
 
 By design: in `workspace-write` with nobody to approve, sub-agents are
 refused. A large image takes the local model about 2.5 minutes.

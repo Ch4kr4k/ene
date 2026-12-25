@@ -45,6 +45,15 @@ impl Item {
     }
 }
 
+/// Tokens a chat's requests used since it was opened here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Usage {
+    /// Read by the model, without what came from the provider's cache.
+    input: u64,
+    cached: u64,
+    output: u64,
+}
+
 pub struct Chat {
     pub id: u64,
     cwd: PathBuf,
@@ -60,6 +69,7 @@ pub struct Chat {
     /// A permission request or question waiting for the user.
     pending: Option<Value>,
     context: Option<(u64, Option<u64>)>,
+    usage: Usage,
     /// Nothing is saved; the chat is gone when it is closed.
     incognito: bool,
     /// Typed prompts to keep when the agent next gets a prompt (set by an
@@ -88,6 +98,7 @@ impl Chat {
             active_model: None,
             pending: None,
             context: None,
+            usage: Usage::default(),
             incognito: false,
             rewind: None,
             background: Vec::new(),
@@ -204,6 +215,11 @@ impl Chat {
             "active_model": self.active_model,
             "pending": self.pending,
             "context": self.context.map(|(tokens, window)| json!({"tokens": tokens, "window": window})),
+            "usage": (self.usage != Usage::default()).then(|| json!({
+                "input": self.usage.input,
+                "cached": self.usage.cached,
+                "output": self.usage.output,
+            })),
             "incognito": self.incognito,
             "background": self.background.iter().map(|(id, command)| json!({"id": id, "command": command})).collect::<Vec<_>>(),
             "progress": self.progress.map(|(done, total)| json!({"done": done, "total": total})),
@@ -993,6 +1009,13 @@ impl Web {
                         .unwrap_or_default(),
                     value.get("window").and_then(Value::as_u64),
                 ));
+                self.emit_meta(id);
+            }
+            "usage" => {
+                let number = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+                chat.usage.input += number("input_tokens");
+                chat.usage.cached += number("cached_tokens");
+                chat.usage.output += number("output_tokens");
                 self.emit_meta(id);
             }
             // The agent woke itself: a background job finished or reported.

@@ -745,11 +745,11 @@ fn run_with(
         match command {
             Command::Prompt(text) if desktop_slash_command(&text).is_some() => {
                 cli.run_desktop_slash_command(&text);
-                acp::finish_prompt();
+                acp::finish_prompt(false);
             }
             Command::Prompt(text) => {
-                run_turns(&mut cli, &text);
-                acp::finish_prompt();
+                let status = run_turns(&mut cli, &text);
+                acp::finish_prompt(status == "error");
             }
             Command::Model(model) => {
                 cli.model = resolve_model_alias_with_config(&model);
@@ -770,13 +770,16 @@ fn run_with(
 }
 
 /// A turn, and one for each message sent after its last step.
-fn run_turns(cli: &mut LiveCli, text: &str) {
+///
+/// Returns how the last one ended, as its `turn_end` event says it.
+fn run_turns(cli: &mut LiveCli, text: &str) -> &'static str {
     TURN_RUNNING.store(true, Ordering::SeqCst);
-    cli.run_desktop_turn(text);
+    let mut status = cli.run_desktop_turn(text);
     while let Some(queued) = crate::turn_keys::take_queued() {
-        cli.run_desktop_turn(&queued);
+        status = cli.run_desktop_turn(&queued);
     }
     TURN_RUNNING.store(false, Ordering::SeqCst);
+    status
 }
 
 /// Tells the app which background shells and monitors are running, each
@@ -958,7 +961,7 @@ impl LiveCli {
     /// and questions answered in the app and the reply streamed as events.
     /// A turn from the app, then LeanGate: while the files it edited have
     /// type errors, the agent is asked to fix them (a few rounds at most).
-    fn run_desktop_turn(&mut self, input: &str) {
+    fn run_desktop_turn(&mut self, input: &str) -> &'static str {
         crate::learning::cancel();
         let _ = tools::leangate::take_edited_files();
         self.begin_checkpoint(input);
@@ -989,6 +992,7 @@ impl LiveCli {
             status = self.run_desktop_turn_once(&reason, false);
         }
         self.finish_checkpoint();
+        status
     }
 
     /// A terminal slash command typed in the app (`/undo`, `/compact`,
@@ -1124,6 +1128,17 @@ impl LiveCli {
             }
         }
         self.clear_inflight();
+        // Every request of the run, also of one that was stopped or failed.
+        let used = |count: fn(&runtime::TokenUsage) -> u32| {
+            let usages = outcome.messages.iter().filter_map(|m| m.usage.as_ref());
+            usages.map(|usage| u64::from(count(usage))).sum::<u64>()
+        };
+        emit(&json!({
+            "ev": "usage",
+            "input_tokens": used(|u| u.input_tokens + u.cache_creation_input_tokens),
+            "cached_tokens": used(|u| u.cache_read_input_tokens),
+            "output_tokens": used(|u| u.output_tokens),
+        }));
         // Learning keeps things on disk; an incognito chat leaves nothing.
         let learns = !INCOGNITO.load(Ordering::Relaxed);
         if outcome.context_full.is_some() && learns {
@@ -1155,12 +1170,6 @@ impl LiveCli {
         if let Some(event) = self.after_engine_turn(input, &outcome) {
             emit(&json!({"ev": "notice", "text": crate::auto_compaction_notice(&event)}));
         }
-        let usage = ene_session::turns::turn_summary(&outcome).usage;
-        emit(&json!({
-            "ev": "usage",
-            "input_tokens": usage.input_tokens,
-            "output_tokens": usage.output_tokens,
-        }));
         if let Some(error) = &outcome.failed {
             emit(&json!({"ev": "error", "message": error}));
             return Ok("error");

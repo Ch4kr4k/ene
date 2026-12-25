@@ -212,6 +212,9 @@ the same chats, and a reply keeps streaming while no tab is open.
 - **Background work:** while a chat has background shells or monitors, a
   card above the message box lists them with **Stop** and **Stop all**. When
   one finishes or reports, ene continues on its own (a note says so).
+- **Tokens:** beside the context figure, `↑18k ↓240` is what the chat's
+  requests read and wrote since it was opened here; hover for the exact
+  numbers and how much came from the provider's cache.
 - **Composer:** Enter sends, Shift+Enter adds a line. While ene works,
   **Queue** sends a message it reads before its next step and **■ Stop**
   (Ctrl+Shift+Backspace) ends the reply and any command it runs. Slash
@@ -282,7 +285,8 @@ it for; settings, permissions, sandbox, tools, models and the saved session
 are the same as in the terminal. The editor shows the reply and thinking as
 they stream, each tool call with its result, and asks you before calls that
 need approval (Allow once, Always allow, Deny). Stop in the editor stops the
-turn as Esc does. Files you attach are passed as paths, or with their text
+turn as Esc does. A turn that fails is reported to the editor as an error,
+with the reason. Files you attach are passed as paths, or with their text
 when the editor sends it; pictures are attached as in the desktop app.
 Reopening an earlier thread loads its ene session and shows the
 conversation again. MCP servers configured in the editor (stdio and HTTP)
@@ -572,8 +576,10 @@ change is shown as a diff.
   something (`rm`, `kill`, `git push --force`, …) is covered only as the exact
   same command in the same folder: approving `rm -rf build` approves no other
   `rm -rf`. (`shutdown`, `reboot`, `poweroff` and `halt` have no target, so
-  any time or option is covered.) **Always allow** in the web app and in
-  editors works the same way.
+  any time or option is covered.) For PowerShell and Monitor it covers the
+  same command in the same folder (or the same job or address to watch), not
+  the whole tool. **Always allow** in the web app and in editors works the
+  same way.
 - **3** (or `n`, Esc): refuse. The model is told and continues.
 - **Tab**: refuse, and type what to do instead.
 - **Tools that work in many small steps** (`COM`, `Browser`, `Pty`,
@@ -1023,7 +1029,13 @@ open in the same project take turns. If a checkpoint cannot be made, ene says
 so, and `/undo` says that request has none.
 
 Snapshots older than 30 days are dropped, except the newest 200 of each
-project.
+project. When a project's folder is gone and its checkpoints were not used
+for 30 days, they are removed altogether; projects under `/mnt`, `/media` or
+another mount folder are left alone, as the drive may only be disconnected.
+
+Checkpoints and auto memory move with a renamed project, as its sessions do:
+ene finds the old path in the sessions saved in the project's `.ene/sessions`,
+so this needs at least one saved session there.
 
 ## 9. Background jobs
 

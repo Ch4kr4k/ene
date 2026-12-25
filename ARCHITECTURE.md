@@ -825,7 +825,14 @@ mends the repo (empty objects and the index are made again, the branch goes
 back to the newest readable commit) and tries once more; an unreadable repo is
 renamed to `<hash>.broken`. `trim`, at most once a day after a request, marks
 the oldest kept commit in git's `shallow` file, so the kept commits keep their
-ids, and runs `git gc`.
+ids, and runs `git gc`. It also removes the repos of projects whose folder is
+gone and that were unused for 30 days.
+
+Memory folders and shadow repos are named after the project's path.
+`runtime::project_rename` finds a renamed project's old path in the sessions
+inside it, by the rule `SessionStore` uses (the recorded path is gone): the
+shadow repo is taken over when the new path has none yet, and memories are
+moved, or merged, when a session starts.
 
 ## Approvals
 

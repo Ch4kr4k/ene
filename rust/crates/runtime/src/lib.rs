@@ -54,6 +54,7 @@ pub mod permission_enforcer;
 mod permissions;
 pub mod plugin_lifecycle;
 mod policy_engine;
+mod project_rename;
 mod project_trust;
 mod prompt;
 pub mod recovery_recipes;

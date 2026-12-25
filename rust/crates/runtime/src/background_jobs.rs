@@ -433,13 +433,16 @@ impl BackgroundJobs {
             format!(
                 "no background job `{id}`: no background jobs are running in this ene process. \
                  Jobs end when ene exits, so a job started in an earlier run or before the \
-                 session was resumed is gone; do not poll it again. Start the command again \
-                 (run_in_background) if you still need it."
+                 session was resumed is gone, and so is its result: it did not fail, it was cut \
+                 off. Do not poll it again. If what the user asked for now needs its result, \
+                 start the command again (run_in_background), wait for it, and finish the \
+                 request; do not stop to ask first, unless running it twice could do harm."
             )
         } else {
             format!(
                 "no background job `{id}`; running jobs: {}. A job from an earlier run of ene \
-                 is gone; start the command again if you still need it.",
+                 is gone with its result; if the user's request needs that, start the command \
+                 again without asking first, unless running it twice could do harm.",
                 ids.join(", ")
             )
         }

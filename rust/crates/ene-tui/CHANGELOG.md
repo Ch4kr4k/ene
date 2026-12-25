@@ -12,12 +12,14 @@
 **Approvals**
 
 - COM, Browser, Pty, TaskUpdate and TaskStop ask once per session. Starting a program in Pty, or typing a risky command, still asks.
+- "Don't ask again" for PowerShell and Monitor covers that exact command, job or address, not the whole tool.
 - "Don't ask again" for `rm` and other destructive commands covers that exact command in that folder only, and the prompt lists the full paths that would be deleted.
 
 **Undo and sessions**
 
 - Checkpoints survive a crash or power cut, can be shared by two sessions in one project, say so when one fails, and are trimmed after 30 days (the newest 200 stay).
-- Sessions stay out of git, and are still found after a project folder is renamed.
+- Sessions stay out of git, and are still found after a project folder is renamed. Its auto memory and checkpoints now come along too.
+- Checkpoints of deleted projects are removed after 30 days without use.
 
 **Images**
 
@@ -27,12 +29,15 @@
 **Speed and size**
 
 - A reply ends 150–200 ms sooner, and cloud connections are kept between turns.
+- The first message after the computer slept no longer hangs for half a minute on a dead connection.
 - MCP servers with more than 10 tools are listed by tool name only, which saves thousands of tokens per request with a large server connected.
 
 **Errors and settings**
 
 - A dead local server is reported in seconds, and retry waits of 4 seconds or more are announced.
-- A failed request in the web app is shown as an error, not as "Reply ready".
+- A failed request in the web app is shown as an error, not as "Reply ready", and editors (ACP) get it as an error instead of a normal end of the turn.
+- The web app shows the tokens a chat used.
+- Asked about a background job that ended with an earlier ene, the model starts it again instead of asking first.
 - `settings.json` may have a trailing comma, and ene never overwrites a settings file it cannot read: one stray comma could lose all of them.
 - The context figure shows what the last request really used, in the terminal and the web app.
 - `/undo` and other commands sent in the web app while a turn ends run afterwards instead of going to the model.

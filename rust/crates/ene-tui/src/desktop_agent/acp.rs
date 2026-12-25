@@ -40,6 +40,8 @@ static SESSION_ID: Mutex<String> = Mutex::new(String::new());
 /// Tool calls shown to the editor whose result has not come yet:
 /// `(toolCallId, name, input)`, in the order they were made.
 static OPEN_CALLS: Mutex<VecDeque<(String, String, String)>> = Mutex::new(VecDeque::new());
+/// The last error shown, which says why a turn failed.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// The id of the `session/prompt` request being worked on.
 static PROMPT_REQUEST: Mutex<Option<Value>> = Mutex::new(None);
 /// Set by `session/cancel` during the prompt being worked on.
@@ -548,8 +550,23 @@ fn handle(
     }
 }
 
+/// The answer to a `session/prompt`: ACP has no stop reason for a turn that
+/// failed, which is an error of the request. The editor's own cancel is none.
+fn prompt_answer(id: &Value, cancelled: bool, failure: Option<&str>) -> Value {
+    match failure {
+        Some(message) if !cancelled => json!({"jsonrpc": "2.0", "id": id, "error": {
+            "code": -32603, "message": message,
+        }}),
+        _ => {
+            let reason = if cancelled { "cancelled" } else { "end_turn" };
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": reason}})
+        }
+    }
+}
+
 /// Answers the `session/prompt` being worked on once ene is done with it.
-pub(super) fn finish_prompt() {
+pub(super) fn finish_prompt(failed: bool) {
+    let error = lock(&LAST_ERROR).take();
     let Some(id) = lock(&PROMPT_REQUEST).take() else {
         return;
     };
@@ -561,8 +578,8 @@ pub(super) fn finish_prompt() {
             json!({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "failed"}),
         );
     }
-    let reason = if cancelled { "cancelled" } else { "end_turn" };
-    respond(&id, json!({"stopReason": reason}));
+    let failure = failed.then(|| error.unwrap_or_else(|| "the request failed".to_string()));
+    send(&prompt_answer(&id, cancelled, failure.as_deref()));
 }
 
 /// ACP's tool kind for one of ene's tools.
@@ -730,10 +747,13 @@ pub(super) fn translate(event: &Value) {
             "sessionUpdate": "agent_message_chunk",
             "content": {"type": "text", "text": format!("\n{}\n", field("text"))},
         })),
-        "error" => update(json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": format!("\n**Error:** {}\n", field("message"))},
-        })),
+        "error" => {
+            *lock(&LAST_ERROR) = Some(field("message").to_string());
+            update(json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": format!("\n**Error:** {}\n", field("message"))},
+            }));
+        }
         _ => {}
     }
 }
@@ -742,6 +762,16 @@ pub(super) fn translate(event: &Value) {
 mod tests {
     use super::{prompt_text, tool_kind, tool_title};
     use serde_json::json;
+
+    #[test]
+    fn a_failed_turn_is_an_error_and_a_cancelled_one_is_not() {
+        let answer = |cancelled, failure| super::prompt_answer(&json!(7), cancelled, failure);
+        assert_eq!(answer(false, None)["result"]["stopReason"], "end_turn");
+        assert_eq!(answer(true, Some("x"))["result"]["stopReason"], "cancelled");
+        let failed = answer(false, Some("no credit"));
+        assert_eq!(failed["error"]["message"], "no credit");
+        assert!(failed.get("result").is_none());
+    }
 
     #[test]
     fn prompt_blocks_become_one_text() {

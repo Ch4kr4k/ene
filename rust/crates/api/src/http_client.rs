@@ -1,5 +1,5 @@
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::ApiError;
 
@@ -187,6 +187,10 @@ pub(crate) fn shared_http_client() -> reqwest::Client {
     static CLIENTS: Mutex<Shared> = Mutex::new(Vec::new());
     let settings = (ProxyConfig::from_env(), TimeoutConfig::from_env());
     let mut clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if slept_since_last_call() {
+        // Their connections are most likely dead, see `Clocks`.
+        clients.clear();
+    }
     if let Some((_, client)) = clients.iter().find(|(known, _)| *known == settings) {
         return client.clone();
     }
@@ -195,6 +199,38 @@ pub(crate) fn shared_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| build_http_client_or_default());
     clients.push((settings, client.clone()));
     client
+}
+
+/// The time on the clock that runs on while the computer sleeps, and on the
+/// one that does not. The pool's idle limit counts on the second, so after a
+/// night's sleep a connection from the evening looks seconds old to it.
+#[derive(Clone, Copy)]
+struct Clocks {
+    wall: SystemTime,
+    awake: Instant,
+}
+
+impl Clocks {
+    /// Whether the computer slept (or its clock was set, which costs no more
+    /// than a new connection) between `self` and `later`.
+    fn slept_until(self, later: Self) -> bool {
+        let awake = later.awake.saturating_duration_since(self.awake);
+        let wall = later.wall.duration_since(self.wall).unwrap_or_default();
+        wall.saturating_sub(awake) > Duration::from_secs(5)
+    }
+}
+
+fn slept_since_last_call() -> bool {
+    static LAST: Mutex<Option<Clocks>> = Mutex::new(None);
+    let now = Clocks {
+        wall: SystemTime::now(),
+        awake: Instant::now(),
+    };
+    let last = LAST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(now);
+    last.is_some_and(|last| last.slept_until(now))
 }
 
 /// A kept connection can be dead without the system knowing (the computer
@@ -514,6 +550,23 @@ mod tests {
         let timeout = TimeoutConfig::from_seconds(5, 120);
         let result = build_http_client_with_opts(&config, &timeout);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn a_sleep_is_the_time_only_the_wall_clock_counted() {
+        use std::time::{Duration, Instant, SystemTime};
+        let start = super::Clocks {
+            wall: SystemTime::now(),
+            awake: Instant::now(),
+        };
+        let after = |wall: u64, awake: u64| super::Clocks {
+            wall: start.wall + Duration::from_secs(wall),
+            awake: start.awake + Duration::from_secs(awake),
+        };
+        assert!(start.slept_until(after(3600, 2)));
+        assert!(!start.slept_until(after(3600, 3600)));
+        // The clock was set back.
+        assert!(!start.slept_until(after(0, 60)));
     }
 
     /// A stopped turn drops its request: the server must see it go, or a

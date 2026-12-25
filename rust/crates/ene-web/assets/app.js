@@ -586,6 +586,15 @@ function renderHeader() {
   } else if (m.context && m.context.tokens) {
     meter = h('span', { class: 'meter' }, `${m.context.tokens.toLocaleString()} tokens`);
   }
+  let usage = null;
+  if (m.usage) {
+    const short = (n) => (n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0) + 'k' : (n / 1e6).toFixed(1) + 'M');
+    const all = m.usage.input + m.usage.cached;
+    usage = h('span', {
+      class: 'meter',
+      title: `Tokens used since this chat was opened: ${all.toLocaleString()} read (${m.usage.cached.toLocaleString()} from the cache), ${m.usage.output.toLocaleString()} written`,
+    }, `↑${short(all)} ↓${short(m.usage.output)}`);
+  }
   put(header, 
     toggle, title,
     m.incognito ? h('span', { class: 'chip incognito', title: 'Nothing is saved' }, '🕶 Incognito') : null,
@@ -598,7 +607,7 @@ function renderHeader() {
       },
     }, '📁 ', h('span', { class: 'ellipsis' }, m.cwd_short)),
     h('span', { class: 'grow' }),
-    meter, modelInput, datalist,
+    meter, usage, modelInput, datalist,
     m.running || m.len ? h('button', { class: 'icon-btn', title: 'Close this chat (ends its agent; the saved chat stays in the sidebar)', onclick: () => closeChat(m.id) }, '✕') : null);
 }
 

@@ -114,9 +114,7 @@ impl GitSnapshots {
         let work_tree = work_tree
             .canonicalize()
             .unwrap_or_else(|_| work_tree.to_path_buf());
-        let digest = Sha256::digest(work_tree.to_string_lossy().as_bytes());
-        let hash: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-        let git_dir = config_home.join("checkpoints").join(format!("{hash}.git"));
+        let git_dir = git_dir_of(&work_tree, &config_home.join("checkpoints"));
         let mut snapshots = Self {
             work_tree,
             git_dir,
@@ -181,7 +179,29 @@ impl GitSnapshots {
             return Ok(());
         }
         let _lock = self.lock()?;
+        self.adopt_renamed();
         self.create()
+    }
+
+    /// Takes over the repo of the project's old path if it was renamed or
+    /// moved, unless it has one under the new path already.
+    fn adopt_renamed(&self) {
+        let Some(parent) = self.git_dir.parent().filter(|_| !self.git_dir.exists()) else {
+            return;
+        };
+        for old in crate::project_rename::old_paths(&self.work_tree) {
+            let from = git_dir_of(&old, parent);
+            // A session still running since before the rename keeps its own.
+            if !from.is_dir() || try_lock(&from).is_none() {
+                continue;
+            }
+            // `create` then writes the new path into it.
+            if fs::rename(&from, &self.git_dir).is_ok() {
+                let _ = fs::remove_file(self.git_dir.join(READY_FILE));
+                let _ = fs::remove_file(from.with_extension("lock"));
+                return;
+            }
+        }
     }
 
     /// Makes the repo, or finishes one whose setup was cut short.
@@ -400,6 +420,9 @@ impl GitSnapshots {
         let Ok(lock) = self.lock() else { return };
         if recent(&stamp) || fs::write(&stamp, "").is_err() {
             return;
+        }
+        if let Some(checkpoints) = self.git_dir.parent() {
+            remove_abandoned(checkpoints, Duration::from_secs(KEEP_DAYS * DAY.as_secs()));
         }
         let log = self.git(&["log", "--format=%H %ct"], true, None);
         if log.code != 0 {
@@ -666,6 +689,69 @@ impl GitSnapshots {
     }
 }
 
+fn git_dir_of(work_tree: &Path, checkpoints: &Path) -> PathBuf {
+    let digest = Sha256::digest(work_tree.to_string_lossy().as_bytes());
+    let hash: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    checkpoints.join(format!("{hash}.git"))
+}
+
+/// The lock of the repo `git_dir`, if no session holds it.
+fn try_lock(git_dir: &Path) -> Option<File> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(git_dir.with_extension("lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Where removable and network drives are mounted: a project missing there
+/// may only be on a drive that is not connected.
+const MOUNT_FOLDERS: &[&str] = &["/media", "/mnt", "/run/media", "/net", "/Volumes"];
+
+/// Removes the repos of projects whose folder is gone, once they were not
+/// used for `idle`: until then it may have been renamed, and its next session
+/// takes the repo along ([`GitSnapshots::adopt_renamed`]).
+fn remove_abandoned(checkpoints: &Path, idle: Duration) {
+    let Ok(entries) = fs::read_dir(checkpoints) else {
+        return;
+    };
+    for git_dir in entries.flatten().map(|entry| entry.path()) {
+        if git_dir.extension().is_none_or(|ext| ext != "git") {
+            continue;
+        }
+        // The second name is from when ene was called claw.
+        let Some(project) = [READY_FILE, "claw-worktree.txt"]
+            .iter()
+            .find_map(|name| fs::read_to_string(git_dir.join(name)).ok())
+            .map(|text| PathBuf::from(text.trim_end_matches('\n')))
+        else {
+            continue;
+        };
+        let gone = project.is_absolute()
+            && matches!(project.try_exists(), Ok(false))
+            && !MOUNT_FOLDERS.iter().any(|dir| project.starts_with(dir));
+        // Every snapshot writes these.
+        let last_used = ["", "index", "logs/HEAD", "COMMIT_EDITMSG"]
+            .iter()
+            .filter_map(|name| fs::metadata(git_dir.join(name)).ok()?.modified().ok())
+            .max();
+        let unused = last_used.is_some_and(|at| at.elapsed().is_ok_and(|age| age >= idle));
+        if !gone || !unused {
+            continue;
+        }
+        let Some(_lock) = try_lock(&git_dir) else {
+            continue;
+        };
+        if fs::remove_dir_all(&git_dir).is_ok() {
+            let _ = fs::remove_dir_all(git_dir.with_extension("broken"));
+            let _ = fs::remove_file(git_dir.with_extension("lock"));
+        }
+    }
+}
+
 fn count_files(root: &Path, limit: usize) -> usize {
     let skip = |name: &str| {
         matches!(
@@ -864,6 +950,58 @@ mod tests {
             "one\n"
         );
         assert!(!work.path().join("b.txt").exists());
+    }
+
+    #[test]
+    fn a_renamed_project_can_still_undo() {
+        if !git_available() {
+            return;
+        }
+        let base = tempfile::tempdir().expect("base");
+        let base = base.path().canonicalize().unwrap();
+        let (old, new, home) = (base.join("old"), base.join("new"), base.join("home"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("a.txt"), "one\n").unwrap();
+        let snapshots = GitSnapshots::open_in(&old, &home);
+        let before = snapshots.snapshot("before").expect("before");
+        fs::write(old.join("a.txt"), "two\n").unwrap();
+        let after = snapshots.snapshot("after").expect("after");
+        crate::project_rename::tests::save_session_of(&old, &old);
+        fs::rename(&old, &new).unwrap();
+
+        let renamed = GitSnapshots::open_in(&new, &home);
+        assert!(!snapshots.git_dir().exists());
+        assert_eq!(
+            fs::read_to_string(renamed.git_dir().join(READY_FILE)).unwrap(),
+            new.to_string_lossy()
+        );
+        renamed.snapshot("later").expect("still works");
+        let log = renamed.restore(&before, &after);
+        assert_eq!(log, vec![RestoreAction::Restored("a.txt".to_string())]);
+        assert_eq!(fs::read_to_string(new.join("a.txt")).unwrap(), "one\n");
+    }
+
+    #[test]
+    fn repos_of_deleted_projects_go_once_unused() {
+        if !git_available() {
+            return;
+        }
+        let (work, home, kept) = setup();
+        let gone = tempfile::tempdir().expect("project");
+        let deleted = GitSnapshots::open_in(gone.path(), home.path());
+        deleted.snapshot("x").expect("snapshot");
+        drop(gone);
+        let checkpoints = home.path().join("checkpoints");
+        remove_abandoned(&checkpoints, DAY);
+        assert!(deleted.git_dir().exists(), "used today");
+        let held = deleted.lock().expect("lock");
+        remove_abandoned(&checkpoints, Duration::ZERO);
+        assert!(deleted.git_dir().exists(), "in use");
+        drop(held);
+        remove_abandoned(&checkpoints, Duration::ZERO);
+        assert!(!deleted.git_dir().exists());
+        assert!(!deleted.git_dir().with_extension("lock").exists());
+        assert!(kept.git_dir().exists() && work.path().exists());
     }
 
     #[test]

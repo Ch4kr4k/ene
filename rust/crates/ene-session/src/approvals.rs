@@ -41,6 +41,36 @@ pub fn yes_lasts(request: &PermissionRequest) -> bool {
         && text("input").is_none_or(|typed| runtime::bash_command_risk(typed).is_none())
 }
 
+/// For tools that run what they are given but whose commands are not split
+/// into words as bash's are: what exactly this call runs or watches, and what
+/// that is called. Its label and time limit do not matter.
+fn exact_source(request: &PermissionRequest) -> Option<(Value, &'static str)> {
+    let input = serde_json::from_str::<Value>(&request.input).unwrap_or_default();
+    let given = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
+    match request.tool_name.as_str() {
+        "PowerShell" => Some((
+            serde_json::json!([input["command"]]),
+            "this exact command in this folder",
+        )),
+        "Monitor" => Some((
+            serde_json::json!([
+                input["command"],
+                input["task_id"],
+                input["websocket_url"],
+                input["websocket_send"]
+            ]),
+            if given("websocket_url") {
+                "watching this exact address"
+            } else if given("task_id") {
+                "watching this background job"
+            } else {
+                "this exact command in this folder"
+            },
+        )),
+        _ => None,
+    }
+}
+
 /// What an "always" answer to `request` covers, as remembered.
 fn always_key(request: &PermissionRequest) -> String {
     let tool = &request.tool_name;
@@ -49,6 +79,9 @@ fn always_key(request: &PermissionRequest) -> String {
         // Host grants cover the complete input and folder: an ordinary
         // `sudo emerge` approval cannot authorize host access.
         return format!("host:{}", serde_json::json!([cwd(), request.input]));
+    }
+    if let Some((source, _)) = exact_source(request) {
+        return format!("exact-{tool}:{}", serde_json::json!([cwd(), source]));
     }
     match command_of(request).filter(|_| tool == "bash") {
         // The same words name another target in another folder.
@@ -94,6 +127,9 @@ pub fn approval_scope(request: &PermissionRequest) -> String {
     let tool = &request.tool_name;
     if runtime::is_host_execution_request(tool, &request.input) {
         return "this exact host command and working directory".to_string();
+    }
+    if let Some((_, scope)) = exact_source(request) {
+        return scope.to_string();
     }
     match command_of(request).filter(|_| tool == "bash") {
         Some(command) if runtime::bash_approval_is_exact(&command) => {
@@ -183,6 +219,39 @@ mod tests {
         approve(&bash("sudo approvals-tool --sync"), true);
         assert!(is_approved(&bash("sudo approvals-tool -av vim")));
         assert!(!is_approved(&bash("sudo approvals-tool a; rm -rf x")));
+    }
+
+    #[test]
+    fn always_for_powershell_and_monitor_covers_that_source_only() {
+        let ps = |command: &str, timeout: u64| {
+            request(
+                "PowerShell",
+                &json!({"command": command, "timeout": timeout}),
+                true,
+            )
+        };
+        approve(&ps("Get-Date", 1), true);
+        assert!(is_approved(&ps("Get-Date", 2)));
+        assert!(!is_approved(&ps("Get-Date; Remove-Item x", 1)));
+        assert_eq!(
+            approval_scope(&ps("Get-Date", 1)),
+            "this exact command in this folder"
+        );
+        let watch = |input: Value| request("Monitor", &input, true);
+        approve(
+            &watch(json!({"command": "tail -f a.log", "description": "a"})),
+            true,
+        );
+        assert!(is_approved(&watch(
+            json!({"command": "tail -f a.log", "description": "b", "timeout_ms": 5000})
+        )));
+        for other in [
+            json!({"command": "tail -f b.log", "description": "a"}),
+            json!({"task_id": "bg1", "description": "a"}),
+            json!({"websocket_url": "ws://localhost:1/", "description": "a"}),
+        ] {
+            assert!(!is_approved(&watch(other)));
+        }
     }
 
     #[test]

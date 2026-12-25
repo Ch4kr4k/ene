@@ -303,6 +303,7 @@ fn save_activity(dir: &Path, activity: &Activity) {
 /// shared memory), and clears away the memory folders nothing was saved in.
 pub fn record_session(cwd: &Path) {
     let project = memory_dir(cwd);
+    adopt_renamed(cwd, &project);
     for dir in [&project, &shared_memory_dir()] {
         if dir.is_dir() {
             let mut activity = load_activity(dir);
@@ -311,6 +312,56 @@ pub fn record_session(cwd: &Path) {
         }
     }
     remove_empty_projects(&default_config_home().join("projects"), &project);
+}
+
+/// Brings the memories of the project at `cwd` along from the folder named
+/// after its old path, if it was renamed or moved. Where both have memories
+/// they are put together; one whose name is taken stays where it is.
+fn adopt_renamed(cwd: &Path, to: &Path) {
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let root = project_root(&cwd);
+    let mut folders = vec![cwd];
+    if folders[0] != root {
+        folders.push(root.clone());
+    }
+    for folder in folders {
+        let below = folder.strip_prefix(&root).unwrap_or(Path::new(""));
+        for old in crate::project_rename::old_paths(&folder) {
+            let Some(old_root) = crate::project_rename::old_root(&old, below) else {
+                continue;
+            };
+            // Only this folder was moved, out of a project that still exists.
+            if !matches!(old_root.try_exists(), Ok(false)) {
+                continue;
+            }
+            let from = default_config_home()
+                .join("projects")
+                .join(project_slug(&old_root))
+                .join("memory");
+            if from != to && from.is_dir() {
+                merge_memory_dir(&from, to);
+            }
+        }
+    }
+}
+
+fn merge_memory_dir(from: &Path, to: &Path) {
+    // Fails on a folder with anything in it.
+    let _ = fs::remove_dir(to);
+    if !to.exists() {
+        let moved = to.parent().is_some_and(|parent| {
+            fs::create_dir_all(parent).is_ok() && fs::rename(from, to).is_ok()
+        });
+        if moved {
+            let _ = from.parent().map(fs::remove_dir);
+        }
+        return;
+    }
+    for memory in list_memories(from) {
+        if let Some(stem) = memory.path.file_stem() {
+            let _ = move_memory(from, to, &stem.to_string_lossy());
+        }
+    }
 }
 
 /// How old an empty memory folder is before it is removed.
@@ -846,6 +897,64 @@ mod tests {
         let escape = dir.join("..").join("..").join("x.md").display().to_string();
         assert!(!is_memory_path(&escape));
         assert!(!is_memory_path("src/lib.rs"));
+    }
+
+    #[test]
+    fn a_renamed_project_keeps_its_memories() {
+        let _env = crate::test_env_lock();
+        let base = tempfile::tempdir().expect("tempdir");
+        let base = base.path().canonicalize().unwrap();
+        let original = std::env::var_os("ENE_CONFIG_HOME");
+        std::env::set_var("ENE_CONFIG_HOME", base.join("home"));
+        let save = |project: &std::path::Path, name: &str| {
+            let dir = memory_dir(project);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{name}.md")), name).unwrap();
+            fs::write(
+                dir.join("MEMORY.md"),
+                format!("- [{name}]({name}.md) — x\n"),
+            )
+            .unwrap();
+        };
+        let names = |project: &std::path::Path| {
+            let mut names: Vec<_> = super::list_memories(&memory_dir(project))
+                .into_iter()
+                .map(|memory| memory.name)
+                .collect();
+            names.sort();
+            names
+        };
+        // Used from a folder below the project's root.
+        let (old, new) = (base.join("old"), base.join("new"));
+        fs::create_dir_all(old.join(".git")).unwrap();
+        fs::create_dir_all(old.join("sub")).unwrap();
+        save(&old, "first");
+        crate::project_rename::tests::save_session_of(&old.join("sub"), &old.join("sub"));
+        fs::rename(&old, &new).unwrap();
+        super::record_session(&new.join("sub"));
+        let moved = names(&new);
+        // Renamed again, and used before ene could bring them along.
+        let newest = base.join("newest");
+        crate::project_rename::tests::save_session_of(&new, &new);
+        fs::rename(&new, &newest).unwrap();
+        save(&newest, "second");
+        super::record_session(&newest);
+        let merged = names(&newest);
+        let index = fs::read_to_string(memory_dir(&newest).join("MEMORY.md")).unwrap();
+        // A copy of a project that still exists takes nothing.
+        let copy = base.join("copy");
+        crate::project_rename::tests::save_session_of(&copy, &newest);
+        super::record_session(&copy);
+        let (copied, kept) = (names(&copy), names(&newest));
+        match original {
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
+        }
+        assert_eq!(moved, ["first"]);
+        assert_eq!(merged, ["first", "second"]);
+        assert!(index.contains("first.md") && index.contains("second.md"));
+        assert!(copied.is_empty());
+        assert_eq!(kept, ["first", "second"]);
     }
 
     #[test]
