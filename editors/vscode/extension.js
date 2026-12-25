@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { Agent } = require('./agent');
+const { Server } = require('./server');
 
 const ORIGINAL = 'ene-original';
 const MAX_SELECTION = 50_000;
@@ -18,14 +18,6 @@ function eneCommand() {
   if (configured) return configured.replace(/^~(?=\/)/, os.homedir());
   const local = path.join(os.homedir(), '.local/bin/ene');
   return fs.existsSync(local) ? local : 'ene';
-}
-
-function eneArgs() {
-  const config = vscode.workspace.getConfiguration('ene');
-  const args = [];
-  if (config.get('model')) args.push('--model', config.get('model'));
-  if (config.get('permissionMode')) args.push('--permission-mode', config.get('permissionMode'));
-  return args;
 }
 
 function eneEnv() {
@@ -53,84 +45,156 @@ function editorContext(editor) {
   return { file, range, label: `${name}:${range}`, text: document.getText(selection).slice(0, MAX_SELECTION) };
 }
 
+/** What `path` of a link to a local file names: the file, and a line in it. */
+function linkedFile(target) {
+  if (fs.existsSync(target)) return { file: target };
+  const [, file, line] = /^(.*?)(?:(?::|#L)(\d+)\D?.*)?$/.exec(target);
+  return { file, line: line && Number(line) };
+}
+
+/** A page with only `text`, and what to do about it when it is an error. */
+function message(text, failed = false) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const shown = text.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`);
+  const actions = `<button data-t="reload">Try again</button> <button data-t="showLog">Show log</button>
+<script nonce="${nonce}">const vscode = acquireVsCodeApi();
+for (const button of document.querySelectorAll('button')) button.onclick = () => vscode.postMessage({ t: button.dataset.t });</script>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'"></head>
+<body><pre>${shown}</pre>${failed ? actions : ''}</body></html>`;
+}
+
 class Chat {
   constructor(context) {
     this.context = context;
     this.view = undefined;
-    this.agent = undefined;
-    this.opening = undefined;
-    this.running = false;
-    this.queue = [];
-    /** What the view shows, sent again when it is created anew. */
-    this.events = [];
+    /** Promise of the running `ene --web`, once the panel needed it. */
+    this.server = undefined;
+    this.closeEvents = undefined;
+    /** The chat on screen, and its session file for after a restart. */
+    this.current = undefined;
+    this.session = undefined;
+    /** Chats shown in this window: the server may have other windows' too. */
+    this.shown = new Set();
     /** Changed files: path -> { original: text or null (created), latest }. */
     this.changes = new Map();
     this.originals = new vscode.EventEmitter();
     this.editorContext = undefined;
-    /** Replaced by `clear`, so a turn of the old chat ends quietly. */
-    this.generation = {};
+    /** Messages for the page until it can take them. */
+    this.ready = false;
+    this.outbox = [];
+    this.disposed = false;
   }
 
   // ---- the view
 
-  resolveWebviewView(view) {
+  async resolveWebviewView(view) {
     this.view = view;
     const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     view.webview.onDidReceiveMessage((message) => this.onMessage(message).catch((error) => this.fail(error)));
     view.onDidDispose(() => {
-      if (this.view === view) this.view = undefined;
+      if (this.view !== view) return;
+      this.view = undefined;
+      this.ready = false;
+      this.closeEvents?.();
     });
+    await this.load();
+  }
+
+  /** Shows the web app, starting its server if there is none. */
+  async load() {
+    const view = this.view;
+    if (!view) return;
+    this.ready = false;
+    this.closeEvents?.();
+    view.webview.html = message('Starting ene…');
+    try {
+      const server = await this.ensureServer();
+      const id = await this.chatToShow(server);
+      const html = await this.page(server, view.webview, id);
+      if (this.view === view) view.webview.html = html;
+    } catch (error) {
+      log.appendLine(`error: ${error.stack ?? error}`);
+      if (this.view === view) view.webview.html = message(error.message, true);
+    }
+  }
+
+  ensureServer() {
+    if (!this.server) {
+      const command = eneCommand();
+      log.appendLine(`starting ${command} --web`);
+      const starting = Server.start({ command, env: eneEnv(), cwd: workspaceFolder() ?? os.homedir(), log: (text) => log.append(text) });
+      this.server = starting;
+      starting.catch(() => {
+        if (this.server === starting) this.server = undefined;
+      });
+    }
+    return this.server;
+  }
+
+  /** The chat the page opens with: the one shown before, else a new one. */
+  async chatToShow(server) {
+    const { chats } = JSON.parse(await server.text('/api/state'));
+    if (this.current !== undefined && chats.some(({ id }) => id === this.current)) return this.current;
+    if (this.session) {
+      // The server was restarted: open the conversation again.
+      const opened = await server.post('/api/chat/open', { path: this.session }).catch(() => undefined);
+      if (opened) return opened.id;
+    }
+    return (await server.post('/api/chat/new', { cwd: workspaceFolder() })).id;
+  }
+
+  /** The web app's page, with its files inline and the bridge before them. */
+  async page(server, webview, chat) {
+    const paths = ['/', '/app.css', '/hl.css', '/app.js'];
+    const [index, css, highlight, script] = await Promise.all(paths.map((name) => server.text(name)));
+    const body = /<body[^>]*>([^]*)<\/body>/.exec(index)?.[1];
+    if (!body) throw new Error('This ene serves a page the extension does not know. Update both.');
+    const own = (name) => fs.readFileSync(path.join(__dirname, 'media', name), 'utf8');
+    const inline = (code) => code.replace(/<\/(script|style)/gi, '<\\/$1');
     const nonce = crypto.randomBytes(16).toString('hex');
-    const uri = (name) => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name));
-    view.webview.html = `<!DOCTYPE html>
+    const csp = [
+      "default-src 'none'", `script-src 'nonce-${nonce}'`, "style-src 'unsafe-inline'",
+      'img-src data: blob: http: https:', 'media-src blob:', 'font-src data:',
+    ].join('; ');
+    return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${view.webview.cspSource}; script-src 'nonce-${nonce}';">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="${uri('chat.css')}"><title>ene</title></head>
-<body>
-<main id="log" aria-live="polite"></main>
-<section id="changes" hidden></section>
-<footer>
-  <div id="status" hidden></div>
-  <div id="images"></div>
-  <textarea id="input" rows="3" placeholder="Ask ene… (Enter to send, Shift+Enter for a new line)" aria-label="Message"></textarea>
-  <div id="bar">
-    <button id="context" type="button" title="Send this file or selection with the message" hidden></button>
-    <span class="grow"></span>
-    <button id="attach" type="button" title="Mention a file">@</button>
-    <button id="stop" type="button" hidden>Stop</button>
-    <button id="send" type="button">Send</button>
-  </div>
-</footer>
-<script nonce="${nonce}" src="${uri('chat.js')}"></script>
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>ene</title>
+<style>${inline(css)}</style><style>${inline(highlight)}</style><style>${own('panel.css')}</style></head>
+<body class="${this.lightTheme() ? 'light' : 'dark'}">${body}
+<script nonce="${nonce}">location.hash = 'chat=${chat}';</script>
+<script nonce="${nonce}">${inline(own('bridge.js'))}</script>
+<script nonce="${nonce}">${inline(script)}</script>
 </body></html>`;
   }
 
-  post(message) {
-    this.view?.webview.postMessage(message);
+  lightTheme() {
+    // ColorThemeKind: Light is 1, HighContrastLight 4.
+    return [1, 4].includes(vscode.window.activeColorTheme.kind);
   }
 
-  /** Shows an event and keeps it for a view created later. */
-  show(event) {
-    const last = this.events.at(-1);
-    if (last && last.t === event.t && (event.t === 'text' || event.t === 'thought')) last.text += event.text;
-    else this.events.push({ ...event });
-    this.post(event);
+  post(value) {
+    if (this.ready) this.view?.webview.postMessage(value);
+    else this.outbox.push(value);
   }
 
   fail(error) {
     log.appendLine(`error: ${error.stack ?? error}`);
-    this.show({ t: 'error', text: error.message ?? String(error) });
+    vscode.window.showErrorMessage(`ene: ${error.message ?? error}`);
   }
 
-  sendState() {
+  sendContext(editor) {
+    this.editorContext = editorContext(editor);
+    if (this.ready) this.post({ t: 'context', label: this.editorContext?.label ?? '' });
+  }
+
+  sendChanges() {
+    if (!this.ready) return;
     this.post({
-      t: 'state',
-      running: this.running,
-      starting: Boolean(this.opening),
-      queued: this.queue.length,
-      changes: [...this.changes].map(([file, change]) => ({
+      t: 'changes',
+      files: [...this.changes].map(([file, change]) => ({
         file,
         label: vscode.workspace.asRelativePath(file, false),
         created: change.original === null,
@@ -138,279 +202,137 @@ class Chat {
     });
   }
 
-  sendContext(editor) {
-    this.editorContext = editorContext(editor);
-    this.post({ t: 'context', label: this.editorContext?.label ?? '' });
-  }
-
-  async onMessage(message) {
-    switch (message.t) {
-      case 'ready':
-        this.post({ t: 'reset', events: this.events });
-        this.sendState();
+  async onMessage(request) {
+    switch (request.t) {
+      case 'ready': {
+        this.ready = true;
         this.sendContext(vscode.window.activeTextEditor);
+        this.sendChanges();
+        for (const value of this.outbox.splice(0)) this.post(value);
         break;
-      case 'send':
-        await this.send(message.text, { images: message.images, withContext: message.withContext });
+      }
+      case 'reload':
+        await this.load();
         break;
-      case 'stop':
-        this.stop();
+      case 'showLog':
+        log.show();
         break;
-      case 'permission':
-        if (this.agent?.answer(message.id, message.optionId)) {
-          this.show({ t: 'answered', id: message.id, name: message.name });
-        }
+      case 'fetch':
+        await this.relay(request);
+        break;
+      case 'events':
+        await this.follow();
+        break;
+      case 'current':
+        if (this.current !== request.id) this.session = undefined;
+        this.current = request.id;
+        this.shown.add(request.id);
+        break;
+      case 'open':
+        await this.openLink(request.href);
         break;
       case 'attach':
         await this.pickFile();
         break;
-      case 'openFile':
-        await this.openFile(message.path, message.line);
-        break;
-      case 'openLink': {
-        const uri = vscode.Uri.parse(message.href);
-        if (['http', 'https'].includes(uri.scheme)) await vscode.env.openExternal(uri);
-        break;
-      }
-      case 'copy':
-        await vscode.env.clipboard.writeText(message.text);
-        break;
       case 'diff':
-        await this.diff(message.file);
+        await this.diff(request.file);
         break;
       case 'keep':
-        this.keep(message.file);
+        this.keep(request.file);
         break;
       case 'revert':
-        await this.revert(message.file);
+        await this.revert(request.file);
         break;
     }
   }
 
-  // ---- the agent
+  // ---- the page's requests and events
 
-  async start(load) {
-    const cwd = workspaceFolder();
-    if (!cwd) throw new Error('Open a folder first: ene works in the folder that is open.');
-    const command = eneCommand();
-    const args = [...eneArgs(), 'acp', 'serve'];
-    log.appendLine(`starting ${command} ${args.join(' ')} in ${cwd}`);
-    const agent = new Agent({ command, args, cwd, env: eneEnv() });
-    this.agent = agent;
-    agent.on('log', (text) => log.append(text));
-    agent.on('update', (update) => this.onUpdate(update));
-    agent.on('permission', (request) => this.onPermission(request));
-    agent.on('exit', (reason) => {
-      log.appendLine(reason);
-      if (this.agent !== agent) return;
-      // The next message starts ene again, with this conversation.
-      this.resume = agent.sessionId ?? this.resume;
-      this.agent = undefined;
-      if (!this.running && !this.opening) this.show({ t: 'error', text: reason });
-    });
-    const { version } = this.context.extension.packageJSON;
+  async relay({ id, path: target, method, headers, body, withContext }) {
+    const reply = (status, statusText, type, bytes) => {
+      this.post({ t: 'response', id, status, statusText, type, bytes: new Uint8Array(bytes) });
+    };
+    const answer = (value) => reply(200, 'OK', 'application/json', Buffer.from(JSON.stringify(value)));
     try {
-      await agent.open(cwd, load, { name: 'ene-vscode', version });
+      if (!/^\/(api\/|icon\.png$)/.test(target)) throw new Error(`unexpected request: ${target}`);
+      let data = body instanceof ArrayBuffer ? Buffer.from(body) : body;
+      if (target === '/api/prefs') {
+        // The panel's own, so a browser showing the same server keeps its.
+        const { sidebar_hidden: hidden, light_theme: _theme, ...rest } = JSON.parse(data);
+        if (hidden !== undefined) await this.context.workspaceState.update('sidebarHidden', hidden);
+        if (Object.keys(rest).length === 0) return answer({ ok: true });
+        data = JSON.stringify(rest);
+      } else if (target === '/api/chat/new') {
+        data = JSON.stringify({ cwd: workspaceFolder(), ...JSON.parse(data) });
+      } else if (withContext && /^\/api\/chat\/\d+\/send$/.test(target)) {
+        data = this.withEditorContext(data);
+      }
+      const server = await this.ensureServer();
+      const response = await server.request(method, target, headers, data);
+      if (target === '/api/state' && response.status === 200) {
+        const state = JSON.parse(response.body.toString('utf8'));
+        state.prefs.sidebar_hidden = this.context.workspaceState.get('sidebarHidden', true);
+        state.prefs.light_theme = this.lightTheme();
+        this.session = state.chats.find((chat) => chat.id === this.current)?.session_path ?? this.session;
+        return answer(state);
+      }
+      reply(response.status, response.statusText, response.headers['content-type'], response.body);
     } catch (error) {
-      agent.dispose();
-      if (this.agent === agent) this.agent = undefined;
-      throw error;
+      log.appendLine(`error: ${error.stack ?? error}`);
+      reply(502, 'ene is not reachable', 'application/json', Buffer.from(JSON.stringify({ ok: false, error: error.message })));
     }
-    return agent;
   }
 
-  /** The running agent, started if there is none. */
-  ensureAgent() {
-    if (this.agent?.sessionId) return Promise.resolve(this.agent);
-    if (!this.opening) {
-      const resume = this.resume;
-      this.resume = undefined;
-      // The view already shows the conversation being resumed.
-      this.replaying = resume !== undefined;
-      this.track(this.start(resume).catch((error) => {
-        this.resume ??= resume;
-        throw error;
-      }));
-    }
-    return this.opening;
+  /** Adds the open file, or the selected text, to a message being sent. */
+  withEditorContext(data) {
+    const context = this.editorContext;
+    const sent = JSON.parse(data);
+    // Slash commands are ene's own; an edited message has its context.
+    if (!context || sent.text.startsWith('/') || typeof sent.edit === 'number') return data;
+    const name = `[file: ${context.file}${context.range ? `:${context.range}` : ''}]`;
+    const text = context.text ? `${name}\n\`\`\`\n${context.text.trimEnd()}\n\`\`\`` : name;
+    return JSON.stringify({ ...sent, text: `${sent.text}\n\n${text}` });
   }
 
-  /** Marks the chat as starting until `starting` settles. */
-  track(starting) {
-    const opening = starting.finally(() => {
-      if (this.opening !== opening) return;
-      this.opening = undefined;
-      this.replaying = false;
-      this.sendState();
+  /** Passes the server's events to the page until the server ends. */
+  async follow() {
+    this.closeEvents?.();
+    const serving = this.ensureServer();
+    const server = await serving;
+    this.closeEvents = server.events((data) => {
+      const event = JSON.parse(data);
+      if (event.t === 'change') {
+        if (this.shown.has(event.id)) this.recordChange(event);
+        return;
+      }
+      if (event.t === 'notify') this.notify(event);
+      if (event.t === 'chat' && event.id === this.current) this.session = event.meta.session_path ?? this.session;
+      this.post({ t: 'event', data });
+    }, () => {
+      if (this.disposed) return;
+      // Stopped, or another window that ran it was closed: start again.
+      log.appendLine('ene --web ended');
+      this.post({ t: 'disconnected' });
+      if (this.server === serving) this.server = undefined;
+      this.current = undefined;
+      this.shown.clear();
+      setTimeout(() => {
+        if (!this.disposed) this.load();
+      }, 1000);
     });
-    this.opening = opening;
-    this.sendState();
   }
 
-  async send(text, { images = [], withContext = false } = {}) {
-    if (!text.trim() && images.length === 0) return;
-    const context = withContext ? this.editorContext : undefined;
-    const blocks = [];
-    if (text.trim()) blocks.push({ type: 'text', text });
-    // Slash commands are ene's own and take no attachments.
-    if (context && !text.startsWith('/')) {
-      // ene reads the path as it is written, so it is not percent-encoded.
-      const uri = `file://${context.file}${context.range ? `:${context.range}` : ''}`;
-      blocks.push(
-        context.text
-          ? { type: 'resource', resource: { uri, text: context.text } }
-          : { type: 'resource_link', uri, name: context.label },
-      );
-    }
-    for (const image of images) blocks.push({ type: 'image', data: image.data, mimeType: image.mimeType });
-    this.show({ t: 'user', text, context: text.startsWith('/') ? undefined : context?.label, images: images.length });
-    this.queue.push({ text, blocks });
-    this.sendState();
-    if (!this.running) await this.drain();
-  }
-
-  /** Sends the queued messages, one turn each. */
-  async drain() {
-    this.running = true;
-    this.sendState();
-    const generation = this.generation;
-    try {
-      while (this.queue.length > 0) {
-        const { text, blocks } = this.queue.shift();
-        const agent = await this.ensureAgent();
-        if (generation !== this.generation) return;
-        this.sendState();
-        this.remember(agent.sessionId, text);
-        const { stopReason } = await agent.prompt(blocks);
-        if (generation !== this.generation) return;
-        this.show({ t: 'end', cancelled: stopReason === 'cancelled' });
-      }
-    } catch (error) {
-      if (generation !== this.generation) return;
-      this.queue = [];
-      this.show({ t: 'end' });
-      this.fail(error);
-    } finally {
-      if (generation === this.generation) {
-        this.running = false;
-        this.sendState();
-      }
-    }
-  }
-
-  stop() {
-    this.queue = [];
-    if (this.agent?.sessionId) this.agent.cancel();
-    else this.agent?.dispose();
-    this.sendState();
-  }
-
-  onUpdate(update) {
-    if (this.replaying) return;
-    const text = update.content?.text ?? '';
-    switch (update.sessionUpdate) {
-      case 'user_message_chunk':
-        this.show({ t: 'user', text });
-        break;
-      case 'agent_message_chunk':
-        this.show({ t: 'text', text });
-        break;
-      case 'agent_thought_chunk':
-        this.show({ t: 'thought', text });
-        break;
-      case 'tool_call':
-        this.show({
-          t: 'tool',
-          id: update.toolCallId,
-          title: update.title,
-          status: update.status,
-          input: update.rawInput?.command ?? '',
-          path: update.locations?.[0]?.path,
-        });
-        break;
-      case 'tool_call_update': {
-        const output = [];
-        for (const item of update.content ?? []) {
-          if (item.type === 'diff') {
-            this.recordChange(item);
-            output.push(`Changed ${vscode.workspace.asRelativePath(item.path, false)}`);
-          } else if (item.content?.text) output.push(item.content.text);
-        }
-        const file = update.content?.find((item) => item.type === 'diff')?.path;
-        this.show({ t: 'toolDone', id: update.toolCallId, status: update.status, output: output.join('\n'), file });
-        break;
-      }
-    }
-  }
-
-  onPermission({ id, toolCall, options }) {
-    const details = (toolCall.content ?? []).map((item) => item.content?.text).filter(Boolean);
-    this.show({
-      t: 'permission',
-      id,
-      title: toolCall.title,
-      detail: [toolCall.rawInput?.command ?? JSON.stringify(toolCall.rawInput, null, 2), ...details].join('\n'),
-      options,
+  notify({ id, title, body }) {
+    if (this.view?.visible || !this.shown.has(id)) return;
+    vscode.window.showInformationMessage(body ? `${title}: ${body}` : title, 'Open Chat').then((choice) => {
+      if (choice) vscode.commands.executeCommand('ene.open');
     });
-    if (!this.view?.visible) {
-      vscode.window.showInformationMessage(`ene asks to run ${toolCall.title}`, 'Open Chat').then((choice) => {
-        if (choice) vscode.commands.executeCommand('ene.open');
-      });
-    }
-  }
-
-  /** Ends the chat: the process, what is shown and the list of changes. */
-  clear() {
-    this.generation = {};
-    this.agent?.dispose();
-    this.agent = undefined;
-    this.opening = undefined;
-    this.resume = undefined;
-    this.replaying = false;
-    this.running = false;
-    this.queue = [];
-    this.events = [];
-    this.changes.clear();
-    this.changesUpdated();
-    this.post({ t: 'reset', events: [] });
   }
 
   dispose() {
-    this.agent?.dispose();
-  }
-
-  // ---- earlier chats
-
-  remember(id, text) {
-    const sessions = this.context.workspaceState.get('sessions', []);
-    const known = sessions.find((session) => session.id === id);
-    const title = known?.title ?? text.trim().split('\n')[0].slice(0, 80);
-    const rest = sessions.filter((session) => session.id !== id);
-    this.context.workspaceState.update('sessions', [{ id, title, when: Date.now() }, ...rest].slice(0, 100));
-  }
-
-  async history() {
-    const sessions = this.context.workspaceState.get('sessions', []);
-    if (sessions.length === 0) {
-      vscode.window.showInformationMessage('No earlier ene chats in this folder.');
-      return;
-    }
-    const items = sessions.map(({ id, title, when }) => ({
-      label: title || id,
-      description: new Date(when).toLocaleString(),
-      id,
-    }));
-    const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Open an earlier chat' });
-    if (!picked) return;
-    this.clear();
-    const generation = this.generation;
-    await vscode.commands.executeCommand('ene.open');
-    this.track(this.start(picked.id));
-    try {
-      await this.opening;
-    } catch (error) {
-      if (generation === this.generation) this.fail(error);
-    }
+    this.disposed = true;
+    this.closeEvents?.();
+    this.server?.then((server) => server.stop(), () => {});
   }
 
   // ---- files
@@ -426,15 +348,20 @@ class Chat {
     this.post({ t: 'insert', text });
   }
 
-  async openFile(file, line) {
-    const full = path.isAbsolute(file) ? file : path.join(workspaceFolder() ?? '', file);
-    const position = new vscode.Position(Math.max(0, (line ?? 1) - 1), 0);
-    await vscode.window.showTextDocument(vscode.Uri.file(full), {
-      selection: line ? new vscode.Range(position, position) : undefined,
-    });
+  /** Opens a link of the page: a local file here, an address outside. */
+  async openLink(href) {
+    const url = new URL(href, 'http://ene');
+    if (url.host === 'ene' && url.pathname === '/api/file') {
+      const { file, line } = linkedFile(url.searchParams.get('path') ?? '');
+      const at = new vscode.Position(Math.max(0, (line ?? 1) - 1), 0);
+      // `vscode.open` shows pictures too.
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file), line ? { selection: new vscode.Range(at, at) } : undefined);
+    } else if (['http:', 'https:', 'mailto:'].includes(url.protocol) && url.host !== 'ene') {
+      await vscode.env.openExternal(vscode.Uri.parse(href));
+    }
   }
 
-  recordChange({ path: file, oldText, newText }) {
+  recordChange({ path: file, old: oldText, new: newText }) {
     const known = this.changes.get(file);
     this.changes.set(file, { original: known ? known.original : (oldText ?? null), latest: newText });
     this.changesUpdated();
@@ -442,7 +369,7 @@ class Chat {
 
   changesUpdated() {
     vscode.commands.executeCommand('setContext', 'ene.changedFiles', [...this.changes.keys()]);
-    this.sendState();
+    this.sendChanges();
   }
 
   provideTextDocumentContent(uri) {
@@ -528,11 +455,17 @@ function activate(context) {
       chat.post({ t: 'focus' });
     },
     'ene.newChat': async () => {
-      chat.clear();
       await vscode.commands.executeCommand('ene.open');
+      chat.post({ t: 'newChat' });
     },
-    'ene.history': () => chat.history(),
-    'ene.stop': () => chat.stop(),
+    'ene.history': async () => {
+      await vscode.commands.executeCommand('ene.chat.focus');
+      chat.post({ t: 'chats' });
+    },
+    'ene.settings': async () => {
+      await vscode.commands.executeCommand('ene.chat.focus');
+      chat.post({ t: 'settings' });
+    },
     'ene.addToChat': async () => {
       const selected = editorContext(vscode.window.activeTextEditor);
       if (!selected) return;
@@ -544,13 +477,12 @@ function activate(context) {
     'ene.revertChange': (uri) => chat.revert(target(uri)),
     'ene.fix': async (problems) => {
       await vscode.commands.executeCommand('ene.open');
-      await chat.send(`Fix these problems:\n${problems}`);
+      chat.post({ t: 'send', text: `Fix these problems:\n${problems}` });
     },
     'ene.openTerminal': () => {
       vscode.window.createTerminal({
         name: 'ene',
         shellPath: eneCommand(),
-        shellArgs: eneArgs(),
         cwd: workspaceFolder(),
         env: vscode.workspace.getConfiguration('ene').get('env', {}),
       }).show();
@@ -573,6 +505,8 @@ function activate(context) {
       // Focusing the chat itself leaves no active editor: keep the last one.
       if (editor || vscode.window.visibleTextEditors.length === 0) chat.sendContext(editor);
     }),
+    // The page asks for its state again, which says light or dark.
+    vscode.window.onDidChangeActiveColorTheme(() => chat.ready && chat.post({ t: 'event', data: '{"t":"state"}' })),
     vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
       if (textEditor === vscode.window.activeTextEditor) chat.sendContext(textEditor);
     }),

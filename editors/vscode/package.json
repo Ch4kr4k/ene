@@ -2,7 +2,7 @@
   "name": "ene",
   "displayName": "ene",
   "description": "Chat with the ene coding agent in VS Code and RSCode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "ene",
   "private": true,
   "engines": { "vscode": "^1.85.0" },
@@ -28,8 +28,8 @@
     "commands": [
       { "command": "ene.open", "title": "Open Chat", "category": "ene" },
       { "command": "ene.newChat", "title": "New Chat", "category": "ene", "icon": "$(add)" },
-      { "command": "ene.history", "title": "Open an Earlier Chat", "category": "ene", "icon": "$(history)" },
-      { "command": "ene.stop", "title": "Stop", "category": "ene" },
+      { "command": "ene.history", "title": "Show Chats", "category": "ene", "icon": "$(history)" },
+      { "command": "ene.settings", "title": "Settings", "category": "ene", "icon": "$(gear)" },
       { "command": "ene.addToChat", "title": "Add File or Selection to Chat", "category": "ene" },
       { "command": "ene.reviewChanges", "title": "Review Changes", "category": "ene" },
       { "command": "ene.keepChange", "title": "Keep ene's Change", "category": "ene", "icon": "$(check)" },
@@ -45,7 +45,8 @@
       "view/title": [
         { "command": "ene.newChat", "when": "view == ene.chat", "group": "navigation@1" },
         { "command": "ene.history", "when": "view == ene.chat", "group": "navigation@2" },
-        { "command": "ene.openTerminal", "when": "view == ene.chat", "group": "navigation@3" }
+        { "command": "ene.openTerminal", "when": "view == ene.chat", "group": "navigation@4" },
+        { "command": "ene.settings", "when": "view == ene.chat", "group": "navigation@3" }
       ],
       "editor/title": [
         { "command": "ene.keepChange", "when": "isInDiffEditor && resourcePath in ene.changedFiles", "group": "navigation@1" },
@@ -64,25 +65,12 @@
           "scope": "machine",
           "description": "Path of the ene program. Empty: ~/.local/bin/ene if it exists, else ene from PATH."
         },
-        "ene.model": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "Model for new chats. Empty: the model in ene's own settings."
-        },
-        "ene.permissionMode": {
-          "type": "string",
-          "enum": ["", "read-only", "workspace-write"],
-          "default": "",
-          "scope": "machine",
-          "description": "Permission mode for new chats. Empty: the mode in ene's own settings."
-        },
         "ene.env": {
           "type": "object",
           "additionalProperties": { "type": "string" },
           "default": {},
           "scope": "machine",
-          "description": "Extra environment variables for ene."
+          "description": "Extra environment variables for ene, when the extension starts it."
         }
       }
     }

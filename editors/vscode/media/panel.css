@@ -1,0 +1,24 @@
+/* On top of the web app's own style (ene-web/assets/app.css): the editor's
+   colours and font, and a layout for a narrow panel. */
+body.dark, body.light {
+  --bg: var(--vscode-sideBar-background); --panel: var(--vscode-sideBar-background);
+  --panel2: var(--vscode-input-background); --line: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  --fg: var(--vscode-foreground); --strong: var(--vscode-foreground);
+  --muted: var(--vscode-descriptionForeground); --code-bg: var(--vscode-textCodeBlock-background);
+  --bubble: var(--vscode-input-background); --accent: var(--vscode-textLink-foreground);
+  --hover: var(--vscode-list-hoverBackground); --active: var(--vscode-list-inactiveSelectionBackground);
+  --mono: var(--vscode-editor-font-family); --sans: var(--vscode-font-family);
+  padding: 0; font-size: var(--vscode-font-size);
+}
+[hidden] { display: none !important; }
+/* The theme is the editor's. */
+.side-bottom [title='Light or dark theme'] { display: none; }
+#header { flex-wrap: wrap; height: auto; }
+#header .model-input { flex: 1 1 90px; width: auto; min-width: 0; }
+#header .chat-title { flex: 1 1 60px; min-width: 0; }
+#editor-bar { padding: 0 12px 8px; }
+#editor-bar .row { gap: 6px; margin-top: 4px; }
+#editor-bar > div:first-child { max-height: 30vh; overflow-y: auto; }
+#editor-bar .ghost { text-align: left; }
+#editor-bar .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#editor-bar .chip.off { text-decoration: line-through; opacity: 0.6; }

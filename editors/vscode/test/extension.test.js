@@ -35,6 +35,8 @@ const vscode = {
     registerCommand: (name, run) => (registered.set(name, run), disposable()),
     executeCommand: async (...args) => void executed.push(args),
   },
+  Position: class { constructor(line, character) { Object.assign(this, { line, character }); } },
+  Range: class { constructor(start, end) { Object.assign(this, { start, end }); } },
   languages: { registerCodeActionsProvider: disposable },
   window: {
     activeTextEditor: {
@@ -44,6 +46,9 @@ const vscode = {
     visibleTextEditors: [],
     createOutputChannel: () => ({ append() {}, appendLine() {}, show() {}, dispose() {} }),
     registerWebviewViewProvider: (_id, provider) => ((vscode.provider = provider), disposable()),
+    activeColorTheme: { kind: 1 },
+    onDidChangeActiveColorTheme: disposable,
+    showErrorMessage: (text) => assert.fail(text),
     onDidChangeActiveTextEditor: disposable,
     onDidChangeTextEditorSelection: disposable,
   },
@@ -72,45 +77,77 @@ extension.activate({
 });
 const posted = [];
 let receive;
-vscode.provider.resolveWebviewView({
-  visible: true,
-  onDidDispose: disposable,
-  webview: { asWebviewUri: (value) => value, cspSource: 'x', onDidReceiveMessage: (run) => (receive = run), postMessage: (m) => posted.push(m) },
-});
+const webview = { asWebviewUri: (value) => value, onDidReceiveMessage: (run) => (receive = run), postMessage: (m) => posted.push(m) };
+vscode.provider.resolveWebviewView({ visible: true, onDidDispose: disposable, webview });
 after(() => {
   extension.deactivate();
   fs.rmSync(folder, { recursive: true });
 });
 
-/** The first posted message `wanted` accepts, dropping what came before it. */
-async function until(wanted) {
+async function eventually(check) {
   for (let i = 0; i < 500; i++) {
-    const index = posted.findIndex(wanted);
-    if (index >= 0) return posted.splice(0, index + 1).at(-1);
+    const found = check();
+    if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`nothing matched; saw ${JSON.stringify(posted)}`);
 }
-const idle = (m) => m.t === 'state' && !m.running && !m.starting;
+/** The first posted message `wanted` accepts, dropping what came before it. */
+const until = (wanted) => eventually(() => {
+  const index = posted.findIndex(wanted);
+  return index >= 0 && posted.splice(0, index + 1).at(-1);
+});
+let nextId = 1;
+/** A request of the page, answered through the extension. */
+async function request(target, body, more = {}) {
+  const id = nextId++;
+  const headers = body ? { 'X-Ene': '1' } : {};
+  receive({ t: 'fetch', id, path: target, method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body), ...more });
+  const { status, bytes } = await until((m) => m.t === 'response' && m.id === id);
+  return { status, ...JSON.parse(Buffer.from(bytes).toString()) };
+}
+/** Waits for the page showing `chat` and starts it as its scripts do. */
+async function open(chat) {
+  await eventually(() => webview.html?.includes(`chat=${chat}'`));
+  receive({ t: 'ready' });
+  receive({ t: 'current', id: chat });
+  receive({ t: 'events' });
+  await until((m) => m.t === 'event' && m.data.includes('hello'));
+}
 
 test('every contributed command is registered', () => {
   for (const { command: name } of manifest.contributes.commands) assert.ok(registered.has(name), name);
 });
 
-test('a turn sends the selection, asks, and lists the change', async () => {
+test('the panel is the web app, with the bridge before its script', async () => {
+  await open(1);
+  const { html } = webview;
+  assert.match(html, /<body class="light"><main id="main">app/);
+  assert.ok(html.indexOf('acquireVsCodeApi') < html.indexOf('/* /app.js */'));
+  assert.ok(html.includes('"<\\/script>"'), 'a script cannot end its element');
+});
+
+test('the state has the panel\'s own theme and sidebar, and chats this folder', async () => {
+  const state = await request('/api/state');
+  assert.deepEqual(state.prefs, { sidebar_hidden: true, light_theme: true });
+  assert.equal(state.chats[0].cwd, folder);
+  assert.equal((await request('/api/prefs', { sidebar_hidden: false })).got, undefined, 'kept from the server');
+  assert.equal((await request('/api/state')).prefs.sidebar_hidden, false);
+  assert.equal((await request('/api/prefs', { text_size: 14 })).got, '{"text_size":14}');
+});
+
+test('only the server\'s API is relayed', async () => {
+  assert.equal((await request('http://example.com/')).status, 502);
+});
+
+test('a message takes the selection along, and the change is listed', async () => {
+  const { got } = await request('/api/chat/1/send', { text: 'hi', edit: null }, { withContext: true });
+  assert.equal(JSON.parse(got).text, `hi\n\n[file: ${file}:1]\n\`\`\`\nold\n\`\`\``);
+  const command = await request('/api/chat/1/send', { text: '/cost', edit: null }, { withContext: true });
+  assert.equal(JSON.parse(command.got).text, '/cost');
   receive({ t: 'ready' });
-  receive({ t: 'send', text: 'hi', withContext: true });
-  const { text } = await until((m) => m.t === 'text');
-  assert.deepEqual(JSON.parse(text), [
-    { type: 'text', text: 'hi' },
-    { type: 'resource', resource: { uri: `file://${file}:1`, text: 'old' } },
-  ]);
-  const asked = await until((m) => m.t === 'permission');
-  receive({ t: 'permission', id: asked.id, optionId: 'allow', name: 'Allow once' });
-  assert.equal((await until((m) => m.t === 'toolDone')).file, file);
-  const { changes } = await until(idle);
-  assert.deepEqual(changes, [{ file, label: 'a.txt', created: false }]);
-  assert.equal(fs.readFileSync(file, 'utf8'), 'new\n');
+  const { files } = await until((m) => m.t === 'changes');
+  assert.deepEqual(files, [{ file, label: 'a.txt', created: false }], 'not those of other windows');
 });
 
 test('a change can be shown and reverted', async () => {
@@ -118,35 +155,21 @@ test('a change can be shown and reverted', async () => {
   const [, original, now] = executed.find(([name]) => name === 'vscode.diff');
   assert.equal(vscode.provider.provideTextDocumentContent(original), 'old\n');
   assert.equal(now.fsPath, file);
+  posted.length = 0;
   await registered.get('ene.revertChange')(uri(file));
   assert.equal(fs.readFileSync(file, 'utf8'), 'old\n');
-  assert.deepEqual((await until((m) => m.t === 'state')).changes, []);
+  assert.deepEqual((await until((m) => m.t === 'changes')).files, []);
 });
 
-test('stop ends the turn and drops queued messages', async () => {
-  receive({ t: 'send', text: 'wait' });
-  await until((m) => m.t === 'state' && m.running);
-  receive({ t: 'send', text: 'never sent' });
-  await until((m) => m.t === 'state' && m.queued === 1);
-  receive({ t: 'stop' });
-  assert.equal((await until((m) => m.t === 'end')).cancelled, true);
-  await until(idle);
+test('a link to a file opens it at its line', async () => {
+  receive({ t: 'open', href: `/api/file?path=${encodeURIComponent(`${file}:12`)}` });
+  const [, target, { selection }] = await eventually(() => executed.find(([name]) => name === 'vscode.open'));
+  assert.equal(target.fsPath, file);
+  assert.equal(selection.start.line, 11);
 });
 
-test('a crash is reported, and the next message resumes the session', async () => {
-  receive({ t: 'send', text: 'crash' });
-  assert.match((await until((m) => m.t === 'error')).text, /ene exited \(code 3\)/);
-  await until(idle);
-  receive({ t: 'send', text: 'again' });
-  const asked = await until((m) => m.t === 'permission');
-  assert.ok(!posted.some((m) => m.t === 'user' && m.text === 'earlier'), 'the replay is not shown twice');
-  receive({ t: 'permission', id: asked.id, optionId: 'deny', name: 'Deny' });
-  await until(idle);
-});
-
-test('an earlier chat is replayed', async () => {
-  vscode.window.showQuickPick = async ([first]) => first;
-  await registered.get('ene.history')();
-  assert.equal((await until((m) => m.t === 'user')).text, 'earlier');
-  await until(idle);
+test('when the server ends, it is started again with the same conversation', async () => {
+  receive({ t: 'fetch', id: 0, path: '/api/chat/1/send', method: 'POST', headers: { 'X-Ene': '1' }, body: '{"text":"crash"}' });
+  await until((m) => m.t === 'disconnected');
+  await open(7);
 });

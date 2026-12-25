@@ -49,7 +49,7 @@ manifest = f"""<?xml version="1.0" encoding="utf-8"?>
 types = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".vsixmanifest" ContentType="text/xml"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".css" ContentType="text/css"/><Default Extension=".svg" ContentType="image/svg+xml"/><Default Extension=".md" ContentType="text/markdown"/></Types>
 """
-files = ["package.json", "README.md", "extension.js", "agent.js"]
+files = ["package.json", "README.md", "extension.js", "server.js"]
 files += sorted(str(path.relative_to(root)) for path in (root / "media").iterdir())
 with zipfile.ZipFile(root / "ene.vsix", "w", zipfile.ZIP_DEFLATED) as archive:
     archive.writestr("extension.vsixmanifest", manifest)

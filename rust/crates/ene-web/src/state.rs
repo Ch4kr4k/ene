@@ -515,10 +515,12 @@ impl Web {
         let cwd = cwd
             .filter(|path| path.is_dir())
             .unwrap_or_else(|| self.store.new_chat_folder());
+        // Only one in the same folder: another page or editor window may be
+        // showing it, and its first message must not run elsewhere.
         let reusable = self
             .chats
             .values()
-            .find(|chat| chat.untouched() && !chat.busy)
+            .find(|chat| chat.untouched() && !chat.busy && chat.cwd == cwd)
             .map(|chat| chat.id);
         let id = reusable.unwrap_or_else(|| {
             let id = self.next_chat;
@@ -947,6 +949,17 @@ impl Web {
                     *slot = Some(output);
                     *is_error = failed;
                     self.emit_item(id, index);
+                }
+                // The file before and after an edit: the VS Code extension
+                // shows and reverts it; the page has the diff already.
+                if let Some(change) = value.get("change").filter(|change| change.is_object()) {
+                    self.emit(&json!({
+                        "t": "change",
+                        "id": id,
+                        "path": change["path"],
+                        "old": change["oldText"],
+                        "new": change["newText"],
+                    }));
                 }
             }
             "permission" => {

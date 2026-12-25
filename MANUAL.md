@@ -310,26 +310,35 @@ scripts/build-vscode-extension.sh --install code
 ```
 
 Reload the window, open a folder and press **Ctrl+Alt+E** (or click the ene
-icon in the activity bar). The extension starts `ene acp serve` in that
-folder, so models, permissions, sandbox and sessions are those of the
-terminal. If the editor runs in a container, ene runs there too.
+icon in the activity bar). The panel is the [web app](#web-app-ene---web) in
+the editor's colours: the model field, chats, projects, approvals, questions,
+attachments and **Settings** (tools, MCP servers, skills, scheduled tasks)
+work as described there. New chats start in the open folder. For what has no
+button, type the command: `/effort high`, `/permissions read-only`, `/plan`.
+
+The extension starts `ene --web`, or uses the one already running. It stops
+the one it started when the editor closes; another window that was using it
+starts its own and opens its saved chat again, but a reply that was running
+is cut off. To avoid that, keep `ene --web` running in a terminal.
+
+The editor adds:
 
 - The open file or the selected text goes with each message; click its name
-  under the input to leave it out. **Ctrl+Alt+K** mentions it instead, and
-  pictures can be pasted.
-- Approvals show as buttons. **Stop**, or Esc in the input, stops the turn;
-  messages sent during a turn are queued.
-- **Changed files** lists what ene's edit tools changed in this chat: click a
-  name for the diff, **Keep** to accept it, **Revert** to put back the file as
-  it was before ene's first edit. Files changed by shell commands, and changes
-  from a chat opened again later, are not listed (`/undo` covers those).
+  under the message box to leave it out. **Ctrl+Alt+K** mentions it instead,
+  and **@** mentions another file.
+- **Changed files** lists what ene's edit tools changed in this window: click
+  a name for the diff, **Keep** to accept it, **Revert** to put back the file
+  as it was before ene's first edit. Files changed by shell commands, and
+  earlier changes in a chat opened again, are not listed (`/undo` covers
+  those).
 - **Fix with ene** is among the quick fixes of an error or warning.
-- The title bar has a new chat, earlier chats of this folder, and ene's full
+- Links to files in a reply open in the editor.
+- The title bar has a new chat, the list of chats, Settings, and ene's full
   terminal interface in the editor's terminal.
 
-Settings: `ene.command` (default `~/.local/bin/ene`, else `ene` from `PATH`),
-`ene.model`, `ene.permissionMode`, `ene.env`. They apply to the next chat. When
-something does not start, see **ene: Show Log** in the command palette.
+Settings: `ene.command` (default `~/.local/bin/ene`, else `ene` from `PATH`)
+and `ene.env`, for the server the extension starts. When something does not
+start, see **ene: Show Log** in the command palette.
 
 Generic ACP clients work too, but some start the agent through a login shell:
 if `~/.bashrc` prints anything there, the connection hangs.

@@ -13,7 +13,7 @@ Line numbers below are approximate landmarks; the big files move often.
 ene/
 ├── rust/                 # canonical Cargo workspace (16 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
-├── editors/vscode/       # VS Code / RSCode extension: a chat over `ene acp serve`
+├── editors/vscode/       # VS Code / RSCode extension: the web app in a panel
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
 ├── ARCHITECTURE.md       # this file
@@ -783,6 +783,14 @@ browser ──GET /api/state, /api/chat/:id──▶ ene-web (axum, one Mutex<We
   agents, `__list-models` and scheduled runs use this ene, refreshes sessions
   and models every 8 s, runs due tasks every 30 s, and ends every agent on
   Ctrl+C or Quit.
+
+The VS Code extension (`editors/vscode`) shows the same page. It does not
+frame it (the CSP forbids that, and the cookie would not be sent):
+`extension.js` fetches the page's files with the cookie and puts them in its
+webview, and `media/bridge.js` replaces `fetch`, `EventSource`, picture
+sources and links with messages the extension relays to `/api`. The `change`
+event (a file before and after an edit) is for its list of changed files; the
+page ignores it.
 
 The non-GUI core is crate `ene-desktop` built as a library: `agent.rs`
 (one `ene desktop-agent [--resume <session.jsonl>] [--incognito]` per chat,

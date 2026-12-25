@@ -1,13 +1,12 @@
 # ene for VS Code and RSCode
 
-A chat with ene in the side bar. ene itself must be installed; the extension
-starts `ene acp serve` in the open folder.
+The ene web app in the side bar. ene itself must be installed; the extension
+starts `ene --web`, or uses the one already running.
 
-- **Chat:** streamed replies, thinking, tool calls, and approval buttons.
-  Messages sent during a turn are queued. Slash commands such as `/compact`
-  work as in the terminal. Paste a picture to attach it.
+- **Everything the web app has:** the model, chats, projects, approvals,
+  attachments, and Settings for tools, MCP servers, skills and tasks.
 - **Context:** the open file, or the selected text, goes with each message.
-  Click its name under the input to leave it out.
+  Click its name under the message box to leave it out.
 - **Changes:** every file ene edits is listed with **Keep** and **Revert**;
   click the name to see the diff. ene edits files directly, so these act on
   edits already made. Changes made by shell commands are not listed.
@@ -17,9 +16,9 @@ starts `ene acp serve` in the open folder.
 |---|---|
 | ene: Open Chat | Ctrl+Alt+E |
 | ene: Add File or Selection to Chat | Ctrl+Alt+K |
-| ene: New Chat, Open an Earlier Chat, Review Changes, Open in Terminal, Show Log | |
+| ene: New Chat, Show Chats, Settings, Review Changes, Open in Terminal, Show Log | |
 
-Settings: `ene.command`, `ene.model`, `ene.permissionMode`, `ene.env`.
+Settings: `ene.command`, `ene.env`.
 
 Install from the repository, naming your editor's command:
 

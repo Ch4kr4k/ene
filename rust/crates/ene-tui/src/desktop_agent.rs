@@ -1335,12 +1335,10 @@ impl EngineView {
                 let event = match raw.as_deref().and_then(|raw| edit_diff(name, raw)) {
                     Some(diff) => {
                         let mut event = json!({"ev": "tool_result", "name": name, "output": diff, "is_error": false});
-                        if acp::is_active() {
-                            event["change"] = raw
-                                .as_deref()
-                                .and_then(|raw| file_change(name, raw))
-                                .unwrap_or_default();
-                        }
+                        event["change"] = raw
+                            .as_deref()
+                            .and_then(|raw| file_change(name, raw))
+                            .unwrap_or_default();
                         event
                     }
                     None => tool_result_event(name, output, *is_error),
