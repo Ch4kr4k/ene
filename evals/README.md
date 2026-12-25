@@ -22,6 +22,13 @@ pass/fail, seconds, model replies, tool calls, tokens, ene's error and the
 check's output. `--keep` keeps the scratch directories for a look at what
 the model did.
 
+A run the provider cut short (usage limit, outage, sign-in, a model that never
+answers) is marked `invalid` with the reason and left out of the pass rate,
+the baseline and the trend; older results files are judged the same way. After
+three in a row the suite stops. Exit code 3 means some task has no valid run.
+Runs never switch to a `providerFallbacks` model (`ENE_PROVIDER_FALLBACKS=0`).
+`--jobs 2` runs two tasks at a time.
+
 Nearly every task passes on a good model, so the report also gives each
 task's median time and tool calls and its tokens. Against `--baseline` a task
 that got more than 1.5 times slower, or needs 1.5 times the tool calls, is
@@ -47,6 +54,24 @@ both.
 | `solution.sh` | optional, run in the scratch dir after `solution/` (a solution that moves or deletes files) |
 | `session.jsonl` | optional: an earlier conversation in ene's session format (`{{WORKSPACE}}` becomes the scratch dir); the run continues it like a resumed session (`ENE_BACKGROUND_SESSION`) |
 | `solution_message.txt` | optional: the reference final answer for `--self-test`; every check can read the model's final answer at `.eval_check/final_message.txt` |
+
+## Harder tasks from real projects
+
+`evals/repo-tasks/` works as SWE-bench does: the project as it was before an
+upstream fix, a description of the problem, and the fix's own tests, hidden.
+The fixes are from June to December 2026, so models are unlikely to know them.
+
+```sh
+scripts/run-evals.py --tasks evals/repo-tasks --jobs 2 --model opencode/deepseek-v4.1-flash
+scripts/run-evals.py --tasks evals/repo-tasks --jobs 6 --self-test
+```
+
+`task.json` has `"repo": {"url", "base", "fix", "tests"}`: the commit to start
+from, the fix, and the files of the fix that join `.eval_check/`. The two
+commits are fetched once into `~/.cache/ene-evals`; the scratch directory gets
+the files without any history. The reference solution is the fix's other
+Python files. A new task needs tests that run with `unittest` and nothing
+installed, and a prompt that states everything they check.
 
 ## Sandbox
 

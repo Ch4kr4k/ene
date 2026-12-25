@@ -1,0 +1,18 @@
+{
+  "prompt": "match_previous_expr() in this library breaks as soon as it has to match more than once. With `first = Word(alphas)` and `expr = first + ':' + match_previous_expr(first)`, OneOrMore(expr) fails on 'a:a b:b c:c', and after a failed parse of 'e:f' the same expression rejects the valid 'g:g'. Nested pairs do not work either: a grammar for {a}{b}xx{/b}{/a}, whose closing tag uses match_previous_expr on the tag name, should match, with each inner match pairing with the nearest enclosing open one, while {a}{b}xx{/a}{/b} must still be rejected. Fix it. Matches left behind by a branch the parser backtracked out of must not be paired. Existing behaviour and tests must keep working.",
+  "check": "cp .eval_check/tests/test_unit.py tests/ && python3 -m unittest -q tests.test_unit",
+  "skills": [
+    "real project",
+    "stateful bug",
+    "backtracking"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/pyparsing/pyparsing",
+    "base": "038ff39cbc29b77a74ac21674206d5bf170ca769",
+    "fix": "efd56db4e59f36b1673ce0eb0823e3afaa9d1201",
+    "tests": [
+      "tests/test_unit.py"
+    ]
+  }
+}

@@ -1062,7 +1062,52 @@ fn render_standard_messages_body(
     keep_own_thinking(&mut wire_request.messages);
     let mut body = request_profile.render_json_body(&wire_request)?;
     strip_unsupported_beta_body_fields(&mut body);
+    add_cache_breakpoints(&mut body);
     Ok(body)
+}
+
+/// Asks Anthropic to cache the prompt, which it does only where a block is
+/// marked with `cache_control`; without a mark every step of a turn pays full
+/// price for the whole conversation again. Three of the four marks allowed:
+/// the system prompt (the tools come before it, so they are covered) and the
+/// two newest user messages. The older of those is where the last request's
+/// entry ends, the newer one writes the entry the next request reads.
+fn add_cache_breakpoints(body: &mut Value) {
+    let marker = serde_json::json!({"type": "ephemeral"});
+    if let Some(system) = body.get_mut("system") {
+        // Only a block can be marked, and an empty one is refused.
+        if let Some(text) = system.as_str().filter(|text| !text.trim().is_empty()) {
+            *system = serde_json::json!([{"type": "text", "text": text, "cache_control": marker}]);
+        }
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    messages
+        .iter_mut()
+        .rev()
+        .filter(|message| message["role"] == "user")
+        .filter_map(|message| {
+            message
+                .get_mut("content")?
+                .as_array_mut()?
+                .iter_mut()
+                .rev()
+                .find(|block| can_be_marked(block))
+        })
+        .take(2)
+        .for_each(|block| block["cache_control"] = marker.clone());
+}
+
+/// Thinking and empty text cannot carry a cache mark.
+fn can_be_marked(block: &Value) -> bool {
+    match block["type"].as_str() {
+        Some("text") => block["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty()),
+        Some("tool_result" | "image") => true,
+        _ => false,
+    }
 }
 
 /// Leaves out thinking Anthropic did not sign: it refuses the request
@@ -1706,6 +1751,128 @@ mod tests {
 
         assert_eq!(rendered["model"], serde_json::json!("claude-opus-4-6"));
         assert!(rendered.get("betas").is_none());
+    }
+
+    /// The body sent for `messages` with a system prompt and a tool.
+    fn rendered(messages: Vec<crate::types::InputMessage>) -> serde_json::Value {
+        let client = AnthropicClient::new("test-key");
+        let request = MessageRequest {
+            model: "claude-opus-5-6".to_string(),
+            max_tokens: 64,
+            messages,
+            system: Some("rules".to_string()),
+            tools: Some(vec![crate::types::ToolDefinition {
+                name: "bash".to_string(),
+                description: None,
+                input_schema: serde_json::json!({"type": "object"}),
+            }]),
+            ..Default::default()
+        };
+        super::render_standard_messages_body(client.request_profile(), &request)
+            .expect("body should render")
+    }
+
+    fn marks(value: &serde_json::Value) -> usize {
+        value.to_string().matches("cache_control").count()
+    }
+
+    /// `value` as Anthropic compares prefixes: without the marks.
+    fn unmarked(value: &serde_json::Value) -> serde_json::Value {
+        let mut value = value.clone();
+        for message in value.as_array_mut().expect("messages") {
+            for block in message["content"].as_array_mut().expect("blocks") {
+                block
+                    .as_object_mut()
+                    .expect("block")
+                    .remove("cache_control");
+            }
+        }
+        value
+    }
+
+    fn step(number: usize) -> [crate::types::InputMessage; 2] {
+        use crate::types::{InputContentBlock, InputMessage};
+        let id = format!("toolu_{number}");
+        let call = InputMessage {
+            role: "assistant".to_string(),
+            content: vec![InputContentBlock::ToolUse {
+                id: id.clone(),
+                name: "bash".to_string(),
+                input: serde_json::json!({"command": "ls"}),
+            }],
+        };
+        [call, InputMessage::user_tool_result(id, "files", false)]
+    }
+
+    #[test]
+    fn the_system_prompt_and_the_two_newest_user_messages_are_cached() {
+        let mut messages = vec![crate::types::InputMessage::user_text("task")];
+        messages.extend(step(1));
+        messages.extend(step(2));
+        let body = rendered(messages);
+
+        let ephemeral = serde_json::json!({"type": "ephemeral"});
+        assert_eq!(
+            body["system"],
+            serde_json::json!([{"type": "text", "text": "rules", "cache_control": ephemeral}])
+        );
+        assert_eq!(
+            body["messages"][2]["content"][0]["cache_control"],
+            ephemeral
+        );
+        assert_eq!(
+            body["messages"][4]["content"][0]["cache_control"],
+            ephemeral
+        );
+        // Anthropic refuses more than four.
+        assert_eq!(marks(&body), 3);
+    }
+
+    #[test]
+    fn each_step_marks_where_the_step_before_wrote_its_entry() {
+        let mut messages = vec![crate::types::InputMessage::user_text("task")];
+        messages.extend(step(1));
+        let before = rendered(messages.clone());
+        messages.extend(step(2));
+        let after = rendered(messages);
+
+        assert_eq!(before["tools"], after["tools"]);
+        assert_eq!(before["system"], after["system"]);
+        let sent = before["messages"].as_array().expect("messages").len();
+        let same = serde_json::json!(after["messages"].as_array().expect("messages")[..sent]);
+        assert_eq!(unmarked(&before["messages"]), unmarked(&same));
+        for body in [&before, &after] {
+            assert_eq!(marks(&body["messages"][sent - 1]), 1);
+        }
+    }
+
+    #[test]
+    fn blocks_that_cannot_be_cached_are_not_marked() {
+        use crate::types::{InputContentBlock, InputMessage};
+        let text = |text: &str| InputContentBlock::Text {
+            text: text.to_string(),
+        };
+        let body = rendered(vec![
+            InputMessage {
+                role: "user".to_string(),
+                content: vec![text("question"), text(" ")],
+            },
+            InputMessage {
+                role: "user".to_string(),
+                content: vec![text("")],
+            },
+        ]);
+        assert_eq!(marks(&body["messages"][0]["content"][0]), 1);
+        assert_eq!(marks(&body["messages"]), 1);
+
+        let client = AnthropicClient::new("test-key");
+        let request = MessageRequest {
+            system: Some(String::new()),
+            ..Default::default()
+        };
+        let body = super::render_standard_messages_body(client.request_profile(), &request)
+            .expect("body should render");
+        assert_eq!(marks(&body), 0);
     }
 
     #[test]

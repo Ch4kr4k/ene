@@ -1,0 +1,18 @@
+{
+  "prompt": "Inline code spans in this Markdown library go wrong when a run of backticks has no closing run of the same length. The rule should be: an opening run uses as many of its backticks as some later run of exactly that length can close, and its remaining backticks stay literal text before the span; when no later run can close any of them, the whole run is literal and the search goes on after it. So '``a```b```c' gives <p>``a<code>b</code>c</p>, and '``a```b`' gives <p><code>`a```b</code></p> or the equivalent with the spare backtick placed as the library places it today for '``a`b```'. Escaped backticks keep working as now. Text with tens of thousands of runs that nothing closes must also convert in roughly linear time; at present it is quadratic, because the text is scanned again for each run. The code is in markdown/inlinepatterns.py.",
+  "check": "cp .eval_check/tests/test_syntax/inline/test_code.py tests/test_syntax/inline/ && python3 -m unittest -q tests.test_syntax.inline.test_code && python3 -m unittest -q tests.test_syntax tests.test_apis",
+  "skills": [
+    "real project",
+    "parsing",
+    "performance"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/Python-Markdown/markdown",
+    "base": "2eb1b9c45276cbc46d4d688c04a59bd796efbf1e",
+    "fix": "11a4dd55951362e6a359827805853e6920fc0b80",
+    "tests": [
+      "tests/test_syntax/inline/test_code.py"
+    ]
+  }
+}

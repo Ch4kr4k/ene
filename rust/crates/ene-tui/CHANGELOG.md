@@ -30,6 +30,7 @@
 
 - A reply ends 150–200 ms sooner, and cloud connections are kept between turns.
 - The first message after the computer slept no longer hangs for half a minute on a dead connection.
+- Claude used with an Anthropic key reads the conversation so far from Anthropic's prompt cache, at a tenth of the price; every step used to pay for all of it again.
 - MCP servers with more than 10 tools are listed by tool name only, which saves thousands of tokens per request with a large server connected.
 
 **Errors and settings**

@@ -147,7 +147,7 @@ async fn handle_connection(
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
 ) -> io::Result<()> {
     let (method, path, headers, raw_body) = read_http_request(&mut socket).await?;
-    let request: MessageRequest = serde_json::from_str(&raw_body)
+    let request: MessageRequest = parse_request(&raw_body)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let scenario = detect_scenario(&request)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing parity scenario"))?;
@@ -242,6 +242,20 @@ async fn read_http_request(
 
 fn find_header_end(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+/// The request, with a system prompt sent as text blocks (as the API also
+/// takes it, and as one with a cache mark must be) joined into a string.
+fn parse_request(raw_body: &str) -> serde_json::Result<MessageRequest> {
+    let mut body: Value = serde_json::from_str(raw_body)?;
+    if let Some(blocks) = body.get("system").and_then(Value::as_array) {
+        let text: String = blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect();
+        body["system"] = Value::String(text);
+    }
+    serde_json::from_value(body)
 }
 
 fn detect_scenario(request: &MessageRequest) -> Option<Scenario> {

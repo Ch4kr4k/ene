@@ -522,6 +522,10 @@ pub fn extract_context_window_tokens_from_error(error_str: &str) -> Option<u32> 
 /// The fallback models for `model`: `providerFallbacks.fallbacks` in
 /// settings, aliases resolved, without `model` itself.
 pub fn fallback_models_for(model: &str) -> Vec<String> {
+    // For measurements, where another model's answer would be a wrong one.
+    if env::var("ENE_PROVIDER_FALLBACKS").is_ok_and(|value| value.trim() == "0") {
+        return Vec::new();
+    }
     let Some(config) = env::current_dir()
         .ok()
         .and_then(|cwd| ConfigLoader::default_for(&cwd).load().ok())

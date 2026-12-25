@@ -1,0 +1,20 @@
+{
+  "prompt": "sqlglot's annotate_types marks a column as non-null (meta \"nonnull\" is True, and its type has nullable=False) when the schema's type says nullable=False. That is wrong for a column of a table on the side of an outer join that can be filled with NULLs, and simplify then drops conditions it must keep. Fix the annotation:\n\n- A column of a source that a join can supply NULLs for gets no \"nonnull\" meta, and its type has no nullable flag (args.get(\"nullable\") is None). This covers LEFT, RIGHT, FULL and DuckDB's POSITIONAL joins, a RIGHT or FULL join affecting every relation to its left, joins nested in parentheses, columns read through a derived table or CTE, and correlated references from a subquery to an outer query's source. Inner, cross, semi and anti joins change nothing.\n- Annotating a query again after a join in it was changed to an outer join must remove \"nonnull\" from the column and from the expressions above it that had it because of the column.\n- A subquery's or CTE's output (also as a field of its struct type, as in SELECT q FROM q) is non-null only if it is directly a non-null column or a literal. Computed values such as NULLIF(t.a, t.a), and the outputs of set operations such as UNION ALL, are not.\n- The DataType objects in the caller's schema must not be modified.\n\nduckdb and pandas are not installed here, so tests/test_optimizer.py cannot be imported; use sqlglot.optimizer.annotate_types directly to try queries.",
+  "check": "PYTHONPATH=.eval_check/stubs:. python3 .eval_check/run.py test_outer_join_column_nullability test_reannotate_outer_join test_projected_nullability test_qualify_columns test_annotate_types test_cte_column_annotation",
+  "skills": [
+    "real project",
+    "large codebase",
+    "semantics"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tobymao/sqlglot",
+    "base": "cdcc68eb9c81ebaca2e2e18a8eea06ad8af710c6",
+    "fix": "dcbcd067c8ff0e67add94e9e594ea2d63a043ba0",
+    "tests": [
+      "tests/test_optimizer.py",
+      "tests/helpers.py",
+      "tests/fixtures/optimizer"
+    ]
+  }
+}

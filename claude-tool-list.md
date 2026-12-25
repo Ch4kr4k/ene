@@ -24,7 +24,7 @@ Verification:
   - `Monitor`'s lines woke the idle session once per batch, then once on exit.
   - A one-shot `CronCreate` (`* * * * *`) fired once, at the next minute, while the prompt was idle.
 
-Count (Claude Code's table): **41 yes, 5 no**: 17 `ene`, 12 `opus`, and 12 `ene, opus` (existing tools Opus fixed or extended).
+Count (Claude Code's table): **42 yes, 4 no**: 17 `ene`, 13 `opus`, and 12 `ene, opus` (existing tools Opus fixed or extended).
 
 Note for local setups: the `ene` launcher in `~/.local/bin` passes `--allowedTools` with a core list. New tools reach the model only if they are added to that list or `ENE_ALL_TOOLS=1` is set.
 
@@ -74,7 +74,7 @@ Note for local setups: the `ene` launcher in `~/.local/bin` passes `--allowedToo
 |WaitForMcpServers|Reports each MCP server's status (connected or failed, with the error). Ene connects MCP servers when the session or `/mcp reconnect` builds the runtime, so there is no background connection to wait for; failed ones are retried with `/mcp reconnect`.|No|yes|opus|
 |WebFetch|Fetches a URL and returns its text (HTML converted), with the HTTP status.|Yes|yes|ene|
 |WebSearch|Web search with result snippets and links. Order: local SearXNG (`scripts/install-searxng.sh`, 127.0.0.1:8888; merges Google, DuckDuckGo, Brave, Bing, …), DuckDuckGo (skipped for 30 minutes after its bot check), Brave Search, Bing. Since 2026-10-18; before that every search from this machine came back empty because DuckDuckGo blocks it.|Yes|yes|ene, opus|
-|Workflow|Runs Claude Code's dynamic workflow scripts (orchestrated background sub-agents). Not implemented. `/batch` and `/ultrareview` do comparable fan-out through the Agent tool.|Yes|no||
+|Workflow|Runs orchestrated background sub-agents from a script (Python here, sandboxed; up to 6 agents at a time), with `/workflows` to watch, resume and save runs.|Yes|yes|opus|
 |Write|`write_file`: creates or overwrites a file. Now reports a real diff for overwrites and a numbered preview for new files.|Yes|yes|ene, opus|
 
 ## Ene tools without a Claude Code row

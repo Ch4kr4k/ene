@@ -16,7 +16,15 @@ Each task is a directory with:
               `{{WORKSPACE}}` replaced by the scratch dir) that the run
               continues, as a resumed session does
 
-A task passes when its check exits 0 in the scratch directory.
+A task can start from a real project instead of workspace/: "repo" in its
+task.json names a repository, the commit before an upstream fix, the fix and
+the fix's test files, which join the hidden files (evals/repo-tasks). Commits
+are fetched once into ~/.cache/ene-evals.
+
+A task passes when its check exits 0 in the scratch directory. A run that the
+provider cut short (usage limit, outage, sign-in) says nothing about ene: it
+is marked invalid and left out of the pass rate, and after
+three of them in a row the suite stops.
 
   scripts/run-evals.py                          # every task, ene from PATH
   scripts/run-evals.py --model local/qwen4-35b-a3b-uncensored --repeat 3
@@ -27,6 +35,8 @@ A task passes when its check exits 0 in the scratch directory.
                                                 # sandboxed (--sandbox auto)
   scripts/run-evals.py --agent opencode --model opencode-go/kimi-k3
                                                 # the same tasks with OpenCode
+  scripts/run-evals.py --tasks evals/repo-tasks --jobs 2
+                                                # harder: real projects
   scripts/run-evals.py --self-test              # checks fail on the
                                                 # workspace, pass on solution/
 
@@ -35,14 +45,18 @@ Results go to evals/results/<UTC time>-<model>.json (git-ignored).
 
 import argparse
 import datetime as dt
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +64,8 @@ TASKS = ROOT / "evals" / "tasks"
 RESULTS = ROOT / "evals" / "results"
 CHECK_DIR = ".eval_check"
 CHECK_TIMEOUT = 120
+# Invalid runs in a row after which the provider is taken to be out.
+OUTAGE_LIMIT = 3
 
 
 def load_tasks(tasks_dir, only=None):
@@ -79,12 +95,55 @@ def git(cwd, *args):
     )
 
 
+def repo_cache(spec):
+    """The bare repository that holds the commits `spec` names, fetching the
+    ones it lacks (each alone, without history)."""
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ene-evals"
+    cache = base / re.sub(r"[^A-Za-z0-9]+", "-", spec["url"].split("://")[-1])
+    if not cache.is_dir():
+        cache.mkdir(parents=True)
+        git(cache, "init", "-q", "--bare")
+    for commit in (spec["base"], spec["fix"]):
+        have = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{tree}}"], cwd=cache, capture_output=True)
+        if have.returncode != 0:
+            git(cache, "fetch", "-q", "--depth", "1", spec["url"], commit)
+    return cache
+
+
+def export_commit(cache, commit, target, paths=()):
+    """The files of `commit` (only `paths`, if given), without its history."""
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", commit, "--", *paths], cwd=cache, check=True, capture_output=True
+    )
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(target, filter="data")
+
+
+def lay_repo_solution(spec, work):
+    """The upstream fix without its tests, laid over the workspace."""
+    cache = repo_cache(spec)
+    changed = subprocess.run(
+        ["git", "diff", "--name-status", "--no-renames", spec["base"], spec["fix"]],
+        cwd=cache, check=True, capture_output=True, text=True,
+    ).stdout
+    for line in changed.splitlines():
+        status, path = line.split("\t", 1)
+        if path in spec["tests"] or not path.endswith(".py"):
+            continue
+        if status == "D":
+            (work / path).unlink()
+        else:
+            export_commit(cache, spec["fix"], work, [path])
+
+
 def prepare(task, root):
     """A scratch copy of the task's workspace, committed to a new repo."""
     work = Path(tempfile.mkdtemp(prefix=f"ene-eval-{task['name']}-", dir=root))
     workspace = task["dir"] / "workspace"
     if workspace.is_dir():
         shutil.copytree(workspace, work, dirs_exist_ok=True)
+    if task.get("repo"):
+        export_commit(repo_cache(task["repo"]), task["repo"]["base"], work)
     git(work, "init", "-q")
     git(work, "add", "-A")
     git(work, "commit", "-q", "--allow-empty", "-m", "task start")
@@ -95,6 +154,9 @@ def run_check(task, work, final_message=""):
     hidden = task["dir"] / "check"
     if hidden.is_dir():
         shutil.copytree(hidden, work / CHECK_DIR, dirs_exist_ok=True)
+    if task.get("repo"):
+        repo = task["repo"]
+        export_commit(repo_cache(repo), repo["fix"], work / CHECK_DIR, repo["tests"])
     # The model's answer, for checks about what it told the user.
     (work / CHECK_DIR).mkdir(exist_ok=True)
     (work / CHECK_DIR / "final_message.txt").write_text(final_message, encoding="utf-8")
@@ -127,6 +189,30 @@ def last_json_object(text):
             found = value
         index = text.find("{", end)
     return found
+
+
+# What a provider says when it, not the agent, ended the run. A context window
+# that overflowed is the agent's own doing and is not among them.
+OUTAGE = re.compile(
+    r"usage.?limit|rate.?limit|too many requests|overloaded|insufficient.{0,20}(balance|credit|quota)"
+    r"|quota exceeded|sent nothing for|error sending request|connection refused"
+    r"|(returned|status)\W{0,4}(401|402|403|429|5\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def outage(result, error):
+    """Why the provider made this run meaningless, or None. `error` is what
+    the agent itself reported, not output of its tools."""
+    found = OUTAGE.search(error or "")
+    if found:
+        start = max(found.start() - 80, 0)
+        return " ".join(error[start : found.end() + 120].split())
+    # Before December 2026 ene exited 0 when its model never answered.
+    if result.get("output_tokens") == 0 and not result.get("tool_calls") and not result.get("final_message"):
+        if (result.get("iterations") or 0) > 0:
+            return "the model never answered"
+    return None
 
 
 def ene_config_home():
@@ -183,6 +269,8 @@ def run_ene(args, task, work):
     # Only the harness asked for: a run without --harness has none, even
     # when the shell running this script set one.
     env.pop("ENE_HARNESS_DIR", None)
+    # Another model's answers must not count for this one.
+    env["ENE_PROVIDER_FALLBACKS"] = "0"
     harness_log = work.parent / f"{work.name}.harness.jsonl"
     if args.harness:
         env["ENE_HARNESS_DIR"] = args.harness
@@ -228,7 +316,7 @@ def run_ene(args, task, work):
             key = entry.get("stage", "?") + (" (error)" if entry.get("error") else "")
             hook_calls[key] = hook_calls.get(key, 0) + 1
         harness_log.unlink()
-    return {
+    result = {
         "harness_calls": hook_calls,
         "ene_exit": returncode,
         "seconds": seconds,
@@ -237,15 +325,17 @@ def run_ene(args, task, work):
         "input_tokens": usage.get("input_tokens"),
         "output_tokens": usage.get("output_tokens"),
         "model": report.get("model"),
-        "ene_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
+        "ene_error": None if returncode == 0 else (report.get("error") or stderr or stdout).strip()[-1000:],
         # What the model did, for reading failures (and the harness
         # optimizer): each call shortened, and the start of its answer.
         "trace": [
             f"{use.get('name')}: {str(use.get('input'))[:240]}"
             for use in (report.get("tool_uses") or [])[:60]
         ],
-        "final_message": str(report.get("message") or "")[:4000],
+        "final_message": "" if report.get("error") else str(report.get("message") or "")[:4000],
     }
+    result["invalid"] = outage(result, None if returncode in (0, None) else report.get("error"))
+    return result
 
 
 def opencode_command(args, task, work):
@@ -284,7 +374,7 @@ def run_opencode(args, task, work):
         stdout = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
         stderr = f"timed out after {timeout}s"
     seconds = round(time.monotonic() - started, 1)
-    return {
+    result = {
         "harness_calls": {},
         "ene_exit": returncode,
         "seconds": seconds,
@@ -292,6 +382,21 @@ def run_opencode(args, task, work):
         "ene_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
         **read_opencode_events(stdout),
     }
+    result["invalid"] = outage(result, None if returncode in (0, None) else opencode_error(stdout))
+    return result
+
+
+def opencode_error(stdout):
+    """The last `error` event of `opencode run --format json`, as text."""
+    found = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "error":
+            found = json.dumps(event, ensure_ascii=False)
+    return found
 
 
 def read_opencode_events(stdout):
@@ -333,6 +438,8 @@ def run_task(args, task, attempt, root):
         result.update(run_agent(args, task, work))
         passed, check_output = run_check(task, work, result.get("final_message") or "")
         result["passed"] = passed
+        if passed:
+            result["invalid"] = None
         result["check_output"] = check_output
         if args.keep:
             result["workdir"] = str(work)
@@ -342,34 +449,44 @@ def run_task(args, task, attempt, root):
             shutil.rmtree(work, ignore_errors=True)
 
 
-def self_test(tasks, root):
+def self_test_task(task, root):
+    """What is wrong with the task's check, or None."""
+    name = task["name"]
+    work = prepare(task, root)
+    try:
+        passed, _ = run_check(task, work)
+        if passed:
+            return f"{name}: check passes without any change"
+        # A new copy: the check left its files (and bytecode) in this one.
+        shutil.rmtree(work, ignore_errors=True)
+        work = prepare(task, root)
+        solution = task["dir"] / "solution"
+        script = task["dir"] / "solution.sh"
+        if task.get("repo"):
+            lay_repo_solution(task["repo"], work)
+        elif not solution.is_dir() and not script.is_file():
+            return f"{name}: no solution/ or solution.sh to test the check with"
+        if solution.is_dir():
+            shutil.copytree(solution, work, dirs_exist_ok=True)
+        if script.is_file():
+            subprocess.run(["sh", str(script)], cwd=work, check=False, capture_output=True, timeout=120)
+        message = task["dir"] / "solution_message.txt"
+        message = message.read_text(encoding="utf-8") if message.is_file() else ""
+        passed, output = run_check(task, work, message)
+        return None if passed else f"{name}: check fails on the solution:\n{output}"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def self_test(tasks, root, jobs=1):
     """Every check must fail on the untouched workspace and pass on the
     reference solution; returns the problems found."""
     problems = []
-    for task in tasks:
-        work = prepare(task, root)
-        try:
-            passed, _ = run_check(task, work)
-            if passed:
-                problems.append(f"{task['name']}: check passes without any change")
-            shutil.rmtree(work / CHECK_DIR, ignore_errors=True)
-            solution = task["dir"] / "solution"
-            script = task["dir"] / "solution.sh"
-            if not solution.is_dir() and not script.is_file():
-                problems.append(f"{task['name']}: no solution/ or solution.sh to test the check with")
-                continue
-            if solution.is_dir():
-                shutil.copytree(solution, work, dirs_exist_ok=True)
-            if script.is_file():
-                subprocess.run(["sh", str(script)], cwd=work, check=False, capture_output=True, timeout=120)
-            message = task["dir"] / "solution_message.txt"
-            message = message.read_text(encoding="utf-8") if message.is_file() else ""
-            passed, output = run_check(task, work, message)
-            if not passed:
-                problems.append(f"{task['name']}: check fails on the solution:\n{output}")
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        print(f"  {task['name']}: {'ok' if not problems or not problems[-1].startswith(task['name']) else 'PROBLEM'}")
+    with ThreadPoolExecutor(max(jobs, 1)) as pool:
+        for task, problem in zip(tasks, pool.map(lambda task: self_test_task(task, root), tasks)):
+            print(f"  {task['name']}: {'PROBLEM' if problem else 'ok'}", flush=True)
+            if problem:
+                problems.append(problem)
     return problems
 
 
@@ -378,16 +495,28 @@ def median(values):
     return values[len(values) // 2] if values else None
 
 
+def is_invalid(run):
+    """Whether the provider, not the agent, decided this run. Results files
+    from before runs were marked are judged by the error they kept."""
+    if run["passed"]:
+        return False
+    if "invalid" in run:
+        return bool(run["invalid"])
+    return bool(outage(run, run.get("ene_error") or run.get("claw_error")))
+
+
 def summarize(results):
     by_task = {}
     for result in results:
         by_task.setdefault(result["task"], []).append(result)
     rows = []
-    for name, runs in sorted(by_task.items()):
+    for name, every in sorted(by_task.items()):
+        runs = [run for run in every if not is_invalid(run)]
         rows.append({
             "task": name,
             "passed": sum(run["passed"] for run in runs),
             "runs": len(runs),
+            "invalid": len(every) - len(runs),
             "median_seconds": median(run["seconds"] for run in runs),
             # Nearly every task passes: time, tool calls and tokens are
             # what tells two runs apart.
@@ -399,9 +528,11 @@ def summarize(results):
 
 
 def baseline_rows(path):
-    """The summary rows of an earlier results file, by task."""
+    """The summary rows of an earlier results file, by task, without the
+    tasks it has no valid run of."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {row["task"]: row for row in data["summary"]}
+    rows = summarize(data["results"]) if data.get("results") else data["summary"]
+    return {row["task"]: row for row in rows if row["runs"]}
 
 
 def pass_rates(path):
@@ -430,7 +561,11 @@ def print_report(rows, baseline=None):
     print(f"\n{'task':<{width}}  pass   time  calls   in-tok  out-tok" + ("  vs baseline" if baseline else ""))
     total_pass = total_runs = 0
     regressions = []
+    invalid = sum(row.get("invalid", 0) for row in rows)
     for row in rows:
+        if not row["runs"]:
+            print(f"{row['task']:<{width}}  no valid run ({row['invalid']} invalid)")
+            continue
         total_pass += row["passed"]
         total_runs += row["runs"]
         calls = row.get("median_tool_calls")
@@ -454,9 +589,11 @@ def print_report(rows, baseline=None):
                 cost = cost_change(row, before)
                 if cost:
                     line += f"  {cost}"
+        if row.get("invalid"):
+            line += f"  ({row['invalid']} invalid)"
         print(line)
     rate = total_pass / total_runs if total_runs else 0.0
-    print(f"\npassed {total_pass}/{total_runs} ({rate:.0%})")
+    print(f"\npassed {total_pass}/{total_runs} ({rate:.0%})" + (f", {invalid} invalid run(s) not counted" if invalid else ""))
     return regressions
 
 
@@ -484,7 +621,7 @@ def print_trend(out_dir, only=None, model=None):
         print(f"\n{task}")
         for date, run_model, rows in runs:
             row = rows.get(task)
-            if row is None:
+            if row is None or not row["runs"]:
                 continue
             calls = row.get("median_tool_calls")
             print(
@@ -503,6 +640,7 @@ def main(argv=None):
     parser.add_argument("--tasks", default=str(TASKS), help="task directory")
     parser.add_argument("--only", action="append", help="run tasks whose name contains this (repeatable)")
     parser.add_argument("--repeat", type=int, default=1, help="runs per task (models are not deterministic)")
+    parser.add_argument("--jobs", type=int, default=1, help="runs at the same time (providers limit requests: 2 is safe, 4 was refused)")
     parser.add_argument("--timeout", type=int, default=900, help="seconds per ene run unless a task sets timeout_secs")
     parser.add_argument("--keep", action="store_true", help="keep the scratch directories")
     parser.add_argument("--baseline", help="an earlier results file to compare pass rates with")
@@ -555,7 +693,7 @@ def main(argv=None):
     try:
         if args.self_test:
             print(f"self-test of {len(tasks)} task(s):")
-            problems = self_test(tasks, scratch)
+            problems = self_test(tasks, scratch, args.jobs)
             for problem in problems:
                 print(f"PROBLEM {problem}", file=sys.stderr)
             return 1 if problems else 0
@@ -570,27 +708,57 @@ def main(argv=None):
     baseline = baseline_rows(args.baseline) if args.baseline else None
     regressions = print_report(rows, baseline)
     write_results(args, results, rows)
-    return 1 if args.fail_on_regression and regressions else 0
+    if args.fail_on_regression and regressions:
+        return 1
+    # Not a verdict on the suite: some of it was never measured.
+    measured = {row["task"] for row in rows if row["runs"]}
+    missing = [task["name"] for task in tasks if task["name"] not in measured]
+    if missing:
+        print(f"not measured: {', '.join(missing)}", file=sys.stderr)
+        return 3
+    return 0
 
 
 def run_suite(args, tasks):
     """Every task `args.repeat` times; the results, in order. `args` needs
     ene, model, repeat, timeout, keep, harness and sandbox (resolved as
-    `main` resolves them)."""
+    `main` resolves them). Stops early when the provider is out: the runs
+    left would each wait for it to fail again."""
     scratch = Path(tempfile.mkdtemp(prefix="ene-evals-"))
-    results = []
+    lock = threading.Lock()
+    invalid_in_a_row = 0
+
+    def run(job):
+        nonlocal invalid_in_a_row
+        task, attempt = job
+        with lock:
+            if invalid_in_a_row >= OUTAGE_LIMIT:
+                return None
+            print(f"[{task['name']} #{attempt}] running…", flush=True)
+        result = run_task(args, task, attempt, scratch)
+        with lock:
+            verdict = "pass" if result["passed"] else "FAIL"
+            if is_invalid(result):
+                verdict = f"INVALID ({result['invalid']})"
+                invalid_in_a_row += 1
+            else:
+                invalid_in_a_row = 0
+            print(f"[{task['name']} #{attempt}] {verdict} in {result['seconds']}s", flush=True)
+            if invalid_in_a_row == OUTAGE_LIMIT:
+                print(f"stopped: {OUTAGE_LIMIT} invalid runs in a row, the provider is out", flush=True)
+        return result
+
+    jobs = [(task, attempt) for task in tasks for attempt in range(1, args.repeat + 1)]
     try:
+        # Fetched before the clock and the parallel runs start.
         for task in tasks:
-            for attempt in range(1, args.repeat + 1):
-                print(f"[{task['name']} #{attempt}] running…", flush=True)
-                result = run_task(args, task, attempt, scratch)
-                verdict = "pass" if result["passed"] else "FAIL"
-                print(f"[{task['name']} #{attempt}] {verdict} in {result['seconds']}s", flush=True)
-                results.append(result)
+            if task.get("repo"):
+                repo_cache(task["repo"])
+        with ThreadPoolExecutor(max(getattr(args, "jobs", 1), 1)) as pool:
+            return [result for result in pool.map(run, jobs) if result is not None]
     finally:
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-    return results
 
 
 def write_results(args, results, rows, path=None):

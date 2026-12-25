@@ -1,0 +1,19 @@
+{
+  "prompt": "Tornado's HTTP clients (tornado/simple_httpclient.py and tornado/curl_httpclient.py) do not support internationalized hostnames. Make them behave as browsers do. A non-ASCII hostname in a request URL is converted with IDNA, and name resolution, TLS and the Host header all use that ASCII form; every other non-ASCII character in the URL is percent-encoded as UTF-8, leaving existing percent-escapes alone. A hostname that cannot be converted raises ValueError from fetch. When simple_httpclient follows a redirect, the bytes of the Location header are read as UTF-8 and the URL is converted the same way (spaces are still percent-encoded); at present the hostname gets percent-encoded there. A Location that is not valid UTF-8 fails the request with UnicodeDecodeError, and one with an invalid hostname with ValueError. For deciding whether a redirect stays on the same host, the Unicode and IDNA spellings of a name are the same host. Run tests with `python3 -m tornado.test.runtests tornado.test.httpclient_test`.",
+  "check": "cp .eval_check/tornado/test/httpclient_test.py .eval_check/tornado/test/simple_httpclient_test.py tornado/test/ && python3 -m tornado.test.runtests tornado.test.httpclient_test tornado.test.simple_httpclient_test tornado.test.httputil_test",
+  "skills": [
+    "real project",
+    "networking",
+    "several files"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tornadoweb/tornado",
+    "base": "ae48b7b460955bccb613cb9db4150e46e552e034",
+    "fix": "f8290ae0653d8319ac7b9fdeddc395daf13d5e28",
+    "tests": [
+      "tornado/test/httpclient_test.py",
+      "tornado/test/simple_httpclient_test.py"
+    ]
+  }
+}

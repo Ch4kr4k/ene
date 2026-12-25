@@ -1,0 +1,17 @@
+{
+  "prompt": "In lark, a copy of an InteractiveParser is not independent of the original. After `ip = parser.parse_interactive('aaa')` (LALR) and `c = ip.copy()`, running `c.exhaust_lexer()` and then `c.resume_parse()` gives a wrong tree, and using the copy changes what the original still parses. A copy must continue from its own position in the text and leave the original alone. In the copy, `parser_state.lexer` and `lexer_thread` must be one and the same object, and not the original's. Fix it; the project's tests are run with `python3 -m unittest tests.test_parser`.",
+  "check": "cp .eval_check/tests/test_parser.py tests/ && python3 -m unittest -q tests.test_parser",
+  "skills": [
+    "real project",
+    "aliasing bug"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/lark-parser/lark",
+    "base": "e7c2564859ba865618d81db1a5aa0b9a3ce5ec8e",
+    "fix": "b974caecc8fcffa014afa22ee15b1fdb4a24e489",
+    "tests": [
+      "tests/test_parser.py"
+    ]
+  }
+}

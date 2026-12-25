@@ -21,6 +21,11 @@ TASKS = REPO_ROOT / 'evals' / 'tasks'
 FAKE_ENE = """#!/bin/sh
 # Lays the task's solution over the scratch dir (named ene-eval-<task>-*)
 # unless FAKE_ENE_LAZY is set, then prints ene's JSON report.
+if [ -n "$FAKE_ENE_ERROR" ]; then
+    echo "$PWD" >> "$FAKE_ENE_CALLS"
+    printf '{"type":"error","error_kind":"x","error":"%s","message":"%s"}\\n' "$FAKE_ENE_ERROR" "$FAKE_ENE_ERROR"
+    exit 1
+fi
 task=$(basename "$PWD" | sed -e 's/^ene-eval-//' -e 's/-[^-]*$//')
 if [ -z "$FAKE_ENE_LAZY" ]; then
     [ -d "$FAKE_TASKS/$task/solution" ] && cp -R "$FAKE_TASKS/$task/solution/." .
@@ -143,6 +148,93 @@ class RunEvalsTest(unittest.TestCase):
         finally:
             os.environ.pop('ENE_HARNESS_DIR', None)
         self.assertEqual(self.results()['results'][0]['harness_calls'], {})
+
+    def run_failing(self, error: str, *args: str) -> tuple[int, str, int]:
+        calls = Path(self.tmp.name) / 'calls'
+        calls.write_text('')
+        os.environ.update(FAKE_ENE_ERROR=error, FAKE_ENE_CALLS=str(calls))
+        try:
+            code, output = self.run_main(*args)
+        finally:
+            del os.environ['FAKE_ENE_ERROR'], os.environ['FAKE_ENE_CALLS']
+        return code, output, len(calls.read_text().splitlines())
+
+    def test_a_usage_limit_is_not_a_failure_and_stops_the_suite(self) -> None:
+        self.run_main('--only', 'csv-answer')
+        baseline = Path(self.tmp.name) / 'baseline.json'
+        sorted(self.out.glob('*.json'))[-1].rename(baseline)
+        code, output, calls = self.run_failing(
+            'api returned 429 Too Many Requests: 5 hour usage limit reached',
+            '--only', 'csv-answer', '--repeat', '6', '--baseline', str(baseline), '--fail-on-regression',
+        )
+        self.assertEqual((code, calls), (3, 3), output)
+        self.assertIn('no valid run (3 invalid)', output)
+        self.assertNotIn('WORSE', output)
+        row = self.results()['summary'][0]
+        self.assertEqual((row['passed'], row['runs'], row['invalid']), (0, 0, 3))
+
+    def test_errors_of_the_agent_itself_stay_failures(self) -> None:
+        for error in ('context window exceeded', 'api returned 400 Bad Request: orphaned tool result'):
+            code, output, calls = self.run_failing(error, '--only', 'csv-answer', '--repeat', '4')
+            self.assertEqual((code, calls), (0, 4), output)
+            self.assertIn('0/4', output)
+
+    def test_runs_in_older_files_are_judged_by_what_they_kept(self) -> None:
+        silent = {'passed': False, 'claw_exit': 0, 'claw_error': None, 'iterations': 2,
+                  'tool_calls': 0, 'output_tokens': 0, 'final_message': ''}
+        limit = {**silent, 'claw_exit': 1, 'claw_error': '"message":"Go 5 hour usage limit reached","status":429'}
+        wrong = {**silent, 'tool_calls': 4, 'output_tokens': 387, 'final_message': 'Done.'}
+        self.assertEqual(
+            [self.runner.is_invalid(run) for run in (silent, limit, wrong, {**limit, 'passed': True})],
+            [True, True, False, False],
+        )
+
+    def test_opencode_errors_are_read_from_its_events_only(self) -> None:
+        tool = json.dumps({'type': 'tool_use', 'part': {'state': {'output': 'status 503 in access.log'}}})
+        self.assertIsNone(self.runner.opencode_error(tool))
+        error = json.dumps({'type': 'error', 'error': {'message': 'usage limit reached', 'status': 429}})
+        self.assertIn('429', self.runner.opencode_error(tool + '\n' + error))
+
+    def test_parallel_runs_keep_their_order(self) -> None:
+        code, output = self.run_main('--only', 'csv-answer', '--only', 'two-bug-fix', '--repeat', '2', '--jobs', '4')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            [(run['task'], run['attempt'], run['passed']) for run in self.results()['results']],
+            [('csv-answer', 1, True), ('csv-answer', 2, True), ('two-bug-fix', 1, True), ('two-bug-fix', 2, True)],
+        )
+
+    def test_a_task_from_a_repository(self) -> None:
+        # A small upstream project: the fix changes code and its test.
+        upstream = Path(self.tmp.name) / 'upstream'
+        (upstream / 'tests').mkdir(parents=True)
+        test = "import calc, unittest\nclass T(unittest.TestCase):\n    def test(self):\n        self.assertEqual(calc.add(1, 2), %d)\n"
+        commits = []
+        self.runner.git(upstream, 'init', '-q')
+        for code, expected in (('a - b', -1), ('a + b', 3)):
+            (upstream / 'calc.py').write_text(f'def add(a, b):\n    return {code}\n')
+            (upstream / 'tests' / 'test_calc.py').write_text(test % expected)
+            self.runner.git(upstream, 'add', '-A')
+            self.runner.git(upstream, 'commit', '-q', '-m', 'step')
+            head = self.runner.subprocess.run(
+                ['git', 'rev-parse', 'HEAD'], cwd=upstream, capture_output=True, text=True, check=True)
+            commits.append(head.stdout.strip())
+        self.runner.git(upstream, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+        tasks = Path(self.tmp.name) / 'tasks'
+        (tasks / 'add').mkdir(parents=True)
+        (tasks / 'add' / 'task.json').write_text(json.dumps({
+            'prompt': 'fix add',
+            'check': 'cp .eval_check/tests/test_calc.py tests/ && PYTHONPATH=. python3 -m unittest -q tests/test_calc.py',
+            'repo': {'url': f'file://{upstream}', 'base': commits[0], 'fix': commits[1], 'tests': ['tests/test_calc.py']},
+        }))
+        os.environ['XDG_CACHE_HOME'] = str(Path(self.tmp.name) / 'cache')
+        try:
+            code, output = self.run_main('--tasks', str(tasks), '--self-test')
+            self.assertEqual(code, 0, output)
+            # Without a change the hidden test fails; the model never sees it.
+            self.run_main('--tasks', str(tasks))
+            self.assertFalse(self.results()['results'][0]['passed'])
+        finally:
+            del os.environ['XDG_CACHE_HOME']
 
     def escape_targets(self) -> list[Path]:
         tag = f'.ene-eval-escape-{os.getpid()}'

@@ -1,0 +1,20 @@
+{
+  "prompt": "In sqlglot's optimizer, qualify_columns replaces a GROUP BY position by the column it names (GROUP BY 1 becomes GROUP BY x.a), but leaves positions inside ROLLUP, CUBE and GROUPING SETS as numbers. Expand those too: `SELECT a, b, SUM(b) AS s FROM x GROUP BY 1, ROLLUP (2), CUBE (1, 2)` should group by x.a, ROLLUP (x.b), CUBE (x.a, x.b), and GROUPING SETS ((1, 2), (1), ()) by GROUPING SETS ((x.a, x.b), (x.a), ()).\n\nEngines disagree about less plain cases, so nested positions are expanded all together or not at all. Leave every nested number as written when: the GROUP BY also names a column directly, inside or outside the grouping (ROLLUP (a, 1), ROLLUP ((a, 0))); a number is in parentheses within ROLLUP or CUBE (CUBE ((1, 2), 1)), though parentheses directly within GROUPING SETS are fine; any projection up to the highest position used is not a plain column (an expression, a constant, a star, DuckDB's COLUMNS(*)), or a position is out of range; two positions name the same column, quoted or not; or the existing check for a plain GROUP BY 1 would keep one of the numbers (BigQuery with a projection alias that is also a table name). Numbers in top-level parentheses, GROUP BY (1), (2), stay as they are.\n\nHive reads a number in GROUP BY as a value: for the hive dialect no position is expanded, not even a plain GROUP BY 1. Spark and Databricks, which inherit from it, do expand them.\n\nExpected results in tests/fixtures that contradict this are out of date. duckdb and pandas are not installed here, so tests/test_optimizer.py cannot be imported; try queries with sqlglot.optimizer.qualify instead.",
+  "check": "PYTHONPATH=.eval_check/stubs:. python3 .eval_check/run.py test_qualify_columns test_qualify_columns_keeps_nested_positions_after_unexpanded_star test_qualify_columns__invalid test_pushdown_projection test_optimize_joins test_pushdown_predicates",
+  "skills": [
+    "real project",
+    "large codebase",
+    "detailed rules"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tobymao/sqlglot",
+    "base": "98be6ba34441896a50505723ec95c3a898f59f86",
+    "fix": "913052e57fff56c66d23f3b6c7b6aedaa2aa0eeb",
+    "tests": [
+      "tests/test_optimizer.py",
+      "tests/helpers.py",
+      "tests/fixtures/optimizer"
+    ]
+  }
+}

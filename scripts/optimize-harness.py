@@ -333,6 +333,11 @@ def evaluate(opts, tasks, harness, out_file):
     )
     results = EVALS.run_suite(run_args, tasks)
     EVALS.write_results(run_args, results, EVALS.summarize(results), path=out_file)
+    # Scores compare whole suites: with runs missing, a candidate would win
+    # or lose by the provider's luck.
+    invalid = sum(EVALS.is_invalid(result) for result in results)
+    if invalid or len(results) < len(tasks) * opts.repeat:
+        raise SystemExit(f"stopped: the provider cut runs short ({invalid} invalid); see {out_file}")
     return results
 
 

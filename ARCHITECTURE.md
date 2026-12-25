@@ -317,7 +317,9 @@ Key points:
   (`tool_output_budget`) and saved whole to `~/.ene/tool-output/` when cut.
   Session JSONL keeps blocks up to 256k characters. OpenRouter requests for
   Anthropic and Gemini models carry `cache_control` markers
-  (`openai_compat::add_cache_markers`).
+  (`openai_compat::add_cache_markers`), and so do requests to Anthropic itself
+  (`anthropic::add_cache_breakpoints`): the system prompt, which covers the
+  tools before it, and the two newest user messages.
 - **Side questions during a turn.** `/btw` typed while a turn runs goes to
   `turn_keys::set_side_question_handler`: the CLI answers it on a thread from
   the last request sent to the model (`SIDE_CONTEXT`) and the answer goes to
@@ -513,7 +515,8 @@ nothing could be compacted or when two runs in a row were full again within
 two replies. Infinity has a compaction of its own at 3/4 of the window, but
 it goes by `ModelEntry::context_window`, which is the 200k default for a
 `local/` model: it never ran for those, and a 64k window filled up until every
-reply was cut off. Sub-agents (`ene_engine::subagent`) do not pause yet.
+reply was cut off. Sub-agents (`ene_engine::subagent`)
+pause the same way.
 
 Auto-compaction sizes what it keeps: it estimates the prompt overhead
 (system prompt, tools) from the last request and keeps 4, 2 or 1 recent
