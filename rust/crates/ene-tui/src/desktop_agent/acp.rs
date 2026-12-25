@@ -682,11 +682,18 @@ pub(super) fn translate(event: &Value) {
                 .get("is_error")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            // An edit is sent as a diff, which editors show in their own view.
+            let content = match event.get("change") {
+                Some(change) if change.is_object() => change.clone(),
+                _ => {
+                    json!({"type": "content", "content": {"type": "text", "text": field("output")}})
+                }
+            };
             update(json!({
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": id,
                 "status": if failed { "failed" } else { "completed" },
-                "content": [{"type": "content", "content": {"type": "text", "text": field("output")}}],
+                "content": [content],
             }));
         }
         "permission" => {

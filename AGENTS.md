@@ -100,5 +100,5 @@ python .github/scripts/check_doc_source_of_truth.py && scripts/roadmap-check-ids
 - `ene` binary comes from crate `rusty-claude-cli` (package/bin name mismatch)
 - rust-ci.yml triggers only on rust/**, docs/**, listed meta file changes (path filters)
 - CI clippy job runs without `-D warnings` — weaker than the documented gate; known pre-existing failures recorded in docs/g002/g003 maps
-- `ene acp` is a status stub, not a real ACP server
+- `ene acp serve` is the ACP agent for editors (ene-tui/src/desktop_agent/acp.rs); `ene acp` alone prints its status. The VS Code extension over it is editors/vscode (plain JS, no build; test: `node --test editors/vscode/test/extension.test.js`)
 - rust/ has committed harness dotdirs (.ene-agents/, .omc/, .sandbox-home/) — intentional

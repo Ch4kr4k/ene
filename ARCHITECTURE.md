@@ -13,6 +13,7 @@ Line numbers below are approximate landmarks; the big files move often.
 ene/
 ├── rust/                 # canonical Cargo workspace (16 crates) → `ene` binary
 ├── tests/                # Python unittest suite for scripts/ (not the runtime)
+├── editors/vscode/       # VS Code / RSCode extension: a chat over `ene acp serve`
 ├── docs/                 # topic guides and g0XX gate verification maps
 ├── scripts/              # fmt.sh, install-local.sh, dogfood-build.sh, roadmap helpers
 ├── ARCHITECTURE.md       # this file

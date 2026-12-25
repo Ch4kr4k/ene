@@ -1,0 +1,68 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  display: flex; flex-direction: column; margin: 0; padding: 0;
+  color: var(--vscode-foreground); font: var(--vscode-font-size) / 1.5 var(--vscode-font-family);
+}
+#log { flex: 1; overflow-y: auto; padding: 8px 12px; overflow-wrap: anywhere; }
+p, h2, h3, h4, h5, h6, blockquote, table { margin: 0 0 8px; }
+h2, h3, h4, h5, h6 { font-size: 1.1em; }
+p { white-space: pre-wrap; }
+hr { border: 0; border-top: 1px solid var(--vscode-panel-border); }
+a, .link { color: var(--vscode-textLink-foreground); }
+pre {
+  margin: 0; padding: 8px; overflow: auto; max-height: 320px;
+  background: var(--vscode-textCodeBlock-background);
+  font: var(--vscode-editor-font-size) / 1.4 var(--vscode-editor-font-family);
+}
+code { font-family: var(--vscode-editor-font-family); background: var(--vscode-textCodeBlock-background); padding: 0 3px; }
+table { display: block; overflow-x: auto; border-collapse: collapse; }
+th, td { border: 1px solid var(--vscode-panel-border); padding: 2px 8px; text-align: left; }
+blockquote { padding-left: 8px; border-left: 3px solid var(--vscode-panel-border); }
+.item { display: flex; gap: 6px; margin: 0 0 4px calc(var(--depth) * 16px); }
+.marker { flex: none; }
+.code { position: relative; margin-bottom: 8px; }
+.code .copy { position: absolute; top: 4px; right: 4px; opacity: 0; }
+.code:hover .copy, .copy:focus { opacity: 1; }
+.user {
+  margin: 12px 0; padding: 8px; white-space: pre-wrap; border-radius: 4px;
+  background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent);
+}
+.extra { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.thought, .tool { margin: 0 0 6px; }
+summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
+.thought > div { padding-left: 12px; color: var(--vscode-descriptionForeground); }
+.tool > summary::after { content: ' …'; }
+.tool.completed > summary::after { content: ' ✓'; color: var(--vscode-testing-iconPassed); }
+.tool.failed > summary::after { content: ' ✗'; color: var(--vscode-errorForeground); }
+.tool pre { margin: 4px 0; white-space: pre-wrap; }
+.tool pre.input { border-left: 3px solid var(--vscode-textLink-foreground); }
+.permission { margin: 8px 0; padding: 8px; border: 1px solid var(--vscode-focusBorder); border-radius: 4px; }
+.title { font-weight: 600; margin-bottom: 4px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.error { margin: 8px 0; white-space: pre-wrap; color: var(--vscode-errorForeground); }
+#changes { max-height: 30%; overflow-y: auto; padding: 8px 12px; border-top: 1px solid var(--vscode-panel-border); }
+#changes .name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+footer { padding: 8px 12px; border-top: 1px solid var(--vscode-panel-border); }
+#status { margin-bottom: 4px; color: var(--vscode-descriptionForeground); }
+#images { display: flex; flex-wrap: wrap; gap: 4px; }
+textarea {
+  width: 100%; margin: 4px 0; padding: 6px; resize: vertical; border-radius: 4px;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); font: inherit;
+}
+textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+#bar { display: flex; align-items: center; gap: 6px; }
+.grow { flex: 1; }
+button {
+  padding: 3px 10px; border: 0; border-radius: 3px; cursor: pointer; font: inherit;
+  color: var(--vscode-button-foreground); background: var(--vscode-button-background);
+}
+button:hover { background: var(--vscode-button-hoverBackground); }
+button.secondary, #attach, #stop, #context, .copy {
+  color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+}
+#context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#context.off { text-decoration: line-through; opacity: 0.6; }
+button.link, button.link:hover { padding: 0; background: none; color: var(--vscode-textLink-foreground); }

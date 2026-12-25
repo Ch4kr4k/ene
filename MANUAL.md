@@ -298,6 +298,42 @@ Not supported yet: modes, `AskUserQuestion` (the model decides and says
 so), and the editor's file system and terminals. `ene acp` (without `serve`) prints this status;
 `--output-format json` gives it as JSON.
 
+Edits are sent as ACP diffs, which the editor shows in its own diff view.
+
+### VS Code and RSCode
+
+`editors/vscode` is an extension with an ene chat in the side bar. Pack and
+install it, naming your editor's command (`code`, `codium`, `rscode`, …):
+
+```bash
+scripts/build-vscode-extension.sh --install code
+```
+
+Reload the window, open a folder and press **Ctrl+Alt+E** (or click the ene
+icon in the activity bar). The extension starts `ene acp serve` in that
+folder, so models, permissions, sandbox and sessions are those of the
+terminal. If the editor runs in a container, ene runs there too.
+
+- The open file or the selected text goes with each message; click its name
+  under the input to leave it out. **Ctrl+Alt+K** mentions it instead, and
+  pictures can be pasted.
+- Approvals show as buttons. **Stop**, or Esc in the input, stops the turn;
+  messages sent during a turn are queued.
+- **Changed files** lists what ene's edit tools changed in this chat: click a
+  name for the diff, **Keep** to accept it, **Revert** to put back the file as
+  it was before ene's first edit. Files changed by shell commands, and changes
+  from a chat opened again later, are not listed (`/undo` covers those).
+- **Fix with ene** is among the quick fixes of an error or warning.
+- The title bar has a new chat, earlier chats of this folder, and ene's full
+  terminal interface in the editor's terminal.
+
+Settings: `ene.command` (default `~/.local/bin/ene`, else `ene` from `PATH`),
+`ene.model`, `ene.permissionMode`, `ene.env`. They apply to the next chat. When
+something does not start, see **ene: Show Log** in the command palette.
+
+Generic ACP clients work too, but some start the agent through a login shell:
+if `~/.bashrc` prints anything there, the connection hangs.
+
 ### Full-screen view
 
 Like Claude Code, the interactive REPL draws the whole terminal window: the

@@ -166,9 +166,12 @@ fn emit_tool_result(name: &str, output: &str, is_error: bool) {
 }
 
 fn send_tool_result(name: &str, output: &str, is_error: bool) {
-    if !is_active() {
-        return;
+    if is_active() {
+        emit(&tool_result_event(name, output, is_error));
     }
+}
+
+fn tool_result_event(name: &str, output: &str, is_error: bool) -> Value {
     let text = if is_error {
         output.to_string()
     } else {
@@ -180,7 +183,45 @@ fn send_tool_result(name: &str, output: &str, is_error: bool) {
     } else {
         text
     };
-    emit(&json!({"ev": "tool_result", "name": name, "output": text, "is_error": is_error}));
+    json!({"ev": "tool_result", "name": name, "output": text, "is_error": is_error})
+}
+
+/// Puts each tool result after its call. The engine reports the two on
+/// separate channels, so a quick tool's result can come first; the app pairs
+/// them by name in order and would drop it.
+#[derive(Default)]
+struct ResultOrder {
+    /// Calls shown whose result has not come.
+    open: Vec<String>,
+    /// Results that came before their call.
+    early: Vec<(String, Value)>,
+}
+
+impl ResultOrder {
+    /// A call was shown; returns its result if that came already.
+    fn called(&mut self, name: &str) -> Option<Value> {
+        match self.early.iter().position(|(early, _)| early == name) {
+            Some(index) => Some(self.early.remove(index).1),
+            None => {
+                self.open.push(name.to_string());
+                None
+            }
+        }
+    }
+
+    /// A result came; returns it if its call was shown, else keeps it.
+    fn finished(&mut self, name: &str, result: Value) -> Option<Value> {
+        match self.open.iter().position(|open| open == name) {
+            Some(index) => {
+                self.open.remove(index);
+                Some(result)
+            }
+            None => {
+                self.early.push((name.to_string(), result));
+                None
+            }
+        }
+    }
 }
 
 /// Diff lines shown for one edit in the app.
@@ -222,6 +263,34 @@ fn edit_diff(name: &str, raw: &str) -> Option<String> {
         crate::diff_view::change_summary(added, removed),
         crate::diff_view::unified_text(path, &hunks, EDIT_DIFF_MAX_LINES)
     ))
+}
+
+/// Files larger than this are not sent whole to an editor.
+const FILE_CHANGE_MAX_BYTES: usize = 1024 * 1024;
+
+/// A finished write or edit as ACP's `diff` content: the file's text before
+/// (`null` when it was created) and after, so an editor can show and revert
+/// it. `None` for other tools and for very large files.
+fn file_change(name: &str, raw: &str) -> Option<Value> {
+    if !matches!(name, "write_file" | "Write" | "edit_file" | "Edit") {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(raw).ok()?;
+    let text = |key: &str| parsed.get(key).and_then(Value::as_str);
+    let path = text("filePath")?;
+    let old = text("originalFile");
+    // A write reports the new text; an edit only what it replaced.
+    let new = match text("content") {
+        Some(content) => content.to_string(),
+        None => {
+            old?;
+            std::fs::read_to_string(path).ok()?
+        }
+    };
+    if old.map_or(0, str::len).max(new.len()) > FILE_CHANGE_MAX_BYTES {
+        return None;
+    }
+    Some(json!({"type": "diff", "path": path, "oldText": old, "newText": new}))
 }
 
 /// Waits for the reply to request `id`; `None` when the turn was cancelled
@@ -1193,6 +1262,7 @@ impl LiveCli {
 /// replies as `notice`s labelled `[#n]`.
 #[derive(Default)]
 struct EngineView {
+    results: ResultOrder,
     root: Option<String>,
     /// Child thread labels (`#1`, `#2`, …) by thread id.
     labels: std::collections::BTreeMap<String, String>,
@@ -1261,14 +1331,22 @@ impl EngineView {
             }) => {
                 // Taken for every call, so the store never fills up.
                 let raw = ene_session::turns::take_raw_result(name, input);
-                match raw
-                    .filter(|_| !*is_error)
-                    .and_then(|raw| edit_diff(name, &raw))
-                {
-                    Some(diff) => emit(
-                        &json!({"ev": "tool_result", "name": name, "output": diff, "is_error": false}),
-                    ),
-                    None => send_tool_result(name, output, *is_error),
+                let raw = raw.filter(|_| !*is_error);
+                let event = match raw.as_deref().and_then(|raw| edit_diff(name, raw)) {
+                    Some(diff) => {
+                        let mut event = json!({"ev": "tool_result", "name": name, "output": diff, "is_error": false});
+                        if acp::is_active() {
+                            event["change"] = raw
+                                .as_deref()
+                                .and_then(|raw| file_change(name, raw))
+                                .unwrap_or_default();
+                        }
+                        event
+                    }
+                    None => tool_result_event(name, output, *is_error),
+                };
+                if let Some(event) = self.results.finished(name, event) {
+                    emit(&event);
                 }
             }
         }
@@ -1284,10 +1362,13 @@ impl EngineView {
 
     /// A call as the app lists it: a batch as its calls; the engine's thread
     /// tools, which report no result of their own, as done at once.
-    fn tool_call(&self, name: &str, args: &Value) {
+    fn tool_call(&mut self, name: &str, args: &Value) {
         if name == ene_engine::batch::BATCH_TOOL {
             for call in ene_engine::batch::unpack_calls(args) {
                 emit_tool_call(&call.id, &call.name, &call.input.to_string());
+                if let Some(result) = self.results.called(&call.name) {
+                    emit(&result);
+                }
             }
             return;
         }
@@ -1295,13 +1376,49 @@ impl EngineView {
         emit_tool_call(&id, name, &args.to_string());
         if ene_session::turns::ENGINE_TOOLS.contains(&name) {
             send_tool_result(name, "", false);
+        } else if let Some(result) = self.results.called(name) {
+            emit(&result);
         }
     }
 }
 
 #[cfg(test)]
 mod edit_diff_tests {
-    use super::edit_diff;
+    use super::{edit_diff, file_change, ResultOrder};
+
+    #[test]
+    fn a_result_that_comes_before_its_call_waits_for_it() {
+        let mut order = ResultOrder::default();
+        let result = serde_json::json!({"output": "x"});
+        assert_eq!(order.finished("write_file", result.clone()), None);
+        assert_eq!(order.called("bash"), None);
+        assert_eq!(order.called("write_file"), Some(result.clone()));
+        assert_eq!(order.finished("bash", result.clone()), Some(result));
+        assert!(order.open.is_empty() && order.early.is_empty());
+    }
+
+    #[test]
+    fn a_file_change_has_the_text_before_and_after() {
+        let created = serde_json::json!({
+            "type": "create", "filePath": "/w/new.txt", "content": "a\n", "originalFile": null,
+        });
+        let change = file_change("write_file", &created.to_string()).expect("change");
+        assert_eq!(change["type"], "diff");
+        assert!(change["oldText"].is_null());
+        assert_eq!(change["newText"], "a\n");
+
+        // An edit's new text is read from the file.
+        let path = std::env::temp_dir().join(format!("ene-file-change-{}", std::process::id()));
+        std::fs::write(&path, "new\n").unwrap();
+        let edited = serde_json::json!({"filePath": path, "originalFile": "old\n"}).to_string();
+        let change = file_change("edit_file", &edited).expect("change");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(change["oldText"], "old\n");
+        assert_eq!(change["newText"], "new\n");
+
+        assert_eq!(file_change("bash", &edited), None);
+        assert_eq!(file_change("edit_file", "not json"), None);
+    }
 
     #[test]
     fn an_edit_shows_as_a_unified_diff() {
