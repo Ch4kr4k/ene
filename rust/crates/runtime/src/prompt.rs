@@ -236,6 +236,7 @@ impl SystemPromptBuilder {
         sections.push(get_simple_system_section());
         sections.push(get_simple_doing_tasks_section());
         sections.push(get_actions_section());
+        sections.push(get_interactive_programs_section());
         sections.push(get_communicating_section());
         sections.push(get_looking_things_up_section());
         sections.push(SYSTEM_PROMPT_DYNAMIC_BOUNDARY.to_string());
@@ -1161,6 +1162,15 @@ fn get_communicating_section() -> String {
 
 /// When and how to look things up on the web, adapted from Claude's search
 /// guidance: libraries, tools and models change faster than any snapshot.
+fn get_interactive_programs_section() -> String {
+    [
+        "# Interactive and long-running programs".to_string(),
+        "`bash` runs one-shot commands with no terminal and closed stdin: a program that waits for input there hangs until ene kills it. When a program is interactive or keeps running — a REPL (python, node), a debugger (gdb), a database shell (psql, mysql), `ssh` into a host, a TUI, or a shell you have caught on a listener such as `nc -lvnp` — drive it with the `Pty` tool instead (when it is available): start a session, send input or keys, read what came back. Do not reach for `bash` tricks like backgrounding with `&`, `mkfifo` pipes, `tail -f` or `setsid` to fake interactivity; they are fragile and ene stops reading a backgrounded program's output.".to_string(),
+        "Never run `ssh`, `scp` or git-over-ssh so that it blocks on a remote password prompt: the model cannot answer one and ene will only ask the user, once a session. Authenticate without a prompt instead — put the password on the command with `ENE_SSH_PASSWORD=…` (or a `@cred:NAME` / `@file:PATH` handle that keeps it out of the command line and the transcript), or add `-o BatchMode=yes` when a key should be used. When you recover a credential, drop it in `~/.ene/creds/NAME` and pass `ENE_SSH_PASSWORD=@cred:NAME` to reuse it. Pair non-interactive runs with `-o StrictHostKeyChecking=accept-new` so the host-key question does not block either.".to_string(),
+    ]
+    .join("\n")
+}
+
 fn get_looking_things_up_section() -> String {
     let items = prepend_bullets(vec![
         "What you remember about a named library, tool, model, API or version is a snapshot that may be out of date, however familiar it feels. When an answer depends on its current state (latest version, flags, deprecations, how it compares), check: the installed version or docs on disk first, then WebSearch. Settled facts and fundamentals need no search.".to_string(),

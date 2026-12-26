@@ -802,8 +802,10 @@ Entries are an IPv4 address, an IPv4 CIDR, an exact hostname, or `*.domain`
   scope. Your own tooling (`git`, `curl`, `pip`) to an out-of-scope host is not
   blocked — only attacks are constrained.
 
-A refused command is not run; ene says why. With no `engagement.json`, nothing
-is enforced.
+A refused command is not run; ene says why. The same check covers the `Pty`
+tool — both the program it launches and what you later type into an interactive
+session, so a reverse shell or an `ssh` hop driven through a pty cannot leave
+the scope either. With no `engagement.json`, nothing is enforced.
 
 This is a best-effort **policy** layer, not a kernel boundary: it checks the
 targets it can see in the command — IP/CIDR, `user@host`, and `scheme://host`.

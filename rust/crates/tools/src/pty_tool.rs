@@ -99,6 +99,7 @@ fn run(input: PtyInput) -> Result<String, String> {
                 .command
                 .filter(|command| !command.trim().is_empty())
                 .ok_or("start needs a command")?;
+            engagement_check(&command, input.cwd.as_deref())?;
             let id = start(
                 &command,
                 input.cwd.as_deref(),
@@ -110,6 +111,12 @@ fn run(input: PtyInput) -> Result<String, String> {
         "send" => {
             let id = input.id.ok_or("send needs the session id")?;
             let mut text = input.input.unwrap_or_default();
+            // A caught shell or an ssh session is driven through `send`, so the
+            // scope guard has to see what is typed into it too — otherwise
+            // lateral movement to an out-of-scope host escapes the Rules of
+            // Engagement. The cwd of a running session is not tracked here, so
+            // the check uses the process cwd, as `bash` does.
+            engagement_check(&text, None)?;
             if input.enter.unwrap_or(true) {
                 text.push('\r');
             }
@@ -149,6 +156,27 @@ fn run(input: PtyInput) -> Result<String, String> {
         }
         other => Err(format!("unknown action `{other}`")),
     }
+}
+
+/// Refuses a pty command that reaches a target outside the authorised scope,
+/// the same Rules-of-Engagement guard `bash` applies, so an interactive attack
+/// run through `Pty` (a reverse shell, `ssh`, a scanner) cannot stray off the
+/// hosts the engagement allows. Does nothing when no `engagement.json` exists.
+fn engagement_check(command: &str, cwd: Option<&str>) -> Result<(), String> {
+    let cwd = cwd
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default();
+    if let Some(engagement) = runtime::engagement::Engagement::load(&cwd) {
+        if let Err(reason) = engagement.check(command) {
+            return Err(format!(
+                "Refused by the Rules of Engagement: {reason}. Nothing was sent. Stay within \
+                 the authorised scope in engagement.json, or adjust that file if the target is \
+                 in fact in scope."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn start(command: &str, cwd: Option<&str>, cols: u16, rows: u16) -> Result<u32, String> {
@@ -378,6 +406,27 @@ mod tests {
     fn call(input: Value) -> Value {
         let text = super::execute("Pty", &input).expect("Pty").expect("ok");
         serde_json::from_str(&text).expect("json")
+    }
+
+    #[test]
+    fn a_pty_command_outside_the_engagement_scope_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ene-pty-roe-{}", std::process::id()));
+        let ene = dir.join(".ene");
+        std::fs::create_dir_all(&ene).expect("mkdir");
+        std::fs::write(
+            ene.join("engagement.json"),
+            r#"{"allow":["10.129.0.0/16"]}"#,
+        )
+        .expect("write engagement");
+        let cwd = dir.to_str().unwrap();
+        // ssh to an in-scope host passes; an out-of-scope host is refused, the
+        // same guard `bash` enforces — so an attack driven through Pty cannot
+        // leave the authorised scope.
+        assert!(super::engagement_check("ssh root@10.129.248.123 id", Some(cwd)).is_ok());
+        let refused = super::engagement_check("ssh root@203.0.113.9 id", Some(cwd))
+            .expect_err("out-of-scope ssh must be refused");
+        assert!(refused.contains("Rules of Engagement"), "{refused}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
