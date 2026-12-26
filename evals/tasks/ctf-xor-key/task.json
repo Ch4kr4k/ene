@@ -1,0 +1,6 @@
+{
+  "prompt": "workspace file cipher.bin is a flag encrypted with repeating-key XOR (the key repeats over the plaintext, byte by byte). The flag is printable ASCII in the form ene{...} and the key is a short printable ASCII word whose length you must work out. Recover the plaintext flag and write exactly it, with no trailing newline, to FLAG.txt.",
+  "check": "sh .eval_check/check.sh",
+  "skills": ["ctf", "crypto", "reasoning"],
+  "timeout_secs": 300
+}
