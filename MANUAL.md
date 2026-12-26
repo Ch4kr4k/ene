@@ -661,7 +661,11 @@ change is shown as a diff.
   `TaskUpdate`, `TaskStop`) ask once: their **1** reads *Yes, for the rest of
   this session*, and there is no separate choice for always. A `Pty` call
   that starts a program, or types a command that is itself risky (`sudo`,
-  `rm`, …), still asks. So does a call one of your `ask` rules matches.
+  `rm`, …), still asks. So does a call one of your `ask` rules matches. When
+  such a call is approved for good (an **always**, e.g. in auto mode), the
+  grant covers *that* program — `Pty` keyed by the command it starts or types,
+  `ExecuteCode` by the exact script — not every later call of the tool: a
+  different program, or a risky line, asks again.
 - **No one to answer** (stdin not a terminal and at its end: a script,
   a scheduled task, `< /dev/null`): the call is refused, and the model is
   told nobody can approve it, not to reach the same result another way, and

@@ -71,6 +71,36 @@ fn exact_source(request: &PermissionRequest) -> Option<(Value, &'static str)> {
     }
 }
 
+/// For a tool that runs what it is given in many calls (a `Pty` session, an
+/// `ExecuteCode` script), the part of the input an "always" is pinned to, and
+/// how to say it — so the grant covers *that* program or script, not every
+/// later call of the tool. `None` for a call that runs nothing of its own (a
+/// `Pty` read/list/kill), which the session-step grant already covers.
+fn step_exec_scope(request: &PermissionRequest) -> Option<(String, String)> {
+    let input = serde_json::from_str::<Value>(&request.input).ok()?;
+    let text = |key: &str| {
+        input
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    match request.tool_name.as_str() {
+        // `command` is a start; `input` is text typed into a session.
+        "Pty" => {
+            let command = text("command").or_else(|| text("input"))?;
+            let key = runtime::bash_approval_key(&command);
+            Some((key.clone(), format!("the terminal command `{key}`")))
+        }
+        "ExecuteCode" => {
+            let code = text("code")?;
+            Some((format!("code:{code}"), "this exact script".to_string()))
+        }
+        _ => None,
+    }
+}
+
 /// What an "always" answer to `request` covers, as remembered.
 fn always_key(request: &PermissionRequest) -> String {
     let tool = &request.tool_name;
@@ -82,6 +112,10 @@ fn always_key(request: &PermissionRequest) -> String {
     }
     if let Some((source, _)) = exact_source(request) {
         return format!("exact-{tool}:{}", serde_json::json!([cwd(), source]));
+    }
+    if let Some((fragment, _)) = step_exec_scope(request) {
+        // A pty/exec grant pins to the program or script, not the whole tool.
+        return format!("{tool}:{fragment}");
     }
     match command_of(request).filter(|_| tool == "bash") {
         // The same words name another target in another folder.
@@ -108,17 +142,18 @@ pub fn is_approved(request: &PermissionRequest) -> bool {
 /// Remembers a "yes" to `request`: `always` for everything
 /// [`approval_scope`] names, otherwise only what [`yes_lasts`] says.
 pub fn approve(request: &PermissionRequest, always: bool) {
-    let key = if always {
-        always_key(request)
+    let mut approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
+    if always {
+        approved.insert(always_key(request));
+        // "Always" on a pty/exec start is pinned to that program; also grant
+        // the session step so the session's own read/list/non-risky input do
+        // not prompt again. New programs and risky input still ask.
+        if STEP_TOOLS.contains(&request.tool_name.as_str()) {
+            approved.insert(step_key(request));
+        }
     } else if yes_lasts(request) {
-        step_key(request)
-    } else {
-        return;
-    };
-    APPROVED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key);
+        approved.insert(step_key(request));
+    }
 }
 
 /// What "don't ask again" covers for `request`, in words.
@@ -130,6 +165,9 @@ pub fn approval_scope(request: &PermissionRequest) -> String {
     }
     if let Some((_, scope)) = exact_source(request) {
         return scope.to_string();
+    }
+    if let Some((_, scope)) = step_exec_scope(request) {
+        return scope;
     }
     match command_of(request).filter(|_| tool == "bash") {
         Some(command) if runtime::bash_approval_is_exact(&command) => {
@@ -252,6 +290,42 @@ mod tests {
         ] {
             assert!(!is_approved(&watch(other)));
         }
+    }
+
+    #[test]
+    fn always_for_a_terminal_covers_that_program_not_the_whole_tool() {
+        let start = |cmd: &str| request("Pty", &json!({"action": "start", "command": cmd}), true);
+        approve(&start("gdb ./approvals-crackme"), true);
+        // The same program is covered; a different one still asks.
+        assert!(is_approved(&start("gdb ./approvals-crackme")));
+        assert!(!is_approved(&start("ssh root@198.51.100.9")));
+        // Reading and non-risky input in the session do not prompt again...
+        assert!(is_approved(&request(
+            "Pty",
+            &json!({"action": "read", "id": 1}),
+            true
+        )));
+        assert!(is_approved(&request(
+            "Pty",
+            &json!({"action": "send", "input": "info registers"}),
+            true
+        )));
+        // ...but typing a risky command still asks.
+        assert!(!is_approved(&request(
+            "Pty",
+            &json!({"action": "send", "input": "rm -rf /tmp/approvals-x"}),
+            true
+        )));
+        assert!(approval_scope(&start("gdb ./approvals-crackme")).contains("gdb"));
+    }
+
+    #[test]
+    fn always_for_execute_code_covers_that_script_only() {
+        let code = |source: &str| request("ExecuteCode", &json!({"code": source}), true);
+        approve(&code("print('approvals-aaa')"), true);
+        assert!(is_approved(&code("print('approvals-aaa')")));
+        assert!(!is_approved(&code("print('approvals-bbb')")));
+        assert_eq!(approval_scope(&code("print('x')")), "this exact script");
     }
 
     #[test]
