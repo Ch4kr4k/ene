@@ -130,6 +130,8 @@ pub struct OpenAiCompatClient {
     max_retries: u32,
     initial_backoff: Duration,
     max_backoff: Duration,
+    /// See [`Self::claude_client`].
+    claude_history_edited: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The API that serves a request.
@@ -160,6 +162,7 @@ impl OpenAiCompatClient {
             max_retries: DEFAULT_MAX_RETRIES,
             initial_backoff: DEFAULT_INITIAL_BACKOFF,
             max_backoff: DEFAULT_MAX_BACKOFF,
+            claude_history_edited: std::sync::Arc::default(),
         }
     }
 
@@ -238,6 +241,7 @@ impl OpenAiCompatClient {
             max_retries: DEFAULT_MAX_RETRIES,
             initial_backoff: DEFAULT_INITIAL_BACKOFF,
             max_backoff: DEFAULT_MAX_BACKOFF,
+            claude_history_edited: std::sync::Arc::default(),
         })
     }
 
@@ -374,6 +378,43 @@ impl OpenAiCompatClient {
             done: false,
             state: StreamState::new(original_model),
         })
+    }
+
+    /// A client for `model` when it is a Claude model `OpenCode` serves with
+    /// Anthropic's own API. Its chat completions serve Claude too, but
+    /// without prompt caching (every step paid for the whole conversation
+    /// again) and without handing back the model's thinking.
+    pub(crate) async fn claude_client(
+        &self,
+        model: &str,
+    ) -> Option<super::anthropic::AnthropicClient> {
+        // A base URL of the user's own is used as it is.
+        if self.config.api_key_env != super::opencode::API_KEY_ENV
+            || self.base_url != self.config.default_base_url
+        {
+            return None;
+        }
+        let model = resolve_model_alias(model);
+        let id = wire_model_for_base_url(&model, self.config, &self.base_url);
+        super::claude::traits(&id)?;
+        let key = (!self.opencode_account).then_some(self.api_key.as_str());
+        let go = super::opencode::on_go(&id, key).await;
+        if super::catalog::uses_messages_api(super::opencode::catalog_id(go), &id) == Some(false) {
+            return None;
+        }
+        let auth = key.map_or(super::anthropic::AuthSource::None, |key| {
+            super::anthropic::AuthSource::ApiKey(key.to_string())
+        });
+        let access = super::anthropic::OpenCodeAccess {
+            account: self.opencode_account,
+            session_id: self.session_id.clone(),
+        };
+        Some(
+            super::anthropic::AnthropicClient::from_auth(auth)
+                .with_base_url(super::opencode::anthropic_base_url(go))
+                .with_retry_policy(self.max_retries, self.initial_backoff, self.max_backoff)
+                .through_opencode(access, std::sync::Arc::clone(&self.claude_history_edited)),
+        )
     }
 
     /// Where requests for `model` go: `OpenCode` has an API for its

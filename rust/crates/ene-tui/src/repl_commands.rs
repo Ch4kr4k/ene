@@ -182,7 +182,7 @@ impl LiveCli {
         Ok(true)
     }
 
-    /// `/effort [low|medium|high|default]`.
+    /// `/effort [low|medium|high|xhigh|max|default]`.
     pub(crate) fn run_effort(&mut self, level: Option<&str>) {
         let Some(level) = level.map(|l| l.trim().to_ascii_lowercase()) else {
             println!(
@@ -196,7 +196,7 @@ impl LiveCli {
             return;
         }
         match level.as_str() {
-            "low" | "medium" | "high" => {
+            known if api::EFFORT_LEVELS.contains(&known) => {
                 self.set_reasoning_effort(Some(level.clone()));
                 println!("Reasoning effort: {level}");
             }
@@ -204,7 +204,9 @@ impl LiveCli {
                 self.set_reasoning_effort(None);
                 println!("Reasoning effort: model default");
             }
-            other => eprintln!("usage: /effort [low|medium|high|default]  (got `{other}`)"),
+            other => {
+                eprintln!("usage: /effort [low|medium|high|xhigh|max|default]  (got `{other}`)")
+            }
         }
     }
 

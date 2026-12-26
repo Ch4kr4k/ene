@@ -213,6 +213,8 @@ Global workspace override flags: `--cwd PATH`, `-C PATH`, and `--directory PATH`
 
 `--output-format stream-json` prints a prompt's events as they happen, one JSON object per line, in Claude Code's shapes: a `system` line (`subtype: "init"`), `assistant` messages (text and `tool_use`), `user` messages (`tool_result`), and a last `result` line with the fields of `--output-format json`; a failure is a last `error` object. Other commands print their normal JSON for it.
 
+`--max-turns N`, `--max-budget-usd AMOUNT` and `--json-schema SCHEMA` hold a one-shot prompt to limits (see [MANUAL.md](./MANUAL.md#limits-for-scripts)). A run a limit ends exits with code 1; its JSON report has `is_error: true`, `subtype` and `error`. In text mode the error kinds are `max_turns_reached`, `max_budget_reached`, `budget_unavailable` (no known price) and `json_schema_mismatch`.
+
 `--output-format` accepts `text`, `json` or `stream-json` case-insensitively and normalizes to the canonical lowercase modes. `ENE_OUTPUT_FORMAT=json` sets the default output format for scripts, while an explicit `--output-format` flag takes precedence. Repeating the flag emits a stderr warning and JSON status envelopes expose `format_source`, `format_raw`, and `format_overridden` so composed flag arrays are auditable; invalid values return typed `invalid_output_format` JSON with `value` and `expected:["text","json","stream-json"]`.
 
 Supported permission modes (default: `workspace-write`):
@@ -223,9 +225,9 @@ Supported permission modes (default: `workspace-write`):
 
 Model aliases currently supported by the CLI:
 
-- `opus` → `claude-opus-4-7`
-- `sonnet` → `claude-sonnet-4-6`
-- `haiku` → `claude-haiku-4-5-20251213`
+- `opus` → `claude-opus-5-6`
+- `sonnet` → `claude-sonnet-5-6`
+- `haiku` → `claude-haiku-5-5`
 
 ## Authentication
 
@@ -296,7 +298,7 @@ export ANTHROPIC_BASE_URL="http://127.0.0.1:8080"
 export ANTHROPIC_AUTH_TOKEN="local-dev-token"
 
 cd rust
-./target/debug/ene --model "claude-sonnet-4-6" prompt "reply with the word ready"
+./target/debug/ene --model "claude-sonnet-5-6" prompt "reply with the word ready"
 ```
 
 ### OpenAI-compatible endpoint
@@ -381,9 +383,9 @@ These are the models registered in the built-in alias table with known token lim
 
 | Alias | Resolved model name | Provider | Max output tokens | Context window |
 |---|---|---|---|---|
-| `opus` | `claude-opus-4-7` | Anthropic | 32 000 | 200 000 |
-| `sonnet` | `claude-sonnet-4-6` | Anthropic | 64 000 | 200 000 |
-| `haiku` | `claude-haiku-4-5-20251213` | Anthropic | 64 000 | 200 000 |
+| `opus` | `claude-opus-5-6` | Anthropic | 128 000 | 1 000 000 |
+| `sonnet` | `claude-sonnet-5-6` | Anthropic | 128 000 | 1 000 000 |
+| `haiku` | `claude-haiku-5-5` | Anthropic | 64 000 | 1 000 000 |
 | `grok` / `grok-3` | `grok-3` | xAI | 64 000 | 131 072 |
 | `grok-mini` / `grok-3-mini` | `grok-3-mini` | xAI | 64 000 | 131 072 |
 | `grok-2` | `grok-2` | xAI | — | — |
@@ -403,7 +405,7 @@ You can add custom aliases in any settings file (`~/.ene/settings.json`, `.ene/s
 {
   "aliases": {
     "fast": "claude-haiku-4-5-20251213",
-    "smart": "claude-opus-4-7",
+    "smart": "claude-opus-5-6",
     "cheap": "grok-3-mini"
   }
 }

@@ -90,6 +90,11 @@ pub enum CliAction {
         reasoning_effort: Option<String>,
         allow_broad_cwd: bool,
     },
+    /// A [`Self::Prompt`] held to limits (`--max-turns`, …).
+    Limited {
+        limits: ene_session::limits::PromptLimits,
+        action: Box<CliAction>,
+    },
     Doctor {
         output_format: CliOutputFormat,
         permission_mode: PermissionModeProvenance,

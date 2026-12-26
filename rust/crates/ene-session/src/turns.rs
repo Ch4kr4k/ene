@@ -143,6 +143,7 @@ impl Chat {
         config.hooks = Some(hooks.clone());
         config.runtime_tools = mcp_configured;
         config.tool_list = Some(tool_list);
+        config.gate = crate::limits::turn_gate();
         let resolver = Arc::clone(&cli_executor);
         config.resolve_tool_name =
             Some(Arc::new(move |name: &str| resolver.resolve_tool_name(name)));
@@ -389,6 +390,8 @@ pub fn engine_provider(
         // again with it.
         .with_image_text(provider_recovery::image_text())
         .with_affordable_budget(provider_recovery::affordable_budget())
+        // Sub-agents spend from the same budget.
+        .with_request_gate(crate::limits::budget_gate())
         .with_extra_body(Arc::new(|model: &str, follows_cut_off: bool| {
             local_thinking_extra_body(model, follows_cut_off)
         }));

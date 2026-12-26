@@ -15,7 +15,7 @@ cargo run -p rusty-claude-cli -- --help
 cargo build --workspace
 
 # Run the interactive REPL
-cargo run -p rusty-claude-cli -- --model claude-opus-4-7
+cargo run -p rusty-claude-cli -- --model claude-opus-5-6
 
 # One-shot prompt
 cargo run -p rusty-claude-cli -- prompt "explain this codebase"
@@ -124,9 +124,9 @@ Short names resolve to the latest model versions:
 
 | Alias | Resolves To |
 |-------|------------|
-| `opus` | `claude-opus-4-7` |
-| `sonnet` | `claude-sonnet-4-6` |
-| `haiku` | `claude-haiku-4-5-20251213` |
+| `opus` | `claude-opus-5-6` |
+| `sonnet` | `claude-sonnet-5-6` |
+| `haiku` | `claude-haiku-5-5` |
 
 ## CLI Flags and Commands
 
@@ -241,7 +241,7 @@ rust/
 - **~124K lines** of Rust
 - **16 crates** in workspace
 - **Binary name:** `ene`
-- **Default model:** `claude-opus-4-7`
+- **Default model:** `claude-opus-5-6`
 - **Default permissions:** `workspace-write`
 
 ## License

@@ -216,6 +216,12 @@ fn run_turn_inner(
                 continue;
             }
         }
+        if outcome.gated {
+            return (
+                Err("sub-agent stopped: the run reached its spending limit".to_string()),
+                session,
+            );
+        }
         if outcome.interrupted || outcome.context_full.is_some() {
             return (
                 Err(format!(

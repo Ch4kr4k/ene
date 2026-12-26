@@ -191,7 +191,12 @@ impl LiveCli {
                 [
                     ("low", "quickest replies"),
                     ("medium", ""),
-                    ("high", "thinks longest"),
+                    ("high", ""),
+                    (
+                        "xhigh",
+                        "for models that have it (the newer Claude and GPT)",
+                    ),
+                    ("max", "thinks longest and costs most"),
                     ("default", "whatever the model does by itself"),
                 ],
                 self.reasoning_effort.as_deref().unwrap_or("default"),

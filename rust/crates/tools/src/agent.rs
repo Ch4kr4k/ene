@@ -191,7 +191,7 @@ pub(crate) fn truncate_for_notice(text: &str, limit: usize) -> String {
     cut
 }
 
-pub(crate) const DEFAULT_AGENT_MODEL: &str = "claude-opus-4-6";
+pub(crate) const DEFAULT_AGENT_MODEL: &str = "claude-opus-5-6";
 
 pub(crate) const DEFAULT_AGENT_SYSTEM_DATE: &str = "2026-03-31";
 
@@ -503,12 +503,10 @@ pub(crate) fn agent_permission_mode(written: &str) -> Result<PermissionMode, Str
 /// An agent's `effort:`; `None` for the model's default.
 pub(crate) fn agent_effort(written: &str) -> Result<Option<String>, String> {
     match written.to_ascii_lowercase().as_str() {
-        level @ ("low" | "medium" | "high") => Ok(Some(level.to_string())),
-        // Claude Code's levels above the highest one ene sends.
-        "xhigh" | "max" => Ok(Some("high".to_string())),
+        level if api::EFFORT_LEVELS.contains(&level) => Ok(Some(level.to_string())),
         "default" | "inherit" => Ok(None),
         other => Err(format!(
-            "the agent's effort `{other}` is unknown: use low, medium or high"
+            "the agent's effort `{other}` is unknown: use low, medium, high, xhigh or max"
         )),
     }
 }

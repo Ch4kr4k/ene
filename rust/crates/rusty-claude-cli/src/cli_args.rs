@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use commands::{
     classify_skills_slash_command, slash_command_specs, SkillSlashDispatch, SlashCommand,
 };
+use ene_session::limits::{self, PromptLimits};
 use ene_session::{resolve_model_alias_with_config, AllowedToolSet};
 use ene_tui::args::*;
 use log::debug;
@@ -15,8 +16,25 @@ use runtime::PermissionMode;
 
 const WEB_USAGE: &str = "Usage: ene --web [--port <port>] [--host <address>] [--no-open]";
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
+    let mut limits = PromptLimits::default();
+    let action = parse_action(args, &mut limits)?;
+    match action {
+        action if limits.is_empty() => Ok(action),
+        CliAction::Prompt { .. } => Ok(CliAction::Limited {
+            limits,
+            action: Box::new(action),
+        }),
+        action @ (CliAction::Help { .. }
+        | CliAction::HelpTopic { .. }
+        | CliAction::Version { .. }) => Ok(action),
+        _ => Err("invalid_flag_value: --max-turns, --max-budget-usd and --json-schema need a one-shot prompt.\nUsage: ene -p <text> --max-turns 20".to_string()),
+    }
+}
+
+/// The action `args` ask for; the limits of a one-shot prompt go to `limits`.
+#[allow(clippy::too_many_lines)]
+fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction, String> {
     let mut model = DEFAULT_MODEL.to_string();
     // #148: when user passes --model/--model=, capture the raw input so we
     // can attribute source: "flag" later. None means no flag was supplied.
@@ -72,7 +90,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
             "--model" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| "missing_flag_value: missing value for --model.\nUsage: --model <provider/model>  e.g. --model anthropic/claude-opus-4-7".to_string())?;
+                    .ok_or_else(|| "missing_flag_value: missing value for --model.\nUsage: --model <provider/model>  e.g. --model anthropic/claude-opus-5-6".to_string())?;
                 // #468: track duplicate --model flags
                 if model_flag_raw.is_some() {
                     push_duplicate_flag(&format!(
@@ -173,10 +191,10 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
             "--reasoning-effort" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| "missing_flag_value: missing value for --reasoning-effort.\nUsage: --reasoning-effort low|medium|high".to_string())?;
-                if !matches!(value.as_str(), "low" | "medium" | "high") {
+                    .ok_or_else(|| "missing_flag_value: missing value for --reasoning-effort.\nUsage: --reasoning-effort low|medium|high|xhigh|max".to_string())?;
+                if !ene_tui::EFFORT_LEVELS.contains(&value.as_str()) {
                     return Err(format!(
-                        "invalid_flag_value: invalid value for --reasoning-effort: '{value}'.\nUsage: --reasoning-effort low|medium|high"
+                        "invalid_flag_value: invalid value for --reasoning-effort: '{value}'.\nUsage: --reasoning-effort low|medium|high|xhigh|max"
                     ));
                 }
                 reasoning_effort = Some(value.clone());
@@ -184,12 +202,45 @@ pub(crate) fn parse_args(args: &[String]) -> Result<CliAction, String> {
             }
             flag if flag.starts_with("--reasoning-effort=") => {
                 let value = &flag[19..];
-                if !matches!(value, "low" | "medium" | "high") {
+                if !ene_tui::EFFORT_LEVELS.contains(&value) {
                     return Err(format!(
-                        "invalid_flag_value: invalid value for --reasoning-effort: '{value}'.\nUsage: --reasoning-effort low|medium|high"
+                        "invalid_flag_value: invalid value for --reasoning-effort: '{value}'.\nUsage: --reasoning-effort low|medium|high|xhigh|max"
                     ));
                 }
                 reasoning_effort = Some(value.to_string());
+                index += 1;
+            }
+            "--max-turns" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    "missing_flag_value: missing value for --max-turns.\nUsage: ene -p <text> --max-turns 20".to_string()
+                })?;
+                limits.max_turns = Some(limits::parse_max_turns(value)?);
+                index += 2;
+            }
+            flag if flag.starts_with("--max-turns=") => {
+                limits.max_turns = Some(limits::parse_max_turns(&flag[12..])?);
+                index += 1;
+            }
+            "--max-budget-usd" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    "missing_flag_value: missing value for --max-budget-usd.\nUsage: ene -p <text> --max-budget-usd 0.50".to_string()
+                })?;
+                limits.max_budget_micros = Some(limits::parse_max_budget(value)?);
+                index += 2;
+            }
+            flag if flag.starts_with("--max-budget-usd=") => {
+                limits.max_budget_micros = Some(limits::parse_max_budget(&flag[17..])?);
+                index += 1;
+            }
+            "--json-schema" => {
+                let value = args.get(index + 1).ok_or_else(|| {
+                    "missing_flag_value: missing value for --json-schema.\nUsage: ene -p <text> --json-schema <schema or file>".to_string()
+                })?;
+                limits.json_schema = Some(limits::parse_json_schema(value)?);
+                index += 2;
+            }
+            flag if flag.starts_with("--json-schema=") => {
+                limits.json_schema = Some(limits::parse_json_schema(&flag[14..])?);
                 index += 1;
             }
             "--allow-broad-cwd" => {

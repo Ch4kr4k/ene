@@ -54,10 +54,39 @@ impl UsageCostEstimate {
     }
 }
 
+/// Anthropic's list prices of the models since Opus 4.6, for when the model
+/// catalog cannot say (input, output, cache write, cache read).
+fn claude_pricing(model: &str) -> Option<ModelPricing> {
+    let id = model.rsplit('/').next()?.replace('.', "-");
+    let (input, output, cache_read) = match id.as_str() {
+        "claude-fable-5-2" | "claude-mythos-5-2" => (8.0, 40.0, 0.2),
+        "claude-fable-5-1" | "claude-mythos-5-1" => (10.0, 50.0, 0.25),
+        "claude-fable-5" => (10.0, 50.0, 1.0),
+        "claude-opus-5-6" | "claude-opus-5-5" => (4.0, 20.0, 0.2),
+        "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6" => {
+            (5.0, 25.0, 0.5)
+        }
+        "claude-sonnet-5-6" | "claude-sonnet-5-5" => (2.0, 10.0, 0.1),
+        "claude-sonnet-5" => (2.0, 10.0, 0.2),
+        // Five times as much beyond 100K tokens of prompt.
+        "claude-haiku-5-5" => (0.1, 0.5, 0.01),
+        _ => return None,
+    };
+    Some(ModelPricing {
+        input_cost_per_million: input,
+        output_cost_per_million: output,
+        cache_creation_cost_per_million: input * 1.25,
+        cache_read_cost_per_million: cache_read,
+    })
+}
+
 /// Returns pricing metadata for a known model alias or family.
 #[must_use]
 pub fn pricing_for_model(model: &str) -> Option<ModelPricing> {
     let normalized = model.to_ascii_lowercase();
+    if let Some(pricing) = claude_pricing(&normalized) {
+        return Some(pricing);
+    }
     if normalized.contains("haiku") {
         return Some(ModelPricing {
             input_cost_per_million: 1.0,
@@ -300,7 +329,10 @@ mod tests {
         let haiku_cost = usage.estimate_cost_usd_with_pricing(haiku);
         let opus_cost = usage.estimate_cost_usd_with_pricing(opus);
         assert_eq!(format_usd(haiku_cost.total_cost_usd()), "$3.5000");
-        assert_eq!(format_usd(opus_cost.total_cost_usd()), "$52.5000");
+        assert_eq!(format_usd(opus_cost.total_cost_usd()), "$17.5000");
+        let newest = pricing_for_model("opencode/claude-opus-5-6").expect("opus pricing");
+        let newest_cost = usage.estimate_cost_usd_with_pricing(newest);
+        assert_eq!(format_usd(newest_cost.total_cost_usd()), "$14.0000");
     }
 
     #[test]

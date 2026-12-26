@@ -10,6 +10,7 @@ use crate::types::{InputContentBlock, MessageRequest, MessageResponse};
 
 pub mod anthropic;
 pub mod catalog;
+pub mod claude;
 pub mod hosted;
 pub mod local_window;
 pub mod openai_compat;
@@ -159,8 +160,8 @@ pub fn resolve_model_alias(model: &str) -> String {
         .find_map(|(alias, metadata)| {
             (*alias == lower).then_some(match metadata.provider {
                 ProviderKind::Anthropic => match *alias {
-                    "opus" => "claude-opus-5-5",
-                    "sonnet" => "claude-sonnet-5-5",
+                    "opus" => "claude-opus-5-6",
+                    "sonnet" => "claude-sonnet-5-6",
                     "haiku" => "claude-haiku-5-5",
                     _ => trimmed,
                 },
@@ -360,7 +361,7 @@ pub fn check_model_route(model: &str) -> Result<(), ApiError> {
         None if family => format!(
             "Use `dashscope/{resolved}` for Alibaba DashScope, or `local/{resolved}` for your local server."
         ),
-        None => "Expected provider/model (e.g., anthropic/claude-opus-4-7, local/qwen3)".to_string(),
+        None => "Expected provider/model (e.g., anthropic/claude-opus-5-6, local/qwen3)".to_string(),
     };
     Err(ApiError::UnknownModelRoute(format!(
         "invalid model syntax: '{resolved}'.\n{advice}"
@@ -377,7 +378,12 @@ pub const fn model_family_identity_for_kind(kind: ProviderKind) -> runtime::Mode
 
 #[must_use]
 pub fn model_family_identity_for(model: &str) -> runtime::ModelFamilyIdentity {
-    model_family_identity_for_kind(detect_provider_kind(model))
+    let canonical = resolve_model_alias(model);
+    // Claude through OpenCode or OpenRouter is Claude as well.
+    claude::display_name(&canonical).map_or_else(
+        || model_family_identity_for_kind(detect_provider_kind(model)),
+        runtime::ModelFamilyIdentity::Named,
+    )
 }
 
 #[must_use]
@@ -402,7 +408,12 @@ pub fn max_tokens_for_model(model: &str) -> u32 {
             });
         }
     }
-    let heuristic = if canonical.contains("opus") {
+    // Thinking counts towards the limit on the models that always think: a
+    // long step cut off at 32K ends inside its tool call.
+    let always_thinks = claude::traits(&canonical).is_some_and(|traits| traits.no_forced_tools);
+    let heuristic = if always_thinks {
+        128_000
+    } else if canonical.contains("opus") {
         32_000
     } else {
         64_000
@@ -425,8 +436,9 @@ pub fn model_token_limit(model: &str) -> Option<ModelTokenLimit> {
     let base_model = canonical.rsplit('/').next().unwrap_or(canonical.as_str());
     match base_model {
         // Current Claude models: 1M-token context, 128K output.
-        "claude-fable-5-1" | "claude-fable-5" | "claude-mythos-5-1" | "claude-opus-5-5"
-        | "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6"
+        "claude-fable-5-2" | "claude-mythos-5-2" | "claude-fable-5-1" | "claude-fable-5"
+        | "claude-mythos-5-1" | "claude-opus-5-6" | "claude-opus-5-5" | "claude-opus-5"
+        | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6" | "claude-sonnet-5-6"
         | "claude-sonnet-5-5" | "claude-sonnet-5" | "claude-sonnet-4-6" | "claude-haiku-5-5" => {
             Some(ModelTokenLimit {
                 max_output_tokens: 128_000,
@@ -740,7 +752,7 @@ mod tests {
         let openai_identity = model_family_identity_for_kind(openai);
         let xai_identity = model_family_identity_for_kind(xai);
 
-        // then: Anthropic stays Claude and OpenAI-compatible providers are generic
+        // then: Claude models go by name and OpenAI-compatible providers are generic
         assert_eq!(anthropic_identity, runtime::ModelFamilyIdentity::Claude);
         assert_eq!(openai_identity, runtime::ModelFamilyIdentity::Generic);
         assert_eq!(xai_identity, runtime::ModelFamilyIdentity::Generic);
@@ -758,8 +770,15 @@ mod tests {
         let openai_identity = model_family_identity_for(openai_model);
         let xai_identity = model_family_identity_for(xai_model);
 
-        // then: Anthropic stays Claude and OpenAI-compatible providers are generic
-        assert_eq!(claude_identity, runtime::ModelFamilyIdentity::Claude);
+        // then: Claude models go by name and OpenAI-compatible providers are generic
+        assert_eq!(
+            claude_identity,
+            runtime::ModelFamilyIdentity::Named("Claude Opus 4.6")
+        );
+        assert_eq!(
+            model_family_identity_for("opencode/claude-opus-5-6"),
+            runtime::ModelFamilyIdentity::Named("Claude Opus 5.6")
+        );
         assert_eq!(openai_identity, runtime::ModelFamilyIdentity::Generic);
         assert_eq!(xai_identity, runtime::ModelFamilyIdentity::Generic);
     }
@@ -876,7 +895,8 @@ mod tests {
 
     #[test]
     fn keeps_existing_max_token_heuristic() {
-        assert_eq!(max_tokens_for_model("opus"), 32_000);
+        assert_eq!(max_tokens_for_model("opus"), 128_000);
+        assert_eq!(max_tokens_for_model("claude-opus-4-7"), 32_000);
         assert_eq!(max_tokens_for_model("grok-3"), 64_000);
         assert_eq!(max_tokens_for_model("gpt-5.4"), 64_000);
     }

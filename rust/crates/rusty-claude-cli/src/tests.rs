@@ -151,7 +151,7 @@ fn parses_bare_prompt_and_json_output_flag() {
         parse_args(&args).expect("args should parse"),
         CliAction::Prompt {
             prompt: "explain this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
+            model: "anthropic/claude-opus-5-6".to_string(),
             output_format: CliOutputFormat::Json,
             allowed_tools: None,
             permission_mode: PermissionMode::WorkspaceWrite,
@@ -304,7 +304,7 @@ fn resolves_model_aliases_in_args() {
         parse_args(&args).expect("args should parse"),
         CliAction::Prompt {
             prompt: "explain this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
+            model: "anthropic/claude-opus-5-6".to_string(),
             output_format: CliOutputFormat::Text,
             allowed_tools: None,
             permission_mode: PermissionMode::WorkspaceWrite,
@@ -820,7 +820,7 @@ fn login_and_logout_subcommands_point_to_the_repl_commands() {
             ..
         } => {
             assert_eq!(
-                model, "anthropic/claude-sonnet-4-6",
+                model, "anthropic/claude-sonnet-5-6",
                 "sonnet alias should resolve"
             );
             assert_eq!(
@@ -1375,7 +1375,7 @@ fn multi_word_prompt_still_uses_shorthand_prompt_mode() {
         .expect("prompt shorthand should still work"),
         CliAction::Prompt {
             prompt: "please debug this".to_string(),
-            model: "anthropic/claude-opus-4-7".to_string(),
+            model: "anthropic/claude-opus-5-6".to_string(),
             output_format: CliOutputFormat::Text,
             allowed_tools: None,
             permission_mode: default_permission_mode(),
@@ -1813,7 +1813,7 @@ fn rejects_invalid_reasoning_effort_value() {
 #[test]
 fn accepts_valid_reasoning_effort_values() {
     let _guard = env_lock();
-    for value in ["low", "medium", "high"] {
+    for value in ["low", "medium", "high", "xhigh", "max"] {
         let result = parse_args(&[
             "--reasoning-effort".to_string(),
             value.to_string(),

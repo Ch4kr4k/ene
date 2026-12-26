@@ -106,6 +106,25 @@ pub fn from_infinity(entries: &[InfinityMessage]) -> Vec<ConversationMessage> {
             Some(last) if last.role == MessageRole::Assistant => last.blocks.push(block),
             _ => messages.push(ConversationMessage::assistant(vec![block])),
         };
+    let push_calls =
+        |messages: &mut Vec<ConversationMessage>, call: &ToolCall, blocks: Vec<ContentBlock>| {
+            if !matches!(messages.last(), Some(last) if last.role == MessageRole::Assistant) {
+                messages.push(ConversationMessage::assistant(Vec::new()));
+            }
+            if let Some(last) = messages.last_mut() {
+                batch::put_calls(
+                    &mut last.blocks,
+                    blocks,
+                    &call.function.arguments,
+                    |block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    },
+                    |block| matches!(block, ContentBlock::Thinking { .. }),
+                    |text| ContentBlock::Text { text },
+                );
+            }
+        };
     for entry in entries {
         match entry {
             InfinityMessage::User { content } => match content {
@@ -133,15 +152,13 @@ pub fn from_infinity(entries: &[InfinityMessage]) -> Vec<ConversationMessage> {
                     }
                 }
                 AssistantContent::ToolCall(call) => {
-                    for block in call_blocks(call, &mut names, &mut batches) {
-                        push_assistant(&mut messages, block);
-                    }
+                    let blocks = call_blocks(call, &mut names, &mut batches);
+                    push_calls(&mut messages, call, blocks);
                 }
             },
             InfinityMessage::ToolCall { call, .. } => {
-                for block in call_blocks(call, &mut names, &mut batches) {
-                    push_assistant(&mut messages, block);
-                }
+                let blocks = call_blocks(call, &mut names, &mut batches);
+                push_calls(&mut messages, call, blocks);
             }
             InfinityMessage::ToolResult { result, .. } => {
                 push_results(&mut messages, result, &names, &batches);

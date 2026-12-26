@@ -126,13 +126,84 @@ impl LiveCli {
         input: &str,
         output_format: CliOutputFormat,
         compact: bool,
+        schema: Option<&serde_json::Value>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        match output_format {
-            CliOutputFormat::Json if compact => self.run_prompt_compact_json(input),
-            CliOutputFormat::Text if compact => self.run_prompt_compact(input),
-            CliOutputFormat::Text => self.run_turn(input),
-            CliOutputFormat::Json => self.run_prompt_json(input),
+        match (output_format, schema) {
+            (CliOutputFormat::Json, _) if compact => self.run_prompt_compact_json(input, schema),
+            (CliOutputFormat::Json, _) => self.run_prompt_json(input, schema),
+            (CliOutputFormat::Text, Some(schema)) => self.run_prompt_schema(input, schema),
+            (CliOutputFormat::Text, None) if compact => self.run_prompt_compact(input),
+            (CliOutputFormat::Text, None) => self.run_turn(input),
         }
+    }
+
+    /// `prompt` with its context, and what `--json-schema` asks of the answer.
+    fn one_shot_prompt(&self, input: &str, schema: Option<&serde_json::Value>) -> String {
+        let prompt = self.with_context(input);
+        match schema {
+            Some(schema) => limits::ask_for_json(&prompt, schema),
+            None => prompt,
+        }
+    }
+
+    /// The JSON value the answer in `summary` holds for `--json-schema`. An
+    /// answer that does not match goes back to the model a few times.
+    fn structured_answer(
+        &mut self,
+        summary: &mut runtime::TurnSummary,
+        schema: &serde_json::Value,
+    ) -> Result<Result<serde_json::Value, String>, Box<dyn std::error::Error>> {
+        let mut tries_left = SCHEMA_RETRIES;
+        loop {
+            let problem = match limits::check_json(&final_assistant_text(summary), schema) {
+                Ok(value) => return Ok(Ok(value)),
+                Err(problem) => problem,
+            };
+            if tries_left == 0 || limits::reached().is_some() {
+                return Ok(Err(problem));
+            }
+            tries_left -= 1;
+            let mut next = self.run_quiet_turn(&limits::ask_again(&problem))?;
+            turns::prepend_run(&mut next, summary.clone());
+            *summary = next;
+        }
+    }
+
+    /// `--json-schema` with text output: only the JSON value is printed.
+    fn run_prompt_schema(
+        &mut self,
+        input: &str,
+        schema: &serde_json::Value,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let prompt = self.one_shot_prompt(input, Some(schema));
+        let (mut summary, _) = self.run_quiet_turns(&prompt)?;
+        match self.structured_answer(&mut summary, schema)? {
+            Ok(value) => {
+                println!("{value}");
+                Ok(())
+            }
+            Err(problem) => Err(Outcome::of(Some(&problem)).message.into()),
+        }
+    }
+
+    /// The turn for `prompt`, and one more each time background work it
+    /// started (shell jobs, sub-agents) reports back, as in the REPL. Also
+    /// the answers of the turns before the last.
+    fn run_quiet_turns(
+        &mut self,
+        prompt: &str,
+    ) -> Result<(runtime::TurnSummary, Vec<String>), Box<dyn std::error::Error>> {
+        let mut summary = self.run_quiet_turn(prompt)?;
+        let mut earlier_results = Vec::new();
+        let deadline = std::time::Instant::now() + background_wait_limit();
+        while limits::reached().is_none() {
+            let Some(notices) = wait_for_background_notices(deadline) else {
+                break;
+            };
+            earlier_results.push(final_assistant_text(&summary));
+            summary = self.run_quiet_turn(&Chat::with_job_notices(&notices))?;
+        }
+        Ok((summary, earlier_results))
     }
 
     /// A turn nothing is drawn of; with `--output-format stream-json` its
@@ -168,12 +239,15 @@ impl LiveCli {
     pub(crate) fn run_prompt_compact_json(
         &mut self,
         input: &str,
+        schema: Option<&serde_json::Value>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let prompt = self.with_context(input);
-        let summary = self.run_quiet_turn(&prompt)?;
-        println!(
-            "{}",
-            json!({
+        let prompt = self.one_shot_prompt(input, schema);
+        let mut summary = self.run_quiet_turn(&prompt)?;
+        let structured = match schema {
+            Some(schema) => Some(self.structured_answer(&mut summary, schema)?),
+            None => None,
+        };
+        let mut report = json!({
                 "message": final_assistant_text(&summary),
                 "compact": true,
                 "model": self.model,
@@ -183,16 +257,18 @@ impl LiveCli {
                     "cache_creation_input_tokens": summary.usage.cache_creation_input_tokens,
                     "cache_read_input_tokens": summary.usage.cache_read_input_tokens,
                 },
-            })
-        );
-        Ok(())
+        });
+        let outcome = add_outcome(&mut report, structured);
+        println!("{report}");
+        outcome
     }
 
     pub(crate) fn run_prompt_json(
         &mut self,
         input: &str,
+        schema: Option<&serde_json::Value>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let prompt = self.with_context(input);
+        let prompt = self.one_shot_prompt(input, schema);
         let stream = crate::stream_json::requested();
         if stream {
             crate::stream_json::emit(&json!({
@@ -204,16 +280,11 @@ impl LiveCli {
                 "permission_mode": self.permission_mode.as_str(),
             }));
         }
-        let mut summary = self.run_quiet_turn(&prompt)?;
-        // Background work the turn started (shell jobs, sub-agents) reports
-        // back with a notice; each one starts another turn, as in the REPL.
-        // The answers of the turns before the last are `earlier_results`.
-        let mut earlier_results = Vec::new();
-        let deadline = std::time::Instant::now() + background_wait_limit();
-        while let Some(notices) = wait_for_background_notices(deadline) {
-            earlier_results.push(final_assistant_text(&summary));
-            summary = self.run_quiet_turn(&Chat::with_job_notices(&notices))?;
-        }
+        let (mut summary, earlier_results) = self.run_quiet_turns(&prompt)?;
+        let structured = match schema {
+            Some(schema) => Some(self.structured_answer(&mut summary, schema)?),
+            None => None,
+        };
         let mut report = json!({
             "message": final_assistant_text(&summary),
             "earlier_results": earlier_results,
@@ -241,8 +312,9 @@ impl LiveCli {
             report["result"] = report["message"].clone();
             report["session_id"] = json!(self.session.id);
         }
+        let outcome = add_outcome(&mut report, structured);
         println!("{report}");
-        Ok(())
+        outcome
     }
 
     pub(crate) fn compact(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -363,6 +435,71 @@ impl LiveCli {
         println!("{}", format_issue_report(context));
         Ok(())
     }
+}
+
+/// How often an answer that does not match `--json-schema` goes back.
+const SCHEMA_RETRIES: usize = 3;
+
+/// A failure the JSON report on stdout already describes: ene exits with
+/// code 1 and prints nothing more.
+#[derive(Debug)]
+pub(crate) struct ReportedFailure(String);
+
+impl std::fmt::Display for ReportedFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ReportedFailure {}
+
+/// Why a prompt that ran did not succeed.
+struct Outcome {
+    subtype: &'static str,
+    message: String,
+}
+
+impl Outcome {
+    /// A reached limit explains a missing answer, so it comes first.
+    fn of(problem: Option<&str>) -> Self {
+        limits::reached().map_or_else(
+            || Self {
+                subtype: "error_max_structured_output_retries",
+                message: format!(
+                    "json_schema_mismatch: the answer does not match --json-schema: {}",
+                    problem.unwrap_or_default()
+                ),
+            },
+            |limit| Self {
+                subtype: limit.subtype(),
+                message: limit.to_string(),
+            },
+        )
+    }
+}
+
+/// Adds to a JSON report what `--json-schema` and the limits came to.
+fn add_outcome(
+    report: &mut serde_json::Value,
+    structured: Option<Result<serde_json::Value, String>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(spent) = limits::spent() {
+        report["budget_spent_usd"] = json!(spent);
+    }
+    let mut problem = None;
+    match structured {
+        Some(Ok(value)) => report["structured_output"] = value,
+        Some(Err(reason)) => problem = Some(reason),
+        None => {}
+    }
+    if problem.is_none() && limits::reached().is_none() {
+        return Ok(());
+    }
+    let outcome = Outcome::of(problem.as_deref());
+    report["subtype"] = json!(outcome.subtype);
+    report["is_error"] = json!(true);
+    report["error"] = json!(outcome.message);
+    Err(Box::new(ReportedFailure(outcome.message)))
 }
 
 /// How long `-p` waits for background work to report back:

@@ -585,19 +585,16 @@ fn merge_prompt_with_stdin_returns_pipe_when_prompt_is_empty() {
 
 #[test]
 fn resolves_known_model_aliases() {
-    assert_eq!(resolve_model_alias("opus"), "anthropic/claude-opus-4-7");
-    assert_eq!(resolve_model_alias("sonnet"), "anthropic/claude-sonnet-4-6");
-    assert_eq!(
-        resolve_model_alias("haiku"),
-        "anthropic/claude-haiku-4-5-20251213"
-    );
+    assert_eq!(resolve_model_alias("opus"), "anthropic/claude-opus-5-6");
+    assert_eq!(resolve_model_alias("sonnet"), "anthropic/claude-sonnet-5-6");
+    assert_eq!(resolve_model_alias("haiku"), "anthropic/claude-haiku-5-5");
     assert_eq!(resolve_model_alias("claude-opus"), "claude-opus");
 }
 
 #[test]
 fn default_model_alias_uses_anthropic_routing_prefix() {
-    assert_eq!(DEFAULT_MODEL, "anthropic/claude-opus-4-7");
-    assert_eq!(resolve_model_alias("opus"), "anthropic/claude-opus-4-7");
+    assert_eq!(DEFAULT_MODEL, "anthropic/claude-opus-5-6");
+    assert_eq!(resolve_model_alias("opus"), "anthropic/claude-opus-5-6");
 }
 
 /// The user approving `cwd`'s project config files with `ene trust`, for
@@ -655,10 +652,10 @@ fn user_defined_aliases_resolve_before_provider_dispatch() {
 
     // then
     assert_eq!(direct, "anthropic/claude-haiku-4-5-20251213");
-    assert_eq!(chained, "anthropic/claude-opus-4-7");
+    assert_eq!(chained, "anthropic/claude-opus-5-6");
     assert_eq!(cross_provider, "grok-3-mini");
     assert_eq!(unknown, "unknown-model");
-    assert_eq!(builtin, "anthropic/claude-haiku-4-5-20251213");
+    assert_eq!(builtin, "anthropic/claude-haiku-5-5");
 }
 
 #[test]
@@ -1498,7 +1495,7 @@ fn completion_candidates_include_workflow_shortcuts_and_dynamic_sessions() {
         vec!["session-old".to_string()],
     );
 
-    assert!(completions.contains(&"/model anthropic/claude-sonnet-4-6".to_string()));
+    assert!(completions.contains(&"/model anthropic/claude-sonnet-5-6".to_string()));
     assert!(completions.contains(&"/permissions workspace-write".to_string()));
     assert!(completions.contains(&"/session list".to_string()));
     assert!(completions.contains(&"/session switch session-current".to_string()));
@@ -1574,7 +1571,7 @@ fn resolve_repl_model_falls_back_to_anthropic_model_env_when_default() {
     let resolved = with_current_dir(&root, || resolve_repl_model(DEFAULT_MODEL.to_string()))
         .expect("env model should resolve");
 
-    assert_eq!(resolved, "anthropic/claude-sonnet-4-6");
+    assert_eq!(resolved, "anthropic/claude-sonnet-5-6");
 
     std::env::remove_var("ANTHROPIC_MODEL");
     std::env::remove_var("ENE_CONFIG_HOME");

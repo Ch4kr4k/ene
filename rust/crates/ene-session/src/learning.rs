@@ -161,6 +161,9 @@ type Work = (Option<Claim>, ReviewJob, Vec<ConversationMessage>, bool);
 /// Runs a review on a thread of its own; false when one is running or
 /// nothing was sent to a model yet. `work` is made on the thread.
 fn launch(work: impl FnOnce() -> Work + Send + 'static) -> bool {
+    if crate::limits::reached().is_some() {
+        return false;
+    }
     let Some((client, request)) = crate::SIDE_CONTEXT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

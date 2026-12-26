@@ -33,6 +33,9 @@ pub const BATCH_TOOL: &str = "parallel_tools";
 /// Key of the batch result object.
 const RESULTS_KEY: &str = "parallel_tools_results";
 
+/// Key of the order the reply's blocks came in, in a batch call.
+const ORDER_KEY: &str = "order";
+
 /// Tools that may run at the same time as each other: they only read.
 pub const PARALLEL_SAFE: &[&str] = &[
     "read_file",
@@ -85,6 +88,73 @@ pub fn pack(mut calls: Vec<ToolCall>) -> Option<ToolCall> {
     }
 }
 
+/// A block of a reply, in the order the model wrote them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// Text of this many bytes.
+    Text(usize),
+    Thinking,
+    Call,
+}
+
+/// [`pack`], with the reply's `order` kept in the batch. The calls are held
+/// back until the reply ends, so what the model wrote between two of them
+/// would come back to it in front of both. Claude signs its thinking for the
+/// exact blocks before it, and refuses a conversation that has them moved.
+#[must_use]
+pub fn pack_in_order(calls: Vec<ToolCall>, order: &[Block]) -> Option<ToolCall> {
+    let mut packed = pack(calls)?;
+    if packed.function.name == BATCH_TOOL {
+        packed.function.arguments[ORDER_KEY] = order
+            .iter()
+            .map(|block| match block {
+                Block::Text(bytes) => json!(bytes),
+                Block::Thinking => json!("thinking"),
+                Block::Call => json!("call"),
+            })
+            .collect();
+    }
+    Some(packed)
+}
+
+/// Adds a batch's `calls` to the reply's `blocks` (its text and thinking),
+/// each at the place it had when the batch kept the reply's order, else at
+/// the end.
+pub fn put_calls<B: Clone>(
+    blocks: &mut Vec<B>,
+    calls: Vec<B>,
+    arguments: &Value,
+    text_of: impl Fn(&B) -> Option<&str>,
+    is_thinking: impl Fn(&B) -> bool,
+    to_text: impl Fn(String) -> B,
+) {
+    let ordered = arguments[ORDER_KEY].as_array().and_then(|order| {
+        let text = blocks.iter().filter_map(&text_of).collect::<String>();
+        let mut thinking = blocks.iter().filter(|block| is_thinking(block)).cloned();
+        let mut calls = calls.iter().cloned();
+        let (mut placed, mut at) = (Vec::new(), 0);
+        for block in order {
+            placed.push(match block.as_str() {
+                Some("thinking") => thinking.next()?,
+                Some(_) => calls.next()?,
+                None => {
+                    let end = at + usize::try_from(block.as_u64()?).ok()?;
+                    let part = text.get(at..end)?.to_string();
+                    at = end;
+                    to_text(part)
+                }
+            });
+        }
+        // Something was changed or left out since: the order no longer fits.
+        let all_placed = at == text.len() && thinking.next().is_none() && calls.next().is_none();
+        all_placed.then_some(placed)
+    });
+    match ordered {
+        Some(ordered) => *blocks = ordered,
+        None => blocks.extend(calls),
+    }
+}
+
 /// The calls a [`BATCH_TOOL`] call carries.
 #[must_use]
 pub fn unpack_calls(arguments: &Value) -> Vec<InnerCall> {
@@ -109,7 +179,16 @@ pub fn encode_results(results: &[InnerResult]) -> String {
     let results = results
         .iter()
         .map(|result| {
-            json!({ "id": result.id, "output": result.output, "is_error": result.is_error })
+            // An error is told by this prefix once the turn is over and the
+            // session keeps the results one by one. With it from the start,
+            // the model is shown the same text in every later request.
+            let prefixed = result.output.starts_with("Error:");
+            let output = if result.is_error && !prefixed {
+                format!("Error: {}", result.output)
+            } else {
+                result.output.clone()
+            };
+            json!({ "id": result.id, "output": output, "is_error": result.is_error || prefixed })
         })
         .collect::<Vec<_>>();
     json!({ RESULTS_KEY: results }).to_string()
@@ -320,6 +399,57 @@ mod tests {
         let calls = unpack_calls(&packed.function.arguments);
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[1].name, "bash");
+    }
+
+    #[test]
+    fn calls_go_back_between_the_thinking_around_them() {
+        let calls = vec![
+            ToolCall::new("a", "read_file", json!({ "path": "x" })),
+            ToolCall::new("b", "bash", json!({ "command": "ls" })),
+        ];
+        let order = [
+            Block::Thinking,
+            Block::Text(3),
+            Block::Call,
+            Block::Text(4),
+            Block::Thinking,
+            Block::Call,
+        ];
+        let packed = pack_in_order(calls, &order).expect("packed");
+        // Blocks as strings: "?…" is thinking, "!…" a call, the rest text.
+        let put = |blocks: &[&str]| {
+            let mut blocks = blocks.iter().map(ToString::to_string).collect::<Vec<_>>();
+            put_calls(
+                &mut blocks,
+                vec!["!a".to_string(), "!b".to_string()],
+                &packed.function.arguments,
+                |block| (!block.starts_with(['?', '!'])).then_some(block.as_str()),
+                |block| block.starts_with('?'),
+                |text| text,
+            );
+            blocks
+        };
+        // Infinity runs the text around a held-back call together.
+        assert_eq!(
+            put(&["?1", "é.then", "?2"]),
+            ["?1", "é.", "!a", "then", "?2", "!b"]
+        );
+        // Text rewritten since no longer fits: the calls go last.
+        assert_eq!(
+            put(&["?1", "other", "?2"]),
+            ["?1", "other", "?2", "!a", "!b"]
+        );
+    }
+
+    #[test]
+    fn a_failed_call_reads_the_same_in_every_request() {
+        let encoded = encode_results(&[InnerResult {
+            id: "a".into(),
+            output: "no such file".into(),
+            is_error: true,
+        }]);
+        let decoded = decode_results(&encoded, &["a".to_string()]);
+        assert_eq!(decoded[0].output, "Error: no such file");
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub fn start() {
     api::set_usage_hook(|model, usage| {
         // Counting must never get in the way of the work.
         let _ = append(&path(), model, usage);
+        crate::limits::note_usage(model, usage);
     });
 }
 

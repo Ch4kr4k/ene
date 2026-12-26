@@ -180,7 +180,12 @@ impl Chat {
         Ok(())
     }
 
+    /// By the user, or by a limit of the run (`--max-turns`): either way
+    /// ene adds no rounds of its own to it.
     pub fn last_turn_was_stopped(&self) -> bool {
+        if crate::limits::reached().is_some() {
+            return true;
+        }
         self.runtime
             .session()
             .messages

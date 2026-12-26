@@ -23,6 +23,7 @@ pub mod config;
 pub mod cost;
 pub mod front_end;
 pub mod learning;
+pub mod limits;
 pub mod mcp_state;
 pub mod model_routing;
 pub mod output_style;

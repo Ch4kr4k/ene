@@ -312,6 +312,9 @@ impl Chat {
     ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
         let mut summary = self.run_engine_turn_quiet(input, watch)?;
         for round in 0..runtime::MAX_STOP_HOOK_ROUNDS {
+            if crate::limits::reached().is_some() {
+                break;
+            }
             let Some(reason) = self.stop_hook(round > 0, None) else {
                 break;
             };

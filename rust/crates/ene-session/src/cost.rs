@@ -36,6 +36,17 @@ impl Price {
         }
     }
 
+    /// Dollars `usage` comes to at the list price, also when a plan pays for
+    /// it: what a spending limit counts. `None` when the price is not known.
+    pub fn list_dollars(self, usage: TokenUsage) -> Option<f64> {
+        match self {
+            Self::Local => Some(0.0),
+            Self::Plan(price) => price.map(|price| total(usage, price)),
+            Self::Tokens(price) => Some(total(usage, price)),
+            Self::Unknown => None,
+        }
+    }
+
     pub fn describe(self, usage: TokenUsage) -> String {
         match self {
             Self::Local => "free (local model)".to_string(),
@@ -108,6 +119,9 @@ mod tests {
         assert_eq!(Price::Local.describe(USAGE), "free (local model)");
         assert_eq!(Price::Tokens(PRICE).describe(USAGE), "$5.1000");
         assert_eq!(Price::Plan(Some(PRICE)).dollars(USAGE), Some(0.0));
+        let listed = Price::Plan(Some(PRICE)).list_dollars(USAGE).unwrap();
+        assert!((listed - 5.1).abs() < 1e-9);
+        assert_eq!(Price::Plan(None).list_dollars(USAGE), None);
         assert_eq!(
             Price::Plan(Some(PRICE)).describe(USAGE),
             "included in your OpenCode Go plan ($5.1000 at the list price)"

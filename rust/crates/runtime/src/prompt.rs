@@ -41,8 +41,8 @@ impl From<ConfigError> for PromptBuildError {
 
 /// Marker separating static prompt scaffolding from dynamic runtime context.
 pub const SYSTEM_PROMPT_DYNAMIC_BOUNDARY: &str = "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__";
-/// Human-readable default frontier model name embedded into generated prompts.
-pub const FRONTIER_MODEL_NAME: &str = "Claude Opus 4.6";
+/// What a Claude model is called in prompts when its own name is not known.
+pub const FRONTIER_MODEL_NAME: &str = "Claude";
 /// AGENTS.md is where a small local model learns what it would otherwise
 /// guess (distro, package manager, WM); a 4k cap cut most of a typical one.
 const MAX_INSTRUCTION_FILE_CHARS: usize = 16_000;
@@ -59,6 +59,8 @@ const MAX_GIT_STATUS_LINES: usize = 40;
 pub enum ModelFamilyIdentity {
     #[default]
     Claude,
+    /// A Claude model by name (`Claude Opus 5.6`).
+    Named(&'static str),
     Generic,
 }
 
@@ -67,6 +69,7 @@ impl ModelFamilyIdentity {
     pub const fn family_label(self) -> &'static str {
         match self {
             Self::Claude => FRONTIER_MODEL_NAME,
+            Self::Named(name) => name,
             Self::Generic => "an AI assistant",
         }
     }
@@ -1969,7 +1972,7 @@ mod tests {
             .render();
 
         // then: the Claude model family label is preserved by default
-        assert!(prompt.contains("Model family: Claude Opus 4.6"));
+        assert!(prompt.contains("Model family: Claude\n"));
     }
 
     #[test]
@@ -1992,9 +1995,9 @@ mod tests {
             .find(|line| line.contains("Model family:"))
             .expect("model family line should render");
 
-        // then: the model family line is neutral and excludes Claude Opus 4.6
+        // then: the model family line is neutral and does not name Claude
         assert_eq!(model_family_line, " - Model family: an AI assistant");
-        assert!(!model_family_line.contains("Claude Opus 4.6"));
+        assert!(!model_family_line.contains("Claude"));
     }
 
     #[test]

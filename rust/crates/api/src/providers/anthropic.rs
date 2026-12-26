@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -125,6 +125,21 @@ pub struct AnthropicClient {
     session_tracer: Option<SessionTracer>,
     prompt_cache: Option<PromptCache>,
     last_prompt_cache_record: Arc<Mutex<Option<PromptCacheRecord>>>,
+    /// The API refused thinking because the conversation before it changed
+    /// (ene rebuilt the system prompt, compacted, left out an old image).
+    /// Every later request of this client has such thinking left out.
+    history_edited: Arc<AtomicBool>,
+    /// Requests go through `OpenCode`.
+    opencode: Option<OpenCodeAccess>,
+}
+
+/// How `OpenCode` is told who asks.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenCodeAccess {
+    /// Send the saved account's token instead of the client's own auth.
+    pub account: bool,
+    /// The conversation, which it routes and caches by.
+    pub session_id: Option<String>,
 }
 
 impl AnthropicClient {
@@ -141,6 +156,8 @@ impl AnthropicClient {
             session_tracer: None,
             prompt_cache: None,
             last_prompt_cache_record: Arc::new(Mutex::new(None)),
+            history_edited: Arc::new(AtomicBool::new(false)),
+            opencode: None,
         }
     }
 
@@ -157,11 +174,26 @@ impl AnthropicClient {
             session_tracer: None,
             prompt_cache: None,
             last_prompt_cache_record: Arc::new(Mutex::new(None)),
+            history_edited: Arc::new(AtomicBool::new(false)),
+            opencode: None,
         }
     }
 
     pub fn from_env() -> Result<Self, ApiError> {
         Ok(Self::from_auth(AuthSource::from_env_or_saved()?).with_base_url(read_base_url()))
+    }
+
+    /// Sends requests through `OpenCode`. `history_edited` is kept by the
+    /// caller, which makes a client per request.
+    #[must_use]
+    pub(crate) fn through_opencode(
+        mut self,
+        access: OpenCodeAccess,
+        history_edited: Arc<AtomicBool>,
+    ) -> Self {
+        self.opencode = Some(access);
+        self.history_edited = history_edited;
+        self
     }
 
     #[must_use]
@@ -322,6 +354,11 @@ impl AnthropicClient {
         if response.request_id.is_none() {
             response.request_id = request_id;
         }
+        refused(
+            &request.model,
+            response.stop_reason.as_deref(),
+            response.stop_details.as_ref(),
+        )?;
 
         if let Some(prompt_cache) = &self.prompt_cache {
             let record = prompt_cache.record_response(&request, &response);
@@ -450,6 +487,16 @@ impl AnthropicClient {
                         self.record_request_failure(attempts, &error);
                         last_error = Some(error);
                     }
+                    // Sent again at once, without the thinking that no
+                    // longer fits. The flag stays on, so this happens once.
+                    Err(error)
+                        if super::claude::is_edited_history_error(&error.to_string())
+                            && !self.history_edited.swap(true, Ordering::Relaxed) =>
+                    {
+                        self.record_request_failure(attempts, &error);
+                        attempts -= 1;
+                        continue;
+                    }
                     Err(error) => {
                         let error = enrich_bearer_auth_error(error, &self.auth);
                         self.record_request_failure(attempts, &error);
@@ -493,9 +540,30 @@ impl AnthropicClient {
         request: &MessageRequest,
     ) -> Result<reqwest::Response, ApiError> {
         let request_url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
-        let request_body = render_standard_messages_body(&self.request_profile, request)?;
-        let request_builder = self.build_request(&request_url).json(&request_body);
-        crate::http_client::send(request_builder)
+        let request_body = self.render_body(request)?;
+        self.send(self.build_request(&request_url).json(&request_body))
+            .await
+    }
+
+    fn render_body(&self, request: &MessageRequest) -> Result<Value, serde_json::Error> {
+        render_standard_messages_body(
+            &self.request_profile,
+            request,
+            self.history_edited.load(Ordering::Relaxed),
+        )
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, ApiError> {
+        let Some(access) = &self.opencode else {
+            return crate::http_client::send(request)
+                .await
+                .map_err(ApiError::from);
+        };
+        let request = super::opencode::identify(request, access.session_id.as_deref());
+        if access.account {
+            return super::opencode::send_with_account(request).await;
+        }
+        crate::http_client::send(request)
             .await
             .map_err(ApiError::from)
     }
@@ -506,7 +574,19 @@ impl AnthropicClient {
             .post(request_url)
             .header("content-type", "application/json");
         let mut request_builder = self.auth.apply(request_builder);
-        for (header_name, header_value) in self.request_profile.header_pairs() {
+        let profile = if self.history_edited.load(Ordering::Relaxed) {
+            self.request_profile
+                .clone()
+                .with_beta(super::claude::THINKING_BINDING_BETA)
+        } else {
+            self.request_profile.clone()
+        };
+        for (header_name, header_value) in profile.header_pairs() {
+            // `identify` names ene to OpenCode; a second value would be sent
+            // next to it.
+            if self.opencode.is_some() && header_name == "user-agent" {
+                continue;
+            }
             request_builder = request_builder.header(header_name, header_value);
         }
         for (header_name, header_value) in crate::custom_headers::helper_headers() {
@@ -564,11 +644,10 @@ impl AnthropicClient {
             "{}/v1/messages/count_tokens",
             self.base_url.trim_end_matches('/')
         );
-        let request_body = render_standard_messages_body(&self.request_profile, request)?;
-        let count = self.build_request(&request_url).json(&request_body);
-        let response = crate::http_client::send(count)
-            .await
-            .map_err(ApiError::from)?;
+        let request_body = self.render_body(request)?;
+        let response = self
+            .send(self.build_request(&request_url).json(&request_body))
+            .await?;
 
         let response = expect_success(response).await?;
         let body = response.text().await.map_err(ApiError::from)?;
@@ -849,6 +928,13 @@ impl MessageStream {
         loop {
             if let Some(event) = self.pending.pop_front() {
                 self.observe_event(&event);
+                if let StreamEvent::MessageDelta(MessageDeltaEvent { delta, .. }) = &event {
+                    refused(
+                        &self.request.model,
+                        delta.stop_reason.as_deref(),
+                        delta.stop_details.as_ref(),
+                    )?;
+                }
                 return Ok(Some(event));
             }
 
@@ -892,6 +978,29 @@ impl MessageStream {
             _ => {}
         }
     }
+}
+
+/// An error when Claude's safety classifiers stopped the reply. It comes as
+/// a success with little or no text, which looked like an empty reply: ene
+/// asked again (and was refused again) and then said nothing.
+fn refused(
+    model: &str,
+    stop_reason: Option<&str>,
+    stop_details: Option<&Value>,
+) -> Result<(), ApiError> {
+    if stop_reason != Some("refusal") {
+        return Ok(());
+    }
+    let detail = |key: &str| {
+        stop_details
+            .and_then(|details| details[key].as_str())
+            .map(str::to_owned)
+    };
+    Err(ApiError::Refused {
+        model: model.to_string(),
+        category: detail("category"),
+        explanation: detail("explanation"),
+    })
 }
 
 async fn expect_success(response: reqwest::Response) -> Result<reqwest::Response, ApiError> {
@@ -1050,18 +1159,23 @@ fn enrich_bearer_auth_error(error: ApiError, auth: &AuthSource) -> ApiError {
 }
 
 fn anthropic_wire_model(model: &str) -> &str {
-    model.strip_prefix("anthropic/").unwrap_or(model)
+    ["anthropic/", "opencode/", "opencode-go/"]
+        .iter()
+        .find_map(|prefix| model.strip_prefix(prefix))
+        .unwrap_or(model)
 }
 
 fn render_standard_messages_body(
     request_profile: &AnthropicRequestProfile,
     request: &MessageRequest,
+    drop_edited_thinking: bool,
 ) -> Result<Value, serde_json::Error> {
     let mut wire_request = request.clone();
     wire_request.model = anthropic_wire_model(&request.model).to_string();
     keep_own_thinking(&mut wire_request.messages);
     let mut body = request_profile.render_json_body(&wire_request)?;
     strip_unsupported_beta_body_fields(&mut body);
+    super::claude::fit_body(&mut body, &wire_request.model, drop_edited_thinking);
     add_cache_breakpoints(&mut body);
     Ok(body)
 }
@@ -1073,7 +1187,7 @@ fn render_standard_messages_body(
 /// two newest user messages. The older of those is where the last request's
 /// entry ends, the newer one writes the entry the next request reads.
 fn add_cache_breakpoints(body: &mut Value) {
-    let marker = serde_json::json!({"type": "ephemeral"});
+    let marker = cache_marker(std::env::var("ENE_PROMPT_CACHE_TTL").ok().as_deref());
     if let Some(system) = body.get_mut("system") {
         // Only a block can be marked, and an empty one is refused.
         if let Some(text) = system.as_str().filter(|text| !text.trim().is_empty()) {
@@ -1097,6 +1211,15 @@ fn add_cache_breakpoints(body: &mut Value) {
         })
         .take(2)
         .for_each(|block| block["cache_control"] = marker.clone());
+}
+
+/// The cache keeps a prompt for five minutes after its last use, or for an
+/// hour with `ENE_PROMPT_CACHE_TTL=1h` (writing it then costs more).
+fn cache_marker(ttl: Option<&str>) -> Value {
+    match ttl.map(str::trim) {
+        Some("1h") => serde_json::json!({"type": "ephemeral", "ttl": "1h"}),
+        _ => serde_json::json!({"type": "ephemeral"}),
+    }
 }
 
 /// Thinking and empty text cannot carry a cache mark.
@@ -1588,6 +1711,13 @@ mod tests {
     }
 
     #[test]
+    fn the_cache_can_be_kept_for_an_hour() {
+        assert_eq!(super::cache_marker(Some("1h"))["ttl"], "1h");
+        assert!(super::cache_marker(None).get("ttl").is_none());
+        assert!(super::cache_marker(Some("2 weeks")).get("ttl").is_none());
+    }
+
+    #[test]
     fn reasoning_effort_is_sent_as_output_config_effort() {
         let mut body = serde_json::json!({
             "model": "claude-opus-5-5",
@@ -1746,8 +1876,9 @@ mod tests {
             ..Default::default()
         };
 
-        let rendered = super::render_standard_messages_body(client.request_profile(), &request)
-            .expect("body should render");
+        let rendered =
+            super::render_standard_messages_body(client.request_profile(), &request, false)
+                .expect("body should render");
 
         assert_eq!(rendered["model"], serde_json::json!("claude-opus-4-6"));
         assert!(rendered.get("betas").is_none());
@@ -1768,7 +1899,7 @@ mod tests {
             }]),
             ..Default::default()
         };
-        super::render_standard_messages_body(client.request_profile(), &request)
+        super::render_standard_messages_body(client.request_profile(), &request, false)
             .expect("body should render")
     }
 
@@ -1870,7 +2001,7 @@ mod tests {
             system: Some(String::new()),
             ..Default::default()
         };
-        let body = super::render_standard_messages_body(client.request_profile(), &request)
+        let body = super::render_standard_messages_body(client.request_profile(), &request, false)
             .expect("body should render");
         assert_eq!(marks(&body), 0);
     }

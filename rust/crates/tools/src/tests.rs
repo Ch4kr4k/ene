@@ -4408,7 +4408,7 @@ fn an_agents_mode_and_effort_are_read_and_checked() {
     );
     assert!(agent_permission_mode("readonly").is_err());
     assert_eq!(agent_effort("Low"), Ok(Some("low".to_string())));
-    assert_eq!(agent_effort("max"), Ok(Some("high".to_string())));
+    assert_eq!(agent_effort("max"), Ok(Some("max".to_string())));
     assert!(agent_effort("lots").is_err());
 }
 

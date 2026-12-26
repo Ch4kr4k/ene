@@ -82,6 +82,10 @@ struct Seen {
     text: String,
     thinking: String,
     calls: Vec<ToolCall>,
+    /// The reply's blocks as they came.
+    order: Vec<batch::Block>,
+    /// Some of its thinking is signed for the blocks before it.
+    signed: bool,
     /// Any text, thinking or call came through.
     content: bool,
     /// Text plus thinking length at the last mid-stream loop check.
@@ -97,6 +101,16 @@ struct Seen {
 const LOOP_CHECK_EVERY_CHARS: usize = 2_000;
 
 impl Seen {
+    fn note_text(&mut self, text: &str) {
+        self.content |= !text.is_empty();
+        self.text.push_str(text);
+        match self.order.last_mut() {
+            Some(batch::Block::Text(bytes)) => *bytes += text.len(),
+            _ if text.is_empty() => {}
+            _ => self.order.push(batch::Block::Text(text.len())),
+        }
+    }
+
     /// Whether the reply streamed so far is a runaway loop, in its text or
     /// in its thinking; checked every [`LOOP_CHECK_EVERY_CHARS`].
     fn is_looping(&mut self) -> bool {
@@ -166,6 +180,7 @@ pub fn reply_stream(inner: ModelStream, context: ReplyContext) -> ModelStream {
                     }
                     state.seen.content = true;
                     state.seen.calls.push(call);
+                    state.seen.order.push(batch::Block::Call);
                 }
                 Some(Ok(StreamChunk::Final(final_response))) => {
                     finish(&mut state.seen, &state.context, &mut state.pending);
@@ -181,16 +196,18 @@ pub fn reply_stream(inner: ModelStream, context: ReplyContext) -> ModelStream {
                 }
                 Some(Ok(chunk)) => {
                     match &chunk {
-                        StreamChunk::Text(text) => {
-                            state.seen.content |= !text.is_empty();
-                            state.seen.text.push_str(text);
-                        }
+                        StreamChunk::Text(text) => state.seen.note_text(text),
                         StreamChunk::ReasoningDelta { text, .. } => {
                             state.seen.content |= !text.is_empty();
                             state.seen.thinking.push_str(text);
                         }
                         StreamChunk::Reasoning(reasoning) => {
                             state.seen.content = true;
+                            state.seen.order.push(batch::Block::Thinking);
+                            state.seen.signed |=
+                                reasoning.first_signature().is_some_and(|signature| {
+                                    !crate::provider::is_for_this_turn_only(signature)
+                                });
                             if state.seen.thinking.is_empty() {
                                 state
                                     .seen
@@ -243,6 +260,13 @@ fn finish(
             .is_some_and(|call| lock(&context.flags.malformed_calls).contains(&call.id));
     if dropped_cut_off_call {
         calls.pop();
+        if let Some(at) = seen
+            .order
+            .iter()
+            .rposition(|block| *block == batch::Block::Call)
+        {
+            seen.order.remove(at);
+        }
     }
     // A local server whose tool-call parser missed the model's format
     // hands the calls over as text: run them as the calls they are.
@@ -293,7 +317,12 @@ fn finish(
             },
         );
     }
-    pending.extend(batch::pack(calls).map(|call| Ok(StreamChunk::ToolCall(call))));
+    let packed = if seen.signed {
+        batch::pack_in_order(calls, &seen.order)
+    } else {
+        batch::pack(calls)
+    };
+    pending.extend(packed.map(|call| Ok(StreamChunk::ToolCall(call))));
 }
 
 fn note_rewrite(rewrites: &Rewrites, text: &str, replacement: String) {

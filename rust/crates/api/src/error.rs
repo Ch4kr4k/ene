@@ -72,6 +72,13 @@ pub enum ApiError {
         last_error: Box<ApiError>,
     },
     InvalidSseFrame(&'static str),
+    /// The model's safety classifiers stopped the reply.
+    Refused {
+        model: String,
+        /// `cyber`, `bio`, … when the API says.
+        category: Option<String>,
+        explanation: Option<String>,
+    },
     BackoffOverflow {
         attempt: u32,
         base_delay: Duration,
@@ -168,6 +175,7 @@ impl ApiError {
             | Self::Io(_)
             | Self::Json { .. }
             | Self::InvalidSseFrame(_)
+            | Self::Refused { .. }
             | Self::BackoffOverflow { .. }
             | Self::RequestBodySizeExceeded { .. } => false,
         }
@@ -188,6 +196,7 @@ impl ApiError {
             | Self::Io(_)
             | Self::Json { .. }
             | Self::InvalidSseFrame(_)
+            | Self::Refused { .. }
             | Self::BackoffOverflow { .. }
             | Self::RequestBodySizeExceeded { .. } => None,
         }
@@ -210,9 +219,10 @@ impl ApiError {
             Self::Api { status, .. } if status.as_u16() == 429 => "provider_rate_limit",
             Self::Api { .. } if self.is_generic_fatal_wrapper() => "provider_internal",
             Self::Api { .. } => "provider_error",
-            Self::Http(_) | Self::InvalidSseFrame(_) | Self::BackoffOverflow { .. } => {
-                "provider_transport"
-            }
+            Self::Http(_)
+            | Self::InvalidSseFrame(_)
+            | Self::Refused { .. }
+            | Self::BackoffOverflow { .. } => "provider_transport",
             Self::InvalidApiKeyEnv(_) | Self::Io(_) | Self::Json { .. } => "runtime_io",
             Self::RequestBodySizeExceeded { .. } => "request_size",
             Self::UnknownModelRoute(_) => "invalid_model",
@@ -239,6 +249,7 @@ impl ApiError {
             | Self::Io(_)
             | Self::Json { .. }
             | Self::InvalidSseFrame(_)
+            | Self::Refused { .. }
             | Self::BackoffOverflow { .. }
             | Self::RequestBodySizeExceeded { .. } => false,
         }
@@ -270,6 +281,7 @@ impl ApiError {
             | Self::Io(_)
             | Self::Json { .. }
             | Self::InvalidSseFrame(_)
+            | Self::Refused { .. }
             | Self::BackoffOverflow { .. }
             | Self::RequestBodySizeExceeded { .. } => false,
         }
@@ -410,6 +422,23 @@ impl Display for ApiError {
                 last_error,
             } => write!(f, "api failed after {attempts} attempts: {last_error}"),
             Self::InvalidSseFrame(message) => write!(f, "invalid sse frame: {message}"),
+            Self::Refused {
+                model,
+                category,
+                explanation,
+            } => {
+                write!(f, "{model} declined this request")?;
+                if let Some(category) = category {
+                    write!(f, " (safety check: {category})")?;
+                }
+                if let Some(explanation) = explanation {
+                    write!(f, ": {explanation}")?;
+                }
+                write!(
+                    f,
+                    "\nSending it again as it is will not help: reword it (/undo takes the prompt back), or use another model (/model)."
+                )
+            }
             Self::BackoffOverflow {
                 attempt,
                 base_delay,

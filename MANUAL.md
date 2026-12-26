@@ -103,6 +103,36 @@ three days names it under the banner (its first request and age, and whether
 it stopped mid-turn) with the `/resume` line that continues it: a task started
 over with "continue from the folder" loses what the earlier session knew.
 
+#### Limits for scripts
+
+Three flags hold a one-shot prompt (`ene -p`, `ene "…"`) to limits, for
+scripts and CI:
+
+```bash
+ene -p "fix the failing test" --max-turns 30 --max-budget-usd 0.50
+ene -p "how many TODOs are there?" --json-schema '{"type":"object","required":["count"],"properties":{"count":{"type":"integer"}}}'
+```
+
+- `--max-turns N`: at most N model replies in the conversation. Sub-agents
+  have a limit of their own (`maxTurns`).
+- `--max-budget-usd AMOUNT`: ene stops once its model calls, sub-agents
+  included, have cost this much. It checks before each request and does not cut
+  off one that is running, so a run can end a little over. Prices are list
+  prices, also for models an OpenCode Go plan pays for; local models are free,
+  so this never stops them (use `--max-turns`). A model without a known price
+  is refused. What other programs spend (`ExternalAgent`, image generation) is
+  not counted.
+- `--json-schema SCHEMA`: the answer is JSON that matches the schema (the JSON
+  itself, or a file). With text output only that value is printed; with
+  `--output-format json` it is in `structured_output`. An answer that does not
+  match goes back to the model up to three times.
+
+When a limit ends the run, or no answer matches, ene exits with code 1. The
+work done until then stays. With `json` and `stream-json` the report says why in
+`subtype` (`error_max_turns`, `error_max_budget_usd`,
+`error_max_structured_output_retries`) and `error`, with `is_error: true`; a run
+with a budget also reports `budget_spent_usd`.
+
 Each session file (`.ene/sessions/<workspace>/<id>.jsonl`) has two files
 next to it:
 
@@ -442,7 +472,7 @@ built-in key off. Changes apply at the next prompt.
 | Shift+Enter, Alt+Enter, Ctrl+J, or a trailing `\` | New line |
 | Up / Down | Previous / next history entry (in multi-line input, moves between lines first) |
 | Tab | Complete a `/command` and its arguments (`/theme`, `/output-style`, `/skills show`, `/mcp show`, folders after `/add-dir` and `/cd`, …) or an `@path` |
-| Shift+Up / Shift+Down | More / less reasoning effort (low, medium, high), shown in the status line; also works while a reply is running, for what you send next. Not when `lockedEffortLevel` is set |
+| Shift+Up / Shift+Down | More / less reasoning effort (low, medium, high, xhigh, max), shown in the status line; also works while a reply is running, for what you send next. Not when `lockedEffortLevel` is set |
 | Ctrl+_ or Ctrl+Z | Undo the last change to the input, a word at a time |
 | `/` | Opens the command menu; type to filter, Up/Down to pick, Tab to complete, Enter to run, Esc to hide |
 | Esc | Hide the menu; with no menu open, clear the input |
@@ -933,7 +963,7 @@ request or change billing.
 | `/status` | Model, permissions, workspace, loaded memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `ENE_INLINE_IMAGES=0`, …) |
 | `/model [name]` | Switch the model. Without a name it opens a list: the current model, your aliases, and the models of every provider whose key is set (for OpenCode also a signed-in account), plus the local server's when it is running. A provider without a key is not listed; after removing a key, start ene from a new terminal, since an open one keeps the old variables. Each row shows the provider, context size and whether it's free. Type to filter (every word must match), ↑↓ and Enter to pick, Esc clears the filter, then cancels. Enter on text that matches nothing uses it as the model name. The list fits the terminal height, and the model lists load in the background when ene starts. A switch (from the list or `/model <name>`) is saved as `model` in `~/.ene/settings.json`, so ene starts with it next time |
 | `/permissions [mode]` | Show or switch the permission mode |
-| `/effort [low\|medium\|high\|default]` | Reasoning effort for models that support it |
+| `/effort [low\|medium\|high\|xhigh\|max\|default]` | Reasoning effort for models that support it. A model without `xhigh` or `max` gets the highest level it has |
 | `/fast [on\|off]` | Quicker replies: low reasoning effort, and the `fastModel` setting's model if you set one; `off` restores both |
 | `/clear [--confirm]` | Start a fresh session |
 | `/compact` | Summarize old history to free context. Hosted models write the summary themselves (objective, requirements, decisions, work state, files, next steps); local models get the one built from the messages, which costs no request |
@@ -1496,7 +1526,7 @@ Besides reading, editing, shell and web tools, the agent has:
     only simple shell commands that change nothing (`ls`, `grep`,
     `git log`), so it cannot run tests, and a read-only agent cannot write
     its memory. An unknown mode is an error;
-  - `effort: low|medium|high`: its reasoning effort, unless
+  - `effort: low|medium|high|xhigh|max`: its reasoning effort, unless
     `lockedEffortLevel` sets one for everything.
 - **Agent `fork`:** besides Explore, Plan, Verification and general-purpose
   sub-agents, the model can start a `fork`: a sub-agent that starts with the
@@ -1951,7 +1981,7 @@ file works as a template.
 | `disableAllHooks` | bool (false) | No hook runs. `true` in your user settings wins over a project's settings |
 | `disableSkillShellExecution` | bool (false) | Skills' inline `` !`command` `` lines are not run. `true` in your user settings wins over a project's |
 | `disableDirectMcpSkills` | bool (false) | MCP servers' prompts are not offered as `/server:name` commands (the model can still load them as skills) |
-| `lockedEffortLevel` | `"low"` \| `"medium"` \| `"high"` (null) | Every request uses this reasoning effort; `/effort` and `--reasoning-effort` cannot change it |
+| `lockedEffortLevel` | `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` (null) | Every request uses this reasoning effort; `/effort` and `--reasoning-effort` cannot change it |
 | `customHeadersHelper` | command (null) | Its output, a JSON object of header names to values, is added to every model request (a gateway token, a team tag). Rerun every `customHeadersHelperTtlSecs` (300) seconds |
 | `env` | `{NAME: value}` | Environment for ene and its commands |
 | `mcpServers` | `{name: {command, args, env} \| {type: "http", url, headers, headersHelper, oauth: {clientId, callbackPort, authServerMetadataUrl}}}` | MCP servers: local (stdio) or Streamable HTTP; `${VAR}` expands in header values (see `USAGE.md`) |
@@ -2105,6 +2135,7 @@ always keeps it in the conversation.
 | `ENE_HARNESS_DIR` | A harness directory: executables `init_context`, `hint`, `check_action`, `recover` that add context, hints and notes to a turn and allow, deny or rewrite tool calls (see [`docs/harness-hooks.md`](docs/harness-hooks.md)). The `harnessDir` user setting does the same for every session |
 | `ENE_HARNESS_LOG` / `ENE_HARNESS_TIMEOUT_MS` | A JSON-lines log of every harness hook call; how long a hook may take (default 10000 ms) |
 | `ENE_REASONING_REPLAY_MAX_CHARS` | How much of each earlier step's thinking (its end) goes back to a `local/` model within a turn; default 4000, `0` for all of it. Hosted models always get all of it |
+| `ENE_PROMPT_CACHE_TTL` | `1h` keeps Claude's prompt cache for an hour instead of five minutes, for work with long builds or breaks (see `PROVIDERS.md`) |
 | `ENE_THINKING_BUDGET` | Most tokens a `local/` model may think per reply (llama-server's `thinking_budget_tokens`); default half the reply budget, never more than the reply budget minus 1024; `-1` sends none |
 | `ENE_TEXT_TOOL_CALLS` | `0` stops running tool calls a model wrote as text (`<tool_call>…`, `<function=…>`) |
 | `ENE_DEFER_TOOLS` | `0` sends every tool's full description, instead of listing the specialised tools by name in `ToolSearch` |

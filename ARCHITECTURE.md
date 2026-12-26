@@ -419,7 +419,29 @@ goes: to the Go subscription's API when the workspace's plan includes the model
 (`opencode::on_go`, asked once per process and sign-in), else to the one paid
 from the balance. Models the catalog lists with OpenAI's Responses API go there;
 `api/src/providers/responses.rs` translates the chat-completions body and the
-reply's events, so request building and stream reading stay shared.
+reply's events, so request building and stream reading stay shared. Claude models
+go through `AnthropicClient` instead (`OpenAiCompatClient::claude_client`), at
+OpenCode's copy of the Messages API: its chat completions neither cache nor hand
+back signed thinking.
+
+What each Claude model takes in a request is in `api/src/providers/claude.rs`
+(`traits`, `fit_body`): adaptive thinking, effort levels, no sampling parameters
+or forced tools. Claude signs its thinking for everything before it (system
+prompt, tools, blocks), and since the 5.6 models the API refuses a request where
+any of that changed. So a history must only ever grow:
+
+- `batch::pack_in_order` notes the order of a reply's thinking, text and calls,
+  and `batch::put_calls` restores it, in requests and in the saved session.
+- Tool errors get their `Error:` prefix when they are made, not when the
+  session is read back.
+- What still changes the start (a resumed session's new system prompt, old
+  images left out) is refused once; `AnthropicClient::history_edited` then has
+  the API drop the thinking that no longer fits, for the rest of the turn.
+
+`rusty-claude-cli/tests/claude_thinking.rs` runs ene against a server that checks
+this the way the API does.
+
+A `refusal` stop reason becomes `ApiError::Refused`, which ends the turn.
 
 Reasoning goes back to a model between the steps of the running turn: as text to
 local and interleaved models, as the original reasoning items over the Responses
@@ -512,6 +534,15 @@ it goes by `ModelEntry::context_window`, which is the 200k default for a
 `local/` model: it never ran for those, and a 64k window filled up until every
 reply was cut off. Sub-agents (`ene_engine::subagent`)
 pause the same way.
+
+`EngineConfig::gate` works the same way for the limits of a one-shot prompt
+(`ene_session::limits`): it is asked before each request, and once it says no
+every thread gets an empty reply, so the turn ends with its results kept
+(`TurnOutcome::gated`). The conversation's gate counts replies (`--max-turns`)
+and checks the budget; sub-agents get a gate for the budget alone, through
+their provider. Spending comes from `api`'s usage hook, which sees every model
+call of the process. `--json-schema` is outside the engine: the answer is
+checked after the turn, and a wrong one starts another turn.
 
 Auto-compaction sizes what it keeps: it estimates the prompt overhead
 (system prompt, tools) from the last request and keeps 4, 2 or 1 recent

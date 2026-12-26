@@ -100,6 +100,9 @@ pub struct EngineConfig {
     /// many tokens, for the caller to compact the session and run the turn
     /// on (see [`TurnOutcome::context_full`]). `None` never does.
     pub compact_at: Option<u64>,
+    /// Asked before each request, child threads' included (see
+    /// [`TurnOutcome::gated`]). [`Self::for_provider`] takes the provider's.
+    pub gate: Option<crate::provider::RequestGate>,
 }
 
 impl EngineConfig {
@@ -112,6 +115,7 @@ impl EngineConfig {
     ) -> Result<Self, api::ApiError> {
         let provider = EneModelProvider::from_model(model)?;
         let model = provider.entry().model_id.clone();
+        let gate = provider.request_gate();
         Ok(Self {
             provider: Arc::new(provider),
             model,
@@ -131,6 +135,7 @@ impl EngineConfig {
             guards: GuardConfig::default(),
             harness: crate::harness::Harness::configured(),
             compact_at: None,
+            gate,
         })
     }
 
@@ -144,6 +149,7 @@ impl EngineConfig {
         policy: PermissionPolicy,
     ) -> Self {
         let model = provider.entry().model_id.clone();
+        let gate = provider.request_gate();
         Self {
             provider: Arc::new(provider),
             model,
@@ -163,6 +169,7 @@ impl EngineConfig {
             guards: GuardConfig::default(),
             harness: crate::harness::Harness::configured(),
             compact_at: None,
+            gate,
         }
     }
 }
@@ -227,6 +234,9 @@ pub struct TurnOutcome {
     /// [`EngineConfig::compact_at`]; its size in tokens. Nothing is lost:
     /// the caller compacts the session and runs the turn on.
     pub context_full: Option<u64>,
+    /// [`EngineConfig::gate`] refused a request, so the turn ended before
+    /// the model was done. The results of its last calls are kept.
+    pub gated: bool,
     /// Why the root thread's last request failed, when the turn ended on it.
     pub failed: Option<String>,
     /// A `UserPromptSubmit` hook blocked the prompt, for this reason; the
@@ -406,6 +416,7 @@ impl Engine {
             .config
             .compact_at
             .map(|limit| Arc::new(crate::pause::ContextPause::new(root_name.clone(), limit)));
+        let gated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let model = StaticModel::new(
             Arc::new(EnePrompt {
                 inner: self.config.provider,
@@ -419,6 +430,8 @@ impl Engine {
                 watch: watch.clone(),
                 harness: self.config.harness.clone(),
                 pause: pause.clone(),
+                gate: self.config.gate.clone(),
+                gated: Arc::clone(&gated),
             }),
             &self.config.model,
         )
@@ -686,6 +699,11 @@ impl Engine {
             // The pause ends a slice without a model call.
             summary.completions = requested;
         }
+        let gated = gated.load(std::sync::atomic::Ordering::Relaxed);
+        if gated {
+            // So does a closed gate.
+            summary.completions = requested;
+        }
         let added = entries.get(seeded..).unwrap_or_default();
         let mut messages = history::from_infinity(added);
         attach_images(&mut messages, &images);
@@ -725,6 +743,7 @@ impl Engine {
             stopped_looping,
             context_overflow,
             context_full,
+            gated,
             failed: failed.filter(|_| !interrupted),
             blocked: None,
         })

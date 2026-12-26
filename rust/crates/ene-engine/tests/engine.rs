@@ -156,6 +156,7 @@ fn config_with_images(
         guards: ene_engine::GuardConfig::default(),
         harness: None,
         compact_at: None,
+        gate: None,
     };
     (config, requests)
 }
@@ -1383,4 +1384,34 @@ fn checkpoint_sees_each_step_before_the_turn_ends() {
     assert!(seen.len() >= 2, "{seen:?}");
     assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]), "{seen:?}");
     assert_eq!(*seen.last().unwrap(), outcome.messages.len(), "{seen:?}");
+}
+
+#[test]
+fn a_closed_gate_ends_the_turn_and_keeps_its_results() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.txt"), "page one\n").unwrap();
+    let path = dir.path().join("a.txt").display().to_string();
+    let (mut config, requests) = config(PermissionMode::ReadOnly, move |_| {
+        call("read_file", json!({ "path": path }))
+    });
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    config.gate = Some(Arc::new(move || {
+        asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2
+    }));
+    let outcome = Engine::new(config)
+        .run_turn_blocking(&[], "read on", TurnControl::default(), |_| {})
+        .expect("turn");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(outcome.gated && !outcome.interrupted);
+    assert_eq!(outcome.failed, None);
+    assert_eq!(outputs(&outcome.messages).len(), 2);
+}
+
+#[test]
+fn a_subagent_whose_gate_closes_reports_it() {
+    let (mut config, requests) = config(PermissionMode::ReadOnly, |_| text("unreachable"));
+    config.gate = Some(Arc::new(|| false));
+    let (result, _) = ene_engine::subagent::run_turn(config, subagent_turn(&["read_file"], 8));
+    assert!(result.unwrap_err().contains("spending limit"));
+    assert!(requests.lock().unwrap().is_empty());
 }

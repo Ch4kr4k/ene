@@ -43,7 +43,12 @@ pub struct EneModelProvider {
     error_text: Option<ErrorText>,
     affordable: Option<AffordableBudget>,
     image_text: Option<ImageText>,
+    gate: Option<RequestGate>,
 }
+
+/// Asked before each request whether it may be sent; `false` ends the turn
+/// there, with the work done so far kept (see [`EnePrompt::gate`]).
+pub type RequestGate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The smaller reply budget to send a request to `model` again with after
 /// `error` (a 402 naming what the account can afford); `None` for any
@@ -134,6 +139,7 @@ impl EneModelProvider {
             error_text: None,
             affordable: None,
             image_text: None,
+            gate: None,
         }
     }
 
@@ -217,6 +223,19 @@ impl EneModelProvider {
             observer(client, request);
         }
         client.stream_message(request).await
+    }
+
+    /// Asks `gate` before each request of the turns run on this provider.
+    #[must_use]
+    pub fn with_request_gate(mut self, gate: Option<RequestGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// See [`Self::with_request_gate`].
+    #[must_use]
+    pub fn request_gate(&self) -> Option<RequestGate> {
+        self.gate.clone()
     }
 
     /// Words provider errors with `error_text`.
@@ -460,6 +479,11 @@ pub struct EnePrompt {
     pub harness: Option<std::sync::Arc<crate::harness::Harness>>,
     /// Ends the turn early once the context is full (see [`crate::pause`]).
     pub pause: Option<std::sync::Arc<crate::pause::ContextPause>>,
+    /// Once it says no, every thread gets an empty reply in place of the
+    /// model's, as for a pause: nothing is lost and the turn ends.
+    pub gate: Option<RequestGate>,
+    /// Set when `gate` said no.
+    pub gated: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// See [`EnePrompt::resolve_name`].
@@ -507,11 +531,16 @@ impl ModelProvider for EnePrompt {
         tokio::task::yield_now().await;
         let thread = crate::reply::thread_of(request.preamble.as_deref());
         let stuck = self.guards.as_ref().and_then(|guards| guards.stuck());
-        if stuck.is_none()
-            && self
-                .pause
-                .as_ref()
-                .is_some_and(|pause| pause.is_due(&thread, &request.chat_history))
+        let gated = stuck.is_none() && self.gate.as_ref().is_some_and(|gate| !gate());
+        if gated {
+            self.gated.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if gated
+            || stuck.is_none()
+                && self
+                    .pause
+                    .as_ref()
+                    .is_some_and(|pause| pause.is_due(&thread, &request.chat_history))
         {
             return Ok(Box::pin(stream::iter([Ok(StreamChunk::Final(
                 FinalResponse { usage: None },
@@ -742,8 +771,7 @@ pub fn to_message_request(
         model: model_id.to_string(),
         max_tokens,
         messages: without_bare_thinking(merge_same_role(
-            request
-                .chat_history
+            whole_replies(request.chat_history)
                 .into_iter()
                 .filter_map(|message| to_ene_message(message, &batches)),
         )),
@@ -754,6 +782,24 @@ pub fn to_message_request(
         extra_body,
         ..MessageRequest::default()
     }
+}
+
+/// Each reply's entries (thinking, text, the call) as one message, so a
+/// batch can be put back in the order the reply had.
+fn whole_replies(history: Vec<Message>) -> Vec<Message> {
+    let mut merged: Vec<Message> = Vec::new();
+    for message in history {
+        match (merged.last_mut(), message) {
+            (
+                Some(Message::Assistant { content }),
+                Message::Assistant {
+                    content: continued, ..
+                },
+            ) => content.extend(continued),
+            (_, message) => merged.push(message),
+        }
+    }
+    merged
 }
 
 /// One message per run of same-role messages: Infinity keeps each history
@@ -876,22 +922,34 @@ fn image_block(image: Image) -> InputContentBlock {
 }
 
 fn assistant_blocks(content: Vec<AssistantContent>) -> Vec<InputContentBlock> {
-    content
-        .into_iter()
-        .flat_map(|item| match item {
+    let mut blocks = Vec::new();
+    for item in content {
+        match item {
             AssistantContent::ToolCall(call) if call.function.name == batch::BATCH_TOOL => {
-                batch::unpack_calls(&call.function.arguments)
+                let calls = batch::unpack_calls(&call.function.arguments)
                     .into_iter()
                     .map(|inner| InputContentBlock::ToolUse {
                         id: inner.id,
                         name: inner.name,
                         input: inner.input,
                     })
-                    .collect::<Vec<_>>()
+                    .collect();
+                batch::put_calls(
+                    &mut blocks,
+                    calls,
+                    &call.function.arguments,
+                    |block| match block {
+                        InputContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    },
+                    |block| matches!(block, InputContentBlock::Thinking { .. }),
+                    |text| InputContentBlock::Text { text },
+                );
             }
-            other => assistant_block(other).into_iter().collect(),
-        })
-        .collect()
+            other => blocks.extend(assistant_block(other)),
+        }
+    }
+    blocks
 }
 
 fn assistant_block(item: AssistantContent) -> Option<InputContentBlock> {
@@ -1095,6 +1153,7 @@ impl ChunkFolder {
             OutputContentBlock::RedactedThinking { data } => {
                 (OpenBlock::Redacted(data), Vec::new())
             }
+            OutputContentBlock::Unknown => return Vec::new(),
         };
         self.blocks.insert(index, open);
         chunks

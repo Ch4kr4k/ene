@@ -1484,7 +1484,8 @@ async fn stream_to_message_response(
                     block_kind.insert(index, BlockKind::Tool { id, name, json });
                 }
                 OutputContentBlock::Thinking { .. }
-                | OutputContentBlock::RedactedThinking { .. } => {}
+                | OutputContentBlock::RedactedThinking { .. }
+                | OutputContentBlock::Unknown => {}
             },
             StreamEvent::ContentBlockDelta(delta) => match delta.delta {
                 ContentBlockDelta::TextDelta { text } => {
@@ -1510,7 +1511,8 @@ async fn stream_to_message_response(
                     }
                 }
                 ContentBlockDelta::ThinkingDelta { .. }
-                | ContentBlockDelta::SignatureDelta { .. } => {}
+                | ContentBlockDelta::SignatureDelta { .. }
+                | ContentBlockDelta::Unknown => {}
             },
             StreamEvent::ContentBlockStop(stop) => {
                 let idx = stop.index;
@@ -1567,6 +1569,7 @@ async fn stream_to_message_response(
         model: message_model,
         stop_reason,
         stop_sequence: None,
+        stop_details: None,
         usage,
         request_id: stream.request_id().map(ToString::to_string),
     })
@@ -1607,9 +1610,9 @@ fn output_to_input_blocks(blocks: &[OutputContentBlock]) -> Vec<InputContentBloc
                 name: name.clone(),
                 input: input.clone(),
             }),
-            OutputContentBlock::Thinking { .. } | OutputContentBlock::RedactedThinking { .. } => {
-                None
-            }
+            OutputContentBlock::Thinking { .. }
+            | OutputContentBlock::RedactedThinking { .. }
+            | OutputContentBlock::Unknown => None,
         })
         .collect()
 }

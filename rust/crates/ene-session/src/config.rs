@@ -44,9 +44,9 @@ pub fn effective_auto_compaction_threshold(model: &str) -> u32 {
 
 pub fn resolve_model_alias(model: &str) -> &str {
     match model {
-        "opus" => "anthropic/claude-opus-4-7",
-        "sonnet" => "anthropic/claude-sonnet-4-6",
-        "haiku" => "anthropic/claude-haiku-4-5-20251213",
+        "opus" => "anthropic/claude-opus-5-6",
+        "sonnet" => "anthropic/claude-sonnet-5-6",
+        "haiku" => "anthropic/claude-haiku-5-5",
         _ => model,
     }
 }
@@ -177,7 +177,7 @@ pub fn convert_messages(messages: &[ConversationMessage]) -> Vec<InputMessage> {
         .collect()
 }
 
-/// `lockedEffortLevel` (`low`, `medium` or `high`): every request uses it
+/// `lockedEffortLevel` (`low`, `medium`, `high`, `xhigh` or `max`): every request uses it
 /// and `/effort` cannot change it. Meant for a managed or user settings file.
 pub fn locked_effort_level() -> Option<String> {
     let cwd = env::current_dir().ok()?;
@@ -187,7 +187,9 @@ pub fn locked_effort_level() -> Option<String> {
         .as_str()?
         .trim()
         .to_ascii_lowercase();
-    matches!(level.as_str(), "low" | "medium" | "high").then_some(level)
+    api::EFFORT_LEVELS
+        .contains(&level.as_str())
+        .then_some(level)
 }
 
 pub fn disabled_servers(config: &runtime::RuntimeConfig) -> std::collections::BTreeSet<String> {

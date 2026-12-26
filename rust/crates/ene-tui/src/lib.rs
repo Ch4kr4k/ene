@@ -105,7 +105,9 @@ use tools::{
     RuntimeToolDefinition,
 };
 
-pub const DEFAULT_MODEL: &str = "anthropic/claude-opus-4-7";
+pub use api::EFFORT_LEVELS;
+
+pub const DEFAULT_MODEL: &str = "anthropic/claude-opus-5-6";
 
 /// #148: Model provenance for `ene status` JSON/text output. Records where
 /// the resolved model string came from so agents don't have to re-read argv
@@ -372,6 +374,10 @@ pub fn cli_main(parse_args: ParseArgs) {
         eprintln!("{note}");
     }
     if let Err(error) = result {
+        // Its JSON report has said so already.
+        if error.is::<live_turn::ReportedFailure>() {
+            std::process::exit(1);
+        }
         let message = error.to_string();
         // When --output-format json is active, emit errors as JSON so downstream
         // tools can parse failures the same way they parse successes (ROADMAP #42).
@@ -530,6 +536,14 @@ pub fn classify_error_kind(message: &str) -> &'static str {
         "missing_flag_value"
     } else if message.starts_with("invalid_permission_mode:") {
         "invalid_permission_mode"
+    } else if message.starts_with("max_turns_reached:") {
+        "max_turns_reached"
+    } else if message.starts_with("max_budget_reached:") {
+        "max_budget_reached"
+    } else if message.starts_with("budget_unavailable:") {
+        "budget_unavailable"
+    } else if message.starts_with("json_schema_mismatch:") {
+        "json_schema_mismatch"
     } else if message.starts_with("invalid_flag_value:") {
         "invalid_flag_value"
     } else if message.starts_with("invalid_model:") {
@@ -890,6 +904,9 @@ fn global_flag_takes_value(flag: &str) -> bool {
             | "--permission-mode"
             | "--base-commit"
             | "--reasoning-effort"
+            | "--max-turns"
+            | "--max-budget-usd"
+            | "--json-schema"
             | "--allowedTools"
             | "--allowed-tools"
     )
@@ -901,6 +918,9 @@ fn global_flag_is_value_inline(flag: &str) -> bool {
         || flag.starts_with("--permission-mode=")
         || flag.starts_with("--base-commit=")
         || flag.starts_with("--reasoning-effort=")
+        || flag.starts_with("--max-turns=")
+        || flag.starts_with("--max-budget-usd=")
+        || flag.starts_with("--json-schema=")
         || flag.starts_with("--allowedTools=")
         || flag.starts_with("--allowed-tools=")
 }
@@ -1085,7 +1105,13 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         parsed?
     };
+    let (action, limits) = match action {
+        CliAction::Limited { limits, action } => (*action, limits),
+        action => (action, limits::PromptLimits::default()),
+    };
     match action {
+        // Unpacked above.
+        CliAction::Limited { .. } => {}
         CliAction::DumpManifests {
             output_format,
             manifests_dir,
@@ -1163,6 +1189,7 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
             };
             let effective_prompt = merge_prompt_with_stdin(&prompt, stdin_context.as_deref());
             let resolved_model = resolve_repl_model(model)?;
+            limits::start(&limits, &resolved_model)?;
             let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;
             cli.set_reasoning_effort(reasoning_effort);
             // A background session (`/background`) continues a saved one.
@@ -1170,11 +1197,16 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
                 cli.resume_session(Some(session))?;
             }
             cli.session_started_if_new();
-            let result = cli.run_turn_with_output(&effective_prompt, output_format, compact);
+            let result = cli.run_turn_with_output(
+                &effective_prompt,
+                output_format,
+                compact,
+                limits.json_schema.as_ref(),
+            );
             cli.session_ended("other");
             let result = result.and_then(|()| match cli.turn_failure.take() {
                 Some(error) => Err(error.into()),
-                None => Ok(()),
+                None => limits::reached().map_or(Ok(()), |limit| Err(limit.to_string().into())),
             });
             background::report_finished(result.is_ok());
             result?;
@@ -1563,12 +1595,12 @@ pub fn validate_model_syntax(model: &str) -> Result<(), String> {
         return Ok(());
     }
     if trimmed.is_empty() {
-        return Err("invalid model syntax: model string cannot be empty.\nUsage: --model <provider/model>  e.g. --model anthropic/claude-opus-4-7".to_string());
+        return Err("invalid model syntax: model string cannot be empty.\nUsage: --model <provider/model>  e.g. --model anthropic/claude-opus-5-6".to_string());
     }
     // Check for spaces (malformed)
     if trimmed.contains(' ') {
         return Err(format!(
-            "invalid model syntax: '{}' contains spaces.\nUse provider/model format (e.g., anthropic/claude-opus-4-7) or a known alias.",
+            "invalid model syntax: '{}' contains spaces.\nUse provider/model format (e.g., anthropic/claude-opus-5-6) or a known alias.",
             trimmed
         ));
     }
@@ -1583,7 +1615,7 @@ pub fn validate_model_syntax(model: &str) -> Result<(), String> {
     if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
         // #154: hint if the model looks like it belongs to a different provider
         let mut err_msg = format!(
-            "invalid model syntax: '{}'.\nExpected provider/model (e.g., anthropic/claude-opus-4-7)",
+            "invalid model syntax: '{}'.\nExpected provider/model (e.g., anthropic/claude-opus-5-6)",
             trimmed
         );
         if trimmed.starts_with("gpt-") || trimmed.starts_with("gpt_") {
@@ -2062,6 +2094,18 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
+        "  --max-turns N              Stop a one-shot prompt after N model replies (exit code 1)"
+    )?;
+    writeln!(
+        out,
+        "  --max-budget-usd AMOUNT    Stop a one-shot prompt once its model calls cost this much (exit code 1)"
+    )?;
+    writeln!(
+        out,
+        "  --json-schema SCHEMA       Answer a one-shot prompt with JSON that matches SCHEMA (JSON text or a file)"
+    )?;
+    writeln!(
+        out,
         "  --compact                  Strip tool call details; print only the final assistant text (text mode only; useful for piping)"
     )?;
     writeln!(
@@ -2440,15 +2484,15 @@ mod alias_resolution_tests {
         // Built-in aliases should resolve to their full IDs
         assert_eq!(
             resolve_model_alias_with_config("opus"),
-            "anthropic/claude-opus-4-7"
+            "anthropic/claude-opus-5-6"
         );
         assert_eq!(
             resolve_model_alias_with_config("sonnet"),
-            "anthropic/claude-sonnet-4-6"
+            "anthropic/claude-sonnet-5-6"
         );
         assert_eq!(
             resolve_model_alias_with_config("haiku"),
-            "anthropic/claude-haiku-4-5-20251213"
+            "anthropic/claude-haiku-5-5"
         );
     }
 

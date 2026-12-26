@@ -93,17 +93,34 @@ Each recipe starts from a shell where `OLLAMA_HOST` is **not** set. The
 ### Claude (Anthropic)
 
 ```bash
-env -u OLLAMA_HOST ~/.local/lib/ene/ene --model claude-sonnet-5-5
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model claude-opus-5-6
 ```
 
 | Model | Use |
 |---|---|
-| `claude-opus-5-5` | Most capable |
-| `claude-sonnet-5-5` | Best balance for coding (recommended) |
-| `claude-haiku-5-5` | Fastest, cheapest |
+| `claude-opus-5-6` (`opus`) | Hard coding work |
+| `claude-sonnet-5-6` (`sonnet`) | Half the price of Opus |
+| `claude-haiku-5-5` (`haiku`) | Fastest, cheapest |
 
-The short aliases `opus`, `sonnet` and `haiku` still point at older 4.x
-models; use the full names above for the current ones.
+What ene does for the current Claude models:
+
+- **Effort** (`/effort`, Shift+Up/Down) goes from `low` to `max`. Left at the
+  default, Opus 5.6, Sonnet 5.6 and Haiku 5.5 work at `medium`. Changing it in
+  the middle of a conversation makes Claude read the whole prompt again once.
+- **Thinking** is always on for Opus 5.6 and Sonnet 5.6. ene shows its summary,
+  which comes only when a stretch of thinking is over, and sends the thinking
+  back with every request. Should the API say that something before it changed
+  (the instructions after a resume, an old image left out), ene sends the
+  request again without the thinking that no longer fits.
+- **Caching** is on: each step pays full price only for what is new. The cache
+  lasts five minutes after its last use; with builds or breaks longer than
+  that, `ENE_PROMPT_CACHE_TTL=1h` keeps it for an hour (writing it then costs
+  twice the input price instead of 1.25 times; ene's cost estimate still
+  counts 1.25).
+- **A declined request** ends the turn with the reason the API gives. ene does
+  not send it again or pass it on to a fallback model.
+- Opus 5.6 needs an Anthropic organization that keeps data for 30 days; one
+  with zero data retention gets an error (`claude-opus-5-5` works there).
 
 ### OpenAI
 
@@ -137,7 +154,10 @@ the ones your workspace offers. Over SSH, open the printed link on any device.
 - Some Go models need a setting in the Console first (data training for the
   `-contributor` ones, the Global region for others); the error says which.
 - ene uses the Responses API for the models OpenCode lists with it (GPT, Grok,
-  Muse, SubQ) and chat completions for the rest, Claude and Gemini included.
+  Muse, SubQ), Anthropic's own API for Claude (with caching and its thinking,
+  see above) and chat completions for the rest, Gemini included. Of the
+  current Claude models the Go plan includes Haiku 5.5; Opus and Sonnet are
+  paid from the balance.
 - The account's token is only sent to the Console's own host. With
   `OPENCODE_BASE_URL` pointing elsewhere, use a key; that URL is then used for
   every model.
@@ -257,8 +277,8 @@ Add these to `~/.bashrc`, then run `. ~/.bashrc`:
 ```bash
 # Cloud providers: the real binary, without OLLAMA_HOST.
 ENE_BIN="$HOME/.local/lib/ene/ene"
-alias ene-claude='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-sonnet-5-5'
-alias ene-opus='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-opus-5-5'
+alias ene-claude='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-sonnet-5-6'
+alias ene-opus='env -u OLLAMA_HOST "$ENE_BIN" --allow-broad-cwd --model claude-opus-5-6'
 alias ene-openai='env -u OLLAMA_HOST -u OPENAI_BASE_URL "$ENE_BIN" --allow-broad-cwd --model gpt-4.1'
 ```
 
@@ -297,7 +317,7 @@ environment variable, then `"model"` in settings.
 
 ```bash
 ene --model qwen3-admin                 # this run only
-ENE_MODEL=claude-sonnet-5-5 ene-claude # same, via environment
+ENE_MODEL=claude-sonnet-5-6 ene-claude # same, via environment
 ```
 
 To change the permanent default, edit `"model"` in `~/.ene/settings.json`:
@@ -312,7 +332,7 @@ pick cloud models with the aliases above.
 Short names of your own can go in settings too:
 
 ```json
-{ "aliases": { "fast": "claude-haiku-5-5", "smart": "claude-opus-5-5" } }
+{ "aliases": { "fast": "claude-haiku-5-5", "smart": "claude-opus-5-6" } }
 ```
 
 Inside the REPL, `/model <name>` switches models, and providers, for the rest

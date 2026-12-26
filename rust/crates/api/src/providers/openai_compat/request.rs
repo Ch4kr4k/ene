@@ -376,7 +376,7 @@ pub(super) fn build_request_body(
 
     // reasoning_effort for OpenAI-compatible reasoning models (o4-mini, o3, etc.)
     if let Some(effort) = &request.reasoning_effort {
-        payload["reasoning_effort"] = json!(effort);
+        payload["reasoning_effort"] = json!(effort_on_the_wire(&request.model, effort));
     }
 
     for (key, value) in &request.extra_body {
@@ -394,6 +394,15 @@ pub(super) fn build_request_body(
     }
 
     payload
+}
+
+/// `effort` as `model`'s provider takes it: most know nothing above `high`.
+fn effort_on_the_wire(model: &str, effort: &str) -> String {
+    if !matches!(effort, "xhigh" | "max") {
+        return effort.to_string();
+    }
+    let (provider, id) = model.split_once('/').unwrap_or(("openai", model));
+    super::super::catalog::effort_for(provider, id, effort)
 }
 
 /// Whether requests need explicit prompt-cache markers: Anthropic and

@@ -121,16 +121,68 @@ pub(crate) fn parse_frame_with_provider(
     if payload == "[DONE]" {
         return Ok(None);
     }
+    if matches!(event_name, Some("error")) {
+        return Err(stream_error(&payload));
+    }
 
     serde_json::from_str::<StreamEvent>(&payload)
         .map(Some)
         .map_err(|error| ApiError::json_deserialize(provider, model, &payload, error))
 }
 
+/// An `error` event: the request was accepted and failed while the reply was
+/// streaming, most often because the API is overloaded.
+fn stream_error(payload: &str) -> ApiError {
+    let error = serde_json::from_str::<serde_json::Value>(payload).unwrap_or_default();
+    let text = |key: &str| error["error"][key].as_str().map(str::to_owned);
+    let error_type = text("type");
+    let status = match error_type.as_deref() {
+        Some("overloaded_error") => 529,
+        Some("rate_limit_error") => 429,
+        Some("timeout_error") => 504,
+        Some("api_error") => 500,
+        _ => 400,
+    };
+    ApiError::Api {
+        status: reqwest::StatusCode::from_u16(status).unwrap_or(reqwest::StatusCode::BAD_REQUEST),
+        error_type,
+        message: text("message"),
+        request_id: error["request_id"].as_str().map(str::to_owned),
+        body: payload.to_string(),
+        retryable: status != 400,
+        suggested_action: None,
+        retry_after: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_frame, SseParser};
     use crate::types::{ContentBlockDelta, MessageDelta, OutputContentBlock, StreamEvent, Usage};
+
+    #[test]
+    fn an_error_event_says_what_failed_and_whether_to_try_again() {
+        let frame = |kind: &str| {
+            format!(
+                "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"{kind}\",\"message\":\"Overloaded\"}}}}\n\n"
+            )
+        };
+        let error = parse_frame(&frame("overloaded_error")).expect_err("an error");
+        assert!(error.is_retryable());
+        assert!(error.to_string().contains("Overloaded"), "{error}");
+        let error = parse_frame(&frame("invalid_request_error")).expect_err("an error");
+        assert!(!error.is_retryable());
+    }
+
+    #[test]
+    fn blocks_of_an_unknown_kind_are_no_error() {
+        let frame = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"new_kind\",\"x\":1}}\n\n";
+        assert!(matches!(
+            parse_frame(frame),
+            Ok(Some(StreamEvent::ContentBlockStart(start)))
+                if start.content_block == OutputContentBlock::Unknown
+        ));
+    }
 
     #[test]
     fn parses_single_frame() {
@@ -202,6 +254,7 @@ mod tests {
                     delta: MessageDelta {
                         stop_reason: Some("tool_use".to_string()),
                         stop_sequence: None,
+                        stop_details: None,
                     },
                     usage: Usage {
                         input_tokens: 1,
@@ -322,6 +375,7 @@ mod tests {
                 delta: MessageDelta {
                     stop_reason: Some("end_turn".to_string()),
                     stop_sequence: None,
+                    stop_details: None,
                 },
                 usage: Usage::default(),
             }))

@@ -802,7 +802,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         name: "effort",
         aliases: &[],
         summary: "Set the effort level for responses",
-        argument_hint: Some("[low|medium|high]"),
+        argument_hint: Some("[low|medium|high|xhigh|max|default]"),
         resume_supported: true,
     },
     SlashCommandSpec {

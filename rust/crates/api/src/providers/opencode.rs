@@ -408,6 +408,15 @@ pub(crate) fn identify(
 /// The API of the Go subscription (the balance's is the provider's default
 /// base URL).
 pub(crate) const GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+/// Where Claude is served as Anthropic serves it, on the plan and on the
+/// balance.
+pub(crate) const fn anthropic_base_url(go: bool) -> &'static str {
+    if go {
+        "https://opencode.ai/inference/go/anthropic"
+    } else {
+        "https://opencode.ai/inference/anthropic"
+    }
+}
 /// The two APIs' names, in the workspace's config and in the catalog.
 const BALANCE: &str = "opencode";
 const GO: &str = "opencode-go";

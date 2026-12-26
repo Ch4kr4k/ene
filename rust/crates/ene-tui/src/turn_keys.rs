@@ -415,7 +415,7 @@ pub struct FooterStatus {
     pub mode_sgr: String,
     /// Shown at the right edge.
     pub details: Vec<String>,
-    /// The reasoning effort (`low`, `medium`, `high`); empty for the model's
+    /// The reasoning effort (one of [`EFFORTS`]); empty for the model's
     /// own.
     pub effort: String,
     /// Shift+Up/Down cannot change the effort (`lockedEffortLevel`).
@@ -426,7 +426,7 @@ pub struct FooterStatus {
 }
 
 /// Reasoning efforts, lowest first.
-pub const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+pub const EFFORTS: [&str; 5] = api::EFFORT_LEVELS;
 
 /// Shift+Up presses less Shift+Down presses that were not applied yet.
 static EFFORT_STEPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -477,6 +477,8 @@ fn effort_label(effort: &str) -> Option<String> {
         "low" => "○",
         "medium" => "◐",
         "high" => "●",
+        "xhigh" => "◉",
+        "max" => "◆",
         _ => return None,
     };
     Some(format!("{mark} {effort} · /effort"))
@@ -2422,7 +2424,8 @@ mod tests {
         assert_eq!(super::effort_after("", 1), "high");
         assert_eq!(super::effort_after("medium", -1), "low");
         assert_eq!(super::effort_after("low", -5), "low");
-        assert_eq!(super::effort_after("high", 3), "high");
+        assert_eq!(super::effort_after("high", 1), "xhigh");
+        assert_eq!(super::effort_after("high", 9), "max");
     }
 
     #[test]

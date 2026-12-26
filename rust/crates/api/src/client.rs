@@ -132,7 +132,12 @@ impl ProviderClient {
     ) -> Result<MessageResponse, ApiError> {
         let response = match self {
             Self::Anthropic(client) => client.send_message(request).await,
-            Self::Xai(client) | Self::OpenAi(client) => client.send_message(request).await,
+            Self::Xai(client) | Self::OpenAi(client) => {
+                match client.claude_client(&request.model).await {
+                    Some(claude) => claude.send_message(request).await,
+                    None => client.send_message(request).await,
+                }
+            }
         }?;
         crate::report_usage(&request.model, response.usage.token_usage());
         Ok(response)
@@ -144,10 +149,15 @@ impl ProviderClient {
     ) -> Result<MessageStream, ApiError> {
         let source = match self {
             Self::Anthropic(client) => client.stream_message(request).await.map(Source::Anthropic),
-            Self::Xai(client) | Self::OpenAi(client) => client
-                .stream_message(request)
-                .await
-                .map(Source::OpenAiCompat),
+            Self::Xai(client) | Self::OpenAi(client) => {
+                match client.claude_client(&request.model).await {
+                    Some(claude) => claude.stream_message(request).await.map(Source::Anthropic),
+                    None => client
+                        .stream_message(request)
+                        .await
+                        .map(Source::OpenAiCompat),
+                }
+            }
         }?;
         Ok(MessageStream {
             source,
@@ -256,8 +266,8 @@ mod tests {
 
     #[test]
     fn resolves_existing_and_grok_aliases() {
-        assert_eq!(resolve_model_alias("opus"), "claude-opus-5-5");
-        assert_eq!(resolve_model_alias("sonnet"), "claude-sonnet-5-5");
+        assert_eq!(resolve_model_alias("opus"), "claude-opus-5-6");
+        assert_eq!(resolve_model_alias("sonnet"), "claude-sonnet-5-6");
         assert_eq!(resolve_model_alias("haiku"), "claude-haiku-5-5");
         assert_eq!(resolve_model_alias("grok"), "grok-3");
         assert_eq!(resolve_model_alias("grok-mini"), "grok-3-mini");

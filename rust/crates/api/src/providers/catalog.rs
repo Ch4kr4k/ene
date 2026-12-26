@@ -40,6 +40,10 @@ pub struct CatalogLimit {
     /// Served through OpenAI's Responses API rather than its provider's chat
     /// completions (GPT, Grok and SubQ at OpenCode).
     pub responses_api: bool,
+    /// Served through Anthropic's Messages API (Claude at OpenCode).
+    pub messages_api: bool,
+    /// The highest reasoning effort it takes above `high`, if any.
+    pub top_effort: Option<&'static str>,
 }
 
 type Table = HashMap<String, HashMap<String, CatalogLimit>>;
@@ -141,6 +145,26 @@ pub fn uses_responses_api(provider: &str, model_id: &str) -> bool {
     table()
         .and_then(|catalog| Some(catalog.limits.get(provider)?.get(model_id)?.responses_api))
         .unwrap_or(false)
+}
+
+/// Whether `provider` serves `model_id` through Anthropic's Messages API.
+/// `None` when the catalog does not list it.
+#[must_use]
+pub fn uses_messages_api(provider: &str, model_id: &str) -> Option<bool> {
+    let catalog = table()?;
+    Some(catalog.limits.get(provider)?.get(model_id)?.messages_api)
+}
+
+/// `effort` as `provider` takes it for `model_id`: `xhigh` and `max` become
+/// the highest level the model is listed with.
+#[must_use]
+pub fn effort_for(provider: &str, model_id: &str, effort: &str) -> String {
+    let top = || catalog_limit(provider, model_id)?.top_effort;
+    match effort {
+        "max" => top().unwrap_or("high").to_string(),
+        "xhigh" => top().map_or("high", |_| "xhigh").to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Every OpenAI-compatible provider in the catalog. Empty when the catalog
@@ -290,6 +314,18 @@ fn parse_catalog(body: &str) -> Option<Catalog> {
                         .pointer("/modalities/input")
                         .and_then(Value::as_array)
                         .map(|input| input.iter().any(|kind| kind.as_str() == Some("image")));
+                    let served_with = |npm: &str| {
+                        model.pointer("/provider/npm").and_then(Value::as_str) == Some(npm)
+                    };
+                    let takes_effort = |level: &str| {
+                        model["reasoning_options"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|option| option["values"].as_array())
+                            .flatten()
+                            .any(|value| value == level)
+                    };
                     let found = CatalogLimit {
                         context: read("context"),
                         output: read("output"),
@@ -297,10 +333,11 @@ fn parse_catalog(body: &str) -> Option<Catalog> {
                         cache_cost: (cache("cache_read"), cache("cache_write")),
                         replays_reasoning,
                         images,
-                        responses_api: model
-                            .pointer("/provider/npm")
-                            .and_then(Value::as_str)
-                            .is_some_and(|npm| npm == "@ai-sdk/openai"),
+                        responses_api: served_with("@ai-sdk/openai"),
+                        messages_api: served_with("@ai-sdk/anthropic"),
+                        top_effort: ["max", "xhigh"]
+                            .into_iter()
+                            .find(|level| takes_effort(level)),
                     };
                     (found.context > 0 || found.output > 0).then(|| (id.clone(), found))
                 })
@@ -328,6 +365,8 @@ mod tests {
                     "modalities": {"input": ["text"], "output": ["text"]}},
                 "vl": {"limit": {"context": 1000, "output": 100},
                     "provider": {"npm": "@ai-sdk/openai"},
+                    "reasoning_options": [{"type": "toggle"},
+                        {"type": "effort", "values": ["high", "xhigh"]}],
                     "modalities": {"input": ["text", "image"], "output": ["text"]}},
                 "no-limit": {"name": "x"}
             }},
@@ -357,11 +396,14 @@ mod tests {
                 replays_reasoning: false,
                 images: Some(false),
                 responses_api: false,
+                messages_api: false,
+                top_effort: None,
             })
         );
         assert_eq!(table["nvidia"].get("no-limit"), None);
         assert_eq!(table["nvidia"]["vl"].images, Some(true));
         assert!(table["nvidia"]["vl"].responses_api);
+        assert_eq!(table["nvidia"]["vl"].top_effort, Some("xhigh"));
         assert_eq!(
             table["openrouter"]["poolside/laguna-s-2.1:free"].images,
             None
