@@ -752,6 +752,15 @@ answered from it (pair it with `-o StrictHostKeyChecking=accept-new`). When
 the variable is not set, ene falls back to asking you at the 🔑 prompt (and,
 with no terminal to ask on, fails the command rather than hanging).
 
+ene asks you a given prompt **once a session**. When the agent is attacking a
+box — `ssh` with `-o NumberOfPasswordPrompts=3`, or the same host tried again
+and again — it faces one `user@host's password:` you cannot answer. Once you
+dismiss it (Enter on an empty line, or Esc), ene remembers that and lets every
+later attempt on that same prompt fail at once, so a brute force or exploit
+loop keeps moving instead of stopping on you each time. Type a real password
+once, though, and ene reuses it for the rest of the session. Host-key `yes/no`
+questions are never remembered — each is always asked.
+
 To keep the secret off the command line, the environment and the transcript,
 pass a **handle** instead of the password:
 

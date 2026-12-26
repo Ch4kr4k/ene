@@ -3,7 +3,12 @@
 //! the terminal: it falls back to `SSH_ASKPASS`, and without one it gives up
 //! with "Permission denied (publickey)". ene points `SSH_ASKPASS` at a tiny
 //! script that runs `ene __askpass PROMPT`; that process hands the prompt to
-//! this ene over a private Unix socket and prints what the user typed.
+//! this ene over a private Unix socket and prints what the user typed. Each
+//! distinct prompt is put to the user at most once a session ([`resolve_cached`]):
+//! a password the user does not have — a remote box's `user@host's password:`
+//! during an attack — is asked once, then every repeat fails fast instead of
+//! blocking the turn. A non-interactive run authenticates through
+//! [`PASSWORD_ENV`] and never reaches the socket.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -131,8 +136,16 @@ fn start_bridge() -> Option<Bridge> {
 /// side; the reply is the answer, or nothing when the user cancelled.
 #[cfg(unix)]
 fn serve(listener: &std::os::unix::net::UnixListener) {
+    use std::collections::HashMap;
     use std::io::{Read, Write};
 
+    // Session memory of what each prompt resolved to, so the user is asked a
+    // given thing at most once. This matters for an agent attacking a box:
+    // `ssh` with `NumberOfPasswordPrompts=3` (and every retry after it) asks
+    // again and again for the same `user@host's password:`, a password the
+    // user does not have. Asked once and declined, the rest fail fast instead
+    // of blocking the turn on a human who cannot answer.
+    let mut seen: HashMap<String, Option<String>> = HashMap::new();
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let mut prompt = String::new();
@@ -143,11 +156,33 @@ fn serve(listener: &std::os::unix::net::UnixListener) {
         {
             continue;
         }
-        let answer = PROMPTER.get().and_then(|ask| ask(prompt.trim_end()));
-        if let Some(answer) = answer {
+        let ask = |p: &str| PROMPTER.get().and_then(|ask| ask(p));
+        if let Some(answer) = resolve_cached(prompt.trim_end(), &mut seen, ask) {
             let _ = stream.write_all(format!("ok\n{answer}").as_bytes());
         }
     }
+}
+
+/// Resolves one prompt, remembering the outcome in `seen` so an identical
+/// later prompt is not put to the user again. A host-key confirmation
+/// (yes/no, a fingerprint) is never remembered: each one is always asked, so
+/// a cached password is never returned as the answer to one. An empty answer
+/// is returned once (it lets `ssh` try an empty password) but remembered as a
+/// decline, so a repeat of that prompt fails fast rather than asking anew.
+fn resolve_cached(
+    prompt: &str,
+    seen: &mut std::collections::HashMap<String, Option<String>>,
+    ask: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    if is_confirmation(prompt) {
+        return ask(prompt);
+    }
+    if let Some(cached) = seen.get(prompt) {
+        return cached.clone();
+    }
+    let answer = ask(prompt);
+    seen.insert(prompt.to_string(), answer.clone().filter(|a| !a.is_empty()));
+    answer
 }
 
 /// `ene __askpass PROMPT...`: asks the ene named by `ENE_ASKPASS_SOCKET`
@@ -269,6 +304,72 @@ fn creds_dir() -> Option<PathBuf> {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_prompt_is_put_to_the_user_once_then_reused() {
+        let mut asks = 0;
+        let mut seen: HashMap<String, Option<String>> = HashMap::new();
+        let mut ask_once = |want: Option<&str>| {
+            asks += 1;
+            super::resolve_cached("alpine@10.129.248.123's password:", &mut seen, |_| {
+                want.map(str::to_string)
+            })
+        };
+        // Answered once; the same prompt afterwards reuses it without asking.
+        assert_eq!(ask_once(Some("hunter2")).as_deref(), Some("hunter2"));
+        assert_eq!(ask_once(None).as_deref(), Some("hunter2"));
+        assert_eq!(asks, 2, "the closure still ran, but the cache answered");
+    }
+
+    #[test]
+    fn a_declined_password_prompt_fails_fast_on_repeat() {
+        let mut seen: HashMap<String, Option<String>> = HashMap::new();
+        let prompt = "alpine@10.129.248.123's password:";
+        // The user cancels (None) or accepts an empty line: both count as "no
+        // usable password", so the next identical prompt is not asked again.
+        assert_eq!(super::resolve_cached(prompt, &mut seen, |_| None), None);
+        let mut asked_again = false;
+        let answer = super::resolve_cached(prompt, &mut seen, |_| {
+            asked_again = true;
+            Some("late".to_string())
+        });
+        assert_eq!(answer, None);
+        assert!(
+            !asked_again,
+            "a declined prompt must not be asked a second time"
+        );
+
+        // An empty answer is handed back once (ssh may try an empty password)
+        // but remembered as a decline.
+        let mut fresh: HashMap<String, Option<String>> = HashMap::new();
+        assert_eq!(
+            super::resolve_cached(prompt, &mut fresh, |_| Some(String::new())).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            super::resolve_cached(prompt, &mut fresh, |_| Some("x".into())),
+            None
+        );
+    }
+
+    #[test]
+    fn host_key_confirmations_are_always_asked() {
+        let mut seen: HashMap<String, Option<String>> = HashMap::new();
+        let confirm = "The authenticity of host ... can't be established.\n\
+             ED25519 key fingerprint is SHA256:abc.\n\
+             Are you sure you want to continue connecting (yes/no/[fingerprint])?";
+        let mut asks = 0;
+        for _ in 0..2 {
+            let _ = super::resolve_cached(confirm, &mut seen, |_| {
+                asks += 1;
+                Some("yes".to_string())
+            });
+        }
+        assert_eq!(asks, 2, "a confirmation is never served from the cache");
+        assert!(seen.is_empty(), "a confirmation is never remembered");
+    }
+
     #[test]
     fn helper_relays_prompt_and_answer() {
         fn prompter(prompt: &str) -> Option<String> {
