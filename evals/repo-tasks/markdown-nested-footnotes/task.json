@@ -1,0 +1,17 @@
+{
+  "prompt": "In Python-Markdown's footnotes extension, a footnote definition indented inside another footnote's text (`[^1]: First`, blank line, then `    [^2]: Second`) disappears from the output, and a reference to it links to an anchor that does not exist. Do as PHP Markdown Extra does: definitions are not recognized within a footnote definition. The nested definition stays as the text `[^2]: Second` in a paragraph of its own in the parent footnote, and references to [^2] stay as text too, wherever they are. While the extension is loaded, an id starting with ^ must not be taken as a link reference definition either; without the extension, `[Text][^a]` with `[^a]: http://example.com` must go on working as a link. A Markdown object must work the same on later convert() calls, and also after an error during rendering.",
+  "check": "cp -r .eval_check/tests/test_syntax tests/ && python3 -m unittest -q tests.test_syntax.extensions.test_footnotes tests.test_syntax.blocks.test_reference_links tests.test_syntax.extensions.test_abbr",
+  "skills": [
+    "real project",
+    "several interacting parts"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/Python-Markdown/markdown",
+    "base": "27c014198021f71442301319981a3ed366ae2ad1",
+    "fix": "b818f419a14b871efc93f18249790456375646c6",
+    "tests": [
+      "tests/test_syntax"
+    ]
+  }
+}

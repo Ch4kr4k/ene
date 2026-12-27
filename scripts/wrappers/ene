@@ -49,7 +49,7 @@ export ENE_TOOL_RESULT_MAX_CHARS="${ENE_TOOL_RESULT_MAX_CHARS:-12000}"
 ENE_BIN="${ENE_BIN:-$HOME/.local/lib/ene/ene}"
 # `mcp__*` keeps the tools of configured MCP servers (deferred: listed by
 # name in ToolSearch until loaded).
-CORE_TOOLS="bash,bash_output,kill_shell,Agent,read_file,write_file,edit_file,glob_search,grep_search,web_fetch,web_search,download,social_media,browser,todo_write,AskUserQuestion,Skill,code_search,pty,checkpoint,diagnostics,google_dork,vision_analyze,repo_signals,trail,session_search,hawkscan,github,github_write,huggingface,execute_code,mcp__*"
+CORE_TOOLS="bash,bash_output,kill_shell,Agent,read_file,write_file,edit_file,glob_search,grep_search,web_fetch,web_search,download,browser,todo_write,AskUserQuestion,Skill,code_search,pty,checkpoint,diagnostics,google_dork,vision_analyze,repo_signals,trail,session_search,hawkscan,github,github_write,huggingface,execute_code,mcp__*"
 
 # The model ene starts with: --model on the command line, else `model` from
 # ~/.ene/settings.json and the project's .ene/settings.json (the project

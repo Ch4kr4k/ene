@@ -1,0 +1,17 @@
+{
+  "prompt": "A Tornado HTTPServer with decompress_request=True and max_body_size=4096 does not apply a streaming handler's own limit to gzipped request bodies. When prepare() calls self.request.connection.set_max_body_size(), the compressed body follows the new limit but the decompressed one still follows the server's: lowering the limit does not bound the decompressed body, and raising it still rejects one over 4096 bytes. The new limit must hold for both, with and without chunked encoding. A decompressed body over the limit is refused as now (400, logged with \"decompressed body too large\"). Run tests with `python3 -m tornado.test.runtests tornado.test.httpserver_test`.",
+  "check": "cp .eval_check/tornado/test/httpserver_test.py tornado/test/ && python3 -m tornado.test.runtests tornado.test.httpserver_test",
+  "skills": [
+    "real project",
+    "ordering bug"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tornadoweb/tornado",
+    "base": "dbaa6c5bc90b48f1f317517530241560f1767bf8",
+    "fix": "912148a7b01246179a1a2c2a2481a0d86aaf0d88",
+    "tests": [
+      "tornado/test/httpserver_test.py"
+    ]
+  }
+}

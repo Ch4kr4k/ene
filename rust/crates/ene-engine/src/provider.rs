@@ -446,6 +446,59 @@ pub fn strip_base_prompt(preamble: &str) -> String {
     )
 }
 
+/// Moves what is new in every session out of the system prompt, into the
+/// first message from the user: the thread line, and for a local model also
+/// the part after ene's boundary (folder, git state, project instructions).
+///
+/// A model server can only pick up a prompt it has read before where it is
+/// the same from the start. The thread line stood at the top, so every
+/// session and every child thread had the whole prompt read again: 110 of
+/// the 137 seconds a small task took on a local Qwen4. That model's state
+/// can be kept only where a user message starts, so all of the system prompt
+/// has to be the same for any of it to be reused.
+fn move_session_context(request: &mut CompletionRequest, is_local: bool) {
+    let Some((thread, prompt)) = request
+        .preamble
+        .as_deref()
+        .filter(|preamble| preamble.starts_with(THREAD_INFO_MARKER))
+        .and_then(|preamble| preamble.split_once("\n\n"))
+    else {
+        return;
+    };
+    let mut context = thread.to_string();
+    let mut prompt = prompt.to_string();
+    if is_local {
+        if let Some((fixed, session)) = prompt.split_once(runtime::SYSTEM_PROMPT_DYNAMIC_BOUNDARY) {
+            context.push_str("\n\n");
+            context.push_str(session.trim());
+            prompt = fixed.trim_end().to_string();
+        }
+    }
+    let first = request
+        .chat_history
+        .iter_mut()
+        .find_map(|message| match message {
+            Message::User { content } => Some(content),
+            _ => None,
+        });
+    let Some(content) = first else {
+        return;
+    };
+    let text = format!(
+        "<session-context>\nPart of your instructions for this session, not written by the user.\n\n{context}\n</session-context>"
+    );
+    // Results must stay next to the call they answer.
+    let after_results = content
+        .iter()
+        .rposition(|item| matches!(item, UserContent::ToolResult(_)))
+        .map_or(0, |at| at + 1);
+    content.insert(
+        after_results,
+        UserContent::Text(infinity_provider_protocol::Text { text }),
+    );
+    request.preamble = Some(prompt);
+}
+
 /// Any provider as the engine needs it: Infinity's base prompt is removed
 /// from each request (see [`strip_base_prompt`]), and the tool calls of each
 /// reply are held back and sent as one packed call when the reply ends (see
@@ -567,6 +620,7 @@ impl ModelProvider for EnePrompt {
         request.preamble = request
             .preamble
             .map(|preamble| strip_base_prompt(&preamble));
+        move_session_context(&mut request, model_id.starts_with("local/"));
         crate::reply::prepare_history(&mut request.chat_history, &self.rewrites);
         if let Some(harness) = self
             .harness
@@ -1611,6 +1665,41 @@ mod tests {
             "Your current thread ID is `t`. Root `t`.\n\nene"
         );
         assert_eq!(strip_base_prompt("no marker"), "no marker");
+    }
+
+    #[test]
+    fn a_local_model_gets_the_sessions_part_with_the_first_message() {
+        let request = || CompletionRequest {
+            preamble: Some(format!(
+                "Your current thread ID is `t`. Root `t`.\n\nrules\n\n{}\n\n# Folder\n/x",
+                runtime::SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+            )),
+            chat_history: vec![Message::User {
+                content: vec![UserContent::text("hello")],
+            }],
+            tools: Vec::new(),
+            max_tokens: None,
+            additional_params: None,
+        };
+        let sent = |is_local| {
+            let mut request = request();
+            super::move_session_context(&mut request, is_local);
+            let Message::User { content } = &request.chat_history[0] else {
+                panic!("a user message")
+            };
+            let UserContent::Text(context) = &content[0] else {
+                panic!("text")
+            };
+            assert_eq!(content.len(), 2, "the prompt itself follows");
+            (request.preamble.unwrap(), context.text.clone())
+        };
+        let (prompt, context) = sent(true);
+        assert_eq!(prompt, "rules");
+        assert!(context.contains("thread ID is `t`") && context.contains("# Folder\n/x"));
+        // A hosted model keeps the project's instructions in the system prompt.
+        let (prompt, context) = sent(false);
+        assert!(prompt.starts_with("rules") && prompt.ends_with("# Folder\n/x"));
+        assert!(context.contains("thread ID is `t`") && !context.contains("# Folder"));
     }
 
     #[test]

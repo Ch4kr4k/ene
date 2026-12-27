@@ -102,11 +102,10 @@ pub fn scan(text: &str, scope: Scope) -> Vec<&'static str> {
 
 /// Tools whose results come from outside (the web, other people's
 /// content), so instructions in them are suspect.
-const OUTSIDE_TOOLS: [&str; 7] = [
+const OUTSIDE_TOOLS: [&str; 6] = [
     "WebFetch",
     "WebSearch",
     "Browser",
-    "SocialMedia",
     "Download",
     "GoogleDork",
     "ReadMcpResource",

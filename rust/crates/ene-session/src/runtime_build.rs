@@ -85,7 +85,6 @@ pub fn capabilities_prompt(shows_images: bool) -> String {
     format!(
         "# What you can do\n{pictures}\n\
          - Draw a diagram (flowchart, sequence, class, state, ER, gantt, pie, …) by putting a ```mermaid code block in the reply; it is drawn as a picture. Do not write it to a file or run a renderer to show it.\n\
-         - Instagram, Facebook or Pinterest post, reel or pin link: the SocialMedia tool saves its images and videos and returns `show` lines to put in your reply.\n\
          - Other pictures on the web: WebSearch, then WebFetch on a result page (it lists the page's images) and show those addresses. Never guess an image address.\n\
          - Pages that need clicks, scrolling or a login: Browser (a real Chrome window); its screenshots come back as images you can see.\n\
          - Save a file the user wants kept: Download (into ~/Downloads unless told otherwise).\n\
@@ -201,6 +200,7 @@ pub fn build_runtime(
     allowed_tools: Option<AllowedToolSet>,
     permission_mode: PermissionMode,
 ) -> Result<BuiltRuntime, Box<dyn std::error::Error>> {
+    crate::hook_judge::enable();
     let runtime_plugin_state = build_runtime_plugin_state()?;
     build_runtime_with_plugin_state(
         session,

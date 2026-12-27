@@ -527,7 +527,14 @@ fn estimate_message_request_input_tokens(request: &MessageRequest) -> u32 {
     let mut estimate = estimate_serialized_tokens(&request.messages, data_bytes)
         .saturating_add(saturating_u32(count * runtime::tokens::IMAGE));
     estimate = estimate.saturating_add(estimate_serialized_tokens(&request.system, 0));
-    estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tools, 0));
+    // Tools the model has not loaded take no room in the context.
+    let tools = request.tools.as_ref().map(|tools| {
+        tools
+            .iter()
+            .filter(|tool| !crate::is_deferred_tool(tool))
+            .collect::<Vec<_>>()
+    });
+    estimate = estimate.saturating_add(estimate_serialized_tokens(&tools, 0));
     estimate = estimate.saturating_add(estimate_serialized_tokens(&request.tool_choice, 0));
     estimate
 }

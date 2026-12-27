@@ -1,0 +1,17 @@
+{
+  "prompt": "lark's Reconstructor (lark/reconstruct.py) cannot turn a tree back into text when the grammar uses templates. With\n\n    start: (NL | binfunc)*\n    binfunc: WORD \"(\" binarg{WORD} \")\"\n    binarg{arg}: arg \",\" arg\n\n(and NL, WORD and ignored inline whitespace as terminals) parsing `func(a, b)` and reconstructing it fails. Make it work, also for templates used with several different arguments in one grammar and templates inside templates. Grammars without templates must behave as before.",
+  "check": "cp .eval_check/tests/test_reconstructor.py tests/ && python3 -m unittest -q tests.test_reconstructor",
+  "skills": [
+    "real project",
+    "data flow"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/lark-parser/lark",
+    "base": "51272c044e76f729238f5a93ee0337eac2f07396",
+    "fix": "f17d08d06e16e91745da3df15bee6c62b021ce2b",
+    "tests": [
+      "tests/test_reconstructor.py"
+    ]
+  }
+}

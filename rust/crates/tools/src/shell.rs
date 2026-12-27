@@ -32,7 +32,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "BashOutput",
-            description: "Read new output from a background shell job started with bash(run_in_background=true), plus its status. Optionally wait up to wait_seconds for output or exit.",
+            description: "Read new output from a background shell job started with bash(run_in_background=true), plus its status. With wait_seconds it waits that long at most for the job to exit, or to go quiet for 3 seconds after printing something new.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

@@ -1,0 +1,18 @@
+{
+  "prompt": "pyflakes treats some arguments of typing's cast, TypeVar, NamedTuple and TypedDict calls as annotations, so that names in quoted types count as used or undefined. The handling in pyflakes/checker.py has gaps; fix them:\n\n- cast's type may be given by keyword: `cast(typ='Optional[int]', val=42)` uses Optional.\n- `cast(undefined, 0)` reports the undefined name once, not twice.\n- TypeVar's default= is a type like bound= and the constraints, so `TypeVar('T', default='Optional[int]')` uses Optional.\n- TypeVar's first argument is an ordinary expression: `T = TypeVar(T, int)` reports T as undefined.\n- The keyword form of NamedTuple (`NamedTuple('U', x='T')`) was removed from Python in 3.15 and that of TypedDict in 3.13. When pyflakes runs on such a version, quoted types there are plain strings (an import used only in one is unused, and an undefined name in one is not reported); on older versions they are types as before.\n\nQuoted types nested in the arguments that are types must keep working (`TypeVar('A', List['C'])`, `TypedDict('x', {'x': List['a']})`), as must the functional forms with a list or dict. An existing test in pyflakes/test/test_type_annotations.py that uses the keyword forms may contradict this on the Python installed here; it is out of date.",
+  "check": "cp .eval_check/pyflakes/test/test_type_annotations.py pyflakes/test/ && python3 -m unittest -q pyflakes.test.test_type_annotations pyflakes.test.test_imports pyflakes.test.test_undefined_names",
+  "skills": [
+    "real project",
+    "static analysis",
+    "several rules"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/PyCQA/pyflakes",
+    "base": "d539458de5d7d4ee2c154cd6077db56de7935c2c",
+    "fix": "23082bce15a0b3448d07b7b30169bde2c0c6c326",
+    "tests": [
+      "pyflakes/test/test_type_annotations.py"
+    ]
+  }
+}

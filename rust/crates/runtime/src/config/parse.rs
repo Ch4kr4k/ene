@@ -432,52 +432,27 @@ pub(super) fn parse_hook_event_partial(
                 });
                 continue;
             };
-            if let Some(hook_type) = hook_object.get("type") {
-                let Some(hook_type) = hook_type.as_str() else {
+            let (command, kind, timeout) = match hook_action(hook_object) {
+                Ok(action) => action,
+                Err((field, problem)) => {
                     config.push_invalid_hook(RuntimeInvalidHookConfig {
                         event: event.to_string(),
                         index: Some(index),
                         hook_index: Some(hook_index),
                         kind: "invalid_hooks_config".to_string(),
-                        error_field: "type".to_string(),
+                        error_field: field.to_string(),
                         reason: format!(
-                            "{context}: field {event}[{index}].hooks[{hook_index}].type must be a string"
-                        ),
-                    });
-                    continue;
-                };
-                if hook_type != "command" {
-                    config.push_invalid_hook(RuntimeInvalidHookConfig {
-                        event: event.to_string(),
-                        index: Some(index),
-                        hook_index: Some(hook_index),
-                        kind: "invalid_hooks_config".to_string(),
-                        error_field: "type".to_string(),
-                        reason: format!(
-                            "{context}: field {event}[{index}].hooks[{hook_index}].type must be \"command\""
+                            "{context}: field {event}[{index}].hooks[{hook_index}].{field} {problem}"
                         ),
                     });
                     continue;
                 }
-            }
-            let Some(command) = hook_object
-                .get("command")
-                .and_then(JsonValue::as_str)
-                .filter(|command| !command.trim().is_empty())
-            else {
-                config.push_invalid_hook(RuntimeInvalidHookConfig {
-                    event: event.to_string(),
-                    index: Some(index),
-                    hook_index: Some(hook_index),
-                    kind: "invalid_hooks_config".to_string(),
-                    error_field: "command".to_string(),
-                    reason: format!(
-                        "{context}: field {event}[{index}].hooks[{hook_index}].command must be a non-empty string"
-                    ),
-                });
-                continue;
             };
             let on_failure = match hook_object.get("onFailure") {
+                // A server or model that is down does not stop the work.
+                None if matches!(kind, HookKind::Http(_) | HookKind::Prompt(_)) => {
+                    HookOnFailure::Continue
+                }
                 None => HookOnFailure::Stop,
                 Some(value) => match value.as_str() {
                     Some("stop") => HookOnFailure::Stop,
@@ -500,11 +475,63 @@ pub(super) fn parse_hook_event_partial(
             };
             push_command(
                 config,
-                RuntimeHookCommand::with_matcher(command.to_string(), matcher.clone())
+                RuntimeHookCommand::with_matcher(command, matcher.clone())
+                    .with_kind(kind)
+                    .with_timeout(timeout)
                     .with_on_failure(on_failure),
             );
         }
     }
+}
+
+/// What a hook object runs, of what kind, for how long; or the field that is
+/// wrong and what is.
+#[allow(clippy::type_complexity)]
+fn hook_action(
+    hook: &BTreeMap<String, JsonValue>,
+) -> Result<(String, HookKind, Option<std::time::Duration>), (&'static str, &'static str)> {
+    let text = |field: &'static str| {
+        hook.get(field)
+            .and_then(JsonValue::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_string)
+            .ok_or((field, "must be a non-empty string"))
+    };
+    let flag = |field: &'static str| match hook.get(field) {
+        None => Ok(false),
+        Some(value) => value.as_bool().ok_or((field, "must be true or false")),
+    };
+    let timeout = match hook.get("timeout").map(JsonValue::as_i64) {
+        None => None,
+        Some(Some(secs @ 1..)) => Some(std::time::Duration::from_secs(secs.unsigned_abs())),
+        Some(_) => return Err(("timeout", "must be a number of seconds, at least 1")),
+    };
+    let kind = match hook.get("type").map(JsonValue::as_str) {
+        None => "command",
+        Some(Some(kind)) => kind,
+        Some(None) => return Err(("type", "must be a string")),
+    };
+    let (action, kind) = match kind {
+        "command" if flag("async")? => (text("command")?, HookKind::Background),
+        "command" => (text("command")?, HookKind::Command),
+        "http" => {
+            let url = text("url")?;
+            if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("${"))
+            {
+                return Err(("url", "must start with http:// or https://"));
+            }
+            let headers = optional_string_map(hook, "headers", "")
+                .map_err(|_| ("headers", "must be an object of strings"))?
+                .unwrap_or_default();
+            (url, HookKind::Http(headers))
+        }
+        "prompt" => {
+            let model = hook.get("model").map(|_| text("model")).transpose()?;
+            (text("prompt")?, HookKind::Prompt(model))
+        }
+        _ => return Err(("type", "must be \"command\", \"http\" or \"prompt\"")),
+    };
+    Ok((action, kind, timeout))
 }
 
 pub(super) fn runtime_invalid_hook(

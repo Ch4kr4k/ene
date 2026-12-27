@@ -79,7 +79,15 @@ fn prefix(body: &Value, before: &[Value]) -> Value {
         .iter()
         .filter(|block| block[1]["type"] != "thinking")
         .collect::<Vec<_>>();
-    json!([plain(&body["system"]), plain(&body["tools"]), before])
+    // A deferred tool is outside the conversation until a result refers to it.
+    let tools = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|tool| tool["defer_loading"] != true)
+        .map(plain)
+        .collect::<Vec<_>>();
+    json!([plain(&body["system"]), tools, before])
 }
 
 fn serve(mut stream: TcpStream, state: &Mutex<State>, script: Script) {
@@ -290,6 +298,53 @@ fn thinking_goes_back_as_it_was_written() {
     assert_eq!(
         kinds,
         ["thinking", "text", "tool_use", "text", "tool_use", "thinking", "tool_use"]
+    );
+}
+
+/// Loads a tool in the middle of the turn, then uses it.
+fn loads_a_tool(reply: usize) -> (Vec<Value>, &'static str) {
+    match reply {
+        1 => (
+            vec![
+                thinking(),
+                call("t1", "ToolSearch", &json!({"query": "select:GitBlame"})),
+            ],
+            "tool_use",
+        ),
+        2 => (
+            vec![
+                thinking(),
+                call("t2", "GitBlame", &json!({"path": "a.txt"})),
+            ],
+            "tool_use",
+        ),
+        _ => (vec![thinking(), text("Done.")], "end_turn"),
+    }
+}
+
+#[test]
+fn loading_a_tool_keeps_the_thinking_before_it() {
+    let api = api(loads_a_tool);
+    let root = root("loads");
+    let output = ene(&root, &api, &["-p", "go"]);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(statuses(&api), [200; 3], "no request was refused");
+    let state = api.state.lock().unwrap();
+    let body = &state.requests[2].body;
+    assert_eq!(state.requests[0].body["tools"], body["tools"]);
+    let blame = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "GitBlame")
+        .expect("sent from the start");
+    assert_eq!(blame["defer_loading"], true);
+    assert!(!body.to_string().contains("x-ene-defer-loading"));
+    let result = &body["messages"][2]["content"][0]["content"];
+    assert_eq!(
+        *result,
+        json!([{"type": "tool_reference", "tool_name": "GitBlame"}])
     );
 }
 

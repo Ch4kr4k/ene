@@ -19,7 +19,8 @@ scripts/run-evals.py --trend --only rename --model cybertiel  # a task over time
 
 Each run writes `evals/results/<time>-<model>.json` (git-ignored): per run
 pass/fail, seconds, model replies, tool calls, tokens, ene's error and the
-check's output. `--keep` keeps the scratch directories for a look at what
+check's output. A run stopped at its time limit keeps the tool calls it made,
+and the error says what ene was waiting for. `--keep` keeps the scratch directories for a look at what
 the model did.
 
 A run the provider cut short (usage limit, outage, sign-in, a model that never
@@ -60,6 +61,10 @@ both.
 `evals/repo-tasks/` works as SWE-bench does: the project as it was before an
 upstream fix, a description of the problem, and the fix's own tests, hidden.
 The fixes are from June to December 2026, so models are unlikely to know them.
+Run each three times before trusting a pass rate; as of 2026-12-27 only the
+three lark tasks have a valid run (opencode-go/hy4-flash, all passed). A full
+run of the 17 took that model two and a half hours and much of a weekly
+OpenCode Go limit.
 
 ```sh
 scripts/run-evals.py --tasks evals/repo-tasks --jobs 2 --model opencode/deepseek-v4.1-flash
@@ -72,6 +77,13 @@ commits are fetched once into `~/.cache/ene-evals`; the scratch directory gets
 the files without any history. The reference solution is the fix's other
 Python files. A new task needs tests that run with `unittest` and nothing
 installed, and a prompt that states everything they check.
+
+The fixes are public, so ene's commands and web tools have no network in these
+tasks: with bwrap installed, ene runs with settings of the suite's own instead
+of yours, and still uses your sign-in. A run whose calls
+still reached for the fix (its cached clone; with `--agent opencode` also the
+project online, as without bwrap) is `invalid` and not counted. Results from before 2026-12-27
+did not have this: check them for downloads before believing a pass.
 
 ## Sandbox
 
@@ -96,7 +108,7 @@ local model takes minutes per task.
 
 ```sh
 scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
-    --rounds 3 --repeat 2 --holdout csv-answer [--engineer-model <stronger model>]
+    --rounds 3 --repeat 3 [--holdout csv-answer] [--engineer-model <stronger model>]
 ```
 
 1. The suite runs with the starting harness (none, or `--start DIR`): the
@@ -111,16 +123,21 @@ scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
    that is not text, a `rewrite` without an `input` object) on one of its
    sample inputs: several per hook, a turn's first request (no calls yet)
    among them.
-4. The suite runs with the candidate. It becomes the best when it passes
-   more runs (or as many for under 90% of the cost: time, tool calls and tokens) and no fewer runs of
-   the `--holdout` tasks, whose failures the engineer never sees.
+4. The suite runs with the candidate and with the best harness again, one
+   right after the other for each task and attempt, so a slow hour falls on
+   both. Each candidate run is compared with its twin. The candidate becomes
+   the best when it wins more pairs than it loses (or as many, for under 90%
+   of the cost: time, tool calls and tokens), chance alone would explain that
+   at most one time in four, and it does not lose on the holdout tasks, whose
+   failures the engineer never sees. Without `--holdout` a quarter of the
+   tasks is held out (`--holdout-share`; none in a suite under 8 tasks).
 
 Output in `evals/optimize/<time>/` (git-ignored): `baseline.json`,
 `round-N/` (engineer workspace with its reply, frozen candidate,
-`results.json`, `verdict.json`), `best/` and `report.json`. Every ene run
-and hook is sandboxed (`--sandbox off` to opt out). Six tasks are few:
-with `--repeat 1` one lucky run decides a round, so use `--repeat 2` or
-more, and grow the suite before trusting a winner.
+`results.json`, `best-results.json`, `verdict.json`), `best/` and `report.json`. Every ene run
+and hook is sandboxed (`--sandbox off` to opt out). One lucky run no
+longer decides a round, but a small suite can only show large differences:
+use `--repeat 3` or more. A round costs two suite runs.
 
 ## Finding new tasks
 

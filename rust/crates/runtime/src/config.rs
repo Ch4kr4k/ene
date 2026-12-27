@@ -355,10 +355,27 @@ pub enum HookOnFailure {
     Block,
 }
 
-/// A hook command plus optional tool matcher from object-style hook config.
+/// What a hook does with its event.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HookKind {
+    /// Runs a shell command and waits for it.
+    #[default]
+    Command,
+    /// Starts a shell command and goes on (`"async": true`).
+    Background,
+    /// Sends it to a URL, with these headers.
+    Http(BTreeMap<String, String>),
+    /// Asks a model about it (`None`: the default one).
+    Prompt(Option<String>),
+}
+
+/// A hook plus optional tool matcher from object-style hook config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeHookCommand {
+    /// The command, or for other kinds the URL or the prompt.
     command: String,
+    kind: HookKind,
+    timeout: Option<std::time::Duration>,
     matcher: Option<String>,
     on_failure: HookOnFailure,
 }
@@ -1471,9 +1488,34 @@ impl RuntimeHookCommand {
     pub fn new(command: impl Into<String>) -> Self {
         Self {
             command: command.into(),
+            kind: HookKind::Command,
+            timeout: None,
             matcher: None,
             on_failure: HookOnFailure::Stop,
         }
+    }
+
+    #[must_use]
+    pub fn with_kind(mut self, kind: HookKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> &HookKind {
+        &self.kind
+    }
+
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Option<std::time::Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// How long the hook may run, when it says so.
+    #[must_use]
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        self.timeout
     }
 
     #[must_use]
@@ -1491,6 +1533,8 @@ impl RuntimeHookCommand {
     pub fn with_matcher(command: impl Into<String>, matcher: Option<String>) -> Self {
         Self {
             command: command.into(),
+            kind: HookKind::Command,
+            timeout: None,
             matcher: matcher.and_then(|value| {
                 let trimmed = value.trim();
                 if trimmed.is_empty() {

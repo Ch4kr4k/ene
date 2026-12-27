@@ -95,6 +95,25 @@ class RunEvalsTest(unittest.TestCase):
         self.assertEqual((first['iterations'], first['tool_calls'], first['output_tokens']), (2, 1, 5))
         self.assertIn('passed', output)
 
+    def test_a_run_that_is_stopped_shows_what_it_did(self) -> None:
+        self.fake.write_text(
+            '#!/bin/sh\n'
+            """echo '{"type":"system","subtype":"init"}'\n"""
+            """echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"bash","input":{"command":"xxd a"}}]}}'\n"""
+            """echo '{"type":"user","message":{"content":[]}}'\n"""
+            'echo "ene: 60s: running bash" >&2\n'
+            'exec sleep 30\n'
+        )
+        tasks = Path(self.tmp.name) / 'tasks'
+        (tasks / 'slow').mkdir(parents=True)
+        (tasks / 'slow' / 'task.json').write_text('{"prompt": "x", "check": "false", "timeout_secs": 1}')
+        self.run_main('--tasks', str(tasks))
+        result = self.results()['results'][0]
+        self.assertEqual(result['tool_calls'], 1)
+        self.assertIn('xxd a', result['trace'][0])
+        self.assertEqual(result['ene_error'], 'timed out after 1s (60s: running bash)')
+        self.assertIsNone(result['invalid'])
+
     def test_the_summary_counts_tool_calls_and_tokens(self) -> None:
         self.run_main('--only', 'fix-off-by-one', '--repeat', '3')
         row = self.results()['summary'][0]
@@ -235,6 +254,16 @@ class RunEvalsTest(unittest.TestCase):
             self.assertFalse(self.results()['results'][0]['passed'])
         finally:
             del os.environ['XDG_CACHE_HOME']
+
+    def test_a_repo_task_cannot_look_up_its_fix(self) -> None:
+        task = {'repo': {'url': 'https://github.com/tornadoweb/tornado'}}
+        look = self.runner.looked_up
+        fetch = 'bash: curl https://raw.githubusercontent.com/tornadoweb/tornado/master/tornado/httputil.py'
+        self.assertIn('seen the fix', look(task, ['read_file: x', fetch], offline=False))
+        self.assertIsNone(look(task, [fetch], offline=True), 'it had no network')
+        self.assertIsNotNone(look(task, ['bash: ls ~/.cache/ene-evals'], offline=True))
+        self.assertIsNone(look(task, ['bash: cd /tmp/ene-evals-x/ene-eval-y && ls'], offline=False))
+        self.assertIsNone(look({}, [fetch], offline=False), 'only repo tasks have a public fix')
 
     def escape_targets(self) -> list[Path]:
         tag = f'.ene-eval-escape-{os.getpid()}'

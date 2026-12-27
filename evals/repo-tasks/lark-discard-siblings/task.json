@@ -1,0 +1,17 @@
+{
+  "prompt": "In lark, the transformer classes in lark/visitors.py are documented to give the same result, but one of them corrupts the tree when a callback returns Discard. For the tree start[keep['x'], wrap[drop[]]] and a `drop` callback that returns Discard, Transformer gives start[keep['x'], wrap[]], while another variant moves nodes to the wrong parent or loses them. Find which, and fix the cause so that all of them agree wherever a discarded node sits, including when several are discarded and when the whole tree is (the result is then None).",
+  "check": "cp .eval_check/tests/test_trees.py tests/ && python3 -m unittest -q tests.test_trees",
+  "skills": [
+    "real project",
+    "debugging"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/lark-parser/lark",
+    "base": "e1817787d2ed2a10477734b1f784cbc7eee8dfa4",
+    "fix": "7d106dfd83065c9ea8e529ea365dcd2f393ff56d",
+    "tests": [
+      "tests/test_trees.py"
+    ]
+  }
+}

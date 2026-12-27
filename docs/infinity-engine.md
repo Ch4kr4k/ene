@@ -218,6 +218,9 @@ each. A single call goes through untouched.
        REPL) seeds the store with `ensure_root_thread` and attaches through
        `thread_handle`. Turn 2's first request now processes 38 tokens, and
        the turn took 24 s.
+       Since 2026-12-27 the line is in the first user message instead
+       (`move_session_context`), so other sessions and child threads share
+       the system prompt too.
 
 4. **Flip the default, then retire the old loop**
    - Step 1 (done): `ene_engine::requested()` is true unless `ENE_ENGINE`
@@ -372,7 +375,7 @@ Closed since the merge:
 - Stalls: `ene_engine::watch` gives each request until its first chunk
   60 s (900 s for `local/`, `ENE_STALL_TIMEOUT_SECS` overrides); the
   first stall is a transient error Infinity retries, a second in a row is
-  fatal.
+  fatal. Later chunks have 300 s each, counted separately.
 - Overflow: `watch` notes threads whose request was refused as too large;
   when the root's completion then fails, `TurnOutcome::context_overflow`
   is set and the CLI runs `ConversationRuntime::compact_after_overflow`

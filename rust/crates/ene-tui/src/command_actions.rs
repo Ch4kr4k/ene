@@ -70,18 +70,41 @@ fn write_object(path: &Path, value: &Value) -> Result<()> {
 /// (its settings keep applying) only if it was before: an edit must not
 /// approve settings someone else put in the file (see `ene trust`).
 fn write_local_settings(path: &Path, value: &Value) -> Result<()> {
+    if !write_local_settings_quietly(path, value)? {
+        eprintln!("note: {}", ignored_until_approved(path));
+    }
+    Ok(())
+}
+
+fn ignored_until_approved(path: &Path) -> String {
+    format!(
+        "{} also holds settings you have not approved, so this change is ignored too until you review the file with `ene trust`",
+        path.display()
+    )
+}
+
+/// [`write_local_settings`] without the note: whether the file applies.
+fn write_local_settings_quietly(path: &Path, value: &Value) -> Result<bool> {
     let loader = runtime::ConfigLoader::default_for(env::current_dir()?);
     let applied = loader.applies_fully(path);
     write_object(path, value)?;
     if applied {
         loader.trust_user_edit(path)?;
-    } else {
-        eprintln!(
-            "note: {} also holds settings you have not approved, so this change is ignored too until you review the file with `ene trust`",
-            path.display()
-        );
     }
-    Ok(())
+    Ok(applied)
+}
+
+/// Sets `key` (dotted for a nested one) in this project's local settings.
+/// The session does not know of it until [`LiveCli::refresh_settings`].
+pub(crate) fn save_local_setting(key: &str, value: Value) -> Result<()> {
+    let path = local_settings()?;
+    let mut root = read_object(&path)?;
+    set_nested(&mut root, key, value)?;
+    if write_local_settings_quietly(&path, &root)? {
+        Ok(())
+    } else {
+        Err(ignored_until_approved(&path).into())
+    }
 }
 
 fn set_nested(root: &mut Value, key: &str, value: Value) -> Result<()> {
@@ -455,7 +478,7 @@ API accounts manage limits with their API provider; this command does not change
         Ok(())
     }
 
-    fn refresh_settings(&mut self) -> Result<()> {
+    pub(crate) fn refresh_settings(&mut self) -> Result<()> {
         self.system_prompt = crate::build_system_prompt(&self.model)?;
         self.rebuild_runtime()
     }

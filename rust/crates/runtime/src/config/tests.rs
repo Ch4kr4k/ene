@@ -1,7 +1,8 @@
 use super::{
     deep_merge_objects, parse_permission_mode_label, ConfigFileStatus, ConfigLoader, ConfigSource,
-    McpServerConfig, McpTransport, ResolvedPermissionMode, RuntimeFeatureConfig,
-    RuntimeHookCommand, RuntimeHookConfig, RuntimePluginConfig, ENE_SETTINGS_SCHEMA_NAME,
+    HookKind, HookOnFailure, McpServerConfig, McpTransport, ResolvedPermissionMode,
+    RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig, RuntimePluginConfig,
+    ENE_SETTINGS_SCHEMA_NAME,
 };
 
 /// The user approving every project file the loader would read, as
@@ -1517,4 +1518,52 @@ fn user_disable_all_hooks_wins_over_project_and_new_events_parse() {
     assert!(loaded.feature_config().skill_shell_disabled());
 
     fs::remove_dir_all(root).expect("cleanup temp dir");
+}
+
+#[test]
+fn hooks_can_post_ask_a_model_or_run_on_their_own() {
+    let root = temp_dir();
+    let (cwd, home) = (root.join("project"), root.join("home"));
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        home.join("settings.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[
+            {"type":"http","url":"https://h.example/x","headers":{"A":"b"},"timeout":5},
+            {"type":"prompt","prompt":"Done?","model":"small","onFailure":"block"},
+            {"type":"command","command":"log","async":true},
+            {"type":"http","url":"file:///etc/passwd"},
+            {"type":"prompt"},
+            {"type":"agent","prompt":"x"},
+            {"type":"command","command":"x","timeout":0}
+        ]}]}}"#,
+    )
+    .unwrap();
+    let config = ConfigLoader::new(&cwd, &home).load().unwrap();
+    let hooks = config.hooks().session_event_entries("Stop");
+    assert_eq!(
+        hooks[0].kind(),
+        &HookKind::Http(std::collections::BTreeMap::from([(
+            "A".to_string(),
+            "b".to_string()
+        )]))
+    );
+    assert_eq!(hooks[0].timeout(), Some(std::time::Duration::from_secs(5)));
+    // A server that is down does not stop the work, unless asked to.
+    assert_eq!(hooks[0].on_failure(), HookOnFailure::Continue);
+    assert_eq!(
+        hooks[1].kind(),
+        &HookKind::Prompt(Some("small".to_string()))
+    );
+    assert_eq!(hooks[1].on_failure(), HookOnFailure::Block);
+    assert_eq!(hooks[2].kind(), &HookKind::Background);
+    assert_eq!(hooks.len(), 3);
+    let wrong: Vec<_> = config
+        .hooks()
+        .invalid_hooks()
+        .iter()
+        .map(|hook| hook.error_field.as_str())
+        .collect();
+    assert_eq!(wrong, ["url", "prompt", "type", "timeout"]);
+    fs::remove_dir_all(root).unwrap();
 }

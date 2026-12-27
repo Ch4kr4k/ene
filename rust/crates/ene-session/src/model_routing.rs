@@ -23,6 +23,37 @@ pub const SIDE_TASK_TIMEOUT: Duration = Duration::from_secs(180);
 /// request behind the turn's running step, which can take minutes.
 pub const SIDE_TASK_TIMEOUT_LOCAL: Duration = Duration::from_secs(900);
 
+/// The text of the answer to `request`, trimmed, within the side-task limit.
+pub(crate) fn ask(
+    runtime: &tokio::runtime::Runtime,
+    request: &MessageRequest,
+    client: &ApiProviderClient,
+) -> Result<String, String> {
+    // A local server with one slot answers it only after the running
+    // step, so it waits longer there.
+    let limit = if request.model.starts_with("local/") {
+        SIDE_TASK_TIMEOUT_LOCAL
+    } else {
+        SIDE_TASK_TIMEOUT
+    };
+    runtime
+        .block_on(async { tokio::time::timeout(limit, client.send_message(request)).await })
+        .map_err(|_| "timed out".to_string())?
+        .map_err(|error| error.to_string())
+        .map(|response| {
+            response
+                .content
+                .into_iter()
+                .filter_map(|block| match block {
+                    OutputContentBlock::Text { text } => Some(text),
+                    _ => None,
+                })
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+}
+
 /// Sends a side-task `request` (no tools, not shown) to the auxiliary model
 /// when one is set, else, or when that fails, to `fallback` with its model.
 /// The reply's text, trimmed.
@@ -31,37 +62,12 @@ pub fn side_task_text(
     mut request: MessageRequest,
     fallback: Option<(&str, &ApiProviderClient)>,
 ) -> Result<String, String> {
-    let send = |request: &MessageRequest, client: &ApiProviderClient| {
-        // A local server with one slot answers it only after the running
-        // step, so it waits longer there.
-        let limit = if request.model.starts_with("local/") {
-            SIDE_TASK_TIMEOUT_LOCAL
-        } else {
-            SIDE_TASK_TIMEOUT
-        };
-        runtime
-            .block_on(async { tokio::time::timeout(limit, client.send_message(request)).await })
-            .map_err(|_| "timed out".to_string())?
-            .map_err(|error| error.to_string())
-            .map(|response| {
-                response
-                    .content
-                    .into_iter()
-                    .filter_map(|block| match block {
-                        OutputContentBlock::Text { text } => Some(text),
-                        _ => None,
-                    })
-                    .collect::<String>()
-                    .trim()
-                    .to_string()
-            })
-    };
     let budget = request.max_tokens;
     let mut last_error = "no model for the side task".to_string();
     if let Some((model, client)) = auxiliary_model() {
         request.model.clone_from(&model);
         request.max_tokens = budget.min(max_tokens_for_model(&model));
-        match send(&request, &client) {
+        match ask(runtime, &request, &client) {
             Ok(text) if !text.is_empty() => return Ok(text),
             Ok(_) => last_error = "the side-task model replied with nothing".to_string(),
             Err(error) => last_error = error,
@@ -70,7 +76,7 @@ pub fn side_task_text(
     if let Some((model, client)) = fallback {
         request.model = model.to_string();
         request.max_tokens = budget.min(max_tokens_for_model(model));
-        return send(&request, client);
+        return ask(runtime, &request, client);
     }
     Err(last_error)
 }
@@ -158,7 +164,6 @@ pub const ALWAYS_LOADED_TOOLS: &[&str] = &[
     // only by name told the user it had no way to fetch images.
     "browser",
     "download",
-    "social_media",
     "vision_analyze",
     "monitor",
     "code_search",
@@ -266,11 +271,25 @@ pub fn sent_tool_definitions(
         .into_iter()
         .filter(|tool| !NEVER_SENT_TOOLS.contains(&tool.name.as_str()))
         .collect();
-    if defers_tools(model) {
-        defer_tool_definitions(definitions)
-    } else {
+    if !defers_tools(model) {
         definitions
+    } else if api::takes_deferred_tools(model) {
+        mark_deferred_tools(definitions)
+    } else {
+        defer_tool_definitions(definitions)
     }
+}
+
+/// For Claude: every tool, in the same order for the whole session, those
+/// outside [`ALWAYS_LOADED_TOOLS`] marked to load where a `ToolSearch` result
+/// refers to them. `tools` never changes, so neither the prompt cache nor
+/// signed thinking is lost when one loads.
+pub fn mark_deferred_tools(definitions: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
+    let (mut sent, mut deferred) = split_deferred(definitions, &BTreeSet::new());
+    offer_search(&mut sent, &deferred);
+    deferred.iter_mut().for_each(api::defer_tool);
+    sent.extend(deferred);
+    sent
 }
 
 /// For a small window: the always-loaded and already loaded tools in full,
@@ -280,14 +299,28 @@ pub fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefin
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let (mut sent, deferred): (Vec<_>, Vec<_>) = definitions.into_iter().partition(|tool| {
+    let (mut sent, deferred) = split_deferred(definitions, &loaded);
+    offer_search(&mut sent, &deferred);
+    sent
+}
+
+/// The always-loaded and `loaded` tools, and the others.
+fn split_deferred(
+    definitions: Vec<ToolDefinition>,
+    loaded: &BTreeSet<String>,
+) -> (Vec<ToolDefinition>, Vec<ToolDefinition>) {
+    definitions.into_iter().partition(|tool| {
         let name = canonical_allowed_tool_name(&tool.name);
         ALWAYS_LOADED_TOOLS.contains(&name.as_str()) || loaded.contains(&name)
-    });
+    })
+}
+
+/// Adds `ToolSearch` naming the `deferred` tools, if there are any.
+fn offer_search(sent: &mut Vec<ToolDefinition>, deferred: &[ToolDefinition]) {
     if deferred.is_empty() {
-        return sent;
+        return;
     }
-    let listed = deferred_listing(&deferred);
+    let listed = deferred_listing(deferred);
     sent.retain(|tool| tool.name != "ToolSearch");
     sent.push(ToolDefinition {
         name: "ToolSearch".to_string(),
@@ -306,7 +339,6 @@ pub fn defer_tool_definitions(definitions: Vec<ToolDefinition>) -> Vec<ToolDefin
             "additionalProperties": false
         }),
     });
-    sent
 }
 
 /// An MCP server with more tools than this is listed by their names alone.

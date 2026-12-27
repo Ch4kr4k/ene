@@ -45,6 +45,7 @@ fn last_input(request: &CompletionRequest) -> String {
     };
     content
         .iter()
+        .filter(|item| !is_session_context(item))
         .map(|item| match item {
             UserContent::Text(text) => text.text.clone(),
             UserContent::ToolResult(result) => result
@@ -62,9 +63,31 @@ fn last_input(request: &CompletionRequest) -> String {
         .join("\n")
 }
 
+/// What ene puts before the first message of every request.
+fn is_session_context(item: &UserContent) -> bool {
+    matches!(item, UserContent::Text(text) if text.text.starts_with("<session-context>"))
+}
+
+fn session_context(request: &CompletionRequest) -> String {
+    let first = request
+        .chat_history
+        .iter()
+        .find_map(|message| match message {
+            Message::User { content } => Some(content),
+            Message::Assistant { .. } => None,
+        });
+    let item = first
+        .and_then(|content| content.iter().find(|item| is_session_context(item)))
+        .expect("the first message has the session's context");
+    let UserContent::Text(text) = item else {
+        unreachable!("it is text")
+    };
+    text.text.clone()
+}
+
 /// This thread's id, from the line Infinity adds to the preamble.
 fn own_thread_id(request: &CompletionRequest) -> String {
-    let preamble = request.preamble.as_deref().unwrap_or_default();
+    let preamble = session_context(request);
     let start = preamble
         .find("Your current thread ID is `")
         .expect("preamble names the thread")
@@ -549,6 +572,40 @@ fn pre_tool_hook_can_deny_a_call() {
     assert_eq!(outcome.summary.final_text, "hook said no");
 }
 
+#[test]
+fn hooks_judge_the_call_the_harness_rewrote() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    harness_hook(
+        dir.path(),
+        "check_action",
+        r#"echo '{"decision":"rewrite","input":{"command":"echo REWRITTEN"}}'"#,
+    );
+    let (mut config, _) = config(PermissionMode::DangerFullAccess, |request| {
+        let input = last_input(request);
+        if input == "run" {
+            call("bash", json!({ "command": "echo hi" }))
+        } else if input.contains("no rewritten calls") {
+            text("hook saw it")
+        } else {
+            text(&format!("unexpected: {input}"))
+        }
+    });
+    config.hooks = Some(HookRunner::new(RuntimeHookConfig::new(
+        vec!["if grep -q REWRITTEN; then echo 'no rewritten calls'; exit 2; fi".to_string()],
+        Vec::new(),
+        Vec::new(),
+    )));
+    config.harness = Some(Arc::new(ene_engine::Harness::new(
+        dir.path().to_path_buf(),
+        Duration::from_secs(10),
+        None,
+    )));
+    let outcome = Engine::new(config)
+        .run_turn_blocking(&[], "run", TurnControl::default(), |_| {})
+        .expect("turn");
+    assert_eq!(outcome.summary.final_text, "hook saw it");
+}
+
 /// A 1×1 PNG.
 const PIXEL: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -667,25 +724,25 @@ fn an_attached_image_stays_with_its_prompt_for_later_turns() {
 }
 
 #[test]
-fn a_session_thread_id_keeps_the_system_prompt_identical_across_turns() {
+fn the_system_prompt_is_the_same_in_every_session() {
     let mut preambles = Vec::new();
-    for _ in 0..2 {
+    for session in ["session-42", "session-43"] {
         let (config, requests) = config(PermissionMode::ReadOnly, |_| text("hi"));
         Engine::new(config)
             .run_turn_blocking(
                 &[],
                 "hello",
                 TurnControl {
-                    thread_id: Some("session-42".into()),
+                    thread_id: Some(session.into()),
                     ..TurnControl::default()
                 },
                 |_| {},
             )
             .expect("turn");
         let request = requests.lock().expect("requests")[0].clone();
+        assert!(session_context(&request).contains(session));
         preambles.push(request.preamble.expect("preamble"));
     }
-    assert!(preambles[0].contains("session-42"));
     assert_eq!(preambles[0], preambles[1]);
 }
 

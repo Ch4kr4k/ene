@@ -13,7 +13,7 @@ Core crate of `ene`: session persistence, permissions, prompt assembly, MCP plum
 | MCP (8-file split) | mcp.rs, mcp_client.rs, mcp_stdio.rs, mcp_http.rs, mcp_sse.rs, mcp_server.rs, mcp_tool_bridge.rs, mcp_lifecycle_hardened.rs | `McpServerManager` (mcp_stdio.rs; each server an `McpConnection`: stdio process or `McpHttpClient`), JSON-RPC spawn; Streamable HTTP client in mcp_http.rs, the older HTTP+SSE in mcp_sse.rs |
 | hooks/plugins | hooks.rs, plugin_lifecycle.rs | `HookRunner` (L155), abort signal, healthcheck, degraded mode |
 | permissions/safety (`bash_command_risk`, `bash_approval_key`, `required_mode_for_input`, `bashApproval`) | permissions.rs, permission_enforcer.rs, policy_engine.rs, approval_tokens.rs, sandbox.rs, bash_validation.rs, trust_resolver.rs | `PermissionEnforcer` (L27), `GreenLevel`, lane decisions |
-| tools/execution | bash.rs, file_ops.rs, lsp_client.rs | `execute_bash`, `*_in_workspace` file op variants |
+| tools/execution | bash.rs, spawner.rs (starts programs that may outlive a tool's thread), file_ops.rs, lsp_client.rs | `execute_bash`, `*_in_workspace` file op variants |
 | lane/worker | lane_events.rs, worker_boot.rs, task_packet.rs, task_registry.rs, team_cron_registry.rs, branch_lock.rs, stale_base.rs, stale_branch.rs | `LaneEvent` dedupe/provenance, `LaneBoard` |
 | prompt | prompt.rs | `SystemPromptBuilder`, `ContextFile`, dynamic boundary marker; user-level `~/.ene/CLAUDE.md`/`AGENTS.md`; git diff over 8,000 chars → `--stat` |
 | git/remote/auth | git_context.rs, remote.rs, oauth.rs, mcp_oauth.rs | Upstream proxy, PKCE flow, browser sign-in to MCP servers |

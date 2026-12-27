@@ -20,6 +20,7 @@ use crate::mcp_lifecycle_hardened::{
     McpDegradedReport, McpErrorSurface, McpFailedServer, McpLifecyclePhase,
 };
 use crate::mcp_sse::McpSseClient;
+use crate::mcp_ws::McpWsClient;
 
 // Short in tests, so the ones with a server that hangs on purpose stay
 // quick, but not so short that a loaded CI machine misses a Python test
@@ -497,12 +498,14 @@ struct ToolRoute {
 }
 
 /// A live link to one managed server: a spawned stdio process, a
-/// Streamable HTTP client or one for the older HTTP+SSE. Requests go through the same JSON-RPC methods.
+/// Streamable HTTP client, one for the older HTTP+SSE, or a WebSocket.
+/// Requests go through the same JSON-RPC methods.
 #[derive(Debug)]
 enum McpConnection {
     Stdio(McpStdioProcess),
     Http(McpHttpClient),
     Sse(Box<McpSseClient>),
+    Ws(Box<McpWsClient>),
 }
 
 impl McpConnection {
@@ -513,6 +516,9 @@ impl McpConnection {
             )),
             McpClientTransport::Sse(transport) => Ok(Self::Sse(Box::new(
                 McpSseClient::connect(&bootstrap.server_name, transport).await?,
+            ))),
+            McpClientTransport::WebSocket(transport) => Ok(Self::Ws(Box::new(
+                McpWsClient::connect(&bootstrap.server_name, transport).await?,
             ))),
             _ => spawn_mcp_stdio_process(bootstrap).map(Self::Stdio),
         }
@@ -528,6 +534,7 @@ impl McpConnection {
             Self::Stdio(process) => process.request(id, method, params).await,
             Self::Http(client) => client.request(id, method, params).await,
             Self::Sse(client) => client.request(id, method, params).await,
+            Self::Ws(client) => client.request(id, method, params).await,
         }
     }
 
@@ -540,6 +547,7 @@ impl McpConnection {
             Self::Stdio(process) => process.initialize(id, params).await,
             Self::Http(client) => client.initialize(id, params).await,
             Self::Sse(client) => client.initialize(id, params).await,
+            Self::Ws(client) => client.initialize(id, params).await,
         }
     }
 
@@ -548,6 +556,7 @@ impl McpConnection {
             Self::Stdio(process) => process.has_exited(),
             Self::Http(_) => Ok(false),
             Self::Sse(client) => Ok(client.has_ended().await),
+            Self::Ws(client) => Ok(client.has_ended().await),
         }
     }
 
@@ -560,6 +569,10 @@ impl McpConnection {
             }
             // The session is its stream, closed when the client is dropped.
             Self::Sse(_) => Ok(()),
+            Self::Ws(client) => {
+                client.shutdown().await;
+                Ok(())
+            }
         }
     }
 }
@@ -605,7 +618,7 @@ impl McpServerManager {
         for (server_name, server_config) in servers {
             if matches!(
                 server_config.transport(),
-                McpTransport::Stdio | McpTransport::Http | McpTransport::Sse
+                McpTransport::Stdio | McpTransport::Http | McpTransport::Sse | McpTransport::Ws
             ) {
                 let bootstrap = McpClientBootstrap::from_scoped_config(server_name, server_config);
                 managed_servers.insert(
@@ -963,9 +976,9 @@ impl McpServerManager {
                 })?;
         match &server.bootstrap.transport {
             McpClientTransport::Stdio(transport) => Ok(transport.resolved_tool_call_timeout_ms()),
-            McpClientTransport::Http(_) | McpClientTransport::Sse(_) => {
-                Ok(DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS)
-            }
+            McpClientTransport::Http(_)
+            | McpClientTransport::Sse(_)
+            | McpClientTransport::WebSocket(_) => Ok(DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS),
             other => Err(McpServerManagerError::InvalidResponse {
                 server_name: server_name.to_string(),
                 method: "tools/call",
@@ -3130,7 +3143,7 @@ mod tests {
             (
                 "sdk".to_string(),
                 ScopedMcpServerConfig {
-                    required: false,
+                    required: true,
                     scope: ConfigSource::Local,
                     config: McpServerConfig::Sdk(McpSdkServerConfig {
                         name: "sdk-server".to_string(),
@@ -3140,7 +3153,7 @@ mod tests {
             (
                 "ws".to_string(),
                 ScopedMcpServerConfig {
-                    required: true,
+                    required: false,
                     scope: ConfigSource::Local,
                     config: McpServerConfig::Ws(McpWebSocketServerConfig {
                         url: "wss://example.test/mcp".to_string(),
@@ -3154,13 +3167,12 @@ mod tests {
         let manager = McpServerManager::from_servers(&servers);
         let unsupported = manager.unsupported_servers();
 
-        // Both HTTP transports are managed; SDK and WebSocket are not.
-        assert_eq!(manager.server_names(), ["http", "sse"]);
-        assert_eq!(unsupported.len(), 2);
+        // Every remote transport is managed; SDK servers are not.
+        assert_eq!(manager.server_names(), ["http", "sse", "ws"]);
+        assert_eq!(unsupported.len(), 1);
         assert_eq!(unsupported[0].server_name, "sdk");
-        assert_eq!(unsupported[1].server_name, "ws");
-        assert!(unsupported[1].required);
-        let failed = unsupported_server_failed_server(&unsupported[1]);
+        assert!(unsupported[0].required);
+        let failed = unsupported_server_failed_server(&unsupported[0]);
         assert_eq!(failed.phase, McpLifecyclePhase::ServerRegistration);
         assert_eq!(
             failed.error.context.get("required").map(String::as_str),

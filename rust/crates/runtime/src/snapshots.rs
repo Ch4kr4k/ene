@@ -998,7 +998,15 @@ mod tests {
         remove_abandoned(&checkpoints, Duration::ZERO);
         assert!(deleted.git_dir().exists(), "in use");
         drop(held);
-        remove_abandoned(&checkpoints, Duration::ZERO);
+        // A program another test starts just now can hold the lock file open
+        // for a moment.
+        for _ in 0..40 {
+            remove_abandoned(&checkpoints, Duration::ZERO);
+            if !deleted.git_dir().exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(!deleted.git_dir().exists());
         assert!(!deleted.git_dir().with_extension("lock").exists());
         assert!(kept.git_dir().exists() && work.path().exists());

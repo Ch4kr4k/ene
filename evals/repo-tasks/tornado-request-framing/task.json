@@ -1,0 +1,19 @@
+{
+  "prompt": "Tornado's HTTP1Connection decides from the method whether a client request's body is chunked: POST, PUT and PATCH without Content-Length always are, and a body for any other method is sent without framing, so a server reads it as the next request. Change it as follows.\n\n- write_headers of HTTPConnection (tornado/httputil.py) and HTTP1Connection takes a keyword-only has_body=None. For a client request without Content-Length, has_body=True sends the body chunked for any method; has_body=False sends no framing headers, even for POST. None means what the method suggested before: a body for POST, PUT and PATCH only. With Content-Length, that is used, never chunked.\n- A client request with neither framing has an empty body: writing one, in write_headers' chunk or with write(), closes the stream and raises HTTPOutputError, and the body is not sent.\n- On the server, 1xx, 204 and 304 responses and responses to HEAD end after the headers whatever their Content-Length, so writing a body for them raises HTTPOutputError.\n- simple_httpclient: a body_producer without Content-Length is chunked for every method. With allow_nonstandard_methods, POST, PUT and PATCH without a body send Content-Length: 0; other methods without a body send no framing headers.\n\nRun tests with `python3 -m tornado.test.runtests tornado.test.http1connection_test`. tornado/test/api.txt lists public signatures; keep it up to date.",
+  "check": "cp .eval_check/tornado/test/*.py tornado/test/ && python3 -m tornado.test.runtests tornado.test.http1connection_test tornado.test.simple_httpclient_test tornado.test.httpserver_test",
+  "skills": [
+    "real project",
+    "protocol",
+    "several files"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tornadoweb/tornado",
+    "base": "dfb0d0b01bd4c42f4a2d42eac9705abd51545161",
+    "fix": "06f8b09383085b8aa73f1c26c2037358889d59ae",
+    "tests": [
+      "tornado/test/http1connection_test.py",
+      "tornado/test/simple_httpclient_test.py"
+    ]
+  }
+}

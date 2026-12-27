@@ -828,7 +828,8 @@ remain read-only; the new editing operations require a live session.
 
 | Command | What it does |
 |---|---|
-| `/config key=value ...` (`/settings`) | Save validated settings to `.ene/settings.local.json` and apply them to this session. `/config --help` lists keys; `/config edit` opens the file in `$VISUAL` or `$EDITOR` |
+| `/config` (`/settings`) | The settings screen, with the tabs Status, Config, Usage and Stats (`/status`, `/usage` or `/cost`, and `/stats` open it on theirs). ←/→ or Tab switch tabs, Esc closes. In Config, ↑↓ choose, Space or Enter changes: on/off settings change in place, rows ending in `›` open their own menu and come back; `/` searches. Personal settings go to `~/.ene/settings.json`, those marked "this project" to `.ene/settings.local.json`; a note says when something else overrides the value. In Stats, ↓ moves to its views (Overview, Models, Speed), ↑ back to the tabs, and `r` cycles all time, 7 and 30 days. Ctrl+S copies a tab as text. The mouse works too: click a tab, a view or a row (a second click on a row changes it), or scroll. In the full-screen view it also opens while a reply runs, and closes when ene has to ask you something or the reply ends; rows that open a menu need the reply to end. Without a terminal, and during a reply outside the full-screen view, these commands print their reports as text |
+| `/config key=value ...` | Save validated settings to `.ene/settings.local.json` and apply them to this session. `/config --help` lists keys; `/config edit` opens the file in `$VISUAL` or `$EDITOR` |
 | `/permissions list` | Show effective permission rules |
 | `/permissions add allow\|ask\|deny <rule>` | Add a project-local rule; for example `/permissions add allow Bash(git status)` |
 | `/permissions remove allow\|ask\|deny <rule>` | Remove a project-local rule. Rules inherited from other files must be edited in those files; rules across scopes are additive |
@@ -838,7 +839,7 @@ remain read-only; the new editing operations require a live session.
 | `/memory review [all]`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
 | `/sandbox [status\|on\|off\|toggle]` | Bare `/sandbox` (or `status`) only reports; `on`, `off` or `toggle` change the project's sandbox request. The status report distinguishes requested protection from protection supported and active on this machine |
 | `/mcp login <server>`, `/mcp logout <server>` | Sign in to an MCP server in the browser (OAuth), or delete that sign-in. Also `ene mcp login <server>` |
-| `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery; existing transport limitations remain: Streamable HTTP servers connect, legacy SSE, WebSocket and OAuth-only remote servers do not |
+| `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery |
 | `/changelog` (was `/release-notes`) | Display the Ene changelog (`rust/crates/ene-tui/CHANGELOG.md`) bundled into the binary; does not spend model tokens |
 | `/terminal-setup` | Install Shift+Enter in VS Code/Cursor terminal keybindings, preserving unrelated entries and creating a backup. Existing files must be strict JSON; JSONC comments or conflicting terminal bindings produce an error without changing the file. Other terminal types still need manual setup |
 | `/ide [status\|open [code\|cursor\|zed]]` | Show terminal/workspace information or launch an installed editor on this workspace; no IDE RPC connection is established |
@@ -975,7 +976,7 @@ request or change billing.
 | Command | What it does |
 |---|---|
 | `/help [words]` | List commands; with words, only the commands whose name, alias or summary has them all (`/help review stack`) |
-| `/status` | Model, permissions, workspace, loaded memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `ENE_INLINE_IMAGES=0`, …) |
+| `/status` | The Status tab of the settings screen: version, session, folder, git, model, permission mode, sandbox, MCP servers, settings files in use, memory files; then agent, skill and command files that are broken (not loaded) and why, and features a setting or variable turned off (`disableAllHooks`, `ENE_INLINE_IMAGES=0`, …) |
 | `/model [name]` | Switch the model. Without a name it opens a list: the current model, your aliases, and the models of every provider whose key is set (for OpenCode also a signed-in account), plus the local server's when it is running. A provider without a key is not listed; after removing a key, start ene from a new terminal, since an open one keeps the old variables. Each row shows the provider, context size and whether it's free. Type to filter (every word must match), ↑↓ and Enter to pick, Esc clears the filter, then cancels. Enter on text that matches nothing uses it as the model name. The list fits the terminal height, and the model lists load in the background when ene starts. A switch (from the list or `/model <name>`) is saved as `model` in `~/.ene/settings.json`, so ene starts with it next time |
 | `/permissions [mode]` | Show or switch the permission mode |
 | `/effort [low\|medium\|high\|xhigh\|max\|default]` | Reasoning effort for models that support it. A model without `xhigh` or `max` gets the highest level it has |
@@ -1002,9 +1003,9 @@ request or change billing.
 | `/dataviz [request]` | Chart and dashboard design guidance |
 | `/run-skill-generator` | Write a project skill that teaches `/run` and `/verify` to start the app |
 | `/context [show\|clear]` | Estimated tokens versus the model's context window, the auto-compaction threshold, and where they go: system prompt, tool definitions (as sent, after deferral), message text, tool calls, tool results, thinking, images |
-| `/usage`, `/cost` | Token usage, estimated cost, cache hit rate. `/usage` also draws graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days per day and per model, from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, and a model without a known price says "unknown" |
+| `/usage`, `/cost` | The Usage tab of the settings screen: how full the context window is and with what, then the session's token usage, estimated cost and cache hit rate, and graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days per day and per model, from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, and a model without a known price says "unknown" |
 | The usage log | `~/.ene/usage.jsonl`: one line per model call (time, model, folder, token counts; nothing of the conversation), also for sub-agents, summaries and calls a compaction or `/clear` removed from the session. Past 20 MB the older half goes. Delete it to start over. Days before the log began are filled in from the saved sessions, where a session counts for the last model it used |
-| `/stats` | Token usage and cost, plus a speed table for the last turn: per model request, the context size and how much of it the server had cached, the wait for the first token, the generating time and output tokens/s, and the time the tools took; then session averages. A low cache share means the prompt is re-read every step; a long first-token wait means slow prompt reading |
+| `/stats` | The Stats tab of the settings screen. Overview: a calendar of the last year, favorite model, totals, active days and streaks. Models: tokens per day, and per model. Both count the usage log and saved sessions of all projects, cached input included. Speed: a table for the last turn: per model request, the context size and how much of it the server had cached, the wait for the first token, the generating time and output tokens/s, and the time the tools took; then session averages. A low cache share means the prompt is re-read every step; a long first-token wait means slow prompt reading |
 | `/resume [session]`, `/session` | Load, list, fork or delete saved sessions. `/resume` alone lists this folder's sessions (newest first, by their first request, with age and size) to pick from; type to filter |
 | `/rename <name>` | Name the session |
 | `/history [count]` | Summary of recent turns |
@@ -1087,7 +1088,7 @@ mode on and starts planning that task.
 | `/config`, `/memory`, `/hooks`, `/mcp`, `/agents`, `/skills`, `/plugin` | Inspect configuration and extensions |
 | `/plugins install [--yes] <path, git URL or github:owner/repo>`, `ene plugins install` | A plugin's manifest may list `dependencies` (plugins it needs: without them it is not loaded and `/plugin list` says why) and `optionalDependencies` (used when present). Shows what the plugin will run on this machine (hooks, lifecycle commands, tools; outside the sandbox) and asks first. Without a terminal it installs only with `--yes`. `plugins.allow` and `plugins.installPolicy` in settings can limit or block installs |
 | `/doctor`, `/sandbox`, `/version`, `/providers`, `/setup` | Diagnostics and provider setup |
-| Any command without its argument | Opens a menu instead of printing usage: `/effort`, `/permissions`, `/theme`, `/output-style`, `/color`, `/tui`, `/scroll-speed`, `/autocompact`, `/advisor`, `/auto-mode-setup`, `/sandbox`, `/memory`, `/config`, `/mcp` and `/plugins` (turn on and off, reconnect, details), `/skills`, `/agents`, `/session` (resume, fork, delete), `/rewind`, `/tasks`, `/stop`, `/clear` and `/help` (search every command and run it). ↑↓ and Enter choose, 1-9 jump, long lists filter as you type, Esc leaves without changing anything. The typed forms (`/effort high`, `/mcp list`) work as before |
+| Any command without its argument | Opens a menu instead of printing usage: `/effort`, `/permissions`, `/theme`, `/output-style`, `/color`, `/tui`, `/scroll-speed`, `/autocompact`, `/advisor`, `/auto-mode-setup`, `/sandbox`, `/memory`, `/mcp` and `/plugins` (turn on and off, reconnect, details), `/skills`, `/agents`, `/session` (resume, fork, delete), `/rewind`, `/tasks`, `/stop`, `/clear` and `/help` (search every command and run it). ↑↓ and Enter choose, 1-9 jump, long lists filter as you type, Esc leaves without changing anything. The typed forms (`/effort high`, `/mcp list`) work as before |
 | `/login`, `/logout` | Set up a provider, sign-in and model (the setup wizard) and switch to it at once, or remove the saved ones from `~/.ene/settings.json`. OpenCode offers a browser sign-in with your Console account besides an API key (see `PROVIDERS.md`); `/logout` forgets it, asking which to remove when another provider is saved too. Providers: Anthropic, OpenAI, OpenCode (Zen and Go), Z.ai, OpenRouter, DeepSeek, Gemini, Groq, Mistral, NVIDIA, xAI, DashScope, your `customProviders`, and local or custom OpenAI-compatible servers; the model list is fetched from the provider. Pick with ↑↓ and Enter (1-9 jump; long lists filter as you type; "Type something else", or the full name in a filtered list, for an unlisted model); Enter on an empty answer keeps the current value; Esc cancels at any step and saves nothing |
 | `/auto-mode-setup [careful\|balanced\|autonomous]` | How much runs without asking. `careful`: every shell command asks. `balanced`: only risky ones ask, and common read-only and build/test commands are allowed. `autonomous`: full access, risky commands ask, destructive ones (force push, `rm -rf /`, `sudo`, …) are denied. Written to `.ene/settings.local.json` |
 | `/schedule [list\|add <cron> <prompt>\|remove <id>\|run <id>]` | Routines on this machine: an entry in your crontab runs `ene -p "<prompt>"` in this directory on the schedule (`"0 9 * * 1-5"`, `@daily`), with workspace-write permissions, logging to `~/.ene/schedules/<id>.log`. `run` starts one now |
@@ -1142,6 +1143,12 @@ builds) in the background and keep working. You manage them with:
 > job or an explicit timeout. An explicit `timeout` stays a hard wall-clock
 > limit. Set `ENE_BASH_MAX_SECS=0` to remove the ceiling, or a larger value to
 > tolerate longer silences.
+>
+> **Quiet commands move to the background.** Before that, after 120 seconds
+> with no output, such a command goes on as a background job: the agent gets
+> what it printed so far and the job's id, can do other work, wait for it or
+> stop it, and is told when it exits. `ENE_BASH_BACKGROUND_SECS` changes the
+> time; `0` turns it off, and then only the ceiling above applies.
 
 ```text
 /tasks            # list jobs and their state
@@ -1367,7 +1374,11 @@ Recovered as the classic loop did:
 - A model that sends nothing for 60 s (900 s for `local/` models, which
   read the whole prompt first) is asked again once; a second silence in a
   row ends the reply. `ENE_STALL_TIMEOUT_SECS` sets the wait (`0` turns it
-  off, leaving only `ENE_API_REQUEST_TIMEOUT`).
+  off, leaving only `ENE_API_REQUEST_TIMEOUT`). A reply that has begun may
+  pause for 300 s (or that setting, if longer) before the same happens.
+- With `-p --output-format json` or `stream-json`, a step that takes longer
+  than a minute is named on stderr every minute (`ene: 60s: the model is
+  thinking (5120 characters so far)`, `ene: 120s: running bash`).
 - A conversation that no longer fits the context window is compacted
   harder than usual and the turn is run again, once (see *A request doesn't
   fit the model's context window* in Troubleshooting).
@@ -1635,7 +1646,7 @@ of smaller local models:
   between) come with the tool result, once a session. The system prompt
   only holds the ones from the working directory up.
 - **Prompt injection noted:** results of WebFetch, WebSearch, Browser,
-  SocialMedia, Download, GoogleDork and MCP tools that contain text aimed at
+  Download, GoogleDork and MCP tools that contain text aimed at
   the model ("ignore previous instructions", hidden HTML, commands that send
   secrets away, …) get a note telling the model it is data, not a request.
 - **No whole-disk searches:** a recursive `grep`, `rg`, `find`, `fd` or `du`
@@ -1711,19 +1722,12 @@ Every model gets the everyday tools (shell, files, search, web, `Browser`,
 list, questions, skills, sub-agents) with their full description. The other
 specialised tools are listed by name, with a one-line summary, in
 `ToolSearch`; the model loads one with `ToolSearch` (`select:GitBlame`) when it
-needs it, and it then stays loaded for the session, as in Claude Code. An MCP
+needs it, and it then stays loaded for the session, as in Claude Code. With
+a Claude model (4.5 or later, through Anthropic's API or OpenCode) loading a
+tool costs neither the prompt cache nor the reasoning so far. An MCP
 server with more than ten tools is one line with their names. This
 keeps each request about 15k tokens smaller and the model's choice of tools
 short. `ENE_DEFER_TOOLS=0` sends every description.
-
-`SocialMedia` saves the images and videos of an Instagram, Facebook or
-Pinterest post, reel or pin from its link (share and short links work) into
-`~/Downloads/ene-social/<platform>`, and returns lines that show the images
-in the reply. It also takes an Instagram profile (its link or `@username`)
-and fetches its latest `count` posts (default 6): the post links come from
-the profile page in ene's browser. Public posts need no login; a Netscape cookie file at
-`~/.ene/cookies/<platform>.txt` (as a browser's "export cookies" extension
-writes it) is used when present, which Instagram needs for private posts.
 
 Every session's system prompt has a short "What you can do" section (the
 same in the terminal and the desktop app): how to show pictures, which tool
@@ -2081,6 +2085,24 @@ go on as if it passed) or `"block"` (treat it as a denial):
 ] } }
 ```
 
+A hook need not be a command ene waits for:
+
+| Hook object | What it does |
+|---|---|
+| `{"type": "command", "command": …, "async": true}` | Starts the command and goes on: it cannot block anything, its output is not read, and it is stopped after 10 minutes |
+| `{"type": "http", "url": …, "headers": {…}}` | POSTs the event to the URL. A 2xx answer's body counts like a command's output (`{"decision": "block", "reason": …}` blocks). `${VAR}` in the URL and headers is read from the environment; redirects are not followed |
+| `{"type": "prompt", "prompt": …, "model": …}` | Asks a model whether to go on, with the event in place of `$ARGUMENTS` (or after the prompt). A no blocks, with the model's reason. Without `model`: the `auxiliaryModel`, else the session's. Each one is a model request |
+
+`"timeout"` (seconds) ends any of them, as a failure; `http` and `prompt` hooks
+have 30 seconds unless they say otherwise. When those two fail, things go on
+as with `"onFailure": "continue"`; use `"block"` for a check that must happen.
+
+```json
+{ "hooks": { "Stop": [
+  { "hooks": [{ "type": "prompt", "prompt": "Did the agent do all it was asked, by its last message? $ARGUMENTS" }] }
+] } }
+```
+
 A desktop notification when ene waits for you:
 
 ```json
@@ -2142,10 +2164,11 @@ always keeps it in the conversation.
 | `ENE_CONFIG_HOME` | Use another directory instead of `~/.ene` |
 | `ENE_SSH_PASSWORD` | A password (or a `@cred:NAME` / `@file:PATH` handle) ene feeds to an `ssh`/`scp`/git-over-ssh prompt non-interactively; set it on the command. See §6, SSH key passphrases |
 | `ENE_SUDO_PASSWORD` | The same, for a `sudo -A` password prompt (kept separate from the ssh one). See §6 |
+| `ENE_BASH_BACKGROUND_SECS` | Seconds without output (default 120) after which a foreground command with no timeout of its own goes on as a background job. `0` turns it off. See §9 |
 | `ENE_BASH_MAX_SECS` | Idle ceiling (seconds, default 600): a foreground command with no timeout of its own is stopped after this long with no output, so a wedged one can't hang the turn; a command still printing is never cut off. `0` removes it. See §9 |
 | `ENE_API_CONNECT_TIMEOUT` | Seconds to wait for a connection (default 30) |
 | `ENE_API_REQUEST_TIMEOUT` | Seconds to wait for the next piece of a reply before giving up (default 300; 1800 for local servers such as Ollama). Long replies that keep streaming are never cut off |
-| `ENE_STALL_TIMEOUT_SECS` | Seconds a model may take to send the first piece of a reply before it is asked again (default 60; 900 for `local/` models, also when one takes over as the fallback); a second silence in a row ends the reply. `0` turns it off |
+| `ENE_STALL_TIMEOUT_SECS` | Seconds a model may take to send the first piece of a reply before it is asked again (default 60; 900 for `local/` models, also when one takes over as the fallback); a second silence in a row ends the reply. Once a reply has begun, a pause may last this long or 300 s, whichever is more. `0` turns both off |
 | `ENE_PROVIDER_FALLBACKS=0` | Never switch to a `providerFallbacks` model this run (for measurements) |
 | `ENE_HARNESS_DIR` | A harness directory: executables `init_context`, `hint`, `check_action`, `recover` that add context, hints and notes to a turn and allow, deny or rewrite tool calls (see [`docs/harness-hooks.md`](docs/harness-hooks.md)). The `harnessDir` user setting does the same for every session |
 | `ENE_HARNESS_LOG` / `ENE_HARNESS_TIMEOUT_MS` | A JSON-lines log of every harness hook call; how long a hook may take (default 10000 ms) |

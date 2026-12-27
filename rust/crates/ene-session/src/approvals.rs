@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_yes_to_other_tools_is_for_one_call() {
-        let post = request("SocialMedia", &json!({ "action": "post" }), true);
+        let post = request("Download", &json!({ "url": "https://a.example/x" }), true);
         approve(&post, false);
         assert!(!is_approved(&post));
         approve(&post, true);

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### 27 December 2026
+
+**You may need to change something**
+
+- The SocialMedia tool (Instagram, Facebook, Pinterest) is retired; its code is in `rust/crates/deprecated`. An allowed-tools list that names it still works, without it.
+
+**New**
+
+- The settings screen opens while a reply runs (full-screen view), and its tabs, views and rows can be clicked.
+- Hooks can POST the event to a URL (`"type": "http"`), ask a model (`"type": "prompt"`), run without being waited for (`"async": true`), and have a `"timeout"`.
+- MCP servers over WebSocket (`"type": "ws"`).
+- Claude loads a tool in the middle of a turn without losing its reasoning or the prompt cache.
+
+**Fixed**
+
+- Waiting for a background job's output (`BashOutput` with `wait_seconds`) ends when the job exits or goes quiet, not at its first new line.
+- Background jobs in the sandbox are no longer killed a few seconds after they start or when the turn ends.
+- A shell command that prints nothing for two minutes goes on as a background job instead of holding the turn (`ENE_BASH_BACKGROUND_SECS`).
+- A new session or sub-thread on a local model no longer has the whole system prompt read again (about 110 seconds on Qwen4 35B); only what is new in it is.
+- `ToolSearch` finds only tools the session can load and says when one is not enabled; it used to list them as found, and the model kept trying to load them. `select:` with more than five names loads them all.
+- PreToolUse hooks see a call again after a harness's `check_action` rewrote it; they used to judge only the original.
+- A reply that goes silent halfway is asked for again after 5 minutes, instead of holding up an unattended run until its limit.
+- `-p` with JSON output says on stderr every minute what it is waiting for.
+- The model is told to put independent calls in one reply and to read whole functions or files; long tasks spent most of their steps on small repeated reads.
+
+### 26 December 2026
+
+- `/config` opens a settings screen with the tabs Status, Config, Usage and Stats. On/off settings change in place, the others open their menu, and `/` searches. `/status`, `/usage`, `/cost` and `/stats` open it on their tab.
+- `/stats` shows a calendar of the last year, streaks, and tokens per day and model.
+
 ### 24–25 December 2026
 
 **You may need to change something**

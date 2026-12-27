@@ -322,8 +322,12 @@ impl Chat {
                 })),
                 ..TurnControl::default()
             };
+            let progress = crate::quiet_progress::QuietProgress::start();
             let outcome =
-                Engine::new(config).run_turn_blocking(&history, &sent, control, |_| {})?;
+                Engine::new(config).run_turn_blocking(&history, &sent, control, |event| {
+                    progress.note(event);
+                })?;
+            drop(progress);
             if let Some(live) = &live {
                 (live.borrow_mut())(&outcome.messages);
             }

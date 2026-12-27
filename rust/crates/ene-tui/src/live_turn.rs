@@ -58,6 +58,11 @@ impl LiveCli {
         if let Err(error) = self.cycle_permission_mode_by(crate::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
+        if crate::settings_screen::take_changed_in_turn() {
+            if let Err(error) = self.refresh_settings() {
+                eprintln!("error: {error}");
+            }
+        }
         self.last_failed_prompt = result.is_err().then(|| input.to_string());
         result
     }

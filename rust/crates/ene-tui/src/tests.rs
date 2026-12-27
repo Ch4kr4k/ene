@@ -3814,8 +3814,8 @@ fn build_runtime_plugin_state_surfaces_unsupported_mcp_servers_structurally() {
         r#"{
               "mcpServers": {
                 "remote": {
-                  "type": "ws",
-                  "url": "wss://example.test/mcp"
+                  "type": "sdk",
+                  "name": "remote"
                 }
               }
             }"#,
@@ -3849,7 +3849,7 @@ fn build_runtime_plugin_state_surfaces_unsupported_mcp_servers_structurally() {
     );
     assert_eq!(
         search_json["mcp_degraded"]["failed_servers"][0]["error"]["context"]["transport"],
-        "ws"
+        "sdk"
     );
 
     let _ = fs::remove_dir_all(config_home);

@@ -268,8 +268,14 @@ impl LiveCli {
                         runtime::HookOnFailure::Continue => "  (onFailure: continue)",
                         runtime::HookOnFailure::Block => "  (onFailure: block)",
                     };
+                    let kind = match entry.kind() {
+                        runtime::HookKind::Command => "",
+                        runtime::HookKind::Background => "async: ",
+                        runtime::HookKind::Http(_) => "POST ",
+                        runtime::HookKind::Prompt(_) => "ask a model: ",
+                    };
                     println!(
-                        "  {event:<21} {:<14} {}{on_failure}",
+                        "  {event:<21} {:<14} {kind}{}{on_failure}",
                         entry.matcher().unwrap_or("*"),
                         entry.command()
                     );

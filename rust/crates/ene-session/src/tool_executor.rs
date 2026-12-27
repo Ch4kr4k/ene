@@ -156,20 +156,16 @@ impl CliToolExecutor {
         let found = self.tool_registry.search(
             &input.query,
             input.max_results.unwrap_or(5),
+            self.allowed_tools.as_ref(),
             pending_mcp_servers,
             mcp_degraded,
         );
-        // The matches the session may use are loaded: sent in full from the
+        // The matches are loaded: sent in full from the
         // next request on, and described here so they can be called now.
         let usable = found
             .matches
             .iter()
             .map(|name| canonical_allowed_tool_name(name))
-            .filter(|name| {
-                self.allowed_tools
-                    .as_ref()
-                    .is_none_or(|allowed| allowed.contains(name))
-            })
             .collect::<AllowedToolSet>();
         let loaded = if usable.is_empty() {
             Vec::new()

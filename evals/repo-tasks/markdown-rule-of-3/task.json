@@ -1,0 +1,19 @@
+{
+  "prompt": "Python-Markdown pairs * and _ emphasis delimiters in markdown/inlinepatterns.py by CommonMark's rules, but not quite. Fix these:\n\n1. Each closing run pairs with the nearest earlier opener that can be used, innermost span first. By CommonMark's rule of 3, if either run of a pair can both open and close, the pair is not allowed when the two runs' original lengths add up to a multiple of 3, unless both lengths are multiples of 3. The current code misses this when it is the opener that can also close. So `a**a*`, `a*a**` and `a*****a*` contain no emphasis at all.\n2. When several spans close at one run, the text after them must land in the right parent: `__x **a *b _c_*** y *z* w__` is <strong>x <strong>a <em>b <em>c</em></em></strong> y <em>z</em> w</strong>, and `_***a*b*c*_d__` is <em><em><em><em>a</em>b</em>c</em><em>d</em></em>.\n3. A run next to a hard line break (two trailing spaces and a newline) is next to white space: `a**  \\nb**` has no emphasis, and `*a ***  \\nb**` gives <em>a ***<br />\\nb</em>*.\n\nSome expected results in tests/test_syntax/inline/test_emphasis.py contradict these rules and are out of date (where they differ, CommonMark's algorithm is right); all others must hold, including the ones on running time: many delimiters must not take quadratic time.",
+  "check": "cp -r .eval_check/tests/test_syntax/inline .eval_check/tests/test_syntax/extensions tests/test_syntax/ && python3 -m unittest -q tests.test_syntax.inline.test_emphasis tests.test_syntax.extensions.test_legacy_em tests.test_syntax.extensions.test_smarty tests.test_apis",
+  "skills": [
+    "real project",
+    "algorithm",
+    "detailed rules"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/Python-Markdown/markdown",
+    "base": "53f5516b43ac576ccbc2b8c1788d83d0c680111b",
+    "fix": "479b67ede449136aaf90ee990be0138a727b7220",
+    "tests": [
+      "tests/test_syntax/inline",
+      "tests/test_syntax/extensions"
+    ]
+  }
+}

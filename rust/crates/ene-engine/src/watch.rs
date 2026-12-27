@@ -3,7 +3,10 @@
 //! - **Stalls.** A model that sends nothing within [`stall_timeout`] of the
 //!   request (the classic loop's post-tool stall timeout) is asked again,
 //!   once: the first stall is a transient error, which Infinity retries; a
-//!   second one in a row ends the reply.
+//!   second one in a row ends the reply. A reply that started and then
+//!   sends nothing for [`REPLY_SILENCE`] (or the stall timeout, if longer)
+//!   counts the same way: a server can keep a dead stream open with
+//!   keepalives, which the HTTP client takes for life.
 //! - **Context overflows.** The threads whose last request was refused as
 //!   too large for the model's window ([`Overflows`]), so the engine can
 //!   tell a turn that failed for it from one that failed otherwise.
@@ -14,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{stream, StreamExt};
-use infinity_provider_protocol::{CompletionError, ErrorClass, ModelStream};
+use infinity_provider_protocol::{CompletionError, ErrorClass, ModelStream, StreamChunk};
 use tokio::time::Instant;
 
 /// How long a hosted model may stay silent before the request is sent
@@ -24,6 +27,10 @@ const HOSTED_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// A local server sends nothing until it has read the whole prompt: a full
 /// 32k window takes minutes on a small GPU.
 const LOCAL_STALL_TIMEOUT: Duration = Duration::from_secs(900);
+/// How long a reply that started may send nothing at all: no text, thinking
+/// or tool input. Longer than the first wait, as some models think for
+/// minutes without showing it.
+const REPLY_SILENCE: Duration = Duration::from_secs(300);
 /// Seconds; `0` turns the timeout off.
 pub const STALL_TIMEOUT_ENV: &str = "ENE_STALL_TIMEOUT_SECS";
 
@@ -52,6 +59,8 @@ pub struct Watch {
     pub overflows: Overflows,
     /// Stalls in a row (any thread); reset by a reply that starts.
     stalls: Arc<AtomicUsize>,
+    /// Replies in a row that went silent midway; reset by one that ends.
+    silences: Arc<AtomicUsize>,
 }
 
 impl Watch {
@@ -77,7 +86,12 @@ impl Watch {
     /// The error for a request that sent nothing for `waited`.
     #[must_use]
     pub fn stalled(&self, waited: Duration) -> CompletionError {
-        let earlier = self.stalls.fetch_add(1, Ordering::Relaxed);
+        Self::silent(&self.stalls, waited)
+    }
+
+    /// Counts a silence of `waited` in `count`: the second in a row is final.
+    fn silent(count: &AtomicUsize, waited: Duration) -> CompletionError {
+        let earlier = count.fetch_add(1, Ordering::Relaxed);
         let secs = waited.as_secs();
         if earlier == 0 {
             CompletionError::provider(
@@ -85,7 +99,7 @@ impl Watch {
                 format!("the model sent nothing for {secs}s; asking again"),
             )
         } else {
-            self.stalls.store(0, Ordering::Relaxed);
+            count.store(0, Ordering::Relaxed);
             CompletionError::provider(
                 ErrorClass::Fatal,
                 format!(
@@ -95,8 +109,8 @@ impl Watch {
         }
     }
 
-    /// `inner` with its first chunk due by `deadline` (if any) and its
-    /// errors noted for `thread`.
+    /// `inner` with its first chunk due by `deadline` (if any), each later
+    /// one within [`REPLY_SILENCE`], and its errors noted for `thread`.
     pub fn stream(
         &self,
         inner: ModelStream,
@@ -108,26 +122,40 @@ impl Watch {
             watch: Watch,
             thread: String,
             deadline: Option<(Instant, Duration)>,
+            /// The longest wait for a later chunk.
+            silence: Option<Duration>,
+            started: bool,
             done: bool,
         }
         let state = State {
             inner,
             watch: self.clone(),
             thread,
+            silence: deadline.map(|(_, waited)| waited.max(REPLY_SILENCE)),
             deadline,
+            started: false,
             done: false,
         };
         Box::pin(stream::unfold(state, |mut state| async move {
             if state.done {
                 return None;
             }
-            let next = match state.deadline.take() {
+            let due = state.deadline.take().or_else(|| {
+                state
+                    .silence
+                    .map(|silence| (Instant::now() + silence, silence))
+            });
+            let next = match due {
                 Some((deadline, waited)) => {
                     match tokio::time::timeout_at(deadline, state.inner.next()).await {
                         Ok(next) => next,
                         Err(_) => {
                             state.done = true;
-                            let error = state.watch.stalled(waited);
+                            let error = if state.started {
+                                Self::silent(&state.watch.silences, waited)
+                            } else {
+                                state.watch.stalled(waited)
+                            };
                             return Some((Err(error), state));
                         }
                     }
@@ -135,7 +163,13 @@ impl Watch {
                 None => state.inner.next().await,
             };
             match &next {
-                Some(Ok(_)) => state.watch.stalls.store(0, Ordering::Relaxed),
+                Some(Ok(chunk)) => {
+                    state.started = true;
+                    state.watch.stalls.store(0, Ordering::Relaxed);
+                    if matches!(chunk, StreamChunk::Final(_)) {
+                        state.watch.silences.store(0, Ordering::Relaxed);
+                    }
+                }
                 Some(Err(error)) => state.watch.note_error(&state.thread, error),
                 None => {}
             }
@@ -153,7 +187,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use infinity_provider_protocol::StreamChunk;
 
     #[test]
     fn stall_timeout_depends_on_model_and_setting() {
@@ -222,6 +255,37 @@ mod tests {
         );
         let error = again.next().await.unwrap().unwrap_err();
         assert!(matches!(error.class(), ErrorClass::Transient));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_goes_silent_midway_is_asked_for_once_more() {
+        let watch = Watch::default();
+        let waited = Duration::from_secs(5);
+        let ask = || {
+            let begun = stream::iter([Ok(StreamChunk::Text("so".into()))]);
+            watch.stream(
+                Box::pin(begun.chain(stream::pending())),
+                "t".into(),
+                Some((Instant::now() + waited, waited)),
+            )
+        };
+        for class in [ErrorClass::Transient, ErrorClass::Fatal] {
+            let asked = Instant::now();
+            let mut reply = ask();
+            assert!(reply.next().await.unwrap().is_ok());
+            let error = reply.next().await.unwrap().unwrap_err();
+            assert_eq!(asked.elapsed(), REPLY_SILENCE);
+            assert_eq!(
+                std::mem::discriminant(&error.class()),
+                std::mem::discriminant(&class)
+            );
+            assert!(reply.next().await.is_none());
+        }
+        // Without a stall timeout nothing is cut off.
+        let mut untimed = watch.stream(Box::pin(stream::pending()), "t".into(), None);
+        assert!(tokio::time::timeout(REPLY_SILENCE * 4, untimed.next())
+            .await
+            .is_err());
     }
 
     #[tokio::test]

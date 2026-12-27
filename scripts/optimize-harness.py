@@ -13,27 +13,29 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
   3. The candidate is checked: only the four hook names and small helpers,
      nothing naming a task or the hidden checks (no overfitting by lookup),
      and every hook answers a sample input with valid JSON in time.
-  4. The suite runs with the candidate (sandboxed). It replaces the best
-     only if it passes more runs, or as many at clearly less cost
-     (time, tool calls and tokens), and
-     passes no fewer of the --holdout tasks, whose failures the engineer
-     never sees.
+  4. The suite runs with the candidate and, turn about, with the best
+     harness again (sandboxed). Run by run against its twin, the candidate
+     must win more than it loses, or as many at clearly less cost (time,
+     tool calls and tokens), by more than chance explains, and must not lose
+     on the holdout tasks, whose failures the engineer never sees.
 
 Everything lands in evals/optimize/<time>/ (git-ignored): each round's
 engineer workspace, frozen candidate, results and verdict, best/ (the
 winning harness) and report.json.
 
   scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored --rounds 3 \\
-      --repeat 2 --holdout csv-answer
+      --repeat 3
 
-Cost: rounds x (one engineer turn + tasks x repeat ene runs); about
-30 minutes per suite run on the local model.
+Cost: rounds x (one engineer turn + 2 x tasks x repeat ene runs), and one
+suite run for the baseline; about 30 minutes per suite run on the local model.
 """
 
 import argparse
 import datetime as dt
+import hashlib
 import importlib.util
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -47,6 +49,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STAGES = ("init_context", "hint", "check_action", "recover")
 MAX_CANDIDATE_BYTES = 200_000
 HOOK_SMOKE_TIMEOUT = 15
+# A candidate that is no better may still be accepted this often per round.
+MAX_CHANCE = 0.25
 ENGINEER_MARK = "HARNESS-ENGINEER"
 
 
@@ -82,15 +86,68 @@ def cost_ratio(candidate, best):
     return sum(ratios) / len(ratios) if ratios else 1.0
 
 
-def better(candidate, best):
-    """Whether `candidate` should replace `best`: more passes, or as many
-    for under 90% of the cost (so a suite that nearly always passes can
-    still tell two harnesses apart); never fewer holdout passes."""
-    if candidate["holdout_passes"] < best["holdout_passes"]:
-        return False
-    if candidate["passes"] > best["passes"]:
-        return True
-    return candidate["passes"] == best["passes"] and cost_ratio(candidate, best) < 0.9
+def by_chance(wins, losses):
+    """How likely at least `wins` of `wins + losses` differing pairs would
+    favour the candidate if the two harnesses were equally good."""
+    pairs = wins + losses
+    return sum(math.comb(pairs, k) for k in range(wins, pairs + 1)) / 2 ** pairs
+
+
+def compare(candidate, best, holdout):
+    """Judges a candidate run by run against the best harness's run of the
+    same task and attempt, made right next to it: tasks differ far more than
+    harnesses do, so totals mostly show which tasks were lucky. Accepted when
+    it wins more pairs than it loses, or as many but costs under 90% on the
+    pairs both pass, and chance alone explains that at most one time in four;
+    never when it loses on the holdout tasks."""
+    runs = {(run["task"], run["attempt"]): run for run in best}
+    pairs = [(run, runs[run["task"], run["attempt"]]) for run in candidate]
+
+    def tally(chosen):
+        wins = sum(new["passed"] and not old["passed"] for new, old in chosen)
+        losses = sum(old["passed"] and not new["passed"] for new, old in chosen)
+        return wins, losses
+
+    wins, losses = tally(pairs)
+    held_wins, held_losses = tally([pair for pair in pairs if pair[0]["task"] in holdout])
+    ratios = [
+        cost_ratio(score([new], ()), score([old], ()))
+        for new, old in pairs if new["passed"] and old["passed"]
+    ]
+    cost = math.exp(sum(math.log(max(ratio, 1e-6)) for ratio in ratios) / len(ratios)) if ratios else 1.0
+    cheaper = sum(ratio < 1 for ratio in ratios)
+    dearer = sum(ratio > 1 for ratio in ratios)
+    verdict = {
+        "wins": wins, "losses": losses,
+        "holdout_wins": held_wins, "holdout_losses": held_losses,
+        "cost": round(cost, 3), "cheaper": cheaper, "dearer": dearer,
+        "accepted": False,
+    }
+    if held_losses > held_wins:
+        verdict["reason"] = f"loses on the holdout tasks ({held_wins} won, {held_losses} lost)"
+    elif wins > losses:
+        chance = by_chance(wins, losses)
+        verdict["accepted"] = chance <= MAX_CHANCE
+        verdict["reason"] = f"{wins} pairs won, {losses} lost (by chance: {chance:.0%})"
+    elif wins == losses and cost < 0.9:
+        chance = by_chance(cheaper, dearer)
+        verdict["accepted"] = chance <= MAX_CHANCE
+        verdict["reason"] = (
+            f"as many passes at {cost:.0%} of the cost, "
+            f"cheaper in {cheaper} of {cheaper + dearer} pairs (by chance: {chance:.0%})"
+        )
+    else:
+        verdict["reason"] = f"{wins} pairs won, {losses} lost, {cost:.0%} of the cost"
+    return verdict
+
+
+def pick_holdout(tasks, share):
+    """A `share` of the tasks, the same ones in every run of this suite. None
+    of a suite too small to spare any."""
+    if len(tasks) < 8:
+        return set()
+    names = sorted((task["name"] for task in tasks), key=lambda name: hashlib.sha256(name.encode()).digest())
+    return set(names[:round(len(names) * share)])
 
 
 def mask_hidden(text):
@@ -325,12 +382,16 @@ def validate(candidate, tasks, sandbox):
     return None
 
 
-def evaluate(opts, tasks, harness, out_file):
-    run_args = SimpleNamespace(
-        ene=opts.ene, model=opts.model, repeat=opts.repeat, timeout=opts.timeout,
+def suite_args(opts, harness, out, repeat):
+    return SimpleNamespace(
+        ene=opts.ene, model=opts.model, repeat=repeat, timeout=opts.timeout,
         keep=False, harness=str(harness) if harness else None, sandbox=opts.sandbox,
-        out=str(out_file.parent),
+        out=str(out),
     )
+
+
+def evaluate(opts, tasks, harness, out_file):
+    run_args = suite_args(opts, harness, out_file.parent, opts.repeat)
     results = EVALS.run_suite(run_args, tasks)
     EVALS.write_results(run_args, results, EVALS.summarize(results), path=out_file)
     # Scores compare whole suites: with runs missing, a candidate would win
@@ -339,6 +400,36 @@ def evaluate(opts, tasks, harness, out_file):
     if invalid or len(results) < len(tasks) * opts.repeat:
         raise SystemExit(f"stopped: the provider cut runs short ({invalid} invalid); see {out_file}")
     return results
+
+
+def evaluate_pair(opts, tasks, best, candidate, round_dir):
+    """Every task and attempt with both harnesses, one right after the other
+    and each first half of the time, so a slow hour or a provider's bad patch
+    falls on both. Returns (candidate results, best results)."""
+    sides = {"candidate": (candidate, []), "best": (best, [])}
+    jobs = [(task, attempt) for attempt in range(1, opts.repeat + 1) for task in tasks]
+    for number, (task, attempt) in enumerate(jobs):
+        for side in ("candidate", "best") if number % 2 else ("best", "candidate"):
+            harness, results = sides[side]
+            print(f"({side})", end=" ", flush=True)
+            run_args = suite_args(opts, harness, round_dir, repeat=1)
+            found = EVALS.run_suite(run_args, [task])
+            for result in found:
+                result["attempt"] = attempt
+            results.extend(found)
+            if not found or EVALS.is_invalid(found[0]):
+                save_results(opts, sides, round_dir)
+                raise SystemExit(f"stopped: the provider cut a run short; see {round_dir}")
+    save_results(opts, sides, round_dir)
+    return sides["candidate"][1], sides["best"][1]
+
+
+def save_results(opts, sides, round_dir):
+    for side, (harness, results) in sides.items():
+        if results:
+            name = "results.json" if side == "candidate" else "best-results.json"
+            run_args = suite_args(opts, harness, round_dir, repeat=opts.repeat)
+            EVALS.write_results(run_args, results, EVALS.summarize(results), path=round_dir / name)
 
 
 def main(argv=None):
@@ -350,8 +441,10 @@ def main(argv=None):
     parser.add_argument("--repeat", type=int, default=2, help="runs per task and harness")
     parser.add_argument("--only", action="append", help="tasks whose name contains this")
     parser.add_argument("--holdout", action="append", default=[], help="task never shown to the engineer (repeatable)")
+    parser.add_argument("--holdout-share", type=float, default=0.25,
+                        help="without --holdout: the share of the tasks to hold out, picked by name (0: none)")
     parser.add_argument("--start", help="harness to start from (default: none)")
-    parser.add_argument("--baseline", help="results file of an earlier run with the --start harness, used instead of running the baseline again")
+    parser.add_argument("--baseline", help="results file of an earlier run with the --start harness, shown to the engineer instead of running the baseline first")
     parser.add_argument("--tasks", default=str(EVALS.TASKS))
     parser.add_argument("--out", help="output directory (default: evals/optimize/<time>)")
     parser.add_argument("--timeout", type=int, default=900, help="seconds per task run")
@@ -376,11 +469,12 @@ def main(argv=None):
     if not tasks:
         print("no tasks found", file=sys.stderr)
         return 2
-    holdout = set(opts.holdout)
+    holdout = set(opts.holdout) or pick_holdout(tasks, opts.holdout_share)
     unknown = holdout - {task["name"] for task in tasks}
     if unknown:
         print(f"unknown --holdout task(s): {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
+    print(f"holdout: {', '.join(sorted(holdout)) or 'none'}", flush=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # Absolute: the sandbox binds these paths, and ene runs elsewhere.
     out = (Path(opts.out) if opts.out else ROOT / "evals" / "optimize" / stamp).resolve()
@@ -427,22 +521,21 @@ def main(argv=None):
         else:
             frozen = round_dir / "candidate"
             shutil.copytree(candidate, frozen)
-            print(f"== round {number}: running the suite with the candidate", flush=True)
-            results = evaluate(opts, tasks, frozen, round_dir / "results.json")
+            print(f"== round {number}: running the suite with the candidate and the best harness", flush=True)
+            results, best_results = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
+            best_score = score(best_results, holdout)
             candidate_score = score(results, holdout)
-            entry["score"] = candidate_score
-            if better(candidate_score, best_score):
+            entry["score"], entry["best_score"] = candidate_score, best_score
+            entry["comparison"] = verdict = compare(results, best_results, holdout)
+            entry["reason"] = verdict["reason"]
+            if verdict["accepted"]:
                 entry["verdict"] = "accepted"
                 best_dir, best_results, best_score = frozen, results, candidate_score
                 shutil.rmtree(out / "best", ignore_errors=True)
                 shutil.copytree(frozen, out / "best")
             else:
                 entry["verdict"] = "not better"
-                entry["reason"] = (
-                    f"{candidate_score['passes']} passes (holdout {candidate_score['holdout_passes']}) vs "
-                    f"best {best_score['passes']} (holdout {best_score['holdout_passes']})"
-                )
-            print(f"round {number}: {entry['verdict']} ({candidate_score['passes']}/{candidate_score['runs']})", flush=True)
+            print(f"round {number}: {entry['verdict']} ({entry['reason']})", flush=True)
         entry["minutes"] = round((time.monotonic() - started) / 60, 1)
         (round_dir / "verdict.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
         rounds.append(entry)

@@ -212,7 +212,7 @@ impl ToolHost {
         let input_text = serde_json::to_string(input).unwrap_or_default();
         let started = std::time::Instant::now();
         let mut reporter = self.hook_progress.as_ref().map(ProgressReporter);
-        let pre = self.hooks.as_ref().map(|hooks| {
+        let mut pre = self.hooks.as_ref().map(|hooks| {
             hooks.run_pre_tool_use_with_context(
                 name,
                 &input_text,
@@ -229,6 +229,7 @@ impl ToolHost {
         // The harness sees the call before it is authorized, so a rewritten
         // call is checked like any other.
         let mut harness_refusal = None;
+        let mut earlier_messages = Vec::new();
         let effective_input = match (&self.harness, pre.as_ref().and_then(hook_stop)) {
             (Some(harness), None) => {
                 let value =
@@ -239,7 +240,31 @@ impl ToolHost {
                         harness_refusal = Some(reason);
                         effective_input
                     }
-                    crate::harness::Decision::Rewrite(rewritten) => rewritten.to_string(),
+                    crate::harness::Decision::Rewrite(rewritten) if rewritten == value => {
+                        effective_input
+                    }
+                    crate::harness::Decision::Rewrite(rewritten) => {
+                        let rewritten = rewritten.to_string();
+                        // The user's hooks judged another call: they see the
+                        // one that will run, and have the last word on it.
+                        // Only their answer to this one counts.
+                        if let Some(hooks) = &self.hooks {
+                            let again = hooks.run_pre_tool_use_with_context(
+                                name,
+                                &rewritten,
+                                self.abort.as_ref(),
+                                reporter.as_mut().map(|reporter| {
+                                    reporter as &mut dyn runtime::HookProgressReporter
+                                }),
+                            );
+                            if let Some(first) = pre.replace(again) {
+                                earlier_messages.extend_from_slice(first.messages());
+                            }
+                        }
+                        pre.as_ref()
+                            .and_then(HookRunResult::updated_input)
+                            .map_or(rewritten, ToOwned::to_owned)
+                    }
                 }
             }
             _ => effective_input,
@@ -317,7 +342,12 @@ impl ToolHost {
             }
         }
         if let Some(pre) = &pre {
-            output = merge_hook_feedback(pre.messages(), output, false);
+            for message in pre.messages() {
+                if !earlier_messages.contains(message) {
+                    earlier_messages.push(message.clone());
+                }
+            }
+            output = merge_hook_feedback(&earlier_messages, output, false);
         }
         if let Some(hooks) = &self.hooks {
             let reporter = reporter

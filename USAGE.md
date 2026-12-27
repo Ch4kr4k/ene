@@ -633,7 +633,8 @@ and no `type`):
 - `"type": "sse"` is the older HTTP+SSE transport, for servers that do not
   speak the newer one; headers and sign-in work the same. Its requests must
   go to the host of the configured URL.
-- `"type": "ws"` is not supported and is reported as such.
+- `"type": "ws"` with a `ws://` or `wss://` URL is a WebSocket; `headers`,
+  `headersHelper` and a token pasted at the sign-in question work the same.
 
 Add a server from its JSON without editing files:
 

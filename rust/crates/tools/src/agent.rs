@@ -905,7 +905,6 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "GitHub",
             "HuggingFace",
             "Download",
-            "SocialMedia",
             "TodoWrite",
             "Skill",
             "ToolSearch",

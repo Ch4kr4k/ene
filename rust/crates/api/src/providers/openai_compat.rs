@@ -297,7 +297,7 @@ impl OpenAiCompatClient {
 
         let mut request = MessageRequest {
             stream: false,
-            ..request.clone()
+            ..crate::deferred_tools::without(request).into_owned()
         };
         request.model = canonical;
 
@@ -359,7 +359,9 @@ impl OpenAiCompatClient {
         let original_model = request.model.clone();
         let canonical = resolve_model_alias(&request.model);
 
-        let mut streaming_request = request.clone().with_streaming();
+        let mut streaming_request = crate::deferred_tools::without(request)
+            .into_owned()
+            .with_streaming();
         streaming_request.model = canonical;
 
         preflight_message_request(&streaming_request)?;

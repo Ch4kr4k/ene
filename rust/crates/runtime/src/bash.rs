@@ -159,7 +159,49 @@ pub fn execute_bash(input: BashCommandInput) -> io::Result<BashCommandOutput> {
 
     let abort = TURN_ABORT.with(|signal| signal.borrow().clone());
     let runtime = Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(execute_bash_async(input, sandbox_status, cwd, abort))
+    let (output, moved) =
+        runtime.block_on(execute_bash_async(input, sandbox_status, cwd, abort))?;
+    if let Some(moved) = moved {
+        // The runtime goes along: it reads the command's output.
+        std::thread::spawn(move || runtime.block_on(moved.follow()));
+    }
+    Ok(output)
+}
+
+/// A foreground command that was moved to the background while it ran.
+struct MovedCommand {
+    child: tokio::process::Child,
+    output: [SharedBuf; 2],
+    readers: [tokio::task::JoinHandle<()>; 2],
+    job: crate::background_jobs::AdoptedJob,
+}
+
+impl MovedCommand {
+    /// Hands its output to the job until it exits.
+    async fn follow(mut self) {
+        let status = loop {
+            let ended = timeout(Duration::from_millis(200), self.child.wait()).await;
+            self.pass_output();
+            if let Ok(status) = ended {
+                break status;
+            }
+        };
+        let [stdout, stderr] = &mut self.readers;
+        let _ = timeout(OUTPUT_GRACE, async {
+            let _ = stdout.await;
+            let _ = stderr.await;
+        })
+        .await;
+        self.pass_output();
+        self.job
+            .finish(status.ok().and_then(|status| status.code()));
+    }
+
+    fn pass_output(&mut self) {
+        for (stream, buf) in self.output.iter().enumerate() {
+            self.job.append(stream, &taken(buf));
+        }
+    }
 }
 
 /// The result for a command the Rules-of-Engagement scope refused to run.
@@ -247,6 +289,18 @@ fn default_command_ceiling_ms() -> Option<u64> {
         Err(_) => DEFAULT_SECS,
     };
     (secs > 0).then_some(secs * 1000)
+}
+
+/// How long a foreground command with no `timeout` of its own may print
+/// nothing before it goes on as a background job, so the turn can go on too.
+/// `ENE_BASH_BACKGROUND_SECS` overrides it; `0` never moves a command.
+fn background_after() -> Option<Duration> {
+    const DEFAULT_SECS: u64 = 120;
+    let secs = std::env::var("ENE_BASH_BACKGROUND_SECS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SECS);
+    (secs > 0).then(|| Duration::from_secs(secs))
 }
 
 /// Resolves once `stdout` and `stderr` together have gone `idle` without a
@@ -463,7 +517,7 @@ async fn execute_bash_async(
     sandbox_status: SandboxStatus,
     cwd: std::path::PathBuf,
     abort: Option<crate::HookAbortSignal>,
-) -> io::Result<BashCommandOutput> {
+) -> io::Result<(BashCommandOutput, Option<MovedCommand>)> {
     // Detect and emit ship provenance for git push operations
     detect_and_emit_ship_prepared(&input.command);
 
@@ -477,10 +531,14 @@ async fn execute_bash_async(
     if setsid_bin().is_none() {
         command.process_group(0);
     }
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // The command may outlive this thread (see `MovedCommand`).
+    let runtime = tokio::runtime::Handle::current();
+    let mut child = crate::spawner::spawn_lasting(move || {
+        let _runtime = runtime.enter();
+        command.spawn()
+    })?;
+    let started = std::time::Instant::now();
     let pid = child.id();
     // The output is read on its own tasks, and the command counts as done
     // when the shell exits, not when its output closes: a program started
@@ -509,14 +567,43 @@ async fn execute_bash_async(
             },
         }
     };
-    let (status, ended) = tokio::select! {
-        status = child.wait() => (status?, None),
-        () = deadline => (stop_group(pid, &mut child).await?, Some(Ended::Timeout)),
-        () = aborted(abort) => (stop_group(pid, &mut child).await?, Some(Ended::Stopped)),
-        () = stopped_too_long(pid) => (stop_group(pid, &mut child).await?, Some(Ended::StuckStopped)),
+    let background_after = background_after().filter(|_| input.timeout.is_none());
+    let quiet = async {
+        match background_after {
+            Some(after) => output_idle_for(&stdout_buf, &stderr_buf, after).await,
+            None => std::future::pending().await,
+        }
+    };
+    let ended = tokio::select! {
+        status = child.wait() => Some((status?, None)),
+        () = deadline => Some((stop_group(pid, &mut child).await?, Some(Ended::Timeout))),
+        () = aborted(abort) => Some((stop_group(pid, &mut child).await?, Some(Ended::Stopped))),
+        () = stopped_too_long(pid) => Some((stop_group(pid, &mut child).await?, Some(Ended::StuckStopped))),
+        () = quiet => None,
+    };
+    let Some((status, ended)) = ended else {
+        let job = crate::background_jobs::global_background_jobs().adopt(
+            pid.unwrap_or_default(),
+            &input.command,
+            started,
+        );
+        let output = moved_output(
+            &input,
+            job.id(),
+            background_after.unwrap_or_default(),
+            (&taken(&stdout_buf), &taken(&stderr_buf)),
+            sandbox_status,
+        );
+        let moved = MovedCommand {
+            child,
+            output: [stdout_buf, stderr_buf],
+            readers: [stdout_reader, stderr_reader],
+            job,
+        };
+        return Ok((output, Some(moved)));
     };
     if let (Some(Ended::Timeout), Some(timeout_ms)) = (&ended, input.timeout) {
-        return Ok(timeout_output(&input, timeout_ms, sandbox_status));
+        return Ok((timeout_output(&input, timeout_ms, sandbox_status), None));
     }
     let output_closed = timeout(OUTPUT_GRACE, async {
         let _ = stdout_reader.await;
@@ -604,7 +691,7 @@ async fn execute_bash_async(
         }
     });
 
-    Ok(BashCommandOutput {
+    let output = BashCommandOutput {
         stdout,
         stderr,
         raw_output_path: None,
@@ -620,7 +707,48 @@ async fn execute_bash_async(
         persisted_output_path: None,
         persisted_output_size: None,
         sandbox_status: Some(sandbox_status),
-    })
+    };
+    Ok((output, None))
+}
+
+/// The result of a command that goes on as background job `job`, with what
+/// it had printed (`printed`: stdout, stderr).
+fn moved_output(
+    input: &BashCommandInput,
+    job: &str,
+    quiet_for: Duration,
+    printed: (&[u8], &[u8]),
+    sandbox_status: SandboxStatus,
+) -> BashCommandOutput {
+    let mut stderr = truncate_output(&String::from_utf8_lossy(printed.1));
+    if !stderr.is_empty() && !stderr.ends_with('\n') {
+        stderr.push('\n');
+    }
+    stderr.push_str(&format!(
+        "[ene] This command has not finished and printed nothing for {}s, so it now runs in the \
+         background as {job}: nothing was lost, and you are notified when it exits. Go on with \
+         other work, or wait for it with BashOutput(bash_id=\"{job}\"). If it is a search or a \
+         script of yours that may take far too long, stop it with KillShell(shell_id=\"{job}\") \
+         and use a faster method.",
+        quiet_for.as_secs()
+    ));
+    BashCommandOutput {
+        stdout: truncate_output(&String::from_utf8_lossy(printed.0)),
+        stderr,
+        raw_output_path: None,
+        interrupted: false,
+        is_image: None,
+        background_task_id: Some(job.to_string()),
+        backgrounded_by_user: Some(false),
+        assistant_auto_backgrounded: Some(true),
+        dangerously_disable_sandbox: input.dangerously_disable_sandbox,
+        return_code_interpretation: None,
+        no_output_expected: Some(false),
+        structured_content: None,
+        persisted_output_path: None,
+        persisted_output_size: None,
+        sandbox_status: Some(sandbox_status),
+    }
 }
 
 /// Asks the command's process group to end, then kills it if it has not
@@ -1295,6 +1423,49 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_command_goes_on_in_the_background() {
+        let _lock = crate::test_env_lock();
+        let previous = std::env::var_os("ENE_BASH_BACKGROUND_SECS");
+        std::env::set_var("ENE_BASH_BACKGROUND_SECS", "1");
+        let output = execute_bash(ceiling_input("echo first; sleep 3; echo second; exit 4"));
+        let endless = execute_bash(ceiling_input("sleep 60 & wait"));
+        match &previous {
+            Some(value) => std::env::set_var("ENE_BASH_BACKGROUND_SECS", value),
+            None => std::env::remove_var("ENE_BASH_BACKGROUND_SECS"),
+        }
+        let output = output.expect("the command starts");
+        assert_eq!(output.stdout.trim(), "first");
+        assert!(!output.interrupted);
+        assert!(
+            output.stderr.contains("KillShell"),
+            "it says how to stop it"
+        );
+        let id = output.background_task_id.expect("it is a job now");
+        let jobs = crate::background_jobs::global_background_jobs();
+        let state = |id: &str| jobs.peek(id, 1_000).expect("the job is listed");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while state(&id).0.state == crate::JobState::Running {
+            assert!(std::time::Instant::now() < deadline, "it never ended");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let (job, printed) = state(&id);
+        assert_eq!(job.state, crate::JobState::Exited(Some(4)));
+        assert_eq!(printed.trim(), "second");
+
+        // KillShell ends it and what it started.
+        let id = endless.unwrap().background_task_id.expect("a job");
+        let pid = i32::try_from(state(&id).0.pid).unwrap();
+        let read = jobs.kill(&id).expect("it can be stopped");
+        assert_eq!(read.state, crate::JobState::Killed);
+        #[cfg(target_os = "linux")]
+        {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let group = rustix::process::Pid::from_raw(pid).unwrap();
+            assert!(rustix::process::test_kill_process_group(group).is_err());
+        }
+    }
+
+    #[test]
     fn a_command_that_keeps_printing_is_not_cut_off_by_the_idle_ceiling() {
         // Progress-aware: output resets the idle clock, so a job still printing
         // runs to completion even though each quiet gap is under the ceiling.
@@ -1316,6 +1487,35 @@ mod tests {
             output.stderr
         );
         assert!(output.stdout.contains("done"), "command did not finish");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sandboxed_job_outlives_the_thread_that_started_it() {
+        // As the sandbox starts it; without user namespaces there is none.
+        let sandboxed = || {
+            let mut command = std::process::Command::new("bwrap");
+            command.args(["--die-with-parent", "--dev-bind", "/", "/"]);
+            command
+        };
+        if !sandboxed().arg("true").status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        let jobs = crate::background_jobs::global_background_jobs();
+        let id = std::thread::spawn(move || {
+            let mut command = sandboxed();
+            command.args(["sleep", "30"]);
+            let id = jobs.start(command, "sleep 30").expect("the job starts");
+            // Time for bwrap to ask to be killed with its parent.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            id
+        })
+        .join()
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let state = jobs.peek(&id, 0).expect("the job is listed").0.state;
+        let _ = jobs.kill(&id);
+        assert_eq!(state, crate::JobState::Running);
     }
 
     #[cfg(target_os = "linux")]

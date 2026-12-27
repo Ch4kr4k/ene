@@ -71,11 +71,17 @@ impl Part {
 /// The graphs for a session whose model calls used `calls`.
 pub(crate) fn report(calls: &[TokenUsage]) -> String {
     let color = output_cols().is_some() && current_theme() != ThemeName::None;
-    let width = output_cols().unwrap_or(DEFAULT_WIDTH).min(MAX_WIDTH);
+    let width = output_cols().unwrap_or(DEFAULT_WIDTH);
+    graphs(calls, &recent_calls(), width, color)
+}
+
+/// The graphs of `calls`, and of `history` over the last two weeks.
+pub(crate) fn graphs(calls: &[TokenUsage], history: &[Call], width: usize, color: bool) -> String {
+    let width = width.min(MAX_WIDTH);
     let today = Local::now().date_naive();
     [
         call_graph(calls, width, color),
-        history_graphs(&recent_calls(), Price::of, today, width, color),
+        history_graphs(history, Price::of, today, width, color),
     ]
     .into_iter()
     .flatten()
@@ -196,7 +202,7 @@ impl Tokens {
     }
 }
 
-fn day_of(ms: i64) -> Option<NaiveDate> {
+pub(crate) fn day_of(ms: i64) -> Option<NaiveDate> {
     Some(Local.timestamp_millis_opt(ms).single()?.date_naive())
 }
 
@@ -330,15 +336,15 @@ fn paid(amount: f64) -> String {
 }
 
 /// One name per model: the Go plan's models have had two prefixes.
-fn model_name(model: &str) -> String {
+pub(crate) fn model_name(model: &str) -> String {
     match model.strip_prefix("opencode-go/") {
         Some(id) => format!("opencode/{id}"),
         None => model.to_string(),
     }
 }
 
-/// `950`, `12.3k`, `142k`, `1.2M`.
-fn tokens(count: u64) -> String {
+/// `950`, `12.3k`, `142k`, `1.2M`, `3B`.
+pub(crate) fn tokens(count: u64) -> String {
     let tenths = |unit: u64, name: &str| {
         let tenths = count * 10 / unit;
         if tenths >= 1000 || tenths.is_multiple_of(10) {
@@ -350,7 +356,8 @@ fn tokens(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
         1_000..1_000_000 => tenths(1_000, "k"),
-        _ => tenths(1_000_000, "M"),
+        1_000_000..1_000_000_000 => tenths(1_000_000, "M"),
+        _ => tenths(1_000_000_000, "B"),
     }
 }
 
@@ -394,7 +401,7 @@ fn session_calls(path: &Path) -> Vec<Call> {
 /// they get that of the request they answer, or of when the session was last
 /// saved when its requests cannot be told apart (after a compaction). A
 /// session names one model, the last it used.
-fn calls_in(records: impl Iterator<Item = Value>) -> Vec<Call> {
+pub(crate) fn calls_in(records: impl Iterator<Item = Value>) -> Vec<Call> {
     let mut model = "unknown model".to_string();
     let mut saved = None;
     let mut asked = Vec::new();

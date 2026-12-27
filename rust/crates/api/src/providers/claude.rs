@@ -37,17 +37,8 @@ pub enum Effort {
 /// is not a Claude model of a known form.
 #[must_use]
 pub fn traits(model: &str) -> Option<ClaudeTraits> {
-    let id = model.rsplit('/').next()?.to_ascii_lowercase();
-    let mut parts = id.strip_prefix("claude-")?.split(['-', '.']);
-    let family = parts.next()?;
-    let major: u32 = parts.next()?.parse().ok()?;
-    // `claude-opus-4-20250514`: what follows the major version is a date.
-    let minor: u32 = parts
-        .next()
-        .and_then(|part| part.parse().ok())
-        .filter(|minor| *minor < 100)
-        .unwrap_or(0);
-    let version = (major, minor);
+    let (family, version) = family_and_version(model)?;
+    let family = family.as_str();
     let modern = version >= (5, 0);
     let (adaptive_since, no_sampling_since, no_forced_tools_since) = match family {
         "opus" => ((4, 6), (4, 7), (5, 5)),
@@ -69,6 +60,29 @@ pub fn traits(model: &str) -> Option<ClaudeTraits> {
         no_forced_tools: version >= no_forced_tools_since,
         effort,
     })
+}
+
+/// `("opus", (5, 6))` for `claude-opus-5-6`.
+fn family_and_version(model: &str) -> Option<(String, (u32, u32))> {
+    let id = model.rsplit('/').next()?.to_ascii_lowercase();
+    let mut parts = id.strip_prefix("claude-")?.split(['-', '.']);
+    let family = parts.next()?.to_string();
+    let major: u32 = parts.next()?.parse().ok()?;
+    // `claude-opus-4-20250514`: what follows the major version is a date.
+    let minor: u32 = parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .filter(|minor| *minor < 100)
+        .unwrap_or(0);
+    Some((family, (major, minor)))
+}
+
+/// Whether `model` takes tools with `defer_loading` and `tool_reference`
+/// blocks: Claude 4.5 and later.
+#[must_use]
+pub fn loads_tools_by_reference(model: &str) -> bool {
+    traits(model).is_some()
+        && family_and_version(model).is_some_and(|(_, version)| version >= (4, 5))
 }
 
 /// What `model` is called, for the system prompt; `None` for models ene has

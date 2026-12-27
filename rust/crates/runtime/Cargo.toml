@@ -7,11 +7,13 @@ publish.workspace = true
 
 [dependencies]
 sha2 = "0.10"
+# The WebSocket handshake (mcp_ws.rs).
+sha1 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glob = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 regex = "1"
-# Only for the MCP Streamable HTTP transport (mcp_http.rs).
+# For the remote MCP transports (mcp_http.rs, mcp_sse.rs, mcp_ws.rs) and HTTP hooks.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

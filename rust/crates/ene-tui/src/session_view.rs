@@ -13,12 +13,18 @@ use crate::repl_commands::{context_breakdown, copy_to_clipboard, message_text};
 use crate::*;
 use ene_session::chat::compaction_generation;
 
+#[derive(Clone)]
 pub(crate) struct SessionView {
-    model: String,
-    session: runtime::Session,
-    session_id: String,
-    session_path: PathBuf,
-    permission_mode: PermissionMode,
+    pub(crate) model: String,
+    pub(crate) session: runtime::Session,
+    pub(crate) session_id: String,
+    pub(crate) session_path: PathBuf,
+    pub(crate) permission_mode: PermissionMode,
+    pub(crate) reasoning_effort: Option<String>,
+    pub(crate) advisor: Option<String>,
+    pub(crate) output_style: Option<String>,
+    /// MCP servers that did not connect.
+    pub(crate) failed_servers: usize,
     system_prompt: Vec<String>,
     allowed_tools: Option<AllowedToolSet>,
     prompt_history: Vec<PromptHistoryEntry>,
@@ -28,6 +34,20 @@ pub(crate) struct SessionView {
     since: Vec<TokenUsage>,
     /// Characters received of the reply being written now.
     writing: Option<usize>,
+}
+
+/// See [`SessionView::figures`].
+pub(crate) struct Figures {
+    pub(crate) model: String,
+    pub(crate) window: Option<u32>,
+    pub(crate) compact_at: u32,
+    /// Estimated: what, how many tokens, and a detail.
+    pub(crate) breakdown: Vec<(&'static str, usize, String)>,
+    pub(crate) total: TokenUsage,
+    pub(crate) last: TokenUsage,
+    pub(crate) turns: u32,
+    pub(crate) messages: usize,
+    pub(crate) calls: Vec<TokenUsage>,
 }
 
 /// The session at the start of the running turn.
@@ -72,6 +92,15 @@ impl LiveCli {
             session_id: self.session.id.clone(),
             session_path: self.session.path.clone(),
             permission_mode: self.permission_mode,
+            reasoning_effort: self.reasoning_effort.clone(),
+            advisor: self.advisor.clone(),
+            output_style: self.output_style.as_ref().map(|style| style.name.clone()),
+            failed_servers: self
+                .runtime
+                .mcp_state
+                .as_ref()
+                .and_then(|state| state.try_lock().ok()?.pending_servers())
+                .map_or(0, |servers| servers.len()),
             system_prompt: self.effective_system_prompt(),
             allowed_tools: self.allowed_tools.clone(),
             prompt_history: self.prompt_history.clone(),
@@ -125,6 +154,11 @@ impl SessionView {
         crate::current_tool_registry()
             .map(|registry| {
                 crate::sent_tool_definitions(&registry, &self.model, self.allowed_tools.as_ref())
+            })
+            // Those Claude has not loaded are sent but take no context.
+            .map(|mut tools| {
+                tools.retain(|tool| !api::is_deferred_tool(tool));
+                tools
             })
             .unwrap_or_default()
     }
@@ -203,6 +237,22 @@ impl SessionView {
             println!("  Extra dirs       {}", added.len());
         }
         println!("Use /compact to summarise older messages, /context clear to start fresh.");
+    }
+
+    /// What the Usage tab of the settings screen shows.
+    pub(crate) fn figures(&self) -> Figures {
+        let tracker = self.tracker();
+        Figures {
+            model: self.model.clone(),
+            window: crate::known_context_window(&self.model),
+            compact_at: crate::effective_auto_compaction_threshold(&self.model),
+            breakdown: context_breakdown(&self.system_prompt, &self.tools(), &self.session),
+            total: tracker.cumulative_usage(),
+            last: tracker.current_turn_usage(),
+            turns: tracker.turns(),
+            messages: self.session.messages.len(),
+            calls: self.calls(),
+        }
     }
 
     /// `/usage`: token usage and cost for the session, and graphs of it and

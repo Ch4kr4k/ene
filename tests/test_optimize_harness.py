@@ -105,18 +105,22 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertIn('csv-answer', report['rounds'][0]['reason'])
         self.assertIsNone(report['best_harness'])
 
+    def runs(self, *passed, calls=10, first=1):
+        return [{'task': f't{at}', 'attempt': 1, 'passed': ok, 'seconds': 10, 'tool_calls': calls,
+                 'input_tokens': calls * 100, 'output_tokens': 0} for at, ok in enumerate(passed, first)]
+
+    def accepts(self, candidate, best, holdout=()):
+        return self.optimizer.compare(candidate, best, holdout)['accepted']
+
     def test_with_equal_passes_the_cheaper_harness_wins(self) -> None:
-        def run(calls, tokens, passed=True, seconds=10):
-            return [{'task': 't', 'passed': passed, 'seconds': seconds, 'tool_calls': calls,
-                     'input_tokens': tokens, 'output_tokens': 0}]
-
-        def better(candidate, best):
-            return self.optimizer.better(self.optimizer.score(candidate, []), self.optimizer.score(best, []))
-
-        self.assertTrue(better(run(8, 700), run(12, 1000)))
-        self.assertFalse(better(run(12, 990), run(12, 1000)))
-        self.assertFalse(better(run(2, 100, passed=False), run(12, 1000)))
-        self.assertTrue(better(run(30, 5000), run(12, 1000, passed=False)))
+        best = self.runs(True, True, True, False)
+        self.assertTrue(self.accepts(self.runs(True, True, True, False, calls=6), best))
+        self.assertFalse(self.accepts(self.runs(True, True, True, False, calls=9.9), best))
+        # Fewer passes are not made up for by the cost.
+        self.assertFalse(self.accepts(self.runs(True, True, False, False, calls=1), best))
+        # Much cheaper in one pair of three is no pattern.
+        mixed = self.runs(True, calls=1) + self.runs(True, True, calls=11, first=2) + self.runs(False, first=4)
+        self.assertFalse(self.accepts(mixed, best))
 
     def test_a_hook_printing_non_json_is_rejected(self) -> None:
         report = self.optimize('broken')
@@ -171,13 +175,28 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertIsNone(self.smoke('hint', 'print(json.dumps({"hint": "read errors first"}))\n'))
         self.assertIsNone(self.smoke('recover', 'print("")\n'))
 
-    def test_acceptance_rule(self) -> None:
-        better = self.optimizer.better
-        best = {'passes': 3, 'holdout_passes': 1, 'seconds': 100}
-        self.assertTrue(better({'passes': 4, 'holdout_passes': 1, 'seconds': 200}, best))
-        self.assertFalse(better({'passes': 5, 'holdout_passes': 0, 'seconds': 50}, best))
-        self.assertTrue(better({'passes': 3, 'holdout_passes': 1, 'seconds': 80}, best))
-        self.assertFalse(better({'passes': 3, 'holdout_passes': 1, 'seconds': 95}, best))
+    def test_a_win_must_be_more_than_luck(self) -> None:
+        best = self.runs(False, False, False, True, True)
+        self.assertFalse(self.accepts(self.runs(True, False, False, True, True), best), 'one lucky run')
+        self.assertTrue(self.accepts(self.runs(True, True, False, True, True), best))
+        self.assertFalse(self.accepts(self.runs(True, True, False, False, True), best), 'two won, one lost')
+        self.assertFalse(self.accepts(self.runs(True, True, True, False, True), best, {'t4'}), 'loses the holdout')
+
+    def test_both_harnesses_run_side_by_side(self) -> None:
+        report = self.optimize('good')
+        round_dir = report['out'] / 'round-1'
+        for name in ('results.json', 'best-results.json'):
+            results = json.loads((round_dir / name).read_text())['results']
+            self.assertEqual(len(results), 2, name)
+        self.assertEqual(report['rounds'][0]['comparison']['wins'], 2)
+
+    def test_a_quarter_of_a_large_suite_is_held_out(self) -> None:
+        tasks = [{'name': f'task-{number}'} for number in range(12)]
+        held = self.optimizer.pick_holdout(tasks, 0.25)
+        self.assertEqual(len(held), 3)
+        self.assertEqual(held, self.optimizer.pick_holdout(tasks[::-1], 0.25))
+        self.assertEqual(self.optimizer.pick_holdout(tasks[:6], 0.25), set())
+        self.assertEqual(self.optimizer.pick_holdout(tasks, 0), set())
 
 
 if __name__ == '__main__':

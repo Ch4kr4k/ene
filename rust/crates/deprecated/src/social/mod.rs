@@ -24,57 +24,27 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use runtime::permission_enforcer::PermissionEnforcer;
-use runtime::PermissionMode;
+/// What the model was told about the `SocialMedia` tool (it required
+/// `PermissionMode::DangerFullAccess`).
+pub const DESCRIPTION: &str = "Save the images and videos of an Instagram, Facebook or Pinterest post, reel, video or pin, given its link (share and short links such as pin.it and fb.watch work), or of an Instagram profile's latest posts (its link, or `@username`; `count` posts, default 6). Uses each site's own web API, so there is no need to dig image addresses out of the page. Saves into ~/Downloads/ene-social/<platform> and returns the saved paths plus `show` lines (`![…](path)`) that display the images in your reply. Public posts work without login; for others a Netscape cookie file at ~/.ene/cookies/<platform>.txt is used when present.";
 
-use super::{from_value, maybe_enforce_permission_check_with_mode, to_pretty_json, ToolSpec};
-
-pub(crate) fn specs() -> Vec<ToolSpec> {
-    vec![ToolSpec {
-        name: "SocialMedia",
-        description: "Save the images and videos of an Instagram, Facebook or Pinterest post, reel, video or pin, given its link (share and short links such as pin.it and fb.watch work), or of an Instagram profile's latest posts (its link, or `@username`; `count` posts, default 6). Uses each site's own web API, so there is no need to dig image addresses out of the page. Saves into ~/Downloads/ene-social/<platform> and returns the saved paths plus `show` lines (`![…](path)`) that display the images in your reply. Public posts work without login; for others a Netscape cookie file at ~/.ene/cookies/<platform>.txt is used when present.",
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "url": { "type": "string", "description": "Link to the post, reel, video or pin" },
-                "dest": { "type": "string", "description": "Directory to save into; once given, later calls in this session use it too. Default ~/Downloads/ene-social/<platform>" },
-                "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Instagram profile: how many of its latest posts (default 6)" }
-            },
-            "required": ["url"],
-            "additionalProperties": false
-        }),
-        required_permission: PermissionMode::DangerFullAccess,
-    }]
-}
-
-pub(crate) fn execute(
-    enforcer: Option<&PermissionEnforcer>,
-    name: &str,
-    input: &Value,
-) -> Option<Result<String, String>> {
-    Some(match name {
-        "SocialMedia" => call_social_media(enforcer, name, input),
-        _ => return None,
+/// The tool's input schema. `tools` ran a call as `social::run(input)`.
+#[must_use]
+pub fn input_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "url": { "type": "string", "description": "Link to the post, reel, video or pin" },
+            "dest": { "type": "string", "description": "Directory to save into; once given, later calls in this session use it too. Default ~/Downloads/ene-social/<platform>" },
+            "count": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Instagram profile: how many of its latest posts (default 6)" }
+        },
+        "required": ["url"],
+        "additionalProperties": false
     })
 }
 
-fn call_social_media(
-    enforcer: Option<&PermissionEnforcer>,
-    name: &str,
-    input: &Value,
-) -> Result<String, String> {
-    let social_input = from_value::<SocialMediaInput>(input)?;
-    maybe_enforce_permission_check_with_mode(
-        enforcer,
-        name,
-        input,
-        PermissionMode::DangerFullAccess,
-    )?;
-    run(social_input).and_then(to_pretty_json)
-}
-
 #[derive(Debug, Deserialize)]
-pub(crate) struct SocialMediaInput {
+pub struct SocialMediaInput {
     /// A post, reel, video or pin link (share and short links work).
     #[serde(alias = "link")]
     url: String,
@@ -150,7 +120,7 @@ fn session_dest(dest: Option<&str>) -> Option<String> {
     }
 }
 
-pub(crate) fn run(input: SocialMediaInput) -> Result<Value, String> {
+pub fn run(input: SocialMediaInput) -> Result<Value, String> {
     let dest = session_dest(input.dest.as_deref());
     let url =
         instagram_handle_url(input.url.trim()).unwrap_or_else(|| input.url.trim().to_string());
@@ -280,9 +250,9 @@ fn run_instagram_profile(
 /// The newest `wanted` post and reel links on an Instagram profile page,
 /// read in ene's browser (scrolling for more when needed).
 fn instagram_profile_posts(url: &str, wanted: usize) -> Result<Vec<String>, String> {
-    let browser = |input: Value| -> Result<Value, String> {
-        let input = serde_json::from_value(input).map_err(|error| error.to_string())?;
-        crate::browser::run(input)
+    // `tools::browser::run` when this was part of that crate.
+    let browser = |_: Value| -> Result<Value, String> {
+        Err("ene's browser is not part of the retired code".to_string())
     };
     browser(json!({"action": "open", "url": url, "headless": true}))?;
     let collect = r"Array.from(new Set(Array.from(document.querySelectorAll('a[href]')).map(a => a.href.split('?')[0]).filter(h => /instagram\.com\/([^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(h))))";

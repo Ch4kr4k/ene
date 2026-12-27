@@ -202,6 +202,9 @@ impl LiveCli {
         let Some(command) = self.ask_for_argument(command)? else {
             return Ok(false);
         };
+        if let Some(tab) = settings_screen::Tab::of(&command).filter(|_| menus::interactive()) {
+            return self.show_settings(tab);
+        }
         Ok(match command {
             SlashCommand::LocalAction { name, args } => {
                 self.run_local_action(name, args.as_deref())?

@@ -135,7 +135,7 @@ impl Menu {
     }
 }
 
-fn interactive() -> bool {
+pub(crate) fn interactive() -> bool {
     io::stdin().is_terminal() && crate::turn_keys::stdout_is_terminal()
 }
 
@@ -178,7 +178,8 @@ impl LiveCli {
     }
 
     /// The menu for a bare command. `None` runs it as it is: it has its
-    /// argument, needs none, or has its own picker (`/model`, `/resume`).
+    /// argument, needs none, or has its own picker (`/model`, `/resume`,
+    /// `/config`).
     #[allow(clippy::too_many_lines)]
     fn menu_for(&self, command: &SlashCommand) -> Result<Option<Menu>> {
         let menu = match command {
@@ -304,7 +305,6 @@ impl LiveCli {
                     _ => return Ok(None),
                 }
             }
-            SlashCommand::Config { section: None } => config_menu(),
             SlashCommand::Mcp { action: None, .. } => {
                 let config = runtime::ConfigLoader::default_for(env::current_dir()?).load()?;
                 let off = crate::disabled_servers(&config);
@@ -501,30 +501,6 @@ fn sandbox_menu() -> Result<Menu> {
         .run("Show details", "", "/sandbox status"))
 }
 
-fn config_menu() -> Menu {
-    Menu::new("Settings")
-        .run("Model", "", "/model")
-        .run("Provider and sign-in", "", "/login")
-        .run("Permissions", "", "/permissions")
-        .run("Theme", "", "/theme")
-        .run("Reasoning effort", "", "/effort")
-        .run("Sandbox", "", "/sandbox")
-        .run(
-            "Edit this project's settings file",
-            ".ene/settings.local.json",
-            "/config edit",
-        )
-        .row(
-            "Show the effective settings",
-            "",
-            Next::Open(Menu::new("Which settings?").values(
-                "/config",
-                [("env", ""), ("hooks", ""), ("model", ""), ("plugins", "")],
-                "",
-            )),
-        )
-}
-
 fn mcp_menu<'a>(names: impl Iterator<Item = &'a str>, off: &BTreeSet<String>) -> Option<Menu> {
     let mut menu = Menu::new("MCP servers");
     for name in names {
@@ -709,7 +685,6 @@ mod tests {
             auto_mode_menu(),
             memory_menu(),
             sandbox_menu().unwrap(),
-            config_menu(),
             mcp_menu(["wiki", "db"].into_iter(), &off).unwrap(),
             plugins_menu(&plugins).unwrap(),
             skills_menu(&entries).unwrap(),

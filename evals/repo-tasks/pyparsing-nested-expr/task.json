@@ -1,0 +1,18 @@
+{
+  "prompt": "nested_expr() in pyparsing/helpers.py was rewritten from a recursive grammar to an iterative class, and lost some behaviour. Restore it, keeping the iterative implementation (very deep nesting must not hit the recursion limit):\n\n- .ignore() called on the result applies inside the nesting: `nested_expr('[', ']', Word(alphas)).ignore(cpp_style_comment)` parses '[alpha /* x */ [beta] /* y */]' as [['alpha', ['beta']]].\n- A results name set on the expression also names each inner group within its parent, as it did for the recursive form; for `nested_expr().set_results_name('nested')` on '(outer (inner))', result['nested'] is [['outer', ['inner']]] and result[0] itself has no key 'nested'. Results names in the content expression are kept at every level: with content=Word(alphas)('value'), result[0]['value'] is 'outer' and result[0][1]['value'] is 'inner'.\n- A parse action set on the expression runs for every inner group too, inner ones first, with the location of that group's opener, and its return value replaces the group. On '(outer (inner) tail)' it is called with locations 7 and then 0. It does not run when parsing without actions (_parse(..., do_actions=False)).\n- The recursion refers to the object nested_expr() returned: an action set on a .copy() runs only for the outermost group.\n- Unbalanced input still raises ParseException.\n\nNote that set_results_name returns a copy. Existing tests must keep working.",
+  "check": "cp .eval_check/tests/test_unit.py tests/ && timeout 120 python3 -m unittest -q tests.test_unit.Test02_WithoutPackrat",
+  "skills": [
+    "real project",
+    "regression",
+    "several rules"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/pyparsing/pyparsing",
+    "base": "ebe7bb9b6eeeedaf41b15fe588c1e211bfa68b89",
+    "fix": "f1889c0692598a2b3fc72ac92939528158d873c6",
+    "tests": [
+      "tests/test_unit.py"
+    ]
+  }
+}

@@ -23,6 +23,7 @@ mod file_ops;
 pub mod g004_conformance;
 mod git_context;
 pub mod green_contract;
+mod hook_kinds;
 mod hooks;
 mod json;
 mod lane_events;
@@ -43,6 +44,7 @@ pub mod mcp_server;
 mod mcp_sse;
 mod mcp_stdio;
 pub mod mcp_tool_bridge;
+mod mcp_ws;
 mod memory;
 pub mod memory_provenance;
 pub mod memory_recall;
@@ -70,6 +72,7 @@ pub mod shell_targets;
 pub mod snapshots;
 pub mod trident;
 pub use session_control::SessionStore;
+mod spawner;
 mod sse;
 pub mod stale_base;
 pub mod stale_branch;
@@ -130,7 +133,7 @@ pub use config::{
     release_untrusted_warnings, remove_user_setting, save_user_provider_settings,
     save_user_setting, save_user_setting_value, set_session_mcp_servers, settings_to_change,
     suppress_config_warnings_for_json_mode, ApiTimeoutConfig, ConfigEntry, ConfigError,
-    ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource,
+    ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource, HookKind,
     HookOnFailure, McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig,
     McpOAuthConfig, McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig,
     McpStdioServerConfig, McpTransport, McpWebSocketServerConfig, OAuthConfig,
@@ -156,6 +159,7 @@ pub use file_ops::{
     ReadFileOutput, StructuredPatchHunk, TextFilePayload, WriteFileOutput,
 };
 pub use git_context::{GitCommitEntry, GitContext};
+pub use hook_kinds::{set_hook_asker, HookQuestion};
 pub use hooks::{
     HookAbortSignal, HookEvent, HookProgressEvent, HookProgressReporter, HookRunResult, HookRunner,
     PermissionAnswer, MAX_STOP_HOOK_ROUNDS,

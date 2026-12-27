@@ -1,0 +1,19 @@
+{
+  "prompt": "sqlglot loses the column names of a subquery alias when it writes BigQuery or SQLite, neither of which allows them: `SELECT foo FROM (SELECT 1 AS bar, 2 AS baz) AS t(foo)` from postgres becomes a query without a column foo. BigQuery already pushes the names of a CTE down into its query. Do the same for subqueries in both dialects:\n\n- postgres to bigquery: `SELECT foo FROM (SELECT 1 AS foo, 2 AS baz) AS t`; fewer names than projections rename only the first ones, and for a UNION the names go on its first query, as they do for CTEs.\n- duckdb to sqlite: `SELECT a FROM (SELECT 1 AS x, 2 AS y) AS c(a, b)` becomes `SELECT a FROM (SELECT 1 AS a, 2 AS b) AS c`.\n- A star query cannot be handled, for CTEs and subqueries alike. Report it as an unsupported feature the way other transforms do (a warning by default, UnsupportedError with unsupported_level=RAISE), with a message starting \"Can't push down alias column names for star queries.\"; the names are then dropped with the generator's existing \"Named columns are not supported in table alias.\" warning.\n- A parenthesized join, `(t JOIN u ON t.x = u.y) AS c(a, b)`, is not a query: sqlite writes it as `(t JOIN u ON t.x = u.y) AS c` with only that existing warning.\n\nSQLite's own handling of CTEs stays as it is. Existing tests that check the old message or patch the old logger in sqlglot/generators/bigquery.py are out of date.",
+  "check": "cp .eval_check/tests/dialects/*.py tests/dialects/ && PYTHONPATH=.eval_check/stubs python3 -m unittest -q tests.dialects.test_bigquery tests.dialects.test_sqlite",
+  "skills": [
+    "real project",
+    "large codebase",
+    "several files"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/tobymao/sqlglot",
+    "base": "a431784ae62c236dc1266bcf59528f4880b25e8e",
+    "fix": "91bce77b0412d3d00f92420d291a983c416815dc",
+    "tests": [
+      "tests/dialects/test_bigquery.py",
+      "tests/dialects/test_sqlite.py"
+    ]
+  }
+}

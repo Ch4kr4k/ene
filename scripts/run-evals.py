@@ -95,11 +95,14 @@ def git(cwd, *args):
     )
 
 
+def cache_base():
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ene-evals"
+
+
 def repo_cache(spec):
     """The bare repository that holds the commits `spec` names, fetching the
     ones it lacks (each alone, without history)."""
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ene-evals"
-    cache = base / re.sub(r"[^A-Za-z0-9]+", "-", spec["url"].split("://")[-1])
+    cache = cache_base() / re.sub(r"[^A-Za-z0-9]+", "-", spec["url"].split("://")[-1])
     if not cache.is_dir():
         cache.mkdir(parents=True)
         git(cache, "init", "-q", "--bare")
@@ -191,14 +194,84 @@ def last_json_object(text):
     return found
 
 
+def ene_report(stdout):
+    """ene's report: its last line, or, when the run was stopped before that,
+    what its events show (the calls it made; tokens are not known)."""
+    report, tool_uses = None, []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "assistant":
+            blocks = (event.get("message") or {}).get("content") or []
+            tool_uses += [block for block in blocks if block.get("type") == "tool_use"]
+        elif event.get("type") not in ("system", "user"):
+            report = event
+    if report is None:
+        # An older ene, whose report may span lines.
+        found = last_json_object(stdout) or {}
+        report = found if found.get("type") not in ("system", "user", "assistant") else {}
+    return {"tool_uses": tool_uses, **report}
+
+
 # What a provider says when it, not the agent, ended the run. A context window
 # that overflowed is the agent's own doing and is not among them.
 OUTAGE = re.compile(
     r"usage.?limit|rate.?limit|too many requests|overloaded|insufficient.{0,20}(balance|credit|quota)"
     r"|quota exceeded|sent nothing for|error sending request|connection refused"
-    r"|(returned|status)\W{0,4}(401|402|403|429|5\d\d)\b",
+    r"|(returned|status)\W{0,4}(401|402|403|429|5\d\d)\b"
+    # OpenCode refusing a model until the account allows it.
+    r"|providers? .{0,40}trains? on request data",
     re.IGNORECASE,
 )
+
+
+# A repo task's fix is public: an agent that can go online downloads it.
+OFFLINE = {
+    "sandbox": {"enabled": True, "networkIsolation": True},
+    "permissions": {"deny": ["WebFetch", "WebSearch", "Browser", "Download", "GoogleDork"]},
+}
+
+
+def offline_command(command, work):
+    """`command` (ene) with settings that keep its commands and web tools off
+    the network, and without the cached fixes; None without bwrap or a
+    settings file to cover.
+    A project's own settings would not do: ene ignores them until trusted.
+    The rest of the config home, the sign-in above all, stays the real one."""
+    if not shutil.which("bwrap") or not (ene_config_home() / "settings.json").is_file():
+        return None
+    folder = work / ".ene"
+    folder.mkdir(parents=True, exist_ok=True)
+    prefix = ["bwrap", "--die-with-parent", "--dev-bind", "/", "/"]
+    for name, content in (("settings.json", OFFLINE), ("mcps.json", {})):
+        real = ene_config_home() / name
+        if real.is_file():
+            stand_in = folder / f"offline-{name}"
+            stand_in.write_text(json.dumps(content), encoding="utf-8")
+            prefix += ["--ro-bind", str(stand_in), str(real)]
+    if cache_base().is_dir():
+        prefix += ["--tmpfs", str(cache_base())]
+    return [*prefix, "--chdir", str(work), "--", *command]
+
+
+def looked_up(task, calls, offline):
+    """Why this run may have seen the fix, or None. `calls` are the agent's
+    tool calls as text; `offline` when none of them could reach the network."""
+    if not task.get("repo"):
+        return None
+    project = re.sub(r"\.git$", "", task["repo"]["url"]).split("://", 1)[-1].split("/", 1)[-1]
+    found = [r"\.cache/ene-evals"]
+    if not offline:
+        found += [r"raw\.githubusercontent\.com", rf"(github\.com|codeload\S*)/{re.escape(project)}\b",
+                  r"\bpip3? (install|download)\b", r"^web_?(fetch|search)\b"]
+    for call in calls:
+        if re.search("|".join(found), call, re.IGNORECASE):
+            return f"it may have seen the fix: {call[:160]}"
+    return None
 
 
 def outage(result, error):
@@ -251,8 +324,11 @@ def run_ene(args, task, work):
     command = [args.ene, "--permission-mode", task.get("permission_mode", "workspace-write")]
     if args.model:
         command += ["--model", args.model]
-    command += ["--output-format", "json", "prompt", task["prompt"]]
+    # Line by line, so a run that is stopped still shows what it did.
+    command += ["--output-format", "stream-json", "prompt", task["prompt"]]
     timeout = int(task.get("timeout_secs", args.timeout))
+    offline = offline_command(command, work) if task.get("repo") else None
+    command = offline or command
     env = dict(os.environ)
     env.pop("ENE_BACKGROUND_SESSION", None)
     history = task["dir"] / "session.jsonl"
@@ -299,10 +375,13 @@ def run_ene(args, task, work):
         returncode, stdout, stderr = done.returncode, done.stdout, done.stderr
     except subprocess.TimeoutExpired as error:
         returncode = None
-        stdout = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
-        stderr = f"timed out after {timeout}s"
+        stdout = error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else (error.stdout or "")
+        said = error.stderr.decode(errors="replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+        # ene says on stderr what a long step is waiting for.
+        waiting = [line for line in said.splitlines() if line.startswith("ene: ")]
+        stderr = f"timed out after {timeout}s" + (f" ({waiting[-1][5:]})" if waiting else "")
     seconds = round(time.monotonic() - started, 1)
-    report = last_json_object(stdout) or {}
+    report = ene_report(stdout)
     usage = report.get("usage") or {}
     hook_calls = {}
     if harness_log.is_file() and not args.harness:
@@ -334,7 +413,10 @@ def run_ene(args, task, work):
         ],
         "final_message": "" if report.get("error") else str(report.get("message") or "")[:4000],
     }
-    result["invalid"] = outage(result, None if returncode in (0, None) else report.get("error"))
+    calls = [f"{use.get('name')}: {use.get('input')}" for use in (report.get("tool_uses") or [])]
+    result["invalid"] = outage(result, None if returncode in (0, None) else report.get("error")) or looked_up(
+        task, calls, offline=offline is not None
+    )
     return result
 
 
@@ -382,7 +464,9 @@ def run_opencode(args, task, work):
         "ene_error": None if returncode == 0 else (stderr or stdout).strip()[-1000:],
         **read_opencode_events(stdout),
     }
-    result["invalid"] = outage(result, None if returncode in (0, None) else opencode_error(stdout))
+    result["invalid"] = outage(result, None if returncode in (0, None) else opencode_error(stdout)) or looked_up(
+        task, result.pop("calls"), offline=False
+    )
     return result
 
 
@@ -403,7 +487,7 @@ def read_opencode_events(stdout):
     """What `opencode run --format json` (an event per line) did, in the terms
     of ene's report. Its answer is the text after the last tool call."""
     steps = tokens_in = tokens_out = 0
-    trace, answer = [], []
+    calls, answer = [], []
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -411,7 +495,7 @@ def read_opencode_events(stdout):
             continue
         part = event.get("part") or {}
         if event.get("type") == "tool_use":
-            trace.append(f"{part.get('tool')}: {str((part.get('state') or {}).get('input'))[:240]}")
+            calls.append(f"{part.get('tool')}: {(part.get('state') or {}).get('input')}")
             answer = []
         elif event.get("type") == "text":
             answer.append(part.get("text") or "")
@@ -422,10 +506,11 @@ def read_opencode_events(stdout):
             tokens_out += (tokens.get("output") or 0)
     return {
         "iterations": steps,
-        "tool_calls": len(trace),
+        "tool_calls": len(calls),
         "input_tokens": tokens_in,
         "output_tokens": tokens_out,
-        "trace": trace[:60],
+        "trace": [f"{tool}: {used[:240]}" for tool, used in (call.split(": ", 1) for call in calls[:60])],
+        "calls": calls,
         "final_message": "\n".join(answer)[:4000],
     }
 

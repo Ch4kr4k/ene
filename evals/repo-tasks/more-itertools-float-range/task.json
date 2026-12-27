@@ -1,0 +1,18 @@
+{
+  "prompt": "more_itertools.numeric_range disagrees with itself for float steps. Iterating numeric_range(0.0, 1.0, 0.1) yields 0.30000000000000004, but `0.30000000000000004 in r` is False and r.index() of it raises ValueError; for some arguments, e.g. (-8.732, -13.532, -2.4) or (-69.37276490678778, -29.8339073344664, 4.942357196540172), len(r) is not the number of items iteration gives. Iteration is right: make len(), `in`, index(), count() and indexing agree with the items it yields, for growing and shrinking ranges, without storing or walking all the items. A value the range does not yield is not in it, however close, and index() raises ValueError for it. Exact types (int, Fraction, Decimal, datetime with timedelta) must behave as before.",
+  "check": "cp .eval_check/tests/test_more.py tests/ && python3 -m unittest -q tests.test_more.NumericRangeTests",
+  "skills": [
+    "real project",
+    "numeric",
+    "edge cases"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/more-itertools/more-itertools",
+    "base": "2fe1b2eeb9d75f994113fe3ac76d14b6bcd6fb10",
+    "fix": "dc2664b4a7c66209485c9f5e359137bf4b365eb3",
+    "tests": [
+      "tests/test_more.py"
+    ]
+  }
+}

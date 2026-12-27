@@ -128,6 +128,10 @@ pub mod screen {
     pub fn show_notice(_: &str) {}
     pub fn set_open_handler(_: fn(Target)) {}
     pub fn mouse(_: Mouse) {}
+    #[must_use]
+    pub fn pane_row(_: usize) -> Option<usize> {
+        None
+    }
     pub fn set_copy_handler(_: fn(&str) -> bool) {}
     pub fn focus_write(_: &[u8]) {}
     pub fn set_focus(_: bool) {}
@@ -1749,6 +1753,8 @@ impl TurnKeyWatcher {
 
 impl Drop for TurnKeyWatcher {
     fn drop(&mut self) {
+        // The prompt reads the keyboard next.
+        take_from_borrower();
         self.stop.store(true, Ordering::SeqCst);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
@@ -1776,6 +1782,61 @@ pub fn pause() -> PauseGuard {
     if !ACTIVE.load(Ordering::SeqCst) {
         return PauseGuard { active: false };
     }
+    take_from_borrower();
+    pause_now()
+}
+
+/// Something that can wait has the keyboard ([`borrow`]).
+static BORROWED: AtomicBool = AtomicBool::new(false);
+/// Something that cannot wait (a question about a tool call, the prompt after
+/// the turn) wants it.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
+/// The keyboard during a turn, until [`Borrowed::wanted`] says to give it
+/// back. `None` when no turn runs or something else has it.
+#[must_use]
+pub fn borrow() -> Option<Borrowed> {
+    if !ACTIVE.load(Ordering::SeqCst)
+        || PAUSED.load(Ordering::SeqCst)
+        || BORROWED.swap(true, Ordering::SeqCst)
+    {
+        return None;
+    }
+    WANTED.store(false, Ordering::SeqCst);
+    Some(Borrowed {
+        pause: Some(pause_now()),
+    })
+}
+
+pub struct Borrowed {
+    pause: Option<PauseGuard>,
+}
+
+impl Borrowed {
+    /// Whether to give the keyboard back now: the turn waits for it.
+    #[must_use]
+    pub fn wanted(&self) -> bool {
+        WANTED.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Borrowed {
+    fn drop(&mut self) {
+        self.pause.take();
+        BORROWED.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Waits until a borrower, if any, has given the keyboard back.
+fn take_from_borrower() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while BORROWED.load(Ordering::SeqCst) && Instant::now() < deadline {
+        WANTED.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn pause_now() -> PauseGuard {
     PARKED.store(false, Ordering::SeqCst);
     PAUSED.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_millis(500);

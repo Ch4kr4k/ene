@@ -16,6 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_BUFFER_BYTES: usize = 1_000_000;
+/// How long a job must print nothing before waiting for its output ends.
+const OUTPUT_SETTLED: Duration = Duration::from_secs(3);
 /// How often a monitor's new output is turned into a notice.
 const MONITOR_POLL: Duration = Duration::from_millis(250);
 /// Lines of one batch shown in its notice (the latest ones).
@@ -64,12 +66,98 @@ impl OutputBuffer {
     }
 }
 
+/// The program behind a job.
+#[derive(Debug)]
+enum Process {
+    /// Started and waited for here.
+    Child(Child),
+    /// A foreground command moved here while it ran; whoever moved it waits
+    /// for it and reports through [`AdoptedJob`].
+    Adopted { pid: u32, ended: bool },
+}
+
+impl Process {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Child(child) => child.id(),
+            Self::Adopted { pid, .. } => *pid,
+        }
+    }
+
+    fn has_ended(&mut self) -> bool {
+        match self {
+            Self::Child(child) => child.try_wait().ok().flatten().is_some(),
+            Self::Adopted { ended, .. } => *ended,
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            Self::Child(child) => kill_tree(child),
+            Self::Adopted { ended: true, .. } => {}
+            Self::Adopted { pid, .. } => {
+                crate::bash::signal_group(Some(*pid), false);
+                thread::sleep(Duration::from_millis(200));
+                crate::bash::signal_group(Some(*pid), true);
+            }
+        }
+    }
+}
+
+/// The reporting end of a job made with [`BackgroundJobs::adopt`].
+#[derive(Debug)]
+pub(crate) struct AdoptedJob {
+    job: Arc<Job>,
+    notices: Arc<Mutex<Vec<String>>>,
+    /// The unfinished last line of stdout and of stderr.
+    partial: [Vec<u8>; 2],
+}
+
+impl AdoptedJob {
+    pub(crate) fn id(&self) -> &str {
+        &self.job.id
+    }
+
+    /// New output of `stream` (0: stdout, 1: stderr); kept back until its
+    /// line is complete.
+    pub(crate) fn append(&mut self, stream: usize, bytes: &[u8]) {
+        let partial = &mut self.partial[stream];
+        partial.extend_from_slice(bytes);
+        let Some(end) = partial.iter().rposition(|byte| *byte == b'\n') else {
+            return;
+        };
+        let lines: Vec<u8> = partial.drain(..=end).collect();
+        append_text(&self.job, &lines);
+    }
+
+    /// The command exited with `code` (`None`: by a signal).
+    pub(crate) fn finish(self, code: Option<i32>) {
+        for rest in self.partial.iter().filter(|rest| !rest.is_empty()) {
+            append_text(&self.job, rest);
+        }
+        if let Process::Adopted { ended, .. } =
+            &mut *self.job.process.lock().unwrap_or_else(|e| e.into_inner())
+        {
+            *ended = true;
+        }
+        report_exit(&self.job, code, &self.notices);
+    }
+}
+
+fn append_text(job: &Job, bytes: &[u8]) {
+    let text = String::from_utf8_lossy(bytes);
+    job.output
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .append(text.trim_end_matches(['\n', '\r']));
+}
+
 #[derive(Debug)]
 struct Job {
     id: String,
     command: String,
     started: Instant,
-    child: Mutex<Child>,
+    process: Mutex<Process>,
     output: Mutex<OutputBuffer>,
     state: Mutex<JobState>,
     /// Queue the usual "job exited" notice (monitors send their own).
@@ -277,20 +365,16 @@ impl BackgroundJobs {
             // New process group so KillShell can stop the whole tree.
             command.process_group(0);
         }
-        let mut child = command.spawn()?;
+        let mut child = crate::spawner::spawn_lasting(move || command.spawn())?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let id = {
-            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-            *next += 1;
-            format!("bg{next}")
-        };
+        let id = self.next_id();
         let job = Arc::new(Job {
             id: id.clone(),
             command: display.to_string(),
             started: Instant::now(),
-            child: Mutex::new(child),
+            process: Mutex::new(Process::Child(child)),
             output: Mutex::new(OutputBuffer::default()),
             state: Mutex::new(JobState::Running),
             announce_exit,
@@ -308,6 +392,36 @@ impl BackgroundJobs {
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.clone(), job);
         Ok((id, stdin))
+    }
+
+    fn next_id(&self) -> String {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        *next += 1;
+        format!("bg{next}")
+    }
+
+    /// Takes over a foreground command that is already running as the leader
+    /// of process group `pid`. The caller keeps reading and waiting for it.
+    pub(crate) fn adopt(&self, pid: u32, display: &str, started: Instant) -> AdoptedJob {
+        let id = self.next_id();
+        let job = Arc::new(Job {
+            id: id.clone(),
+            command: display.to_string(),
+            started,
+            process: Mutex::new(Process::Adopted { pid, ended: false }),
+            output: Mutex::new(OutputBuffer::default()),
+            state: Mutex::new(JobState::Running),
+            announce_exit: true,
+        });
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, Arc::clone(&job));
+        AdoptedJob {
+            job,
+            notices: Arc::clone(&self.notices),
+            partial: [Vec::new(), Vec::new()],
+        }
     }
 
     fn get(&self, id: &str) -> Option<Arc<Job>> {
@@ -339,18 +453,28 @@ impl BackgroundJobs {
     }
 
     /// Returns output produced since the last read, waiting up to `wait` for
-    /// new output or exit.
+    /// the job to exit or, once it has printed something new, to go quiet for
+    /// [`OUTPUT_SETTLED`]: a job that prints a line a second is read once, not
+    /// line by line, and a server's "listening" line still comes soon.
     pub fn read_new(&self, id: &str, wait: Duration) -> Result<JobRead, String> {
         let job = self.get(id).ok_or_else(|| self.unknown_job(id))?;
         let deadline = Instant::now() + wait;
-        while Instant::now() < deadline && current_state(&job) == JobState::Running {
-            let has_new = {
+        let mut seen = (0, Instant::now());
+        while Instant::now() < deadline
+            && current_state(&job) == JobState::Running
+            && !crate::bash::turn_aborted()
+        {
+            let (size, has_new) = {
                 let buffer = job.output.lock().unwrap_or_else(|e| e.into_inner());
-                buffer.text.len() > buffer.read_offset
+                (
+                    buffer.dropped + buffer.text.len(),
+                    buffer.text.len() > buffer.read_offset,
+                )
             };
-            if has_new {
-                // Let a burst of output finish before returning it.
-                thread::sleep(Duration::from_millis(300));
+            if size != seen.0 {
+                seen = (size, Instant::now());
+            }
+            if has_new && seen.1.elapsed() >= OUTPUT_SETTLED {
                 break;
             }
             thread::sleep(Duration::from_millis(100));
@@ -378,19 +502,15 @@ impl BackgroundJobs {
         let job = self.get(id).ok_or_else(|| self.unknown_job(id))?;
         if current_state(&job) == JobState::Running {
             *job.state.lock().unwrap_or_else(|e| e.into_inner()) = JobState::Killed;
-            let mut child = job.child.lock().unwrap_or_else(|e| e.into_inner());
-            kill_tree(&mut child);
+            job.process.lock().unwrap_or_else(|e| e.into_inner()).kill();
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline
-            && job
-                .child
+            && !job
+                .process
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .try_wait()
-                .ok()
-                .flatten()
-                .is_none()
+                .has_ended()
         {
             thread::sleep(Duration::from_millis(50));
         }
@@ -458,7 +578,7 @@ fn summarize(job: &Job) -> JobSummary {
         id: job.id.clone(),
         command: job.command.clone(),
         state: current_state(job),
-        pid: job.child.lock().unwrap_or_else(|e| e.into_inner()).id(),
+        pid: job.process.lock().unwrap_or_else(|e| e.into_inner()).id(),
         elapsed_secs: job.started.elapsed().as_secs(),
     }
 }
@@ -502,11 +622,10 @@ fn spawn_waiter(
 ) {
     thread::spawn(move || {
         let status = loop {
-            let polled = job
-                .child
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .try_wait();
+            let polled = match &mut *job.process.lock().unwrap_or_else(|e| e.into_inner()) {
+                Process::Child(child) => child.try_wait(),
+                Process::Adopted { .. } => return,
+            };
             match polled {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) => thread::sleep(Duration::from_millis(200)),
@@ -516,23 +635,27 @@ fn spawn_waiter(
         for reader in readers {
             let _ = reader.join();
         }
-        let mut state = job.state.lock().unwrap_or_else(|e| e.into_inner());
-        if *state == JobState::Killed {
-            return; // stopped on purpose; nothing to report
-        }
-        *state = JobState::Exited(status.and_then(|s| s.code()));
-        if !job.announce_exit {
-            return;
-        }
-        let shown: String = job.command.chars().take(80).collect();
-        notices
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(format!(
-                "Background job {} (`{shown}`) {}. Use BashOutput(bash_id=\"{}\") to read its remaining output.",
-                job.id, *state, job.id
-            ));
+        report_exit(&job, status.and_then(|s| s.code()), &notices);
     });
+}
+
+fn report_exit(job: &Job, code: Option<i32>, notices: &Mutex<Vec<String>>) {
+    let mut state = job.state.lock().unwrap_or_else(|e| e.into_inner());
+    if *state == JobState::Killed {
+        return; // stopped on purpose; nothing to report
+    }
+    *state = JobState::Exited(code);
+    if !job.announce_exit {
+        return;
+    }
+    let shown: String = job.command.chars().take(80).collect();
+    notices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(format!(
+            "Background job {} (`{shown}`) {}. Use BashOutput(bash_id=\"{}\") to read its remaining output.",
+            job.id, *state, job.id
+        ));
 }
 
 fn kill_tree(child: &mut Child) {
@@ -615,6 +738,27 @@ mod tests {
         assert_eq!(notices.len(), 1);
         assert!(notices[0].contains(&id));
         assert!(jobs.drain_notices().is_empty());
+    }
+
+    #[test]
+    fn a_job_that_keeps_printing_is_read_once() {
+        let jobs = BackgroundJobs::default();
+        let id = jobs
+            .start(sh("for i in 1 2 3 4; do echo $i; sleep 0.4; done"), "ticks")
+            .expect("start");
+        let read = jobs.read_new(&id, Duration::from_secs(20)).expect("read");
+        assert_eq!(read.output.trim(), "1\n2\n3\n4");
+        assert_eq!(read.state, JobState::Exited(Some(0)));
+        // A server says it is up and goes on running.
+        let id = jobs
+            .start(sh("echo listening; exec sleep 30"), "server")
+            .expect("start");
+        let started = Instant::now();
+        let read = jobs.read_new(&id, Duration::from_secs(20)).expect("read");
+        let _ = jobs.kill(&id);
+        assert_eq!(read.output.trim(), "listening");
+        assert_eq!(read.state, JobState::Running);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

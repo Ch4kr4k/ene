@@ -28,6 +28,7 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "WebSearch",
     "Browser",
     "Download",
+    // Retired; older sessions still hold its results.
     "SocialMedia",
     "GoogleDork",
     "HuggingFace",

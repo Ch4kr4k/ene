@@ -487,6 +487,16 @@ impl AnthropicClient {
                         self.record_request_failure(attempts, &error);
                         last_error = Some(error);
                     }
+                    // A gateway that does not know deferred tools: sent
+                    // again at once without them, and so from then on.
+                    Err(error)
+                        if crate::deferred_tools::is_refusal(&error.to_string())
+                            && crate::deferred_tools::note_refused(&self.base_url) =>
+                    {
+                        self.record_request_failure(attempts, &error);
+                        attempts -= 1;
+                        continue;
+                    }
                     // Sent again at once, without the thinking that no
                     // longer fits. The flag stays on, so this happens once.
                     Err(error)
@@ -546,6 +556,13 @@ impl AnthropicClient {
     }
 
     fn render_body(&self, request: &MessageRequest) -> Result<Value, serde_json::Error> {
+        let plain;
+        let request = if crate::deferred_tools::is_refused_by(&self.base_url) {
+            plain = crate::deferred_tools::without(request);
+            &*plain
+        } else {
+            request
+        };
         render_standard_messages_body(
             &self.request_profile,
             request,
@@ -1175,6 +1192,7 @@ fn render_standard_messages_body(
     keep_own_thinking(&mut wire_request.messages);
     let mut body = request_profile.render_json_body(&wire_request)?;
     strip_unsupported_beta_body_fields(&mut body);
+    crate::deferred_tools::render(&mut body);
     super::claude::fit_body(&mut body, &wire_request.model, drop_edited_thinking);
     add_cache_breakpoints(&mut body);
     Ok(body)

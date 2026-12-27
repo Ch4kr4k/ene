@@ -207,6 +207,8 @@ struct Layout {
     conversation_cols: usize,
     /// Rows the conversation (and panel) used.
     height: usize,
+    /// The first row of the pane.
+    pane_top: usize,
     /// The panel's first column (its rule), when it is shown.
     panel_left: Option<usize>,
     /// The panel's ✕, as (row, col).
@@ -609,6 +611,15 @@ pub fn clear_pane() {
     if active() {
         mark(b"clear");
     }
+}
+
+/// Which row of the pane is at `row` of the window, for clicks on what a
+/// prompt drew.
+#[must_use]
+pub fn pane_row(row: usize) -> Option<usize> {
+    let shared = shared()?;
+    let top = lock(&shared.state).layout.pane_top;
+    row.checked_sub(top)
 }
 
 /// Empties the conversation (Ctrl+L, `/clear`).
@@ -1867,6 +1878,7 @@ impl State {
         }
         let cursor = cursor.map(|(row, col)| (height + notice_rows.len() + row, col));
         let pane_top = height + notice_rows.len();
+        self.layout.pane_top = pane_top;
         self.layout.footer_shells = pane_rows.iter().enumerate().find_map(|(index, row)| {
             let (from, to) = footer_shells_span(&strip_escapes(row))?;
             Some((pane_top + index, from, to))

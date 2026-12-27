@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::config::{HookOnFailure, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig};
+use crate::config::{
+    HookKind, HookOnFailure, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig,
+};
+use crate::hook_kinds::{self, Waited};
 use crate::permissions::PermissionOverride;
 
 const HOOK_PREVIEW_CHAR_LIMIT: usize = 160;
@@ -773,7 +776,7 @@ impl HookRunner {
                     }
                 }));
             }
-            let outcome = Self::run_command(command_text, &call, &payload, abort_signal);
+            let outcome = Self::run_hook(command, &call, &payload, abort_signal);
             if let Some(reporter) = reporter.as_deref_mut() {
                 let event = if matches!(outcome, HookCommandOutcome::Cancelled { .. }) {
                     progress(|event, tool_name, command| HookProgressEvent::Cancelled {
@@ -825,24 +828,96 @@ impl HookRunner {
         result
     }
 
-    fn run_command(
-        command: &str,
+    fn run_hook(
+        hook: &RuntimeHookCommand,
         call: &HookCall<'_>,
         payload: &str,
         abort_signal: Option<&HookAbortSignal>,
     ) -> HookCommandOutcome {
+        let (event, subject) = (call.event, call.subject);
+        let limit = hook.timeout().unwrap_or(hook_kinds::REQUEST_LIMIT);
+        let waited = match hook.kind() {
+            HookKind::Command => return Self::run_command(hook, call, payload, abort_signal),
+            HookKind::Background => {
+                let child = hook_process(hook.command(), call).command;
+                match hook_kinds::leave_running(child, payload, hook.timeout()) {
+                    Ok(()) => Waited::Answer(String::new()),
+                    Err(error) => Waited::Failed(error.to_string()),
+                }
+            }
+            HookKind::Http(headers) => {
+                hook_kinds::post(hook.command(), headers, payload, limit, abort_signal)
+            }
+            HookKind::Prompt(model) => {
+                match hook_kinds::judge(
+                    model.as_deref(),
+                    hook.command(),
+                    payload,
+                    limit,
+                    abort_signal,
+                ) {
+                    Ok(None) => Waited::Answer(String::new()),
+                    Ok(Some(reason)) => {
+                        return HookCommandOutcome::Deny {
+                            parsed: ParsedHookOutput {
+                                messages: vec![reason],
+                                ..ParsedHookOutput::default()
+                            },
+                        }
+                    }
+                    Err(waited) => waited,
+                }
+            }
+        };
+        let name = clip_name(hook.command());
+        match waited {
+            Waited::Answer(answer) => {
+                let parsed = parse_hook_output(event, subject, &name, &answer, "");
+                if parsed.deny {
+                    HookCommandOutcome::Deny { parsed }
+                } else {
+                    HookCommandOutcome::Allow { parsed }
+                }
+            }
+            Waited::Failed(error) => HookCommandOutcome::Failed {
+                parsed: ParsedHookOutput {
+                    messages: vec![format!("{} hook `{name}` failed: {error}", event.as_str())],
+                    ..ParsedHookOutput::default()
+                },
+            },
+            Waited::Cancelled => HookCommandOutcome::Cancelled {
+                message: format!(
+                    "{} hook `{name}` cancelled while handling `{subject}`",
+                    event.as_str()
+                ),
+            },
+        }
+    }
+
+    fn run_command(
+        hook: &RuntimeHookCommand,
+        call: &HookCall<'_>,
+        payload: &str,
+        abort_signal: Option<&HookAbortSignal>,
+    ) -> HookCommandOutcome {
+        let command = hook.command();
         let event = call.event;
         let tool_name = call.subject;
-        let mut child = shell_command(command);
+        let mut child = hook_process(command, call);
         child.stdin(Stdio::piped());
         child.stdout(Stdio::piped());
         child.stderr(Stdio::piped());
-        child.env("HOOK_EVENT", event.as_str());
-        for (key, value) in &call.env {
-            child.env(key, env_value(value));
-        }
 
-        match child.output_with_stdin(payload.as_bytes(), abort_signal) {
+        match child.output_with_stdin(payload.as_bytes(), abort_signal, hook.timeout()) {
+            Ok(CommandExecution::TimedOut) => HookCommandOutcome::Failed {
+                parsed: ParsedHookOutput {
+                    messages: vec![format!(
+                        "{} hook `{command}` stopped: it ran longer than its timeout",
+                        event.as_str()
+                    )],
+                    ..ParsedHookOutput::default()
+                },
+            },
             Ok(CommandExecution::Finished(output)) => {
                 let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -1192,6 +1267,24 @@ fn env_value(text: &str) -> String {
     text[..end].replace('\0', "")
 }
 
+/// A prompt can be long; the first line names it well enough.
+fn clip_name(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    match line.char_indices().nth(80) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
+}
+
+fn hook_process(command: &str, call: &HookCall<'_>) -> CommandWithStdin {
+    let mut child = shell_command(command);
+    child.env("HOOK_EVENT", call.event.as_str());
+    for (key, value) in &call.env {
+        child.env(key, env_value(value));
+    }
+    child
+}
+
 fn shell_command(command: &str) -> CommandWithStdin {
     #[cfg(windows)]
     let command_builder = {
@@ -1247,7 +1340,9 @@ impl CommandWithStdin {
         &mut self,
         stdin: &[u8],
         abort_signal: Option<&HookAbortSignal>,
+        limit: Option<Duration>,
     ) -> std::io::Result<CommandExecution> {
+        let started = std::time::Instant::now();
         let mut child = self.command.spawn()?;
         // Written and read on threads: a hook that prints more than a pipe
         // holds, or does not read its input, would otherwise never end.
@@ -1266,6 +1361,11 @@ impl CommandWithStdin {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Ok(CommandExecution::Cancelled);
+            }
+            if limit.is_some_and(|limit| started.elapsed() >= limit) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(CommandExecution::TimedOut);
             }
 
             match child.try_wait()? {
@@ -1290,6 +1390,7 @@ impl CommandWithStdin {
 enum CommandExecution {
     Finished(std::process::Output),
     Cancelled,
+    TimedOut,
 }
 
 #[cfg(test)]
@@ -1301,8 +1402,118 @@ mod tests {
         HookAbortSignal, HookEvent, HookProgressEvent, HookProgressReporter, HookRunResult,
         HookRunner,
     };
-    use crate::config::{RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig};
+    use crate::config::{
+        HookKind, HookOnFailure, RuntimeFeatureConfig, RuntimeHookCommand, RuntimeHookConfig,
+    };
     use crate::permissions::PermissionOverride;
+
+    fn pre_tool_use(hooks: Vec<RuntimeHookCommand>) -> HookRunner {
+        HookRunner::new(RuntimeHookConfig::from_hook_commands(
+            hooks,
+            Vec::new(),
+            Vec::new(),
+        ))
+    }
+
+    /// Answers one request with `status` and `body`; gives back the request.
+    fn answering(status: &str, body: &str) -> (String, thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let served = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            let mut chunk = [0; 4096];
+            while !request.trim_end().ends_with('}') {
+                let read = socket.read(&mut chunk).unwrap();
+                assert!(read > 0, "{request}");
+                request.push_str(&String::from_utf8_lossy(&chunk[..read]));
+            }
+            socket.write_all(answer.as_bytes()).unwrap();
+            request
+        });
+        (url, served)
+    }
+
+    fn http(url: String) -> RuntimeHookCommand {
+        let headers = [("X-Team".to_string(), "blue".to_string())].into();
+        RuntimeHookCommand::new(url)
+            .with_kind(HookKind::Http(headers))
+            .with_on_failure(HookOnFailure::Continue)
+    }
+
+    #[test]
+    fn an_http_hook_gets_the_event_and_its_answer_counts() {
+        let (url, served) = answering("200 OK", r#"{"decision":"block","reason":"not today"}"#);
+        let result = pre_tool_use(vec![http(url)]).run_pre_tool_use("bash", r#"{"command":"ls"}"#);
+        assert!(result.is_denied());
+        assert_eq!(result.messages(), ["not today"]);
+        let request = served.join().unwrap().to_lowercase();
+        assert!(request.starts_with("post /hook "), "{request}");
+        assert!(request.contains("x-team: blue"));
+        assert!(request.contains(r#""tool_name":"bash""#));
+
+        // An empty answer lets it pass; an error is reported and passes too.
+        let (url, _served) = answering("204 No Content", "");
+        assert_eq!(
+            pre_tool_use(vec![http(url)]).run_pre_tool_use("bash", "{}"),
+            HookRunResult::allow(Vec::new())
+        );
+        let (url, _served) = answering("500 Oops", "");
+        let result = pre_tool_use(vec![http(url)]).run_pre_tool_use("bash", "{}");
+        assert!(!result.is_denied() && !result.is_failed());
+        assert!(result.messages()[0].contains("HTTP 500"), "{result:?}");
+    }
+
+    #[test]
+    fn a_prompt_hook_asks_the_model() {
+        crate::set_hook_asker(|question| {
+            assert_eq!(question.model.as_deref(), Some("small"));
+            Ok(if question.text.contains("rm -rf") {
+                r#"{"ok": false, "reason": "it deletes"}"#.to_string()
+            } else {
+                r#"{"ok": true}"#.to_string()
+            })
+        });
+        let hook = RuntimeHookCommand::new("Is this safe? $ARGUMENTS")
+            .with_kind(HookKind::Prompt(Some("small".to_string())));
+        let runner = pre_tool_use(vec![hook]);
+        let refused = runner.run_pre_tool_use("bash", r#"{"command":"rm -rf x"}"#);
+        assert!(refused.is_denied());
+        assert_eq!(refused.messages(), ["it deletes"]);
+        assert!(!runner
+            .run_pre_tool_use("bash", r#"{"command":"ls"}"#)
+            .is_denied());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_hook_is_not_waited_for_and_a_timeout_ends_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let slow = format!("sleep 0.5; cat > '{}'; exit 2", out.display());
+        let started = std::time::Instant::now();
+        let hook = RuntimeHookCommand::new(slow).with_kind(HookKind::Background);
+        let result = pre_tool_use(vec![hook]).run_pre_tool_use("bash", "{}");
+        assert_eq!(result, HookRunResult::allow(Vec::new()));
+        assert!(started.elapsed() < Duration::from_millis(450));
+        let written = || std::fs::read_to_string(&out).unwrap_or_default();
+        while !written().ends_with('}') && started.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(written().contains(r#""tool_name":"bash""#));
+
+        let started = std::time::Instant::now();
+        let hook =
+            RuntimeHookCommand::new("exec sleep 20").with_timeout(Some(Duration::from_millis(300)));
+        let result = pre_tool_use(vec![hook]).run_pre_tool_use("bash", "{}");
+        assert!(result.is_failed(), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     struct RecordingReporter {
         events: Vec<HookProgressEvent>,

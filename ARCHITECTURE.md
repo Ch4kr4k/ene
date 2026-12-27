@@ -288,7 +288,20 @@ Key points:
   A `read_file` result identical to one still in the session (unpruned) is
   replaced by a short "unchanged, see above" note
   (`ConversationRuntime::note_unchanged_read`, after hermes' read dedup).
-- **Deferred tools.** For every model, tools outside `ALWAYS_LOADED_TOOLS`
+- **The same system prompt in every session.** The engine's thread line goes
+  into the first user message (`move_session_context` in
+  `ene-engine/src/provider.rs`), and for `local/` models everything after
+  `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` too (folder, git state, project
+  instructions). A server reuses a prompt it has read only as far as it is
+  the same; Qwen4 can only be resumed where a user message starts, so one
+  new line in the system prompt cost a full read (~110 s for 10k tokens).
+- **Deferred tools, Claude.** `mark_deferred_tools` sends every tool from the
+  first request on, the specialised ones with `defer_loading`, and the client
+  writes a `ToolSearch` result as `tool_reference` blocks
+  (`api/src/deferred_tools.rs`). `tools` never changes, so signed thinking
+  and the prompt cache survive a load. A server that refuses the field, or a
+  fallback model on another API, gets the loaded tools in full instead.
+- **Deferred tools, other models.** Tools outside `ALWAYS_LOADED_TOOLS`
   are sent only as names in `ToolSearch`'s description
   (`defer_tool_definitions`); a search loads its matches into
   `LOADED_TOOLS`, returns their full definitions, and they are sent from the
@@ -350,10 +363,6 @@ Key points:
   (`ApiRequest::follows_thinking_cut_off`). A reply that stops
   with only thinking is handled like one cut off mid-thought (hermes treats
   such replies as empty and retries); it used to end the turn silently.
-- **Social media.** `tools/src/social/` holds `igd` (Instagram), `fbd`
-  (Facebook) and `pind` (Pinterest), ported from the herald service with
-  their SSRF hardening (per-platform host allowlists, DNS-pinned public
-  addresses, size caps); `social::run` is the `SocialMedia` tool around them.
 - **Capabilities prompt.** `capabilities_prompt` (terminal and desktop agent)
   tells the model what it can do beyond code: showing pictures, which tool
   fetches what, `/undo`.
@@ -462,6 +471,9 @@ thinking without a signature, so `ene-engine/src/provider.rs` marks it
 - On the engine, `ene_engine::watch` adds a **stall timeout** before a
   reply's first chunk (60 s; 900 s for `local/`; `ENE_STALL_TIMEOUT_SECS`):
   the first stall is retried by Infinity, a second in a row ends the reply.
+  After the first chunk, each next one has 300 s (`REPLY_SILENCE`) or the
+  stall timeout, if longer. `ene-session/src/quiet_progress.rs` says on stderr
+  what a turn nothing is drawn of is waiting for.
 - Proxies come from `HTTP(S)_PROXY`/`NO_PROXY` or the `proxy_url` setting.
 
 `ApiError::Http` prints reqwest's whole source chain, because reqwest reports
@@ -622,7 +634,10 @@ context with the prompt's attachments) and `Interrupt` by
 reason (the engine itself knows nothing of it); `SubagentStop` does the same
 in `tools/src/agent.rs`. `HookedPrompter` there wraps the terminal's or app's
 permission prompter: `PermissionRequest` hooks may answer first, then
-`Notification` hooks hear that the user is asked. Each hook command carries its `onFailure`.
+`Notification` hooks hear that the user is asked. Each hook carries its `onFailure`
+and `timeout`. `runtime/src/hook_kinds.rs` runs the kinds that are not a command ene
+waits for: `http`, `prompt` and `async`. The runtime crate has no model client, so
+`ene-session/src/hook_judge.rs` answers prompt hooks (`runtime::set_hook_asker`).
 `disableAllHooks` and `disableSkillShellExecution` are `USER_WINS_FLAGS` in
 `runtime/src/config.rs`: a user-level `true` survives the merge.
 
@@ -935,8 +950,10 @@ Disabled servers are filtered before transport construction and tool discovery.
 JSON or SSE answers, `Mcp-Session-Id` echoed, headers expanded at connect time
 and marked sensitive), or an `McpSseClient` (`mcp_sse.rs`, the older HTTP+SSE:
 one GET stream carries all answers, and is looked at before each call so that a
-closed one is reopened before anything is sent). Discovery, the tool index and `tools/call` are shared;
-WebSocket and SDK servers are listed as unsupported. MCP tools are
+closed one is reopened before anything is sent), or an `McpWsClient`
+(`mcp_ws.rs`, `"type": "ws"`: the HTTP client's request upgraded to a
+WebSocket, one text message per JSON-RPC message). Discovery, the tool index and `tools/call` are shared;
+SDK servers are listed as unsupported. MCP tools are
 deferred behind `ToolSearch`, which the engine always registers, even when
 `--allowedTools` does not name it.
 

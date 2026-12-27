@@ -36,6 +36,12 @@ pub(crate) struct ToolSearchInput {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ToolSearchOutput {
     pub matches: Vec<String>,
+    /// Tools the query names that this session may not use, when it finds
+    /// nothing else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_enabled: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) note: Option<String>,
     pub(crate) query: String,
     pub(crate) normalized_query: String,
     #[serde(rename = "total_deferred_tools")]
@@ -58,7 +64,13 @@ pub(crate) fn run_tool_search(input: ToolSearchInput) -> Result<String, String> 
 
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn execute_tool_search(input: ToolSearchInput) -> ToolSearchOutput {
-    GlobalToolRegistry::builtin().search(&input.query, input.max_results.unwrap_or(5), None, None)
+    GlobalToolRegistry::builtin().search(
+        &input.query,
+        input.max_results.unwrap_or(5),
+        None,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn deferred_tool_specs() -> Vec<ToolSpec> {
@@ -108,7 +120,6 @@ pub(crate) fn search_tool_specs(
                     .or_else(|| only_mcp_tool_named(&wanted, specs))
                     .map(|spec| spec.name.clone())
             })
-            .take(max_results)
             .collect();
     }
 

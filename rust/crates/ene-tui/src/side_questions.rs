@@ -16,6 +16,9 @@ pub(crate) fn run_command_during_turn(line: &str) -> bool {
             return true;
         }
     };
+    if settings_screen::Tab::of(&command).is_some_and(settings_screen::show_during_turn) {
+        return true;
+    }
     let result: Result<(), Box<dyn std::error::Error>> = match command {
         SlashCommand::Help => {
             println!("{}", render_repl_help());

@@ -37,8 +37,10 @@ Context and hints reach the model for that turn or request only; they are
 not saved in the session, so a harness can't grow the conversation. Texts
 over 8000 characters are cut.
 
-A rewritten call is then authorized like any other (permission mode,
-approvals, PreToolUse hooks already ran on the original), so a harness can't
+A rewritten call goes through the PreToolUse hooks again, as they judged the
+original; their answer to the rewritten call is the one that counts, and an
+input they change is not shown to `check_action` a second time. It is then
+authorized like any other (permission mode, approvals), so a harness can't
 widen what ene may do. A denied call reaches the model as an error result
 ("the harness refused this call: …").
 

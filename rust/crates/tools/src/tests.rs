@@ -1103,6 +1103,7 @@ fn runtime_tools_extend_registry_definitions_permissions_and_search() {
     let search = registry.search(
         "demo echo",
         5,
+        None,
         Some(vec!["pending-server".to_string()]),
         Some(runtime::McpDegradedReport::new(
             vec!["demo".to_string()],
@@ -1128,6 +1129,21 @@ fn runtime_tools_extend_registry_definitions_permissions_and_search() {
         output["mcp_degraded"]["failed_servers"][0]["phase"],
         "tool_discovery"
     );
+}
+
+#[test]
+fn a_search_finds_only_tools_the_session_can_load() {
+    let registry = super::GlobalToolRegistry::builtin();
+    let enabled = std::collections::BTreeSet::from(["pty".to_string(), "checkpoint".to_string()]);
+    let search = |query: &str| registry.search(query, 1, Some(&enabled), None, None);
+    let found = search("select:GitBlame,Pty,Checkpoint");
+    assert_eq!(found.matches, ["Pty", "Checkpoint"], "named tools all load");
+    assert!(found.not_enabled.is_empty());
+    let found = search("select:GitBlame");
+    assert!(found.matches.is_empty());
+    assert_eq!(found.not_enabled, ["GitBlame"]);
+    let shown = serde_json::to_string(&found).expect("serializes");
+    assert!(shown.contains("not enabled in this session"), "{shown}");
 }
 
 #[test]
@@ -4505,4 +4521,21 @@ fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
     assert!(prompt.contains("/memory/agents/fixer/"), "{prompt}");
     assert!(tools.contains("write_file") && !tools.contains("bash"));
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_list_naming_a_retired_tool_still_works() {
+    let registry = GlobalToolRegistry::builtin();
+    let allowed = |list: &str| {
+        registry
+            .normalize_allowed_tools(&[list.to_string()])
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        allowed("bash,social_media"),
+        std::collections::BTreeSet::from(["bash".to_string()])
+    );
+    // Not "every tool".
+    assert!(allowed("SocialMedia").is_empty());
 }

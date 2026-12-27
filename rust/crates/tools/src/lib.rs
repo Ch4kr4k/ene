@@ -54,7 +54,6 @@ mod session_tools;
 mod shell;
 mod signals;
 mod skill_shell;
-mod social;
 mod source_adapters;
 mod tasks;
 mod todo_events;
@@ -211,6 +210,7 @@ impl GlobalToolRegistry {
 
         let mut allowed = BTreeSet::new();
         let mut saw_wildcard = false;
+        let mut saw_retired = false;
         for value in values {
             for token in value
                 .split(|ch: char| ch == ',' || ch.is_whitespace())
@@ -232,6 +232,11 @@ impl GlobalToolRegistry {
                         continue;
                     }
                 }
+                // A launcher or script written for an older ene still starts.
+                if RETIRED_TOOLS.contains(&canonical_allowed_tool_name(token).as_str()) {
+                    saw_retired = true;
+                    continue;
+                }
                 let canonical = name_map.get(&allowed_tool_lookup_key(token)).ok_or_else(|| {
                     format!(
                         "invalid_tool_name: unsupported tool in --allowedTools: {token}\nAvailable: {}\nAliases: {}\nHint: Use canonical snake_case tool names from Available or aliases from Aliases.",
@@ -243,7 +248,8 @@ impl GlobalToolRegistry {
             }
         }
 
-        if allowed.is_empty() && !saw_wildcard {
+        // A list of only retired tools allows none, not all.
+        if allowed.is_empty() && !saw_wildcard && !saw_retired {
             return Err(format!(
                 "--allowedTools was provided with no usable tool names (got `{}`). Omit the flag to allow all tools.",
                 values.join(" ")
@@ -387,22 +393,42 @@ impl GlobalToolRegistry {
     }
 
     #[must_use]
+    /// Finds tools for `query`, only those in `enabled` (canonical names)
+    /// when it is given: the others cannot be loaded. When nothing else
+    /// matches, the answer names them as not enabled.
     pub fn search(
         &self,
         query: &str,
         max_results: usize,
+        enabled: Option<&BTreeSet<String>>,
         pending_mcp_servers: Option<Vec<String>>,
         mcp_degraded: Option<McpDegradedReport>,
     ) -> ToolSearchOutput {
         let query = query.trim().to_string();
         let normalized_query = normalize_tool_search_query(&query);
-        let matches = search_tool_specs(&query, max_results.max(1), &self.searchable_tool_specs());
+        let (usable, disabled): (Vec<_>, Vec<_>) =
+            self.searchable_tool_specs().into_iter().partition(|spec| {
+                enabled.is_none_or(|enabled| {
+                    enabled.contains(&canonical_allowed_tool_name(&spec.name))
+                })
+            });
+        let matches = search_tool_specs(&query, max_results.max(1), &usable);
+        let not_enabled = if matches.is_empty() {
+            search_tool_specs(&query, max_results.max(1), &disabled)
+        } else {
+            Vec::new()
+        };
 
         ToolSearchOutput {
             matches,
             query,
             normalized_query,
-            total_deferred_tools: self.searchable_tool_specs().len(),
+            total_deferred_tools: usable.len(),
+            note: (!not_enabled.is_empty()).then(|| {
+                "Installed, but not enabled in this session and cannot be loaded: do the job with another tool (bash, …)."
+                    .to_string()
+            }),
+            not_enabled,
             pending_mcp_servers,
             mcp_degraded,
         }
@@ -522,6 +548,9 @@ pub fn coerce_tool_input(name: &str, input: &Value) -> Value {
 
 /// The built-in tools: name, description, input schema and permission, in
 /// the order the model sees them (moving one empties prompt caches).
+/// Tools ene no longer has that an allowed list may still name.
+const RETIRED_TOOLS: &[&str] = &["social_media", "x11", "com"];
+
 #[must_use]
 pub fn mvp_tool_specs() -> Vec<ToolSpec> {
     [
@@ -530,7 +559,6 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         web::fetch_specs(),
         browser::specs(),
         download::specs(),
-        social::specs(),
         web::search_specs(),
         todo_skill::specs(),
         agent::specs(),
@@ -597,7 +625,6 @@ fn execute_tool_with_enforcer(
         .or_else(|| web::execute(enforcer, name, input))
         .or_else(|| browser::execute(enforcer, name, input))
         .or_else(|| download::execute(enforcer, name, input))
-        .or_else(|| social::execute(enforcer, name, input))
         .or_else(|| todo_skill::execute(name, input))
         .or_else(|| agent::execute(name, input))
         .or_else(|| tool_search::execute(name, input))

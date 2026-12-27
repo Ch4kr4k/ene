@@ -44,6 +44,7 @@ mod permission_prompt;
 mod prompt_images;
 mod session_hooks;
 mod session_view;
+mod settings_screen;
 
 use action::CliAction;
 use ene_session::*;
@@ -56,6 +57,7 @@ mod syntax_themes;
 mod term_image;
 mod terminal;
 mod usage_graph;
+mod usage_stats;
 
 use std::collections::BTreeSet;
 use std::env;

@@ -1,0 +1,18 @@
+{
+  "prompt": "In pyparsing, an Each expression (`&`) ignores the upper limit of a bounded repetition: `ZeroOrMore('a', max=2) & 'b'` accepts 'aaab', and so do OneOrMore with max and the slice form `Literal('a')[..., 2]`. Enforce the limit, counting matches wherever they stand among the other elements ('aba' has two), for ZeroOrMore and OneOrMore, with results names still collecting every match. Text beyond the limit is left unmatched, so parse_all=True raises ParseException. Limits belong to each repetition, not to the expression inside it: with the same `shared = Literal('a')` in both, `ZeroOrMore(shared, max=2) & OneOrMore(shared, max=1) & 'b'` accepts exactly what it would with two separate literals (up to three a's), and gives the same tokens. A repeated expression that can match nothing (Opt('a'), Regex('a?'), Empty()) must neither loop forever nor use up matches the text still needs: `ZeroOrMore(Opt('a'), max=2) & 'b'` accepts 'aab' and 'aba' but not 'aaab', and an Empty() whose parse action returns a token, repeated with max=n, gives that token exactly n times. Existing behaviour and tests must keep working.",
+  "check": "cp .eval_check/tests/test_unit.py tests/ && timeout 120 python3 -m unittest -q tests.test_unit.Test02_WithoutPackrat tests.test_unit.Test04_WithPackrat",
+  "skills": [
+    "real project",
+    "stateful bug",
+    "edge cases"
+  ],
+  "timeout_secs": 1200,
+  "repo": {
+    "url": "https://github.com/pyparsing/pyparsing",
+    "base": "1e7d5bc43b740f56040ed564fac0a7ff56e8858a",
+    "fix": "733170c74c2ac83932b2fcbca53ac0620f94eebe",
+    "tests": [
+      "tests/test_unit.py"
+    ]
+  }
+}

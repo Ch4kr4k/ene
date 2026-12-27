@@ -7,6 +7,7 @@ pub mod compat_harness;
 pub mod lane_completion;
 pub mod lane_tracking;
 pub mod provider_capabilities;
+pub mod social;
 pub mod x11;
 
 /// What the model was told about the `X11` tool (its `ToolSpec` in
