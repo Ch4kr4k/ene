@@ -496,6 +496,13 @@ pub fn leave() {
     let _ = stdout.flush();
 }
 
+/// Puts the terminal back for an unexpected exit, such as a fatal signal
+/// (SIGTERM/SIGHUP) where neither the guards' `Drop` nor the panic hook runs.
+/// Safe to call from a signal-handling thread: it never waits on anything.
+pub fn restore_for_exit() {
+    emergency_restore();
+}
+
 /// After a panic: put the terminal back without waiting for anything.
 fn emergency_restore() {
     // Undo the turn watcher's raw/no-echo modes first, so a panic never leaves

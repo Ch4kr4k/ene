@@ -30,6 +30,7 @@ pub(crate) fn run_repl(
     runtime::learning::record_session_start();
     watch_instruction_files();
     ignore_ctrl_c_in_repl();
+    restore_terminal_on_fatal_signal();
     // Lets the footer shown during a turn follow terminal resizes.
     crate::turn_keys::set_terminal_size_probe(|| {
         crossterm::terminal::size()
@@ -455,4 +456,42 @@ pub(crate) fn ignore_ctrl_c_in_repl() {
             };
             runtime.block_on(async { while tokio::signal::ctrl_c().await.is_ok() {} });
         });
+}
+
+/// Restores the terminal when ene is killed by SIGTERM or SIGHUP (a `kill`,
+/// or the controlling terminal / ssh session going away). A turn leaves the
+/// terminal in the key watcher's raw, no-echo state and puts it back on
+/// `Drop`; neither that nor the panic hook runs on a signal, so without this
+/// a killed ene strands the terminal in `-echo`. The handler restores the
+/// terminal and then exits with the conventional 128 + signal number, so the
+/// exit still reflects the signal. Unix only.
+pub(crate) fn restore_terminal_on_fatal_signal() {
+    #[cfg(unix)]
+    {
+        let _ = thread::Builder::new()
+            .name("ene-term-restore".to_string())
+            .spawn(|| {
+                use tokio::signal::unix::{signal, SignalKind};
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async {
+                    let Ok(mut term) = signal(SignalKind::terminate()) else {
+                        return;
+                    };
+                    let Ok(mut hup) = signal(SignalKind::hangup()) else {
+                        return;
+                    };
+                    let signo = tokio::select! {
+                        _ = term.recv() => 15,
+                        _ = hup.recv() => 1,
+                    };
+                    crate::turn_keys::screen::restore_for_exit();
+                    std::process::exit(128 + signo);
+                });
+            });
+    }
 }
