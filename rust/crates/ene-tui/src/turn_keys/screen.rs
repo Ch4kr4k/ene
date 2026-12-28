@@ -498,6 +498,11 @@ pub fn leave() {
 
 /// After a panic: put the terminal back without waiting for anything.
 fn emergency_restore() {
+    // Undo the turn watcher's raw/no-echo modes first, so a panic never leaves
+    // the terminal in `-echo`. This matters outside the full-screen view too,
+    // where the early return below (screen not active) would otherwise skip
+    // every restore.
+    super::imp::TerminalModes::emergency_restore_modes();
     if !ACTIVE.swap(false, Ordering::SeqCst) {
         return;
     }

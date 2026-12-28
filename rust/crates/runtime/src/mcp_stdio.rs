@@ -1420,6 +1420,24 @@ impl McpStdioProcess {
             .stderr(own_stderr()?);
         apply_env(&mut command, &transport.env);
 
+        // Keep the server off ene's controlling terminal. It speaks to ene
+        // only over the stdio pipes set up above and has no business touching
+        // the TTY. Without this a server that opens `/dev/tty` (some Node
+        // runtimes and their spinner/readline libraries do) shares ene's
+        // terminal: it can steal the user's keystrokes and leave the terminal
+        // in a raw, no-echo state, which hangs the REPL (the turn waits on an
+        // answer the server swallowed, and the prompt never redraws). Its own
+        // process group is a *background* group for that terminal, so the
+        // kernel stops the child with SIGTTIN if it reads the TTY and SIGTTOU
+        // if it changes the TTY's modes, instead of letting it interfere; its
+        // piped stdin/stdout/stderr are untouched, so normal operation is the
+        // same. (The same safe `process_group(0)` ene already uses for the
+        // children in `child_wait::own_process_group`.)
+        #[cfg(unix)]
+        {
+            command.process_group(0);
+        }
+
         let mut child = command.spawn()?;
         let stdin = child
             .stdin

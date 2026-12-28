@@ -2139,6 +2139,22 @@ mod imp {
             }
         }
 
+        /// Best-effort restore of the terminal from the watcher's raw/no-echo
+        /// settings, for the panic hook. Unlike [`apply_original`] it never
+        /// blocks on the lock (`try_lock`), so a panic while another thread
+        /// holds it still returns; it does nothing when the watcher never
+        /// changed the modes (nothing saved). This keeps a panic mid-turn from
+        /// leaving the terminal in `-echo` outside the full-screen view, where
+        /// [`screen::emergency_restore`] alone would not put the modes back.
+        pub(super) fn emergency_restore_modes() {
+            set_kitty_keys(false);
+            if let Ok(guard) = ORIGINAL.try_lock() {
+                if let Some(original) = guard.as_ref() {
+                    let _ = stty(&[original]);
+                }
+            }
+        }
+
         pub(super) fn apply_watch() {
             let _ = stty(WATCH_SETTINGS);
             set_kitty_keys(true);
