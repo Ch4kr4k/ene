@@ -1392,7 +1392,13 @@ impl McpServerManager {
 /// stderr itself: Node servers make theirs non-blocking, a flag shared by
 /// everyone who holds the same pipe or terminal, and then ene's own output
 /// failed with "Resource temporarily unavailable (os error 11)".
-fn own_stderr() -> io::Result<Stdio> {
+///
+/// Each line is dimmed and tagged with the server's name, so a chatty
+/// server's diagnostics read as its own quiet side-channel instead of
+/// dominating the display or looking like ene's own output; a blank line is
+/// dropped rather than relayed as an empty tag.
+fn own_stderr(label: &str) -> io::Result<Stdio> {
+    let label = label.to_string();
     let (reader, writer) = io::pipe()?;
     std::thread::Builder::new()
         .name("ene-mcp-stderr".to_string())
@@ -1404,7 +1410,11 @@ fn own_stderr() -> io::Result<Stdio> {
                 .read_until(b'\n', &mut line)
                 .is_ok_and(|read| read > 0)
             {
-                let _ = std::io::stderr().write_all(&line);
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\n', '\r']);
+                if !text.is_empty() {
+                    let _ = write!(std::io::stderr(), "\x1b[2m  {label} ⎿ {text}\x1b[0m\r\n");
+                }
                 line.clear();
             }
         })?;
@@ -1480,7 +1490,7 @@ impl McpStdioProcess {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(own_stderr()?);
+            .stderr(own_stderr(&transport.command)?);
         apply_env(&mut command, &transport.env);
 
         let mut child = command.spawn()?;
