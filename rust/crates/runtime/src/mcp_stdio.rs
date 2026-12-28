@@ -1410,33 +1410,68 @@ pub struct McpStdioProcess {
     server_label: String,
 }
 
+/// Builds the command for an MCP stdio server, kept off ene's controlling
+/// terminal. The server talks to ene only over its stdio pipes and has no
+/// business touching the TTY, but a server that opens `/dev/tty` (some Node
+/// runtimes and their spinner/readline libraries do) otherwise shares ene's
+/// terminal: it can steal the user's keystrokes and leave the terminal in a
+/// raw, no-echo state, which hangs the REPL (the turn waits on an answer the
+/// server swallowed, and the prompt never redraws).
+///
+/// Prefer `setsid`: a new session has no controlling terminal, so the
+/// server's `open("/dev/tty")` fails outright and it keeps running normally.
+/// Where `setsid` is not installed, fall back to the server's own process
+/// group — a *background* group for the terminal, where the kernel instead
+/// stops the server with SIGTTIN/SIGTTOU if it reads the TTY or changes its
+/// modes (the same safe `process_group(0)` ene uses in
+/// `child_wait::own_process_group`). Either way the piped
+/// stdin/stdout/stderr are untouched, so normal operation is the same, and
+/// ene kills the one child pid directly, which stays valid because `setsid`
+/// execs the program in place rather than forking.
+#[cfg(unix)]
+fn detached_command(program: &str, args: &[String]) -> Command {
+    if let Some(setsid) = setsid_program() {
+        let mut command = Command::new(setsid);
+        command.arg(program).args(args);
+        command
+    } else {
+        let mut command = Command::new(program);
+        command.args(args).process_group(0);
+        command
+    }
+}
+
+#[cfg(not(unix))]
+fn detached_command(program: &str, args: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    command
+}
+
+/// Absolute path to the `setsid` binary (util-linux), found on `PATH` once and
+/// cached. `None` when it is not installed, so [`detached_command`] falls back
+/// to a background process group.
+#[cfg(unix)]
+fn setsid_program() -> Option<&'static std::path::Path> {
+    use std::sync::OnceLock;
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("setsid"))
+            .find(|candidate| candidate.is_file())
+    })
+    .as_deref()
+}
+
 impl McpStdioProcess {
     pub fn spawn(transport: &McpStdioTransport) -> io::Result<Self> {
-        let mut command = Command::new(&transport.command);
+        let mut command = detached_command(&transport.command, &transport.args);
         command
-            .args(&transport.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(own_stderr()?);
         apply_env(&mut command, &transport.env);
-
-        // Keep the server off ene's controlling terminal. It speaks to ene
-        // only over the stdio pipes set up above and has no business touching
-        // the TTY. Without this a server that opens `/dev/tty` (some Node
-        // runtimes and their spinner/readline libraries do) shares ene's
-        // terminal: it can steal the user's keystrokes and leave the terminal
-        // in a raw, no-echo state, which hangs the REPL (the turn waits on an
-        // answer the server swallowed, and the prompt never redraws). Its own
-        // process group is a *background* group for that terminal, so the
-        // kernel stops the child with SIGTTIN if it reads the TTY and SIGTTOU
-        // if it changes the TTY's modes, instead of letting it interfere; its
-        // piped stdin/stdout/stderr are untouched, so normal operation is the
-        // same. (The same safe `process_group(0)` ene already uses for the
-        // children in `child_wait::own_process_group`.)
-        #[cfg(unix)]
-        {
-            command.process_group(0);
-        }
 
         let mut child = command.spawn()?;
         let stdin = child
