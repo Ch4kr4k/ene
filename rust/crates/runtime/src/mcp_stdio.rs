@@ -1249,11 +1249,15 @@ impl McpServerManager {
         F: Future<Output = io::Result<T>>,
     {
         let limit = Duration::from_millis(timeout_ms);
+        crate::debug_log!("mcp", "-> {server_name} {method} (timeout {timeout_ms}ms)");
         match crate::mcp_elicitation::within(limit, future)
             .await
             .ok_or(())
         {
-            Ok(Ok(value)) => Ok(value),
+            Ok(Ok(value)) => {
+                crate::debug_log!("mcp", "<- {server_name} {method} ok");
+                Ok(value)
+            }
             Ok(Err(error)) if error.kind() == AUTH_FAILURE_KIND => {
                 Err(McpServerManagerError::Authentication {
                     server_name: server_name.to_string(),
@@ -1273,11 +1277,17 @@ impl McpServerManager {
                 method,
                 source,
             }),
-            Err(_) => Err(McpServerManagerError::Timeout {
-                server_name: server_name.to_string(),
-                method,
-                timeout_ms,
-            }),
+            Err(_) => {
+                crate::debug_log!(
+                    "mcp",
+                    "!! {server_name} {method} TIMED OUT after {timeout_ms}ms"
+                );
+                Err(McpServerManagerError::Timeout {
+                    server_name: server_name.to_string(),
+                    method,
+                    timeout_ms,
+                })
+            }
         }
     }
 

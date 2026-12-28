@@ -24,6 +24,11 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
             return runtime::PermissionPromptDecision::Allow;
         }
 
+        runtime::debug_log!(
+            "prompt",
+            "permission: waiting for the user on tool {}",
+            request.tool_name
+        );
         // Pause the keyboard watcher before showing the question, so an
         // answer typed right away is read here instead of being queued.
         let _keys_paused = crate::turn_keys::pause();

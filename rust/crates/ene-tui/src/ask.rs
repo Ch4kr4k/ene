@@ -801,7 +801,18 @@ pub fn ask_secret(prompt: &str) -> Option<String> {
     }
     let _keys_paused = crate::turn_keys::pause();
     crate::render::stop_thinking();
-    read_input(prompt, shows_answer(prompt)).ok().flatten()
+    runtime::debug_log!("prompt", "ask_secret: waiting for the user");
+    let answer = read_input(prompt, shows_answer(prompt)).ok().flatten();
+    runtime::debug_log!(
+        "prompt",
+        "ask_secret: {}",
+        if answer.is_some() {
+            "answered"
+        } else {
+            "cancelled"
+        }
+    );
+    answer
 }
 
 /// Whether the answer may be shown as typed.

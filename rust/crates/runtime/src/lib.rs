@@ -18,6 +18,7 @@ mod config;
 pub mod config_validate;
 pub mod context_hints;
 mod conversation;
+pub mod debug_log;
 pub mod engagement;
 mod file_ops;
 pub mod g004_conformance;

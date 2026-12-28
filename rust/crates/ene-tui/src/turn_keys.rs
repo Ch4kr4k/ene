@@ -704,10 +704,18 @@ struct Activity {
 const TOOL_ROWS_AFTER: Duration = Duration::from_millis(500);
 /// How long its rows stay at least, once they show.
 const TOOL_ROWS_FOR: Duration = Duration::from_millis(700);
+/// How long a single tool call runs before the activity row flags how long it
+/// has been waiting — the signal that a call (often an MCP request to a server
+/// that has stopped responding) may be wedged, rather than a silent hang.
+const WAITING_NOTE_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 struct RunningTool {
     label: String,
+    /// When the tool started, to show how long it has been running once that
+    /// crosses [`WAITING_NOTE_AFTER`] — the signal that a call (often an MCP
+    /// request) may be wedged.
+    started: Instant,
     /// When its rows show.
     rows_from: Instant,
     ended: bool,
@@ -729,6 +737,7 @@ impl Activity {
             .map_or(now + TOOL_ROWS_AFTER, |tool| tool.rows_from);
         self.tool = Some(RunningTool {
             label: label.to_string(),
+            started: now,
             rows_from,
             ended: false,
         });
@@ -797,6 +806,12 @@ impl Activity {
         let tokens = runtime::tokens::text(self.chars);
         if tokens > 0 {
             details.push(format!("↓ {} tokens", format_count(tokens)));
+        }
+        if let Some(tool) = self.tool.as_ref().filter(|tool| !tool.ended) {
+            let waited = now.saturating_duration_since(tool.started);
+            if waited >= WAITING_NOTE_AFTER {
+                details.push(format!("waiting {}", format_duration(waited)));
+            }
         }
         if self.running().is_none() && (label == "Thinking" || label.starts_with("Reading")) {
             details.push(label.to_lowercase());
@@ -2465,6 +2480,27 @@ mod tests {
         assert_eq!(rows[0], "  Running 1 shell command…");
         assert!(rows[1].contains("⎿  $ ls"));
         assert_eq!(format_duration(Duration::from_secs(9)), "9s");
+    }
+
+    #[test]
+    fn activity_row_flags_a_long_running_tool_as_waiting() {
+        let start = Instant::now();
+        let mut activity = Activity::new(start);
+        activity.begin_tool("Running mcp__rea__scan…", start);
+        // Under the threshold: no waiting note, so quick calls stay quiet.
+        let (_, details) = activity.render(start + Duration::from_secs(10));
+        assert!(!details.contains("waiting"), "{details}");
+        // Past it: the row shows how long the call has been waiting, so a
+        // wedged tool (often an MCP request) is visible instead of a silent
+        // hang.
+        let (_, details) =
+            activity.render(start + super::WAITING_NOTE_AFTER + Duration::from_secs(5));
+        assert!(details.contains("waiting 20s"), "{details}");
+        // Once the tool ends, the note goes away.
+        activity.end_tool(start + super::WAITING_NOTE_AFTER + Duration::from_secs(5));
+        let (_, details) =
+            activity.render(start + super::WAITING_NOTE_AFTER + Duration::from_secs(6));
+        assert!(!details.contains("waiting"), "{details}");
     }
 
     #[test]
