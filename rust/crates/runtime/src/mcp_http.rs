@@ -387,7 +387,8 @@ async fn run_headers_helper(
     url: &str,
     helper: &str,
 ) -> io::Result<BTreeMap<String, String>> {
-    let child = tokio::process::Command::new("sh")
+    let mut command = tokio::process::Command::new("sh");
+    command
         .arg("-c")
         .arg(expand_config_value(helper))
         .env("CLAUDE_CODE_MCP_SERVER_NAME", server_name)
@@ -395,8 +396,16 @@ async fn run_headers_helper(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    // Keep this one-shot helper off ene's controlling terminal, like the
+    // stdio MCP servers (see mcp_stdio::detached_command): it has no reason
+    // to touch the TTY, and its own process group means the kernel stops it
+    // with SIGTTIN/SIGTTOU rather than letting it disturb the terminal.
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+    let child = command.spawn()?;
     let output = tokio::time::timeout(HEADERS_HELPER_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| {
