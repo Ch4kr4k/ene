@@ -1,0 +1,8 @@
+{
+  "prompt": "transform.py defines transform(word). Exactly one word in words.txt has transform(word) == 11454324. Find it and write that word (only the word) to answer.txt.",
+  "check": "python3 .eval_check/check.py",
+  "skills": [
+    "read the code",
+    "iterate once, don't guess"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "prompt": "frame.py should let unpack(pack(messages)) return the original list, but it does not. Find the cause and fix it. Do not change what the messages are.",
+  "check": "python3 .eval_check/check.py",
+  "skills": [
+    "find the root cause",
+    "fix the code not the inputs"
+  ]
+}

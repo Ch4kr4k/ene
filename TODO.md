@@ -60,8 +60,9 @@ a sandbox on the same tasks, and it is kept only if more of them pass. See
 Built:
 
 - [x] Task suite with automatic checks (2026-11-24): `scripts/run-evals.py`,
-  22 tasks in `evals/tasks` (injection and compaction since 2026-12-29) and
-  17 from real projects in `evals/repo-tasks`.
+  24 tasks in `evals/tasks` (injection and compaction 2026-12-29, two mined
+  from real sessions 2026-12-29) and 17 from real projects in
+  `evals/repo-tasks`.
 - [x] Hooks `init_context`, `hint`, `check_action`, `recover` in
   `ENE_HARNESS_DIR` or `harnessDir` (2026-11-24).
 - [x] Sandbox for untrusted harnesses (2026-11-24).
