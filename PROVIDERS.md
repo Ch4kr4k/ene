@@ -83,7 +83,22 @@ Which variable to use:
 | xAI key | `XAI_API_KEY` |
 | DashScope key | `DASHSCOPE_API_KEY` |
 
-A Claude.ai subscription login does **not** work; you need an API key.
+### Claude Pro/Max subscription (no API key)
+
+When neither `ANTHROPIC_API_KEY` nor `ANTHROPIC_AUTH_TOKEN` is set, ene uses a
+Claude Pro/Max subscription for `claude-…` models, billing the subscription
+instead of an API key. It finds a token in this order:
+
+1. ene's own subscription login (stored owner-only under `~/.ene`), refreshed
+   automatically when it expires.
+2. the login **Claude Code** already wrote to `~/.claude/.credentials.json` —
+   so if you run Claude Code, ene borrows it with no extra setup.
+
+The access token is sent as a bearer with the `anthropic-beta: oauth-2025-04-20`
+header (never as `x-api-key`). An explicit `ANTHROPIC_API_KEY` always takes
+precedence over the subscription. (Using a claude.ai subscription in a
+third-party client is an Anthropic consumer-terms grey area; it's your account
+and your tool.)
 
 ## 3. Provider recipes
 

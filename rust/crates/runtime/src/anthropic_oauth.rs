@@ -242,6 +242,140 @@ fn parse_claude_code_credentials(text: &str) -> Option<Subscription> {
     })
 }
 
+/// Where ene stores its own subscription login (a named entry in ene's
+/// credentials file), kept apart from the generic oauth credentials.
+const STORE_KEY: &str = "anthropic-subscription";
+
+/// Persists ene's own subscription login.
+pub fn store_subscription(sub: &Subscription) -> std::io::Result<()> {
+    let value = serde_json::json!({
+        "accessToken": sub.access_token,
+        "refreshToken": sub.refresh_token,
+        "expiresAt": sub.expires_at_ms,
+        "scopes": sub.scopes,
+    });
+    crate::oauth::save_credentials_entry(STORE_KEY, Some(value))
+}
+
+/// Clears ene's own subscription login (`ene auth logout`).
+pub fn clear_subscription() -> std::io::Result<()> {
+    crate::oauth::save_credentials_entry(STORE_KEY, None)
+}
+
+fn load_stored_subscription() -> Option<Subscription> {
+    let value = crate::oauth::load_credentials_entry(STORE_KEY).ok()??;
+    Some(Subscription {
+        access_token: value
+            .get("accessToken")
+            .and_then(Value::as_str)?
+            .to_string(),
+        refresh_token: value
+            .get("refreshToken")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        expires_at_ms: value.get("expiresAt").and_then(Value::as_u64),
+        scopes: value
+            .get("scopes")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
+/// Refreshes on a scratch thread with its own runtime, so it is safe to call
+/// from either a sync or an async context (credential resolution is sync).
+fn blocking_refresh(refresh_token: &str) -> Result<Subscription, String> {
+    let token = refresh_token.to_string();
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(refresh(&token))
+    })
+    .join()
+    .map_err(|_| "the refresh thread panicked".to_string())?
+}
+
+/// Resolves a usable subscription access token, newest-valid first: ene's own
+/// login (refreshed and re-stored if expired), then the token borrowed from
+/// Claude Code (used only while fresh — ene does not rotate Claude Code's).
+/// `None` means no subscription is available (fall back to an API key).
+#[must_use]
+pub fn load_subscription() -> Option<Subscription> {
+    const SKEW_MS: u64 = 60_000;
+    if let Some(sub) = load_stored_subscription() {
+        if !sub.is_expired(SKEW_MS) {
+            return Some(sub);
+        }
+        if let Some(refresh_token) = &sub.refresh_token {
+            if let Ok(fresh) = blocking_refresh(refresh_token) {
+                let _ = store_subscription(&fresh);
+                return Some(fresh);
+            }
+        }
+    }
+    read_claude_code_credentials().filter(|sub| !sub.is_expired(SKEW_MS))
+}
+
+/// A login in progress keeps its PKCE verifier and state between the two
+/// `/login` steps (print the URL, then paste the code back).
+const PENDING_KEY: &str = "anthropic-login-pending";
+
+/// Records the verifier and state while the user approves the login in a
+/// browser.
+pub fn store_pending(verifier: &str, state: &str) -> std::io::Result<()> {
+    crate::oauth::save_credentials_entry(
+        PENDING_KEY,
+        Some(serde_json::json!({ "verifier": verifier, "state": state })),
+    )
+}
+
+/// Takes (and clears) the pending login's verifier and state.
+#[must_use]
+pub fn take_pending() -> Option<(String, String)> {
+    let value = crate::oauth::load_credentials_entry(PENDING_KEY).ok()??;
+    let verifier = value.get("verifier").and_then(Value::as_str)?.to_string();
+    let state = value.get("state").and_then(Value::as_str)?.to_string();
+    let _ = crate::oauth::save_credentials_entry(PENDING_KEY, None);
+    Some((verifier, state))
+}
+
+/// [`complete_login`] on a scratch thread with its own runtime, for sync
+/// callers (the `/login` command handler).
+pub fn blocking_complete_login(
+    code: &str,
+    verifier: &str,
+    state: &str,
+) -> Result<Subscription, String> {
+    let (code, verifier, state) = (code.to_string(), verifier.to_string(), state.to_string());
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(complete_login(&code, &verifier, &state))
+    })
+    .join()
+    .map_err(|_| "the login thread panicked".to_string())?
+}
+
+/// Finishes a fresh login: exchanges the pasted code and stores the tokens.
+pub async fn complete_login(
+    code: &str,
+    verifier: &str,
+    state: &str,
+) -> Result<Subscription, String> {
+    let sub = exchange_code(code, verifier, state).await?;
+    store_subscription(&sub).map_err(|e| format!("could not save credentials: {e}"))?;
+    Ok(sub)
+}
+
 /// A valid S256 challenge for a verifier (re-exported for callers/tests).
 #[must_use]
 pub fn challenge_for(verifier: &str) -> String {

@@ -61,7 +61,12 @@ impl AuthSource {
             }),
             (Some(api_key), None) => Ok(Self::ApiKey(api_key)),
             (None, Some(bearer_token)) => Ok(Self::BearerToken(bearer_token)),
-            (None, None) => Err(anthropic_missing_credentials()),
+            // No API key or auth token: fall back to a Claude Pro/Max
+            // subscription login (ene's own, else the one Claude Code stored).
+            (None, None) => match runtime::anthropic_oauth::load_subscription() {
+                Some(sub) => Ok(Self::OAuthBearer(sub.access_token)),
+                None => Err(anthropic_missing_credentials()),
+            },
         }
     }
 
