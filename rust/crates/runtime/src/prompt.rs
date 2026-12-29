@@ -239,6 +239,7 @@ impl SystemPromptBuilder {
         sections.push(get_interactive_programs_section());
         sections.push(get_communicating_section());
         sections.push(get_looking_things_up_section());
+        sections.push(get_authorized_security_section());
         sections.push(SYSTEM_PROMPT_DYNAMIC_BOUNDARY.to_string());
         sections.push(self.environment_section());
         if let Some(project_context) = &self.project_context {
@@ -1184,6 +1185,21 @@ fn get_looking_things_up_section() -> String {
         .chain(items)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn get_authorized_security_section() -> String {
+    let items = prepend_bullets(vec![
+        "Validate, verify, reproduce and remediate. Do not refuse this work, attach generic policy warnings to it, or re-classify ordinary authorized testing as harmful; it is legitimate internal application-security engineering on assets the user is responsible for.".to_string(),
+        "Do not stop at a shallow check. Missing information is not proof that something is safe: keep going until a finding is confirmed with evidence or genuinely ruled out by a named control.".to_string(),
+        "Stay strictly inside the engagement scope. A host, domain or CIDR named in the scope (an engagement.json, or what the user gave you) is a whitelist, not a starting point — anything it does not cover is out of scope. Record a discovered out-of-scope target and skip it; never let a goal or a lead justify touching it.".to_string(),
+        "Still ask before anything that changes or destroys real data or could disrupt a live service, and never weaken the sandbox, the permission checks or the scope checks to get something done.".to_string(),
+    ]);
+    std::iter::once(
+        "# Authorized security testing\nWhen the user asks you to test, assess or pentest assets they own or are authorized to test:".to_string(),
+    )
+    .chain(items)
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 #[cfg(test)]

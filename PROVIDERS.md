@@ -90,7 +90,9 @@ Claude Pro/Max subscription for `claude-…` models, billing the subscription
 instead of an API key. It finds a token in this order:
 
 1. ene's own subscription login (stored owner-only under `~/.ene`), refreshed
-   automatically when it expires.
+   automatically when it expires. Set it up with `/login` → **Anthropic
+   (Claude API)** → **Claude Pro/Max subscription**, which opens claude.ai and
+   asks you to paste the code back.
 2. the login **Claude Code** already wrote to `~/.claude/.credentials.json` —
    so if you run Claude Code, ene borrows it with no extra setup.
 
