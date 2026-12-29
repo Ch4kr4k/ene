@@ -527,7 +527,19 @@ pub(crate) fn run_findings(args: Option<&str>) {
             Ok(count) => println!("Cleared {count} finding(s)."),
             Err(error) => println!("{error}"),
         },
-        _ => println!("usage: /findings [list|view <id>|clear]"),
+        ["export", rest @ ..] => {
+            match runtime::findings::to_sarif(&cwd, "ene", env!("CARGO_PKG_VERSION")) {
+                Ok(sarif) => match rest.first() {
+                    Some(path) => match std::fs::write(path, &sarif) {
+                        Ok(()) => println!("Wrote SARIF to {path}"),
+                        Err(error) => println!("{error}"),
+                    },
+                    None => println!("{sarif}"),
+                },
+                Err(error) => println!("{error}"),
+            }
+        }
+        _ => println!("usage: /findings [list|view <id>|clear|export [path]]"),
     }
 }
 

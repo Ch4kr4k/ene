@@ -1325,8 +1325,11 @@ the project or saved command output; a `ruled_out` one must name the control
 that blocks it. ene sets the id, the agent and the timestamps, warns if you
 paste something that looks like a secret, and treats a finding's text as
 untrusted data from the target (the Verification sub-agent sees only the target
-and the steps, never the claim). View or clear them with
-`/findings [list|view <id>|clear]`.
+and the steps, never the claim). A finding may carry a `CVSS:3.1` vector, which
+ene validates and scores (storing the vector, score and severity). View, clear
+or export them with `/findings [list|view <id>|clear|export [path]]`; `export`
+writes a SARIF 2.1.0 report (GitHub code-scanning / ASPM), with CVSS driving the
+`security-severity`.
 
 **In the REPL**, a turn looks as usual, with a few differences:
 

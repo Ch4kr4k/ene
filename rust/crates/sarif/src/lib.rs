@@ -84,7 +84,10 @@ pub fn to_string_pretty(tool_name: &str, tool_version: &str, findings: &[SarifFi
 fn build_rule(rule_id: &str, finding: &SarifFinding) -> Value {
     let mut tags = vec![Value::String("security".into())];
     if let Some(cwe) = normalise_cwe_opt(finding.cwe.as_deref()) {
-        tags.push(Value::String(format!("external/cwe/{}", cwe.to_lowercase())));
+        tags.push(Value::String(format!(
+            "external/cwe/{}",
+            cwe.to_lowercase()
+        )));
     }
     let mut properties = Map::new();
     properties.insert("tags".into(), Value::Array(tags));
@@ -103,7 +106,10 @@ fn build_rule(rule_id: &str, finding: &SarifFinding) -> Value {
 fn build_result(rule_id: &str, finding: &SarifFinding) -> Value {
     let mut result = Map::new();
     result.insert("ruleId".into(), Value::String(rule_id.to_string()));
-    result.insert("level".into(), Value::String(severity_to_level(&finding.severity).into()));
+    result.insert(
+        "level".into(),
+        Value::String(severity_to_level(&finding.severity).into()),
+    );
     let message = if finding.description.trim().is_empty() {
         finding.title.clone()
     } else {
@@ -302,11 +308,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(rule_id(&base), "CWE-89");
-        let no_cwe = SarifFinding { cwe: None, ..base.clone() };
+        let no_cwe = SarifFinding {
+            cwe: None,
+            ..base.clone()
+        };
         assert_eq!(rule_id(&no_cwe), "CVE-2026-1");
-        let id_only = SarifFinding { cwe: None, cve: None, ..base.clone() };
+        let id_only = SarifFinding {
+            cwe: None,
+            cve: None,
+            ..base.clone()
+        };
         assert_eq!(rule_id(&id_only), "F-1");
-        let slug_only = SarifFinding { id: String::new(), cwe: None, cve: None, ..base };
+        let slug_only = SarifFinding {
+            id: String::new(),
+            cwe: None,
+            cve: None,
+            ..base
+        };
         assert_eq!(rule_id(&slug_only), "sql-injection-in-login");
     }
 
@@ -318,7 +336,10 @@ mod tests {
                 title: "SQLi".into(),
                 cwe: Some("89".into()),
                 severity: "high".into(),
-                location: Some(SarifLocation { file: "src/a.rs".into(), start_line: Some(10) }),
+                location: Some(SarifLocation {
+                    file: "src/a.rs".into(),
+                    start_line: Some(10),
+                }),
                 ..Default::default()
             },
             SarifFinding {
@@ -326,7 +347,10 @@ mod tests {
                 title: "SQLi elsewhere".into(),
                 cwe: Some("CWE-89".into()),
                 severity: "critical".into(),
-                location: Some(SarifLocation { file: "../escape".into(), start_line: None }),
+                location: Some(SarifLocation {
+                    file: "../escape".into(),
+                    start_line: None,
+                }),
                 ..Default::default()
             },
         ];
@@ -343,7 +367,10 @@ mod tests {
         let results = run["results"].as_array().unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["level"], "error");
-        assert_eq!(results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "src/a.rs");
+        assert_eq!(
+            results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/a.rs"
+        );
         // The unsafe `../escape` path is dropped: no locations on the second.
         assert!(results[1].get("locations").is_none());
     }

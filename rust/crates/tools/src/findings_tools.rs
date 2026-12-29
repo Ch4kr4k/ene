@@ -21,7 +21,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                     "title": { "type": "string", "description": "One line naming the issue" },
                     "status": { "type": "string", "enum": ["lead", "confirmed", "ruled_out", "open_gap"] },
                     "evidence": { "type": "string", "description": "confirmed: an in-project file path or saved output. ruled_out: the control that blocks it and that it runs on the attacker's path." },
-                    "steps": { "type": "string", "description": "How to reproduce or verify it" }
+                    "steps": { "type": "string", "description": "How to reproduce or verify it" },
+                    "cvss": { "type": "string", "description": "A CVSS:3.1 vector, e.g. CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H; validated and scored, the score and severity stored." }
                 },
                 "required": ["target", "risk", "title", "status"],
                 "additionalProperties": false
@@ -38,7 +39,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                     "title": { "type": "string" },
                     "status": { "type": "string", "enum": ["lead", "confirmed", "ruled_out", "open_gap"] },
                     "evidence": { "type": "string" },
-                    "steps": { "type": "string" }
+                    "steps": { "type": "string" },
+                    "cvss": { "type": "string", "description": "A CVSS:3.1 vector to (re)score the finding." }
                 },
                 "required": ["id"],
                 "additionalProperties": false
@@ -91,6 +93,7 @@ fn fields_of(input: &Value) -> FindingFields {
         status: text(input, "status"),
         evidence: text(input, "evidence"),
         steps: text(input, "steps"),
+        cvss: text(input, "cvss"),
     }
 }
 

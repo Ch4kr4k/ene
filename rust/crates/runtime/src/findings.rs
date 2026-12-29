@@ -56,8 +56,8 @@ impl FindingStatus {
     }
 }
 
-/// One finding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One finding. (`PartialEq` but not `Eq`: the CVSS score is an `f64`.)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub id: String,
     pub target: String,
@@ -66,6 +66,15 @@ pub struct Finding {
     pub status: FindingStatus,
     pub evidence: String,
     pub steps: String,
+    /// A validated `CVSS:3.1/...` vector, when scored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cvss_vector: Option<String>,
+    /// The CVSS base score (0.0–10.0), computed by the `cvss` crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cvss_score: Option<f64>,
+    /// The CVSS severity band (None/Low/Medium/High/Critical).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cvss_severity: Option<String>,
     /// The agent that last wrote it; set by code, never by the model.
     pub agent_id: String,
     pub created: u64,
@@ -82,6 +91,42 @@ pub struct FindingFields {
     pub status: Option<String>,
     pub evidence: Option<String>,
     pub steps: Option<String>,
+    /// A `CVSS:3.1/...` vector to validate, score and store.
+    pub cvss: Option<String>,
+}
+
+/// Validates a `CVSS:3.1/...` base vector and scores it with the `cvss` crate
+/// (the eight base metrics, the spec scoring maths). Returns the canonical
+/// vector, the base score, and the severity band.
+pub fn score_cvss(vector: &str) -> Result<(String, f64, String), String> {
+    use std::str::FromStr;
+    let base = cvss::v3::Base::from_str(vector.trim())
+        .map_err(|error| format!("invalid CVSS v3.1 vector: {error}"))?;
+    let score = base.score();
+    Ok((
+        base.to_string(),
+        score.value(),
+        score.severity().to_string(),
+    ))
+}
+
+/// The three stored CVSS values: `(vector, score, severity)`.
+type CvssFields = (Option<String>, Option<f64>, Option<String>);
+
+/// Scores the `cvss` field if present (empty or absent → no score).
+fn scored_cvss(fields: &FindingFields) -> Result<CvssFields, String> {
+    match fields
+        .cvss
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        Some(vector) => {
+            let (vector, score, severity) = score_cvss(vector)?;
+            Ok((Some(vector), Some(score), Some(severity)))
+        }
+        None => Ok((None, None, None)),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -376,6 +421,7 @@ pub fn record(
     let evidence = fields.evidence.clone().unwrap_or_default();
     let steps = fields.steps.clone().unwrap_or_default();
     check_status(project_root, status, &evidence, &steps)?;
+    let (cvss_vector, cvss_score, cvss_severity) = scored_cvss(fields)?;
 
     let id = finding_id(&target, &risk);
     let locked = lock(project_root)?;
@@ -400,6 +446,9 @@ pub fn record(
         status,
         evidence: evidence.clone(),
         steps,
+        cvss_vector,
+        cvss_score,
+        cvss_severity,
         agent_id: agent_id.to_string(),
         created: moment,
         updated: moment,
@@ -441,6 +490,17 @@ pub fn update(
     }
     if let Some(steps) = &fields.steps {
         updated.steps = steps.clone();
+    }
+    if fields
+        .cvss
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|v| !v.is_empty())
+    {
+        let (vector, score, severity) = scored_cvss(fields)?;
+        updated.cvss_vector = vector;
+        updated.cvss_score = score;
+        updated.cvss_severity = severity;
     }
     check_status(
         project_root,
@@ -500,6 +560,9 @@ fn finding_json(finding: &Finding, redacted: bool) -> Value {
         "status": finding.status.as_str(),
         "evidence": finding.evidence,
         "steps": finding.steps,
+        "cvss_vector": finding.cvss_vector,
+        "cvss_score": finding.cvss_score,
+        "cvss_severity": finding.cvss_severity,
         "agent_id": finding.agent_id,
         "created": finding.created,
         "updated": finding.updated,
@@ -515,6 +578,47 @@ pub fn clear(project_root: &Path) -> Result<usize, String> {
     store.version = 1;
     locked.write(&store)?;
     Ok(count)
+}
+
+/// Exports the findings as a SARIF 2.1.0 report (GitHub code-scanning / ASPM).
+/// CVSS supplies the severity and `security-severity`; a `target` that is a
+/// repo-relative path becomes a location, otherwise the result has none.
+pub fn to_sarif(
+    project_root: &Path,
+    tool_name: &str,
+    tool_version: &str,
+) -> Result<String, String> {
+    let store = {
+        let locked = lock(project_root)?;
+        locked.read()?
+    };
+    let items: Vec<sarif::SarifFinding> = store
+        .findings
+        .iter()
+        .map(|finding| {
+            let mut description = Vec::new();
+            if !finding.evidence.trim().is_empty() {
+                description.push(finding.evidence.clone());
+            }
+            if !finding.steps.trim().is_empty() {
+                description.push(finding.steps.clone());
+            }
+            sarif::SarifFinding {
+                id: finding.id.clone(),
+                title: finding.title.clone(),
+                description: description.join("\n\n"),
+                cwe: None,
+                cve: None,
+                severity: finding.cvss_severity.clone().unwrap_or_default(),
+                cvss_score: finding.cvss_score,
+                location: sarif::sarif_uri(&finding.target).map(|file| sarif::SarifLocation {
+                    file,
+                    start_line: None,
+                }),
+            }
+        })
+        .collect();
+    Ok(sarif::to_string_pretty(tool_name, tool_version, &items))
 }
 
 /// A short, size-limited digest for the context after compaction or resume.

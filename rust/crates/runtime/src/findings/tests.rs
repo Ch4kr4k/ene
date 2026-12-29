@@ -22,6 +22,7 @@ fn fields(target: &str, risk: &str, status: &str, evidence: &str) -> FindingFiel
         status: Some(status.into()),
         evidence: Some(evidence.into()),
         steps: Some("send the request and compare responses".into()),
+        cvss: None,
     }
 }
 
@@ -212,6 +213,27 @@ fn the_summary_counts_and_stays_within_the_limit() {
 }
 
 #[test]
+fn sarif_export_carries_cvss_and_drops_url_targets() {
+    let root = tmp();
+    std::fs::write(root.join("poc.txt"), "proof").expect("poc");
+    let mut confirmed = fields("https://target/login", "sqli", "confirmed", "poc.txt");
+    confirmed.cvss = Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H".into());
+    record(&root, "a", &confirmed).expect("record");
+    let sarif = to_sarif(&root, "ene", "0.1.3").expect("sarif");
+    let doc: serde_json::Value = serde_json::from_str(&sarif).expect("json");
+    let run = &doc["runs"][0];
+    assert_eq!(doc["version"], "2.1.0");
+    assert_eq!(run["results"][0]["level"], "error");
+    assert_eq!(
+        run["tool"]["driver"]["rules"][0]["properties"]["security-severity"],
+        "9.8"
+    );
+    // A URL target is not a repo path, so the result carries no location.
+    assert!(run["results"][0].get("locations").is_none());
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn the_context_block_is_framed_as_untrusted() {
     let root = tmp();
     record(&root, "a", &fields("/login", "idor", "lead", "")).expect("record");
@@ -222,6 +244,39 @@ fn the_context_block_is_framed_as_untrusted() {
     assert!(
         context_block(&tmp(), 1000).is_none(),
         "no findings, no block"
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_cvss_vector_is_validated_scored_and_stored() {
+    let root = tmp();
+    let mut with_cvss = fields("/login", "sqli", "lead", "");
+    with_cvss.cvss = Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H".into());
+    record(&root, "a", &with_cvss).expect("record");
+    let finding = &list(&root).expect("list")[0];
+    assert_eq!(finding["cvss_score"].as_f64(), Some(9.8));
+    assert!(finding["cvss_severity"]
+        .as_str()
+        .unwrap()
+        .eq_ignore_ascii_case("critical"));
+    assert!(finding["cvss_vector"]
+        .as_str()
+        .unwrap()
+        .starts_with("CVSS:3.1/"));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn an_invalid_cvss_vector_is_refused() {
+    let root = tmp();
+    let mut bad = fields("/x", "idor", "lead", "");
+    bad.cvss = Some("CVSS:3.1/AV:X/nonsense".into());
+    let err = record(&root, "a", &bad).unwrap_err();
+    assert!(err.to_lowercase().contains("cvss"), "{err}");
+    assert!(
+        list(&root).expect("list").is_empty(),
+        "nothing stored on a bad vector"
     );
     std::fs::remove_dir_all(root).ok();
 }
