@@ -63,6 +63,7 @@ mod prompt;
 pub mod recovery_recipes;
 pub mod redact;
 mod remote;
+pub mod remote_fetch;
 mod report_schema;
 pub mod sandbox;
 pub mod sandbox_ask;

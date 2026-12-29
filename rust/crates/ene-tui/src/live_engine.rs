@@ -27,7 +27,7 @@ impl LiveCli {
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.recover_inflight()?;
-        runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
+        runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = TurnRecovery::default();
         let mut sent = input.to_string();
         while let Some(next) = self.run_engine_turn_attempt(&sent, input, &mut recovery)? {
@@ -104,6 +104,7 @@ impl LiveCli {
         for message in outcome.messages.iter().cloned() {
             self.runtime.session_mut().push_message(message)?;
         }
+        runtime::memory_provenance::record_in(self.runtime.session_mut());
         self.clear_inflight();
         if outcome.context_full.is_some() {
             // Before run_on compacts the session: the review reads it whole.

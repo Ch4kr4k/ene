@@ -373,6 +373,8 @@ pub fn compact_session_with(
 
     let mut compacted_session = session.clone();
     compacted_session.messages = compacted_messages;
+    // The summary may repeat what an untrusted tool result said.
+    compacted_session.untrusted_sources = crate::memory_provenance::session_sources(session);
     compacted_session.record_compaction(summary.clone(), removed.len());
 
     CompactionResult {

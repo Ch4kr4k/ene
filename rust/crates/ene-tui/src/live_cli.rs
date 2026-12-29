@@ -459,7 +459,7 @@ impl LiveCli {
             SlashCommand::Learn { args } => {
                 println!(
                     "{}",
-                    learning::run_command(args.as_deref(), &self.runtime.session().messages)
+                    learning::run_command(args.as_deref(), self.runtime.session())
                 );
                 false
             }

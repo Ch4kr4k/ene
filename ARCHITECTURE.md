@@ -664,9 +664,14 @@ waits for: `http`, `prompt` and `async`. The runtime crate has no model client, 
   the memory folder as inside the workspace, so changing a memory never asks.
   Off with `autoMemoryEnabled: false` or `ENE_AUTO_MEMORY=0`.
   Provenance (`runtime/src/memory_provenance.rs`): the engine's tool host
-  notes results of untrusted tools (web, browser, downloads, MCP) per user
-  turn (`begin_turn` / `note_tool_result`), and a memory file written while
-  any are in context gets a `quarantine:` frontmatter line (`after_write`);
+  notes results of untrusted tools (web, browser, downloads, MCP) and of
+  commands that fetch from another machine (`remote_fetch.rs`: `curl`,
+  `wget`, …) per user turn (`begin_turn` / `note_tool_result`). They are
+  recorded on the session (`Session::untrusted_sources`, in its
+  `session_meta` record; `record_in`), so compaction, a resume or a
+  sub-agent's report does not lose them. A memory file written while any
+  are in context gets a `quarantine:` frontmatter line (`after_write`;
+  `MemorySnapshot` finds the ones a command wrote);
   the learning review's memories likewise when the reviewed conversation
   holds untrusted results (`learning::apply_review_from`). The rendered
   index leaves quarantined memories out until `/memory approve`.

@@ -198,7 +198,7 @@ report
             json: Some(render_memory_json()?),
         }),
         SlashCommand::Learn { args } => {
-            let text = learning::run_command(args.as_deref(), &session.messages);
+            let text = learning::run_command(args.as_deref(), session);
             Ok(ResumeCommandOutcome {
                 session: session.clone(),
                 json: Some(json!({ "kind": "learn", "text": text })),

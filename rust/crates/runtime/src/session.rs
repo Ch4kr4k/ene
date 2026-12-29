@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -143,6 +143,11 @@ pub struct Session {
     pub model: Option<String>,
     /// Human-readable session name set with `/rename`.
     pub title: Option<String>,
+    /// Tools and commands whose untrusted content entered this conversation
+    /// (see [`crate::memory_provenance`]). Kept apart from the messages: a
+    /// compaction summary or a sub-agent's report carries the content on
+    /// without the tool result that shows where it came from.
+    pub untrusted_sources: BTreeSet<String>,
     persistence: Option<SessionPersistence>,
 }
 
@@ -159,6 +164,7 @@ impl PartialEq for Session {
             && self.prompt_history == other.prompt_history
             && self.last_health_check_ms == other.last_health_check_ms
             && self.title == other.title
+            && self.untrusted_sources == other.untrusted_sources
     }
 }
 
@@ -213,6 +219,7 @@ impl Session {
             last_health_check_ms: None,
             model: None,
             title: None,
+            untrusted_sources: BTreeSet::new(),
             persistence: None,
         }
     }
@@ -397,6 +404,7 @@ impl Session {
             last_health_check_ms: self.last_health_check_ms,
             model: self.model.clone(),
             title: self.title.clone(),
+            untrusted_sources: self.untrusted_sources.clone(),
             persistence: None,
         }
     }
@@ -442,6 +450,12 @@ impl Session {
         }
         if let Some(title) = &self.title {
             object.insert("title".to_string(), JsonValue::String(title.clone()));
+        }
+        if !self.untrusted_sources.is_empty() {
+            object.insert(
+                "untrusted_sources".to_string(),
+                untrusted_sources_to_json(&self.untrusted_sources),
+            );
         }
         if !self.prompt_history.is_empty() {
             object.insert(
@@ -524,6 +538,7 @@ impl Session {
             .get("title")
             .and_then(JsonValue::as_str)
             .map(String::from);
+        let untrusted_sources = untrusted_sources_from_json(object);
         Ok(Self {
             version,
             session_id,
@@ -537,6 +552,7 @@ impl Session {
             last_health_check_ms: None,
             model,
             title,
+            untrusted_sources,
             persistence: None,
         })
     }
@@ -552,6 +568,7 @@ impl Session {
         let mut workspace_root = None;
         let mut model = None;
         let mut title = None;
+        let mut untrusted_sources = BTreeSet::new();
         let mut prompt_history = Vec::new();
 
         for (line_number, raw_line) in contents.lines().enumerate() {
@@ -602,6 +619,7 @@ impl Session {
                         .get("title")
                         .and_then(JsonValue::as_str)
                         .map(String::from);
+                    untrusted_sources = untrusted_sources_from_json(object);
                 }
                 "message" => {
                     let message_value = object.get("message").ok_or_else(|| {
@@ -651,6 +669,7 @@ impl Session {
             last_health_check_ms: None,
             model,
             title,
+            untrusted_sources,
             persistence: None,
         })
     }
@@ -819,6 +838,12 @@ impl Session {
         }
         if let Some(title) = &self.title {
             object.insert("title".to_string(), JsonValue::String(title.clone()));
+        }
+        if !self.untrusted_sources.is_empty() {
+            object.insert(
+                "untrusted_sources".to_string(),
+                untrusted_sources_to_json(&self.untrusted_sources),
+            );
         }
         Ok(JsonValue::Object(object))
     }
@@ -1136,6 +1161,21 @@ fn image_json(
         "source".to_string(),
         JsonValue::String(sanitize_jsonl_field(source)),
     );
+}
+
+fn untrusted_sources_to_json(sources: &BTreeSet<String>) -> JsonValue {
+    JsonValue::Array(sources.iter().cloned().map(JsonValue::String).collect())
+}
+
+fn untrusted_sources_from_json(object: &BTreeMap<String, JsonValue>) -> BTreeSet<String> {
+    object
+        .get("untrusted_sources")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(JsonValue::as_str)
+        .map(String::from)
+        .collect()
 }
 
 impl SessionCompaction {

@@ -299,6 +299,7 @@ impl Chat {
         watch: Option<&dyn Fn() -> RunWatcher>,
     ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
         self.recover_inflight()?;
+        runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut sent = input.to_string();
         let mut recovery = TurnRecovery::default();
         // What the runs before a compaction did, for the turn's totals.
@@ -334,6 +335,7 @@ impl Chat {
             for message in outcome.messages.iter().cloned() {
                 self.runtime.session_mut().push_message(message)?;
             }
+            runtime::memory_provenance::record_in(self.runtime.session_mut());
             self.clear_inflight();
             if let Some(reason) = outcome.blocked {
                 self.pending_attachments.clear();

@@ -1128,7 +1128,10 @@ impl LiveCli {
     /// A turn on the Infinity engine: the session's messages seed the root
     /// thread and what the turn added is appended, as in the REPL.
     fn desktop_engine_attempt(&mut self, input: &str) -> &'static str {
-        runtime::memory_provenance::begin_turn(&self.runtime.session().messages);
+        if let Err(error) = self.recover_inflight() {
+            emit(&json!({"ev": "error", "message": error.to_string()}));
+        }
+        runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = ene_session::turns::TurnRecovery::default();
         let mut sent = self.with_context(input);
         loop {
@@ -1147,9 +1150,6 @@ impl LiveCli {
         input: &str,
         recovery: &mut ene_session::turns::TurnRecovery,
     ) -> Result<&'static str, String> {
-        if let Err(error) = self.recover_inflight() {
-            emit(&json!({"ev": "error", "message": error.to_string()}));
-        }
         let mut config = match self.engine_config() {
             Ok(config) => config,
             Err(error) => {
@@ -1196,6 +1196,7 @@ impl LiveCli {
                 emit(&json!({"ev": "error", "message": error.to_string()}));
             }
         }
+        runtime::memory_provenance::record_in(self.runtime.session_mut());
         self.clear_inflight();
         // Every request of the run, also of one that was stopped or failed.
         let used = |count: fn(&runtime::TokenUsage) -> u32| {

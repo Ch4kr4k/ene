@@ -133,6 +133,7 @@ pub fn trident_compact_session(
     stats.tokens_saved_estimate = original_tokens.saturating_sub(final_tokens);
 
     let mut trident_session = session.clone();
+    trident_session.untrusted_sources = crate::memory_provenance::session_sources(session);
     trident_session.messages = messages;
 
     let result = compact_session(&trident_session, compaction_config);

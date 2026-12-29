@@ -20,6 +20,7 @@ use std::time::Duration;
 use api::{InputContentBlock, InputMessage, MessageRequest, OutputContentBlock};
 use runtime::learning::{self, TurnSignals};
 use runtime::learning_queue::{self, Claim, ReviewJob};
+use runtime::memory_provenance::turn_sources;
 use runtime::{ConversationMessage, MessageRole};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -63,7 +64,7 @@ pub fn after_turn(conversation: &[ConversationMessage], turn: &[ConversationMess
         || (learning::should_review(&signals)
             && (turns >= MIN_TURNS_BETWEEN || signals.correction));
     if due {
-        if start(conversation.to_vec(), signals, false) {
+        if start(conversation.to_vec(), signals, turn_sources(), false) {
             PENDING.store(false, Ordering::SeqCst);
         }
     } else if turn
@@ -96,7 +97,7 @@ pub fn at_pause(conversation: &[ConversationMessage], run: &[ConversationMessage
     signals.skills_used = learning::take_skills_used();
     signals.tool_calls = calls;
     signals.in_progress = true;
-    start(conversation.to_vec(), signals, false);
+    start(conversation.to_vec(), signals, turn_sources(), false);
 }
 
 /// A review is owed after the next turn (see [`PENDING`]).
@@ -105,12 +106,15 @@ pub fn mark_pending() {
 }
 
 /// `/learn now`: reviews the conversation whatever the turn did.
-pub fn review_now(conversation: &[ConversationMessage]) -> String {
+pub fn review_now(session: &runtime::Session) -> String {
     if RUNNING.load(Ordering::SeqCst) {
         return "A learning review is already running.".to_string();
     }
-    let signals = TurnSignals::from_messages(conversation, learning::take_skills_used());
-    if start(conversation.to_vec(), signals, true) {
+    let signals = TurnSignals::from_messages(&session.messages, learning::take_skills_used());
+    let untrusted = runtime::memory_provenance::session_sources(session)
+        .into_iter()
+        .collect();
+    if start(session.messages.clone(), signals, untrusted, true) {
         "Reviewing the conversation in the background; what is saved is shown when it is done."
             .to_string()
     } else {
@@ -119,9 +123,15 @@ pub fn review_now(conversation: &[ConversationMessage]) -> String {
 }
 
 /// Starts the review thread; false when there is no request to build on.
-fn start(conversation: Vec<ConversationMessage>, signals: TurnSignals, asked: bool) -> bool {
+/// `untrusted`: the sources of untrusted content in the conversation, also
+/// of what was compacted away.
+fn start(
+    conversation: Vec<ConversationMessage>,
+    signals: TurnSignals,
+    untrusted: Vec<String>,
+    asked: bool,
+) -> bool {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let untrusted = runtime::memory_provenance::untrusted_sources(&conversation);
     let job = ReviewJob {
         cwd,
         signals,
@@ -404,11 +414,11 @@ fn report(
 }
 
 /// `/learn [now|undo|pin <skill>|unpin <skill>|on|off]`.
-pub fn run_command(args: Option<&str>, conversation: &[ConversationMessage]) -> String {
+pub fn run_command(args: Option<&str>, session: &runtime::Session) -> String {
     let mut words = args.unwrap_or_default().split_whitespace();
     match (words.next(), words.next()) {
         (None | Some("status" | "list"), _) => learning::status_report(),
-        (Some("now"), _) => review_now(conversation),
+        (Some("now"), _) => review_now(session),
         (Some("undo"), _) => learning::undo_last().unwrap_or_else(|error| error),
         (Some("pin"), Some(name)) => learning::set_pinned(name, true).unwrap_or_else(|error| error),
         (Some("unpin"), Some(name)) => {

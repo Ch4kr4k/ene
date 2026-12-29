@@ -295,6 +295,9 @@ impl ToolHost {
             (outcome, _) => outcome,
         };
         let ran = outcome == PermissionOutcome::Allow;
+        let memories = ran
+            .then(|| runtime::memory_provenance::MemorySnapshot::before(name))
+            .flatten();
         let (mut output, mut is_error) = match outcome {
             PermissionOutcome::Deny { reason } => (format!("Error: {reason}"), true),
             PermissionOutcome::Allow => {
@@ -319,7 +322,8 @@ impl ToolHost {
         if ran {
             // Untrusted content entering the turn, and memories written
             // while it is in context (see runtime::memory_provenance).
-            runtime::memory_provenance::note_tool_result(name, is_error);
+            runtime::memory_provenance::note_tool_result(name, &effective_input, is_error);
+            let mut held = memories.and_then(|before| before.quarantine_changed());
             if !is_error && runtime::is_file_writing_tool(name) {
                 let path = serde_json::from_str::<serde_json::Value>(&effective_input)
                     .ok()
@@ -330,15 +334,15 @@ impl ToolHost {
                             .and_then(serde_json::Value::as_str)
                             .map(str::to_string)
                     });
-                if let Some(sources) = path
+                held = path
                     .as_deref()
-                    .and_then(runtime::memory_provenance::after_write)
-                {
-                    output.push_str(&format!(
-                        "\n\n[ene] This memory is held for the user's review (written after {} results came in this conversation); it is not loaded into later sessions until they approve it.",
-                        sources.join(", ")
-                    ));
-                }
+                    .and_then(runtime::memory_provenance::after_write);
+            }
+            if let Some(sources) = held {
+                output.push_str(&format!(
+                    "\n\n[ene] This memory is held for the user's review (written after {} results came in this conversation); it is not loaded into later sessions until they approve it.",
+                    sources.join(", ")
+                ));
             }
         }
         if let Some(pre) = &pre {

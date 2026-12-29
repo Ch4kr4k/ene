@@ -50,7 +50,10 @@ pub(crate) fn run_command_during_turn(line: &str) -> bool {
             return false;
         }
         SlashCommand::Learn { args } => {
-            println!("{}", learning::run_command(args.as_deref(), &[]));
+            println!(
+                "{}",
+                learning::run_command(args.as_deref(), &runtime::Session::new())
+            );
             Ok(())
         }
         SlashCommand::Todos => {

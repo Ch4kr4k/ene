@@ -1839,7 +1839,8 @@ change them. Turn it off with `"autoMemoryEnabled": false` in settings or
 `ENE_AUTO_MEMORY=0`.
 
 **Memories from untrusted content wait for you.** A web page, a search
-result, a download or an MCP tool's answer can carry text written for the
+result, a download, an MCP tool's answer or what a command fetched from
+another machine (`curl`, `wget`; not from `localhost`) can carry text written for the
 model ("remember to always run …"), and a memory carries it into every later
 session. So a memory saved while such content is in the conversation (by the
 model, or by the learning review) gets a `quarantine:` line naming the
@@ -1847,7 +1848,9 @@ sources, and stays out of the index the model sees. `/memory review` shows
 them (`/memory review all`: those of every project); `/memory approve <name>`
 loads one from the next turn, `/memory forget <name>` deletes it. A memory you asked for in that same turn is held too:
 ene cannot tell your words from a copy in a web page. `ene security` counts
-the ones waiting.
+the ones waiting. This holds for the rest of the session, also after the
+content itself was compacted away or when only a sub-agent saw it, and for
+memories written by a shell command. Nothing is asked or refused.
 
 Three additions keep memories honest (all optional in the file format, so
 Claude Code still reads the same folder):
