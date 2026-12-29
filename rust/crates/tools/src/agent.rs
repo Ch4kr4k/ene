@@ -468,6 +468,11 @@ pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
 
 /// Runs the sub-agent's conversation and returns its final answer.
 pub(crate) fn run_agent_job(job: &AgentJob) -> Result<String, String> {
+    // Stamp findings with this agent, and show the verifier only target+steps.
+    let _findings_ctx = runtime::findings::enter_agent(
+        &job.manifest.agent_id,
+        job.manifest.subagent_type.as_deref() == Some("Verification"),
+    );
     local_tools::agents::started(job);
     let session = job.seed.clone().unwrap_or_default();
     let outcome = run_agent_conversation(job, session, job.prompt.clone());
@@ -882,6 +887,8 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "ToolSearch",
             "Skill",
             "StructuredOutput",
+            "ListFindings",
+            "GetFinding",
         ],
         "Plan" => vec![
             "read_file",
@@ -896,6 +903,8 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "TodoWrite",
             "StructuredOutput",
             "SendUserMessage",
+            "ListFindings",
+            "GetFinding",
         ],
         "Verification" => vec![
             "bash",
@@ -909,6 +918,10 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "StructuredOutput",
             "SendUserMessage",
             "PowerShell",
+            // The verifier may read findings, but the store shows it only the
+            // target and steps — never the claim it must confirm.
+            "ListFindings",
+            "GetFinding",
         ],
         "ene-guide" => vec![
             "read_file",
@@ -955,6 +968,10 @@ pub(crate) fn allowed_tools_for_subagent(subagent_type: &str) -> BTreeSet<String
             "StructuredOutput",
             "REPL",
             "PowerShell",
+            "RecordFinding",
+            "UpdateFinding",
+            "ListFindings",
+            "GetFinding",
         ],
     };
     tools.into_iter().map(canonical_allowed_tool_name).collect()

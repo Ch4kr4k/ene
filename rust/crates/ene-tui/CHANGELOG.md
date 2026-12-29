@@ -7,6 +7,7 @@
 **New**
 
 - `"agents": { "maxParallel": N }` in settings.json caps how many sub-agents run at once across the whole process — workflow, background, foreground and `ExecuteCode` agents share the one limit (default 6, range 1–64). Extra agents wait in a queue instead of failing; stopping a queued agent removes it. A project or local settings file may lower your value but never raise it. `/workflows` and `/tasks` show the running and queued counts.
+- Shared security findings: `RecordFinding`, `UpdateFinding`, `ListFindings` and `GetFinding` keep an engagement's findings in `<project>/.ene/findings.json` (owner-only), shared across agents and kept over compaction, resume and restarts. One entry per (target, risk); a `confirmed` finding needs evidence that is a file inside the project or saved output; a `ruled_out` one must name the control. The code sets the id, agent and timestamps. Reading a finding counts as an untrusted source, and the verifier (Verification sub-agent) sees only the target and steps. `/findings [list|view <id>|clear]` views and clears them.
 
 ### 27 December 2026
 

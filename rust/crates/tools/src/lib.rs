@@ -37,6 +37,7 @@ mod dev_tools;
 mod download;
 mod external_agent;
 mod files;
+mod findings_tools;
 mod git_tools;
 mod github;
 mod hawkscan;
@@ -583,6 +584,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         media::specs(),
         signals::specs(),
         session_search::specs(),
+        findings_tools::specs(),
     ]
     .concat()
 }
@@ -646,6 +648,7 @@ fn execute_tool_with_enforcer(
         .or_else(|| media::execute(name, input))
         .or_else(|| signals::execute(name, input))
         .or_else(|| session_search::execute(name, input))
+        .or_else(|| findings_tools::execute(name, input))
         .unwrap_or_else(|| Err(format!("unsupported tool: {name}")))
 }
 

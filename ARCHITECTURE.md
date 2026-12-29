@@ -679,7 +679,20 @@ waits for: `http`, `prompt` and `async`. The runtime crate has no model client, 
   `wget`, …) per user turn (`begin_turn` / `note_tool_result`). They are
   recorded on the session (`Session::untrusted_sources`, in its
   `session_meta` record; `record_in`), so compaction, a resume or a
-  sub-agent's report does not lose them. A memory file written while any
+  sub-agent's report does not lose them. Security findings are shared the same way, in
+`runtime::findings`: an engagement's findings live in
+`<project>/.ene/findings.json` (owner-only), one entry per `(target, risk)`,
+written under an exclusive `flock` through a temp file and a rename so
+concurrent threads and separate ene processes never lose a write and a corrupt
+file is reported, not overwritten. The code — not the model — stamps the id,
+agent and timestamps; a `confirmed` finding needs evidence that resolves inside
+the project, a `ruled_out` one names its control. The `RecordFinding`,
+`UpdateFinding`, `ListFindings` and `GetFinding` tools go to general-purpose
+and custom agents (read-only ones to Explore/Plan/Verification); `GetFinding`
+and `ListFindings` show the Verification sub-agent only the target and steps,
+enforced in code, and reading a finding is an untrusted source
+(`memory_provenance`). A short findings summary rides the post-compaction
+message. A memory file written while any
   are in context gets a `quarantine:` frontmatter line (`after_write`;
   `MemorySnapshot` finds the ones a command wrote);
   the learning review's memories likewise when the reviewed conversation

@@ -1316,6 +1316,18 @@ local `settings.json` may lower your value but never raise it, so a cloned
 repo cannot spend more of your quota. `/workflows` and `/tasks` show how many
 agents are running and how many are queued.
 
+**Shared findings.** On a security engagement, agents record findings with
+`RecordFinding`/`UpdateFinding`/`ListFindings`/`GetFinding`. They live in
+`<project>/.ene/findings.json` (only you can read it), shared across every
+agent of the project and kept over compaction, resume and restarts — one entry
+per (target, risk). A `confirmed` finding needs evidence that is a file inside
+the project or saved command output; a `ruled_out` one must name the control
+that blocks it. ene sets the id, the agent and the timestamps, warns if you
+paste something that looks like a secret, and treats a finding's text as
+untrusted data from the target (the Verification sub-agent sees only the target
+and the steps, never the claim). View or clear them with
+`/findings [list|view <id>|clear]`.
+
 **In the REPL**, a turn looks as usual, with a few differences:
 
 - Child threads' replies and tool calls are labelled `[#1]`, `[#2]`, and

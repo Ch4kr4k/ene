@@ -32,6 +32,10 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "WebSearch",
     "Browser",
     "Download",
+    // Findings can carry text written by a hostile target; reading one is an
+    // untrusted source, so a memory written in the same turn is quarantined.
+    "GetFinding",
+    "ListFindings",
     // Retired; older sessions still hold its results.
     "SocialMedia",
     "GoogleDork",
@@ -429,6 +433,16 @@ mod tests {
             untrusted_sources(&messages),
             ["WebFetch", "mcp__docs__search"]
         );
+    }
+
+    #[test]
+    fn reading_a_finding_is_an_untrusted_source_but_recording_one_is_not() {
+        let messages = vec![
+            ConversationMessage::tool_result("1", "GetFinding", "target wrote: <script>", false),
+            ConversationMessage::tool_result("2", "ListFindings", "...", false),
+            ConversationMessage::tool_result("3", "RecordFinding", "ok", false),
+        ];
+        assert_eq!(untrusted_sources(&messages), ["GetFinding", "ListFindings"]);
     }
 
     fn call(id: &str, tool: &str, input: &str) -> ConversationMessage {

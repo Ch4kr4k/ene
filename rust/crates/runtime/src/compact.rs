@@ -89,6 +89,16 @@ pub fn get_compact_continuation_message(
         base.push_str(COMPACT_DIRECT_RESUME_INSTRUCTION);
     }
 
+    // Carry the engagement's shared findings across compaction, as untrusted
+    // data (they may hold text written by a hostile target).
+    if let Some(block) = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::findings::context_block(&cwd, 1500))
+    {
+        base.push_str("\n\n");
+        base.push_str(&block);
+    }
+
     base
 }
 

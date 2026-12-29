@@ -479,6 +479,58 @@ pub(crate) fn run_workflows(args: Option<&str>) {
     refresh_now();
 }
 
+/// `/findings [list|view <id>|clear]`: the engagement's shared findings.
+pub(crate) fn run_findings(args: Option<&str>) {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            println!("cannot find the project directory: {error}");
+            return;
+        }
+    };
+    let args = args.unwrap_or("").trim();
+    let parts: Vec<&str> = args.split_whitespace().collect();
+    match parts.as_slice() {
+        [] | ["list"] => match runtime::findings::list(&cwd) {
+            Ok(items) if items.is_empty() => println!("No findings yet for this project."),
+            Ok(items) => {
+                println!("Findings  (/findings view <id> | clear)");
+                let field = |finding: &serde_json::Value, key: &str| {
+                    finding
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                for finding in &items {
+                    println!(
+                        "  {:<16} {:<10} {}  —  {}",
+                        field(finding, "id"),
+                        field(finding, "status"),
+                        field(finding, "target"),
+                        field(finding, "title")
+                    );
+                }
+            }
+            Err(error) => println!("{error}"),
+        },
+        ["view", id] => match runtime::findings::get(&cwd, id) {
+            Ok(finding) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&finding).unwrap_or_default()
+                );
+            }
+            Err(error) => println!("{error}"),
+        },
+        ["clear"] => match runtime::findings::clear(&cwd) {
+            Ok(count) => println!("Cleared {count} finding(s)."),
+            Err(error) => println!("{error}"),
+        },
+        _ => println!("usage: /findings [list|view <id>|clear]"),
+    }
+}
+
 fn list_workflows() {
     let runs = workflow::runs();
     if runs.is_empty() {

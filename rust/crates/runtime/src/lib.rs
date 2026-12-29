@@ -22,6 +22,7 @@ mod conversation;
 pub mod debug_log;
 pub mod engagement;
 mod file_ops;
+pub mod findings;
 pub mod g004_conformance;
 mod git_context;
 pub mod green_contract;

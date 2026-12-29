@@ -464,6 +464,7 @@ report
         | SlashCommand::Background { .. }
         | SlashCommand::ListAgents
         | SlashCommand::Workflows { .. }
+        | SlashCommand::Findings { .. }
         | SlashCommand::Pane { .. }
         | SlashCommand::Voice { .. }
         | SlashCommand::Stop { .. }

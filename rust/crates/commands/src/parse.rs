@@ -55,6 +55,7 @@ impl SlashCommand {
             Self::Background { .. } => "/background",
             Self::ListAgents => "/list-agents",
             Self::Workflows { .. } => "/workflows",
+            Self::Findings { .. } => "/findings",
             Self::Pane { .. } => "/pane",
             Self::Voice { .. } => "/voice",
             Self::Stop { .. } => "/stop",
@@ -351,6 +352,7 @@ pub fn validate_slash_command_input(
             SlashCommand::ListAgents
         }
         "workflows" | "workflow" => SlashCommand::Workflows { args: remainder },
+        "findings" | "finding" => SlashCommand::Findings { args: remainder },
         "pane" | "panes" | "mods" => SlashCommand::Pane { args: remainder },
         "voice" => SlashCommand::Voice { mode: remainder },
         "stop" => SlashCommand::Stop { id: remainder },

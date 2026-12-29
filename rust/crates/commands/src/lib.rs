@@ -91,6 +91,10 @@ pub enum SlashCommand {
     Workflows {
         args: Option<String>,
     },
+    /// `/findings`: the engagement's shared security findings.
+    Findings {
+        args: Option<String>,
+    },
     /// `/pane`: panes plugins add.
     Pane {
         args: Option<String>,
@@ -522,6 +526,7 @@ pub fn handle_slash_command(
         | SlashCommand::Background { .. }
         | SlashCommand::ListAgents
         | SlashCommand::Workflows { .. }
+        | SlashCommand::Findings { .. }
         | SlashCommand::Pane { .. }
         | SlashCommand::Voice { .. }
         | SlashCommand::Stop { .. }

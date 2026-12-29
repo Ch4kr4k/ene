@@ -255,6 +255,10 @@ impl LiveCli {
                 panes::run_workflows(args.as_deref());
                 false
             }
+            SlashCommand::Findings { args } => {
+                panes::run_findings(args.as_deref());
+                false
+            }
             SlashCommand::Pane { args } => {
                 panes::run_command(args.as_deref());
                 false
