@@ -3156,11 +3156,13 @@ fn fallback_rejects_names_that_are_not_models() {
 #[test]
 fn compaction_notices_say_what_happened() {
     let pruned = runtime::AutoCompactionEvent {
+        count: 1,
         removed_message_count: 0,
         pruned_tool_results: 3,
     };
     assert!(super::auto_compaction_notice(&pruned).contains("cleared 3 old tool results"));
     let summarized = runtime::AutoCompactionEvent {
+        count: 1,
         removed_message_count: 12,
         pruned_tool_results: 0,
     };

@@ -1,0 +1,10 @@
+{
+  "pumps": 96,
+  "filters": 94,
+  "valves": 133,
+  "gauges": 51,
+  "cancelled": [
+    "birch-8316",
+    "heron-3580"
+  ]
+}

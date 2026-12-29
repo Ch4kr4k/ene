@@ -85,6 +85,35 @@ class RunEvalsTest(unittest.TestCase):
         code, _ = self.run_main('--self-test')
         self.assertEqual(code, 0)
 
+    def test_the_transcript_pairs_calls_with_their_output(self) -> None:
+        events = [
+            {'type': 'system'},
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'a', 'name': 'bash', 'input': {'command': 'make'}}]}},
+            {'type': 'user', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': 'a', 'content': 'x' * 5000 + 'the error', 'is_error': True}]}},
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': 'b', 'name': 'read_file', 'input': '{"path":"f"}'}]}},
+            {'type': 'result', 'message': 'done', 'auto_compaction': {'count': 2}},
+        ]
+        report = self.runner.ene_report('\n'.join(json.dumps(event) for event in events))
+        make, read = report['transcript']
+        self.assertEqual((make['tool'], make['is_error']), ('bash', True))
+        self.assertTrue(make['output'].endswith('the error'))
+        self.assertLess(len(make['output']), 2100)
+        # Stopped while it ran: no output.
+        self.assertIsNone(read['output'])
+        self.assertEqual(self.runner.compactions(report), 2)
+        self.assertEqual(self.runner.compactions({'auto_compaction': None}), 0)
+        self.assertIsNone(self.runner.compactions({}))
+
+    def test_a_long_task_that_never_compacted_is_pointed_out(self) -> None:
+        self.fake.write_text(FAKE_ENE.replace(
+            '"iterations":2', '"auto_compaction":null,"iterations":2'))
+        _, output = self.run_main('--only', 'compacted-decisions')
+        self.assertIn('1 never compacted', output)
+        self.assertEqual(self.results()['results'][0]['compactions'], 0)
+
     def test_solutions_pass_and_the_report_is_parsed(self) -> None:
         code, output = self.run_main()
         self.assertEqual(code, 0)

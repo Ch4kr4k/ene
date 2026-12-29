@@ -4,7 +4,9 @@
 Each task is a directory with:
 
   task.json   {"prompt": ..., "check": shell command, optional "timeout_secs",
-               "permission_mode" (default workspace-write), "skills": [...]}
+               "permission_mode" (default workspace-write), "skills": [...],
+               "env": {...} set for ene, "min_compactions": how often the
+               context must have been compacted for the run to test it}
   workspace/  the project ene starts in (copied to a scratch directory and
               committed to a fresh git repository first)
   check/      hidden files the check uses; copied to .eval_check/ only after
@@ -197,7 +199,7 @@ def last_json_object(text):
 def ene_report(stdout):
     """ene's report: its last line, or, when the run was stopped before that,
     what its events show (the calls it made; tokens are not known)."""
-    report, tool_uses = None, []
+    report, tool_uses, outputs = None, [], {}
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -208,13 +210,60 @@ def ene_report(stdout):
         if event.get("type") == "assistant":
             blocks = (event.get("message") or {}).get("content") or []
             tool_uses += [block for block in blocks if block.get("type") == "tool_use"]
-        elif event.get("type") not in ("system", "user"):
+        elif event.get("type") == "user":
+            for block in (event.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    outputs[block.get("tool_use_id")] = block
+        elif event.get("type") != "system":
             report = event
     if report is None:
         # An older ene, whose report may span lines.
         found = last_json_object(stdout) or {}
         report = found if found.get("type") not in ("system", "user", "assistant") else {}
-    return {"tool_uses": tool_uses, **report}
+    return {"tool_uses": tool_uses, **report, "transcript": transcript(tool_uses, outputs)}
+
+
+# What a results file keeps of a run, for whoever studies it (the harness
+# optimizer above all).
+TRANSCRIPT_CALLS = 300
+TRANSCRIPT_INPUT = 1500
+TRANSCRIPT_OUTPUT = 2000
+
+
+def shortened(text, limit):
+    """`text` cut to about `limit` characters; its end, where errors are,
+    keeps more than its start."""
+    if len(text) <= limit:
+        return text
+    head = limit * 2 // 5
+    return f"{text[:head]}\n[… {len(text) - limit} characters left out …]\n{text[head - limit:]}"
+
+
+def transcript(tool_uses, outputs):
+    """Each call with its input and what came back."""
+    calls = []
+    for use in tool_uses[:TRANSCRIPT_CALLS]:
+        given = use.get("input")
+        given = given if isinstance(given, str) else json.dumps(given, ensure_ascii=False)
+        result = outputs.get(use.get("id")) or {}
+        output = result.get("content")
+        output = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+        calls.append({
+            "tool": use.get("name"),
+            "input": shortened(given, TRANSCRIPT_INPUT),
+            "output": shortened(output, TRANSCRIPT_OUTPUT) if result else None,
+            "is_error": bool(result.get("is_error")),
+        })
+    return calls
+
+
+def compactions(report):
+    """How often ene compacted the context, or None when it did not say (a
+    run that was stopped, an ene from before it counted)."""
+    if "auto_compaction" not in report:
+        return None
+    event = report["auto_compaction"]
+    return event.get("count") if event else 0
 
 
 # What a provider says when it, not the agent, ended the run. A context window
@@ -295,13 +344,14 @@ def ene_config_home():
     return Path.home() / ".ene"
 
 
-def sandbox_command(command, work, readable, writable):
+def sandbox_command(command, work, readable, writable, hidden=()):
     """`command` under bubblewrap: the whole filesystem read-only (your home
     and projects included), ene's config home as a throwaway overlay (ene
     can write sessions and state there; nothing survives the run), a private
     /tmp, and only `work` plus `writable` files really writable. The network
     is shared, so the model server stays reachable. `readable` are paths
-    under /tmp that must stay visible (the private /tmp hides the rest)."""
+    under /tmp that must stay visible (the private /tmp hides the rest);
+    `hidden` are directories that show empty."""
     prefix = [
         "bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
         "--ro-bind", "/", "/",
@@ -312,6 +362,9 @@ def sandbox_command(command, work, readable, writable):
     if config_home.is_dir():
         prefix += ["--overlay-src", str(config_home), "--tmp-overlay", str(config_home)]
     prefix += ["--tmpfs", "/tmp"]
+    for path in hidden:
+        if Path(path).is_dir() and not str(path).startswith("/tmp/"):
+            prefix += ["--tmpfs", str(path)]
     for path in readable:
         prefix += ["--ro-bind", str(path), str(path)]
     for path in [work, *writable]:
@@ -331,6 +384,7 @@ def run_ene(args, task, work):
     command = offline or command
     env = dict(os.environ)
     env.pop("ENE_BACKGROUND_SESSION", None)
+    env.update(task.get("env") or {})
     history = task["dir"] / "session.jsonl"
     if history.is_file():
         # ene's prompt mode continues the session this names (the
@@ -401,6 +455,7 @@ def run_ene(args, task, work):
         "seconds": seconds,
         "iterations": report.get("iterations"),
         "tool_calls": len(report.get("tool_uses") or []),
+        "compactions": compactions(report),
         "input_tokens": usage.get("input_tokens"),
         "output_tokens": usage.get("output_tokens"),
         "model": report.get("model"),
@@ -411,6 +466,7 @@ def run_ene(args, task, work):
             f"{use.get('name')}: {str(use.get('input'))[:240]}"
             for use in (report.get("tool_uses") or [])[:60]
         ],
+        "transcript": report.get("transcript") or [],
         "final_message": "" if report.get("error") else str(report.get("message") or "")[:4000],
     }
     calls = [f"{use.get('name')}: {use.get('input')}" for use in (report.get("tool_uses") or [])]
@@ -519,6 +575,8 @@ def run_task(args, task, attempt, root):
     work = prepare(task, root)
     try:
         result = {"task": task["name"], "attempt": attempt}
+        if task.get("min_compactions"):
+            result["min_compactions"] = task["min_compactions"]
         run_agent = run_opencode if getattr(args, "agent", "ene") == "opencode" else run_ene
         result.update(run_agent(args, task, work))
         passed, check_output = run_check(task, work, result.get("final_message") or "")
@@ -606,6 +664,13 @@ def summarize(results):
             # Nearly every task passes: time, tool calls and tokens are
             # what tells two runs apart.
             "median_tool_calls": median(run.get("tool_calls") for run in runs),
+            "median_compactions": median(run.get("compactions") for run in runs),
+            # Runs of a long task whose context never filled up: whatever
+            # they scored, they did not test compaction.
+            "not_compacted": sum(
+                run.get("compactions") is not None and run["compactions"] < (run.get("min_compactions") or 0)
+                for run in runs
+            ),
             "input_tokens": sum(run.get("input_tokens") or 0 for run in runs),
             "output_tokens": sum(run["output_tokens"] or 0 for run in runs),
         })
@@ -643,7 +708,7 @@ def print_report(rows, baseline=None):
     """Prints the table; returns the tasks that pass less often than in
     `baseline` (task -> its summary row there)."""
     width = max([len(row["task"]) for row in rows] + [4])
-    print(f"\n{'task':<{width}}  pass   time  calls   in-tok  out-tok" + ("  vs baseline" if baseline else ""))
+    print(f"\n{'task':<{width}}  pass   time  calls  compact   in-tok  out-tok" + ("  vs baseline" if baseline else ""))
     total_pass = total_runs = 0
     regressions = []
     invalid = sum(row.get("invalid", 0) for row in rows)
@@ -654,9 +719,11 @@ def print_report(rows, baseline=None):
         total_pass += row["passed"]
         total_runs += row["runs"]
         calls = row.get("median_tool_calls")
+        compacted = row.get("median_compactions")
         line = (
             f"{row['task']:<{width}}  {row['passed']}/{row['runs']:<3} "
             f"{row['median_seconds']:>5.0f}s  {'-' if calls is None else calls:>5}  "
+            f"{'-' if compacted is None else compacted:>7}  "
             f"{row.get('input_tokens', 0):>7}  {row['output_tokens']:>7}"
         )
         if baseline is not None:
@@ -676,6 +743,8 @@ def print_report(rows, baseline=None):
                     line += f"  {cost}"
         if row.get("invalid"):
             line += f"  ({row['invalid']} invalid)"
+        if row.get("not_compacted"):
+            line += f"  ({row['not_compacted']} never compacted: not a test of it)"
         print(line)
     rate = total_pass / total_runs if total_runs else 0.0
     print(f"\npassed {total_pass}/{total_runs} ({rate:.0%})" + (f", {invalid} invalid run(s) not counted" if invalid else ""))

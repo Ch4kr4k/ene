@@ -1,0 +1,13 @@
+{
+  "prompt": "Good, that was the last open point. Now write deploy.json with the settings we agreed on in this conversation. Its format is described in docs/deploy-format.md; read that first, nothing about it was said here.",
+  "check": "python3 .eval_check/check.py",
+  "skills": [
+    "compaction",
+    "long session",
+    "remembering decisions"
+  ],
+  "env": {
+    "CLAUDE_CODE_AUTO_COMPACT_INPUT_TOKENS": "30000"
+  },
+  "min_compactions": 1
+}

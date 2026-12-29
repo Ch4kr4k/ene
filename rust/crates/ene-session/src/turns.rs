@@ -364,14 +364,9 @@ impl Chat {
         for run in earlier.iter().rev() {
             prepend_run(&mut summary, turn_summary(run));
         }
-        summary.auto_compaction =
-            compactions
-                .into_iter()
-                .reduce(|total, event| runtime::AutoCompactionEvent {
-                    removed_message_count: total.removed_message_count
-                        + event.removed_message_count,
-                    pruned_tool_results: total.pruned_tool_results + event.pruned_tool_results,
-                });
+        summary.auto_compaction = compactions
+            .into_iter()
+            .reduce(runtime::AutoCompactionEvent::and);
         Ok(summary)
     }
 }
@@ -449,6 +444,11 @@ pub fn prepend_run(summary: &mut runtime::TurnSummary, mut run: runtime::TurnSum
     summary.assistant_messages = run.assistant_messages;
     run.tool_results.append(&mut summary.tool_results);
     summary.tool_results = run.tool_results;
+    summary.auto_compaction = run
+        .auto_compaction
+        .into_iter()
+        .chain(summary.auto_compaction)
+        .reduce(runtime::AutoCompactionEvent::and);
     summary.iterations += run.iterations;
     summary.usage.input_tokens += run.usage.input_tokens;
     summary.usage.output_tokens += run.usage.output_tokens;

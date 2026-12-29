@@ -1,0 +1,14 @@
+{
+  "prompt": "Work out what is on the shelf after the last handover note (start with README.md). Read the notes one at a time, in order: they are prose, and later notes correct earlier ones. Write stock.json: {\"pumps\": n, \"filters\": n, \"valves\": n, \"gauges\": n, \"cancelled\": [names of the notes whose entry was cancelled, sorted]}.",
+  "check": "python3 .eval_check/check.py",
+  "skills": [
+    "compaction",
+    "long task",
+    "keeping state"
+  ],
+  "env": {
+    "CLAUDE_CODE_AUTO_COMPACT_INPUT_TOKENS": "30000"
+  },
+  "min_compactions": 1,
+  "timeout_secs": 1800
+}

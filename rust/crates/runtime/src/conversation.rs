@@ -116,9 +116,23 @@ pub struct TurnSummary {
 /// Details about automatic session compaction applied after a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoCompactionEvent {
+    /// Compactions this covers: one, or all of a turn's.
+    pub count: usize,
     pub removed_message_count: usize,
     /// Old tool results cleared before (or instead of) summarizing.
     pub pruned_tool_results: usize,
+}
+
+impl AutoCompactionEvent {
+    /// Both events as one.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            count: self.count + other.count,
+            removed_message_count: self.removed_message_count + other.removed_message_count,
+            pruned_tool_results: self.pruned_tool_results + other.pruned_tool_results,
+        }
+    }
 }
 
 /// A session with the client and tools that serve it.
@@ -302,6 +316,7 @@ pub fn auto_compact_session(
     if pruned > 0 && size(&pruned_session) <= target {
         *session = pruned_session;
         return Some(AutoCompactionEvent {
+            count: 1,
             removed_message_count: 0,
             pruned_tool_results: pruned,
         });
@@ -360,6 +375,7 @@ pub fn auto_compact_session(
     *session = result.compacted_session;
     keep_turn_request(session, turn_request);
     Some(AutoCompactionEvent {
+        count: 1,
         removed_message_count: result.removed_message_count,
         pruned_tool_results: 0,
     })

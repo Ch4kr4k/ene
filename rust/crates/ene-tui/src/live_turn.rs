@@ -206,7 +206,12 @@ impl LiveCli {
                 break;
             };
             earlier_results.push(final_assistant_text(&summary));
+            let compacted = summary.auto_compaction;
             summary = self.run_quiet_turn(&Chat::with_job_notices(&notices))?;
+            summary.auto_compaction = compacted
+                .into_iter()
+                .chain(summary.auto_compaction)
+                .reduce(runtime::AutoCompactionEvent::and);
         }
         Ok((summary, earlier_results))
     }
@@ -296,7 +301,9 @@ impl LiveCli {
             "model": self.model,
             "iterations": summary.iterations,
             "auto_compaction": summary.auto_compaction.map(|event| json!({
+                "count": event.count,
                 "removed_messages": event.removed_message_count,
+                "pruned_tool_results": event.pruned_tool_results,
                 "notice": auto_compaction_notice(&event),
             })),
             "tool_uses": collect_tool_uses(&summary),
