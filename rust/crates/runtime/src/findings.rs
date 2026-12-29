@@ -276,12 +276,23 @@ pub struct RecordOutcome {
     pub warning: Option<String>,
 }
 
-/// Validates the `confirmed`/`ruled_out` evidence rules for a would-be entry.
-fn check_status(project_root: &Path, status: FindingStatus, evidence: &str) -> Result<(), String> {
+/// Validates the `confirmed`/`ruled_out` rules for a would-be entry. The
+/// required-field gate for a confirmed finding (it needs both evidence and
+/// reproduction steps) is adapted from Strix's `_REQUIRED_FIELDS` (Apache-2.0),
+/// re-implemented here.
+fn check_status(
+    project_root: &Path,
+    status: FindingStatus,
+    evidence: &str,
+    steps: &str,
+) -> Result<(), String> {
     match status {
         FindingStatus::Confirmed => {
             if evidence.trim().is_empty() {
                 return Err("a confirmed finding needs evidence: a file inside the project, or saved command output".to_string());
+            }
+            if steps.trim().is_empty() {
+                return Err("a confirmed finding needs reproduction steps (the PoC): how to trigger it and what proves it".to_string());
             }
             check_evidence_path(project_root, evidence)
         }
@@ -364,7 +375,7 @@ pub fn record(
     let status = FindingStatus::parse(&require(&fields.status, "status")?)?;
     let evidence = fields.evidence.clone().unwrap_or_default();
     let steps = fields.steps.clone().unwrap_or_default();
-    check_status(project_root, status, &evidence)?;
+    check_status(project_root, status, &evidence, &steps)?;
 
     let id = finding_id(&target, &risk);
     let locked = lock(project_root)?;
@@ -431,7 +442,12 @@ pub fn update(
     if let Some(steps) = &fields.steps {
         updated.steps = steps.clone();
     }
-    check_status(project_root, updated.status, &updated.evidence)?;
+    check_status(
+        project_root,
+        updated.status,
+        &updated.evidence,
+        &updated.steps,
+    )?;
     updated.agent_id = agent_id.to_string();
     updated.updated = now();
     let warning = looks_like_secret(&updated.evidence);
@@ -522,7 +538,7 @@ pub fn summary(project_root: &Path, max_bytes: usize) -> Option<String> {
         by_status[FindingStatus::OpenGap as usize],
     );
     let mut recent: Vec<&Finding> = store.findings.iter().collect();
-    recent.sort_by(|a, b| b.updated.cmp(&a.updated));
+    recent.sort_by_key(|finding| std::cmp::Reverse(finding.updated));
     for finding in recent {
         let line = format!(
             "- {} [{}] {} — {}\n",

@@ -55,6 +55,17 @@ fn ruled_out_without_a_control_is_refused() {
 }
 
 #[test]
+fn confirmed_without_reproduction_steps_is_refused() {
+    let root = tmp();
+    std::fs::write(root.join("poc.txt"), "proof").expect("poc");
+    let mut without_steps = fields("/x", "idor", "confirmed", "poc.txt");
+    without_steps.steps = Some(String::new());
+    let err = record(&root, "a", &without_steps).unwrap_err();
+    assert!(err.contains("reproduction steps"), "{err}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn confirmed_evidence_inside_the_project_is_accepted() {
     let root = tmp();
     std::fs::write(

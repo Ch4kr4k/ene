@@ -12,7 +12,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "RecordFinding",
-            description: "Record a security finding for this engagement, shared with every agent of the project and kept across compaction and restarts. One entry per (target, risk): recording a pair that exists returns its id so you UpdateFinding instead of duplicating. status is lead, confirmed, ruled_out or open_gap. A confirmed finding needs evidence that is a file inside the project or saved command output; a ruled_out finding must name, in evidence, the control that blocks it. The code stamps the id, agent and timestamps. Do not paste secrets: reference the evidence file.",
+            description: "Record a security finding for this engagement, shared with every agent of the project and kept across compaction and restarts. One entry per (target, risk): recording a pair that exists returns its id so you UpdateFinding instead of duplicating. status is lead, confirmed, ruled_out or open_gap. A confirmed finding needs both evidence (a file inside the project or saved command output) and reproduction steps (the PoC); a ruled_out finding must name, in evidence, the control that blocks it. The code stamps the id, agent and timestamps. Do not paste secrets: reference the evidence file.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -114,7 +114,7 @@ fn record(input: &Value) -> Result<String, String> {
         "message": message,
         "warning": outcome.warning,
     }))
-    .unwrap_or_else(|_| message))
+    .unwrap_or(message))
 }
 
 fn update(input: &Value) -> Result<String, String> {
