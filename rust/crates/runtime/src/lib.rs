@@ -5,6 +5,7 @@
 //! that drives interactive and one-shot turns.
 
 pub mod agent_limiter;
+pub mod anthropic_oauth;
 mod approval_tokens;
 pub mod askpass;
 pub mod atomic_file;
