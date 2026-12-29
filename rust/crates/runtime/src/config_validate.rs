@@ -353,7 +353,16 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
         name: "theme",
         expected: FieldType::String,
     },
+    FieldSpec {
+        name: "agents",
+        expected: FieldType::Object,
+    },
 ];
+
+const AGENTS_FIELDS: &[FieldSpec] = &[FieldSpec {
+    name: "maxParallel",
+    expected: FieldType::Number,
+}];
 
 const HOOKS_FIELDS: &[FieldSpec] = &[
     FieldSpec {
@@ -782,6 +791,29 @@ pub fn validate_config_file(
             &path_display,
         ));
     }
+    if let Some(agents) = object.get("agents").and_then(JsonValue::as_object) {
+        result.merge(validate_object_keys(
+            agents,
+            AGENTS_FIELDS,
+            "agents",
+            source,
+            &path_display,
+        ));
+        // maxParallel is a number (checked above); also bound it to 1..=64.
+        if let Some(value) = agents.get("maxParallel").and_then(JsonValue::as_i64) {
+            if !(1..=64).contains(&value) {
+                result.errors.push(ConfigDiagnostic {
+                    path: path_display.clone(),
+                    field: "agents.maxParallel".to_string(),
+                    line: find_key_line(source, "maxParallel"),
+                    kind: DiagnosticKind::WrongType {
+                        expected: "an integer from 1 to 64",
+                        got: "a value out of that range",
+                    },
+                });
+            }
+        }
+    }
 
     result
 }
@@ -839,6 +871,39 @@ mod tests {
             result.warnings[0].kind,
             DiagnosticKind::UnknownKey { .. }
         ));
+    }
+
+    #[test]
+    fn agents_max_parallel_out_of_range_is_rejected() {
+        for bad in ["0", "65", "100"] {
+            let source = format!(r#"{{"agents": {{"maxParallel": {bad}}}}}"#);
+            let parsed = JsonValue::parse(&source).expect("valid json");
+            let object = parsed.as_object().expect("object");
+            let result = validate_config_file(object, &source, &test_path());
+            assert_eq!(result.errors.len(), 1, "value {bad}");
+            assert_eq!(result.errors[0].field, "agents.maxParallel");
+        }
+    }
+
+    #[test]
+    fn agents_max_parallel_wrong_type_is_rejected() {
+        let source = r#"{"agents": {"maxParallel": "six"}}"#;
+        let parsed = JsonValue::parse(source).expect("valid json");
+        let object = parsed.as_object().expect("object");
+        let result = validate_config_file(object, source, &test_path());
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.errors[0].field, "agents.maxParallel");
+    }
+
+    #[test]
+    fn agents_max_parallel_in_range_is_accepted() {
+        for ok in ["1", "6", "64"] {
+            let source = format!(r#"{{"agents": {{"maxParallel": {ok}}}}}"#);
+            let parsed = JsonValue::parse(&source).expect("valid json");
+            let object = parsed.as_object().expect("object");
+            let result = validate_config_file(object, &source, &test_path());
+            assert!(result.errors.is_empty(), "value {ok}: {:?}", result.errors);
+        }
     }
 
     #[test]

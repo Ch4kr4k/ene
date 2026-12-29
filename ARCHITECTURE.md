@@ -105,6 +105,16 @@ turn on the agent's id, with only that agent's tools and a cap of 32 model
 calls. The design and the phase plan are in
 [`docs/infinity-engine.md`](docs/infinity-engine.md).
 
+A process-wide limiter (`runtime::agent_limiter`) caps how many sub-agents run
+at once — workflow, background, foreground and `ExecuteCode` agents share one
+counting semaphore sized by `agents.maxParallel` (default 6, 1–64; a project
+file may only lower it). Each agent takes an RAII `Permit` before it runs, so a
+success, error, abort or panic frees the slot; extra agents queue. A parent
+that blocks waiting on its own child calls `agent_limiter::relax`, which gives
+the parent's permit back for the wait so the child can get a slot (no deadlock
+at `maxParallel = 1`). `build_runtime_config` keeps the limiter in step with
+the loaded setting.
+
 ## Lifecycle of one REPL request
 
 ```text

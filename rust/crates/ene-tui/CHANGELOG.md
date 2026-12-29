@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 30 December 2026
+
+**New**
+
+- `"agents": { "maxParallel": N }` in settings.json caps how many sub-agents run at once across the whole process — workflow, background, foreground and `ExecuteCode` agents share the one limit (default 6, range 1–64). Extra agents wait in a queue instead of failing; stopping a queued agent removes it. A project or local settings file may lower your value but never raise it. `/workflows` and `/tasks` show the running and queued counts.
+
 ### 27 December 2026
 
 **You may need to change something**

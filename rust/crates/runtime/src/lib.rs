@@ -4,6 +4,7 @@
 //! MCP plumbing, tool-facing file operations, and the core conversation loop
 //! that drives interactive and one-shot turns.
 
+pub mod agent_limiter;
 mod approval_tokens;
 pub mod askpass;
 pub mod atomic_file;

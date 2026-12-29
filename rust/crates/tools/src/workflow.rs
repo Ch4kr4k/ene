@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use runtime::{HookAbortSignal, PermissionMode};
@@ -19,8 +19,6 @@ use serde_json::{json, Value};
 use super::code_exec::{self, Script};
 use super::{AgentInput, ToolSpec};
 
-/// Agents of one workflow that run at the same time; the rest wait.
-const MAX_PARALLEL: usize = 6;
 /// Agents one workflow may start, so a loop cannot run on for ever.
 const MAX_AGENTS: usize = 500;
 const MAX_CALLS: usize = 5_000;
@@ -115,8 +113,6 @@ struct Active {
     folder: PathBuf,
     /// Results of the runs before this one, by agent call.
     kept: Mutex<HashMap<String, VecDeque<Value>>>,
-    slots: Mutex<usize>,
-    freed: Condvar,
 }
 
 static ACTIVE: Mutex<BTreeMap<String, Arc<Active>>> = Mutex::new(BTreeMap::new());
@@ -296,8 +292,6 @@ fn launch(mut run: Run, folder: PathBuf) -> Result<(), String> {
         abort: HookAbortSignal::new(),
         kept: Mutex::new(read_journal(&folder.join("journal.jsonl"))),
         folder,
-        slots: Mutex::new(MAX_PARALLEL),
-        freed: Condvar::new(),
     });
     active.save();
     lock(&ACTIVE).insert(id.clone(), Arc::clone(&active));
@@ -458,9 +452,17 @@ impl Active {
         if let Some(result) = kept {
             return Ok(result.as_str().unwrap_or_default().to_string());
         }
-        let result = match self.wait_for_slot() {
-            Ok(_slot) => self.run_agent(row, label, call),
-            Err(error) => Err(error),
+        // The run acquires a process-wide slot inside `run_agent`; set a
+        // cancel so a queued agent leaves the queue if the workflow is
+        // stopped while it waits.
+        let _cancel = runtime::agent_limiter::set_thread_cancel({
+            let abort = self.abort.clone();
+            Box::new(move || abort.is_aborted())
+        });
+        let result = if self.abort.is_aborted() {
+            Err("the workflow was stopped".to_string())
+        } else {
+            self.run_agent(row, label, call)
         };
         self.update(row, |agent| {
             agent.seconds = agent.since.map_or(0, |since| since.elapsed().as_secs());
@@ -515,34 +517,6 @@ impl Active {
             .append(true)
             .open(self.folder.join("journal.jsonl"))
             .and_then(|mut file| file.write_all(line.as_bytes()));
-    }
-
-    fn wait_for_slot(&self) -> Result<Slot<'_>, String> {
-        let mut free = lock(&self.slots);
-        while *free == 0 {
-            if self.abort.is_aborted() {
-                break;
-            }
-            free = self
-                .freed
-                .wait_timeout(free, Duration::from_millis(200))
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        if self.abort.is_aborted() {
-            return Err("the workflow was stopped".to_string());
-        }
-        *free -= 1;
-        Ok(Slot(self))
-    }
-}
-
-struct Slot<'a>(&'a Active);
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        *lock(&self.0.slots) += 1;
-        self.0.freed.notify_one();
     }
 }
 

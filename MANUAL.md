@@ -1307,6 +1307,15 @@ runtime: interactive REPL turns, one-shot prompts (`ene -p "…"`,
 ene --permission-mode workspace-write -p "review src/ in parallel, one thread per module"
 ```
 
+**Parallel limit.** At most `agents.maxParallel` sub-agents run at once across
+the whole process — workflow, background, foreground and `ExecuteCode` agents
+share the one limit (default 6, range 1–64). Set it in `~/.ene/settings.json`:
+`"agents": { "maxParallel": 8 }`. Extra agents wait in a queue rather than
+failing, and stopping a queued one removes it from the queue. A project or
+local `settings.json` may lower your value but never raise it, so a cloned
+repo cannot spend more of your quota. `/workflows` and `/tasks` show how many
+agents are running and how many are queued.
+
 **In the REPL**, a turn looks as usual, with a few differences:
 
 - Child threads' replies and tool calls are labelled `[#1]`, `[#2]`, and

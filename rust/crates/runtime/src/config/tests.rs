@@ -65,6 +65,76 @@ fn untrusted_project_config_only_applies_presentation_keys() {
 }
 
 #[test]
+fn the_agent_limit_defaults_to_six_and_honors_the_user_value() {
+    let root = temp_dir();
+    let home = root.join(".ene");
+    fs::create_dir_all(&home).expect("home dir");
+    // No setting falls back to the default of 6.
+    let loaded = ConfigLoader::new(&root, &home).load().expect("load");
+    assert_eq!(loaded.feature_config().agents_max_parallel(), 6);
+    for n in [1usize, 6, 64] {
+        fs::write(
+            home.join("settings.json"),
+            format!(r#"{{"agents":{{"maxParallel":{n}}}}}"#),
+        )
+        .expect("user settings");
+        let loaded = ConfigLoader::new(&root, &home).load().expect("load");
+        assert_eq!(
+            loaded.feature_config().agents_max_parallel(),
+            n,
+            "user set {n}"
+        );
+    }
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn a_project_may_lower_the_agent_limit_but_never_raise_it() {
+    let root = temp_dir();
+    let cwd = root.join("project");
+    let home = root.join("home").join(".ene");
+    fs::create_dir_all(cwd.join(".ene")).expect("project dir");
+    fs::create_dir_all(&home).expect("home dir");
+    fs::write(
+        home.join("settings.json"),
+        r#"{"agents":{"maxParallel":4}}"#,
+    )
+    .expect("user");
+
+    // A trusted project raising it is capped to the user's value.
+    fs::write(
+        cwd.join(".ene").join("settings.json"),
+        r#"{"agents":{"maxParallel":32}}"#,
+    )
+    .expect("project");
+    let loaded = trusting(ConfigLoader::new(&cwd, &home))
+        .load()
+        .expect("load");
+    assert_eq!(
+        loaded.feature_config().agents_max_parallel(),
+        4,
+        "a cloned repo cannot raise the limit"
+    );
+
+    // Lowering is allowed.
+    fs::write(
+        cwd.join(".ene").join("settings.json"),
+        r#"{"agents":{"maxParallel":2}}"#,
+    )
+    .expect("project");
+    let loaded = trusting(ConfigLoader::new(&cwd, &home))
+        .load()
+        .expect("load");
+    assert_eq!(
+        loaded.feature_config().agents_max_parallel(),
+        2,
+        "a project may lower it"
+    );
+
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn approval_pins_the_content_that_was_shown() {
     let root = temp_dir();
     let cwd = root.join("project");

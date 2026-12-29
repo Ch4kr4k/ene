@@ -580,12 +580,19 @@ pub(crate) fn run_task_list(_input: Value) -> Result<String, String> {
             })
         })
         .collect();
+    let limiter = runtime::agent_limiter::global_agent_limiter();
+    let (running, queued) = limiter.counts();
     to_pretty_json(json!({
         "count": tasks.len() + background.len(),
         "tasks": tasks,
         "background": background,
         "agents": agents,
         "workflows": workflows,
+        "agent_slots": {
+            "running": running,
+            "queued": queued,
+            "max_parallel": limiter.capacity(),
+        },
     }))
 }
 

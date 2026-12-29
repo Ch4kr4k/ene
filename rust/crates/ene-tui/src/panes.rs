@@ -485,6 +485,12 @@ fn list_workflows() {
         println!("No workflows yet. Ask for one (\"review every module with a workflow\").");
     } else {
         println!("Workflows  (/workflows view|stop|resume <id>)");
+        let limiter = runtime::agent_limiter::global_agent_limiter();
+        let (running, queued) = limiter.counts();
+        println!(
+            "  agents: {running} running, {queued} queued (max {})",
+            limiter.capacity()
+        );
         for run in runs.iter().take(20) {
             println!(
                 "  {:<10} {:<8} {:>6}  {} agents  {}",

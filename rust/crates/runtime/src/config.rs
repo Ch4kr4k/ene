@@ -222,11 +222,50 @@ pub struct RuntimeFeatureConfig {
     /// `disableSkillShellExecution`: skills' inline `` !`command` `` lines
     /// are left as text instead of being run.
     skill_shell_disabled: bool,
+    /// `agents.maxParallel`: how many sub-agents run at once (1..=64,
+    /// default 6). A project or local file may lower the user's value, never
+    /// raise it, so a cloned repo cannot spend more of the user's quota.
+    agents_max_parallel: usize,
 }
 
 /// Settings that a user's own `~/.ene/settings.json` turns on for every
 /// project: a project's `.ene/settings.json` cannot turn them back off.
 const USER_WINS_FLAGS: &[&str] = &["disableAllHooks", "disableSkillShellExecution"];
+
+/// Reads a valid `agents.maxParallel` (an integer in 1..=64) from a settings
+/// object, if present and in range.
+fn read_agents_max_parallel(object: &BTreeMap<String, JsonValue>) -> Option<usize> {
+    let value = object
+        .get("agents")?
+        .as_object()?
+        .get("maxParallel")?
+        .as_i64()?;
+    let (lo, hi) = (
+        crate::agent_limiter::MIN_MAX_PARALLEL as i64,
+        crate::agent_limiter::MAX_MAX_PARALLEL as i64,
+    );
+    (lo..=hi).contains(&value).then_some(value as usize)
+}
+
+/// The effective `agents.maxParallel`. The ceiling is the user's own setting
+/// (or the default): a project or local file may lower it, never raise it.
+fn parse_agents_max_parallel(
+    merged: &BTreeMap<String, JsonValue>,
+    entries: &[ConfigEntry],
+) -> usize {
+    let ceiling = entries
+        .iter()
+        .filter(|entry| entry.source == ConfigSource::User)
+        .filter_map(|entry| match read_optional_json_object(&entry.path) {
+            Ok(OptionalConfigFile::Loaded(parsed)) => read_agents_max_parallel(&parsed.object),
+            _ => None,
+        })
+        .last()
+        .unwrap_or(crate::agent_limiter::DEFAULT_MAX_PARALLEL);
+    let requested =
+        read_agents_max_parallel(merged).unwrap_or(crate::agent_limiter::DEFAULT_MAX_PARALLEL);
+    requested.min(ceiling)
+}
 
 /// Applies [`USER_WINS_FLAGS`]: a flag set to `true` in a user-level file
 /// stays `true` in the merged settings whatever later files say.
@@ -1163,7 +1202,11 @@ fn build_runtime_config(
         api_timeout: parse_optional_api_timeout_config(&merged_value)?,
         rules_import: parse_optional_rules_import(&merged_value)?,
         provider: parse_optional_provider_config(&merged_value)?,
+        agents_max_parallel: parse_agents_max_parallel(&merged, &loaded_entries),
     };
+
+    // Keep the process-wide sub-agent limiter in step with the loaded setting.
+    crate::agent_limiter::configure_global(feature_config.agents_max_parallel());
 
     Ok(RuntimeConfig {
         merged,
@@ -1312,6 +1355,17 @@ impl RuntimeFeatureConfig {
     #[must_use]
     pub fn skill_shell_disabled(&self) -> bool {
         self.skill_shell_disabled
+    }
+
+    /// `agents.maxParallel`: the process-wide sub-agent limit (1..=64,
+    /// default 6). A project or local file cannot raise the user's value.
+    #[must_use]
+    pub fn agents_max_parallel(&self) -> usize {
+        if self.agents_max_parallel == 0 {
+            crate::agent_limiter::DEFAULT_MAX_PARALLEL
+        } else {
+            self.agents_max_parallel
+        }
     }
 
     #[must_use]

@@ -142,9 +142,23 @@ pub(crate) fn execute_agent_foreground_with(
 ) -> Result<serde_json::Value, String> {
     let mut outcome: Option<Result<String, String>> = None;
     let manifest = execute_agent_with_spawn(input, |job| {
-        started(&job.manifest.agent_id);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)))
-            .unwrap_or_else(|_| Err(String::from("sub-agent panicked")));
+        // One process-wide slot per running agent. `relax` gives back the
+        // caller's slot (if it holds one) while this child runs, so a parent
+        // waiting on its child never holds the slot the child needs.
+        let result = runtime::agent_limiter::relax(|| {
+            let stop = local_tools::agents::stop_signal(&job.manifest.agent_id);
+            let check = || stop.is_aborted();
+            let _permit = match runtime::agent_limiter::global_agent_limiter().acquire(Some(&check))
+            {
+                Ok(permit) => permit,
+                Err(runtime::agent_limiter::Cancelled) => {
+                    return Err(String::from("the sub-agent was stopped before it started"));
+                }
+            };
+            started(&job.manifest.agent_id);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)))
+                .unwrap_or_else(|_| Err(String::from("sub-agent panicked")))
+        });
         if let Err(error) = &result {
             let _ =
                 persist_agent_terminal_state(&job.manifest, "failed", None, Some(error.clone()));
@@ -392,8 +406,31 @@ pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
     std::thread::Builder::new()
         .name(thread_name)
         .spawn(move || {
+            // Take a process-wide slot; a queued background agent that is
+            // stopped leaves the queue here instead of running.
+            let stop = local_tools::agents::stop_signal(&job.manifest.agent_id);
+            let check = || stop.is_aborted();
+            let permit = match runtime::agent_limiter::global_agent_limiter().acquire(Some(&check))
+            {
+                Ok(permit) => permit,
+                Err(runtime::agent_limiter::Cancelled) => {
+                    let manifest = &job.manifest;
+                    let _ = persist_agent_terminal_state(
+                        manifest,
+                        "stopped",
+                        None,
+                        Some(String::from("stopped before it started")),
+                    );
+                    runtime::global_background_jobs().push_notice(format!(
+                        "Background agent {} ({}) was stopped before it started.",
+                        manifest.agent_id, manifest.description
+                    ));
+                    return;
+                }
+            };
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)));
+            drop(permit);
             let manifest = &job.manifest;
             let notice = match result {
                 Ok(Ok(text)) => format!(
