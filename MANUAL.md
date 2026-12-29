@@ -92,13 +92,16 @@ and `llama-gpu-switch status` shows which one is running.
 ene                               # interactive REPL in the current directory
 ene "explain src/main.rs"         # one-shot prompt, then exit
 ene --resume latest               # continue the last session here
+ene --continue                    # the same (also -c)
+ene -p "and the tests?" --continue  # one more prompt in that session, then exit
 ene -C ../other-project           # run against another directory
 ```
 
 `ene --resume [latest|<session-id>]` reopens that session in the REPL (with
 slash commands after it, as in `ene --resume latest /status`, it runs them
 and exits instead). On `/exit`, ene prints the `ene --resume <id>` line for
-the session you just left. A new REPL in a folder with a session from the last
+the session you just left. With `-p`, `--resume <session-id>` and `--continue`
+run the prompt in that session and print only the answer. A new REPL in a folder with a session from the last
 three days names it under the banner (its first request and age, and whether
 it stopped mid-turn) with the `/resume` line that continues it: a task started
 over with "continue from the folder" loses what the earlier session knew.

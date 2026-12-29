@@ -1176,6 +1176,7 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
             base_commit,
             reasoning_effort,
             allow_broad_cwd,
+            resume,
         } => {
             enforce_broad_cwd_policy(allow_broad_cwd, output_format)?;
             run_stale_base_preflight(base_commit.as_deref());
@@ -1197,6 +1198,9 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
             // A background session (`/background`) continues a saved one.
             if let Ok(session) = env::var(background::SESSION_ENV) {
                 cli.resume_session(Some(session))?;
+            } else if let Some(session) = resume {
+                // Nothing is shown of it: stdout is the answer's.
+                cli.continue_session(&session)?;
             }
             cli.session_started_if_new();
             let result = cli.run_turn_with_output(

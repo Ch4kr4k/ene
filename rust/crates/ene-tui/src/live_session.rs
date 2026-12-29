@@ -345,8 +345,29 @@ impl LiveCli {
             return Ok(false);
         };
 
+        let message_count = self.continue_session(&session_ref)?;
+        let messages = &self.runtime.session().messages;
+        prompt_images::restore(messages.iter().flat_map(|message| &message.blocks));
+        crate::live_engine::show_conversation(messages);
+        println!(
+            "{}",
+            format_resume_report(
+                &self.session.path.display().to_string(),
+                message_count,
+                self.runtime.usage().turns(),
+            )
+        );
+        Ok(true)
+    }
+
+    /// Goes on in the saved session `session_ref` names, printing nothing.
+    /// Returns how many messages it had when it was saved.
+    pub(crate) fn continue_session(
+        &mut self,
+        session_ref: &str,
+    ) -> Result<usize, Box<dyn std::error::Error>> {
         let (handle, session) =
-            load_session_reference_excluding(&session_ref, Some(&self.session.id))?;
+            load_session_reference_excluding(session_ref, Some(&self.session.id))?;
         let message_count = session.messages.len();
         let session_id = session.session_id.clone();
         let runtime = build_runtime(
@@ -365,18 +386,7 @@ impl LiveCli {
         };
         self.session_started("resume");
         self.recover_inflight()?;
-        let messages = &self.runtime.session().messages;
-        prompt_images::restore(messages.iter().flat_map(|message| &message.blocks));
-        crate::live_engine::show_conversation(messages);
-        println!(
-            "{}",
-            format_resume_report(
-                &self.session.path.display().to_string(),
-                message_count,
-                self.runtime.usage().turns(),
-            )
-        );
-        Ok(true)
+        Ok(message_count)
     }
 
     pub(crate) fn export_session(

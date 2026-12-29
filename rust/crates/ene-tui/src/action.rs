@@ -89,6 +89,8 @@ pub enum CliAction {
         base_commit: Option<String>,
         reasoning_effort: Option<String>,
         allow_broad_cwd: bool,
+        /// `-p … --resume [session]`: the saved session it continues.
+        resume: Option<String>,
     },
     /// A [`Self::Prompt`] held to limits (`--max-turns`, …).
     Limited {

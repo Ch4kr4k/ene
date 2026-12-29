@@ -307,6 +307,11 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
                 wants_help = true;
                 index += 1;
             }
+            "--continue" | "-c" if rest.is_empty() => {
+                rest.push("--resume".to_string());
+                rest.push(LATEST_SESSION_REFERENCE.to_string());
+                index += 1;
+            }
             flag if rest.is_empty() && flag.starts_with("--resume=") => {
                 rest.push("--resume".to_string());
                 rest.push(flag[9..].to_string());
@@ -418,6 +423,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
 
     // #755: -p consumed exactly one token; dispatch now that all flags are parsed
     if let Some(prompt) = short_p_prompt {
+        let resume = prompt_resume_target(&rest)?;
         return Ok(CliAction::Prompt {
             prompt,
             model: resolve_model_alias_with_config(&model),
@@ -428,6 +434,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
             base_commit,
             reasoning_effort,
             allow_broad_cwd,
+            resume,
         });
     }
 
@@ -443,6 +450,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
             base_commit,
             reasoning_effort: reasoning_effort.clone(),
             allow_broad_cwd,
+            resume: None,
         });
     }
 
@@ -472,6 +480,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
                     base_commit,
                     reasoning_effort,
                     allow_broad_cwd,
+                    resume: None,
                 });
             }
             if compact {
@@ -754,6 +763,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
                     base_commit,
                     reasoning_effort: reasoning_effort.clone(),
                     allow_broad_cwd,
+                    resume: None,
                 }),
                 SkillSlashDispatch::Local => Ok(CliAction::Skills {
                     args,
@@ -891,6 +901,7 @@ Usage: ene prompt <text>  or  echo '<text>' | ene prompt".to_string());
                 base_commit: base_commit.clone(),
                 reasoning_effort: reasoning_effort.clone(),
                 allow_broad_cwd,
+                resume: None,
             })
         }
         other if other.starts_with('/') => parse_direct_slash_cli_action(
@@ -952,6 +963,7 @@ Usage: ene prompt <text>  or  echo '<text>' | ene prompt".to_string());
                 base_commit,
                 reasoning_effort: reasoning_effort.clone(),
                 allow_broad_cwd,
+                resume: None,
             })
         }
     }
@@ -1020,6 +1032,7 @@ const CLI_OPTION_SUGGESTIONS: &[&str] = &[
     "--allowedTools",
     "--allowed-tools",
     "--resume",
+    "--continue",
     "--acp",
     "-acp",
     "--web",
@@ -1287,6 +1300,7 @@ fn parse_direct_slash_cli_action(
                     base_commit,
                     reasoning_effort: reasoning_effort.clone(),
                     allow_broad_cwd,
+                    resume: None,
                 }),
                 SkillSlashDispatch::Local => Ok(CliAction::Skills {
                     args,
@@ -1472,6 +1486,22 @@ fn parse_permission_mode_arg(value: &str) -> Result<PermissionMode, String> {
             )
         })
         .map(permission_mode_from_label)
+}
+
+/// The session `-p` continues: `rest` is what its other arguments left
+/// (`--resume [session]`, or `--continue` turned into that).
+fn prompt_resume_target(rest: &[String]) -> Result<Option<String>, String> {
+    match rest {
+        [flag] if flag == "--resume" => Ok(Some(LATEST_SESSION_REFERENCE.to_string())),
+        [flag, session] if flag == "--resume" && !looks_like_slash_command_token(session) => {
+            Ok(Some(session.clone()))
+        }
+        [flag, extra @ ..] if flag == "--resume" => Err(format!(
+            "invalid_resume_argument: `{}` cannot be combined with -p.\nUsage: ene -p <text> --resume <session-id|latest>",
+            extra.last().map_or("", String::as_str)
+        )),
+        _ => Ok(None),
+    }
 }
 
 fn parse_resume_args(

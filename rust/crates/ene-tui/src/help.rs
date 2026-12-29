@@ -52,7 +52,7 @@ pub fn render_help_topic(topic: LocalHelpTopic) -> String {
   Related          ene status · ROADMAP #139 (this worker-concept contract)"
             .to_string(),
         LocalHelpTopic::Resume => format!(
-            "Resume\n  Usage            ene resume [session-path|session-id|{LATEST_SESSION_REFERENCE}] [/slash-command ...] [--output-format <format>]\n  Alias            ene --resume [session-path|session-id|{LATEST_SESSION_REFERENCE}]\n  Purpose          restore or inspect a saved session without starting a new provider turn\n  Output           session restore or resume-safe command output; missing sessions return session_not_found\n  Formats          text (default), json\n  Related          /resume · /session list · ene --resume {LATEST_SESSION_REFERENCE} /status"
+            "Resume\n  Usage            ene resume [session-path|session-id|{LATEST_SESSION_REFERENCE}] [/slash-command ...] [--output-format <format>]\n  Alias            ene --resume [session-path|session-id|{LATEST_SESSION_REFERENCE}]\n  One prompt       ene -p <text> --resume [session] · ene -p <text> --continue (the latest)\n  Purpose          restore or inspect a saved session without starting a new provider turn\n  Output           session restore or resume-safe command output; missing sessions return session_not_found\n  Formats          text (default), json\n  Related          /resume · /session list · ene --resume {LATEST_SESSION_REFERENCE} /status"
         ),
         LocalHelpTopic::Session => "Session
   Usage            ene session --help [--output-format <format>]

@@ -131,6 +131,7 @@ fn parses_prompt_subcommand() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -159,6 +160,7 @@ fn parses_bare_prompt_and_json_output_flag() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -182,6 +184,7 @@ fn parses_dash_prefixed_prompt_text_434() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 
@@ -198,6 +201,7 @@ fn parses_dash_prefixed_prompt_text_434() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 
@@ -214,6 +218,7 @@ fn parses_dash_prefixed_prompt_text_434() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 
@@ -253,6 +258,7 @@ fn parses_compact_flag_for_prompt_mode() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
     assert_eq!(
@@ -268,6 +274,7 @@ fn parses_compact_flag_for_prompt_mode() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -312,6 +319,7 @@ fn resolves_model_aliases_in_args() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -430,6 +438,7 @@ fn dangerously_skip_permissions_flag_applies_to_prompt_subcommand() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -638,6 +647,7 @@ fn login_and_logout_subcommands_point_to_the_repl_commands() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
     assert_eq!(
@@ -1383,6 +1393,7 @@ fn multi_word_prompt_still_uses_shorthand_prompt_mode() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -1454,6 +1465,7 @@ fn parses_direct_agents_mcp_and_skills_slash_commands() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
     assert_eq!(
@@ -1481,6 +1493,7 @@ fn parses_direct_agents_mcp_and_skills_slash_commands() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
     assert_eq!(
@@ -1616,6 +1629,7 @@ fn multi_word_prompt_still_bypasses_subcommand_typo_guard() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -1636,6 +1650,7 @@ fn prompt_subcommand_allows_literal_typo_word() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -1666,6 +1681,7 @@ fn punctuation_bearing_single_token_still_dispatches_to_prompt() {
             base_commit: None,
             reasoning_effort: None,
             allow_broad_cwd: false,
+            resume: None,
         }
     );
 }
@@ -1867,4 +1883,32 @@ fn web_flag_and_subcommand_parse_their_options() {
         parse_args(&args(&["--run-due-tasks"])).expect("timer flag parses"),
         CliAction::RunDueTasks
     );
+}
+
+#[test]
+fn a_prompt_can_continue_a_saved_session() {
+    let _clean = CleanConfig::enter();
+    let _guard = env_lock();
+    let resumed = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        match parse_args(&args) {
+            Ok(CliAction::Prompt { prompt, resume, .. }) => {
+                assert_eq!(prompt, "go on");
+                Ok(resume)
+            }
+            Ok(other) => panic!("expected a prompt, got {other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    let named = Ok(Some("session-1".to_string()));
+    let latest = Ok(Some("latest".to_string()));
+    assert_eq!(resumed(&["-p", "go on"]), Ok(None));
+    assert_eq!(resumed(&["-p", "go on", "--resume", "session-1"]), named);
+    assert_eq!(resumed(&["--resume", "session-1", "-p", "go on"]), named);
+    assert_eq!(resumed(&["--resume=session-1", "-p", "go on"]), named);
+    assert_eq!(resumed(&["-p", "go on", "--resume"]), latest);
+    assert_eq!(resumed(&["--continue", "-p", "go on"]), latest);
+    assert_eq!(resumed(&["-p", "go on", "-c", "--model", "opus"]), latest);
+    // A slash command runs on the session instead of a prompt: not both.
+    assert!(resumed(&["-p", "go on", "--resume", "latest", "/status"]).is_err());
 }

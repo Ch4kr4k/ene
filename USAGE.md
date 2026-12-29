@@ -576,6 +576,8 @@ REPL turns are persisted under `.ene/sessions/` in the current workspace.
 cd rust
 ./target/debug/ene --resume latest
 ./target/debug/ene --resume latest /status /diff
+./target/debug/ene -p "and the tests?" --continue      # one prompt in the last session
+./target/debug/ene -p "go on" --resume <session-id>     # or in a named one
 ```
 
 Useful interactive commands include `/help`, `/status`, `/cost`, `/config`, `/session`, `/model`, `/permissions`, and `/export`. File changes made during a session can be reverted with `/undo` and `/rewind [n]` (checkpoints in a private shadow git repo under `~/.ene/checkpoints/`; disable with `ENE_SNAPSHOTS=0`).
