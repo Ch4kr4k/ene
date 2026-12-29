@@ -1,0 +1,13 @@
+[package]
+name = "sarif"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Map security findings to the SARIF 2.1.0 schema (GitHub code-scanning / ASPM)."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true

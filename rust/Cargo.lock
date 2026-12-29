@@ -3911,6 +3911,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sarif"
+version = "0.1.3"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
