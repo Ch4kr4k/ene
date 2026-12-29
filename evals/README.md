@@ -128,9 +128,12 @@ scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
 1. The suite runs with the starting harness (none, or `--start DIR`): the
    baseline and current best.
 2. Each round an engineer, ene itself with `--engineer-model`, in a
-   sandboxed workspace, reads the hook protocol, the failed runs (prompt,
-   tool calls, final answer, check output), the earlier rounds and the
-   best harness, and writes a candidate into `candidate/`.
+   sandboxed workspace, reads the hook protocol, the failed runs, every run
+   with the best harness (each call with its output), the earlier rounds'
+   candidates with their runs and verdicts, and the best harness, and writes
+   a candidate into `candidate/`. The holdout and final tasks are left out
+   of all of it, the counts in `HISTORY.md` included; `evals/` itself shows
+   empty in its sandbox.
 3. The candidate is rejected if it has no hook, is over 200 KB, names a
    task, `.eval_check`, `evals/tasks` or `solution/`, or a hook fails,
    hangs, prints non-JSON or answers outside the hook contract (a `hint`
@@ -145,10 +148,17 @@ scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
    at most one time in four, and it does not lose on the holdout tasks, whose
    failures the engineer never sees. Without `--holdout` a quarter of the
    tasks is held out (`--holdout-share`; none in a suite under 8 tasks).
+5. The holdout judges every round, so a harness slowly comes to fit it too.
+   The final tasks (`--final`, else 15% of the suite, `--final-share`; none
+   in a suite under 8 tasks) take no part in the rounds: after the last one
+   the winner and the starting harness run on them once. The result is
+   `final_check` in `report.json` and decides nothing. If you choose
+   between harnesses by it, it is one more holdout: pick other tasks next.
 
 Output in `evals/optimize/<time>/` (git-ignored): `baseline.json`,
 `round-N/` (engineer workspace with its reply, frozen candidate,
-`results.json`, `best-results.json`, `verdict.json`), `best/` and `report.json`. Every ene run
+`results.json`, `best-results.json`, `verdict.json`), `final/`, `best/` and
+`report.json`. Every ene run
 and hook is sandboxed (`--sandbox off` to opt out). One lucky run no
 longer decides a round, but a small suite can only show large differences:
 use `--repeat 3` or more. A round costs two suite runs.

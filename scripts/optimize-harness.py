@@ -8,8 +8,8 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      the baseline, and the current best.
   2. Each round, an "engineer" (ene itself, with --engineer-model, in a
      sandboxed workspace) gets the hook protocol, the best harness so far,
-     the failed runs (what the model did, what the check said) and the
-     earlier rounds, and writes a candidate harness.
+     the runs (every call with its output, what the check said) and the
+     earlier rounds' candidates, runs and verdicts, and writes a candidate harness.
   3. The candidate is checked: only the four hook names and small helpers,
      nothing naming a task or the hidden checks (no overfitting by lookup),
      and every hook answers a sample input with valid JSON in time.
@@ -17,7 +17,11 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      harness again (sandboxed). Run by run against its twin, the candidate
      must win more than it loses, or as many at clearly less cost (time,
      tool calls and tokens), by more than chance explains, and must not lose
-     on the holdout tasks, whose failures the engineer never sees.
+     on the holdout tasks, of which the engineer sees nothing.
+  5. The holdout judges every round, so over many rounds a harness can come
+     to fit it as well. The final tasks are run once, after the last round,
+     with the winner and the starting harness: what they show is reported
+     and decides nothing.
 
 Everything lands in evals/optimize/<time>/ (git-ignored): each round's
 engineer workspace, frozen candidate, results and verdict, best/ (the
@@ -150,6 +154,21 @@ def pick_holdout(tasks, share):
     return set(names[:round(len(names) * share)])
 
 
+def pick_final(tasks, share, holdout):
+    """A `share` of the tasks for the last check, none of them held out."""
+    if len(tasks) < 8:
+        return set()
+    names = sorted(
+        {task["name"] for task in tasks} - set(holdout),
+        key=lambda name: hashlib.sha256(name.encode()).digest(), reverse=True,
+    )
+    return set(names[:round(len(tasks) * share)])
+
+
+def visible(results, holdout):
+    return [result for result in results if result["task"] not in holdout]
+
+
 def mask_hidden(text):
     """Check output with the hidden check's location masked: the engineer
     should fix habits, not learn where the grader lives."""
@@ -171,7 +190,7 @@ def failures_report(tasks, results, holdout):
             "",
             f"Seconds: {result['seconds']}, model replies: {result.get('iterations')}, tool calls: {result.get('tool_calls')}",
             "",
-            "What the model did:",
+            f"What the model did (with each call's output: runs/{run_file(result)}):",
             "```",
             *(result.get("trace") or ["(no tool calls)"]),
             "```",
@@ -194,17 +213,64 @@ def failures_report(tasks, results, holdout):
     return "\n".join(lines)
 
 
-def history_report(rounds):
+def run_file(result):
+    return f"{result['task']}-{result['attempt']}.md"
+
+
+def run_report(result):
+    """One run: every call with what came back, the answer, the verdict."""
+    lines = [f"# {result['task']} (run {result['attempt']}): {'passed' if result['passed'] else 'FAILED'}", ""]
+    for number, call in enumerate(result.get("transcript") or [], 1):
+        lines += [f"## {number}. {call['tool']}", "", "```", call["input"], "```", ""]
+        if call.get("output") is not None:
+            lines += ["Error:" if call.get("is_error") else "Output:", "```", call["output"], "```", ""]
+    lines += ["## Final answer", "", result.get("final_message") or "(none)", ""]
+    if not result["passed"]:
+        lines += ["## What the check reported", "", (result.get("check_output") or "")[-1500:], ""]
+    return mask_hidden("\n".join(lines))
+
+
+def write_runs(folder, results, holdout):
+    folder.mkdir(parents=True, exist_ok=True)
+    for result in visible(results, holdout):
+        (folder / run_file(result)).write_text(run_report(result), encoding="utf-8")
+
+
+def read_results(path):
+    return json.loads(path.read_text(encoding="utf-8"))["results"] if path.is_file() else []
+
+
+def round_verdict(entry, results, best, holdout):
+    """What the engineer is told of an earlier round: judged on the tasks it
+    may see, as the real reason and score count the holdout."""
+    line = f"round {entry['round']}: {entry['verdict']}"
+    if not results:
+        return line + (f": {entry['reason']}" if entry.get("reason") else "")
+    seen, seen_best = visible(results, holdout), visible(best, holdout)
+    passes = sum(result["passed"] for result in seen)
+    line += f" ({passes}/{len(seen)} passed)"
+    if seen:
+        line += f": on the tasks you can see, {compare(seen, seen_best, ())['reason']}"
+    return line
+
+
+def copy_history(workspace, out, rounds, holdout):
+    """Every earlier round in earlier/round-N/: its candidate, and the runs
+    with it, without the holdout's. Returns HISTORY.md."""
     if not rounds:
         return "# Earlier rounds\n\nThis is the first round.\n"
-    lines = ["# Earlier rounds", ""]
+    lines = ["# Earlier rounds", "", "Each round's candidate/ and runs/ are in earlier/round-N/.", ""]
     for entry in rounds:
-        line = f"- round {entry['round']}: {entry['verdict']}"
-        if entry.get("score"):
-            line += f" ({entry['score']['passes']}/{entry['score']['runs']} passed)"
-        if entry.get("reason"):
-            line += f": {entry['reason']}"
-        lines.append(line)
+        source = out / f"round-{entry['round']}"
+        target = workspace / "earlier" / source.name
+        # A rejected candidate was not frozen: it is where it was written.
+        for candidate in (source / "candidate", source / "engineer" / "candidate"):
+            if candidate.is_dir():
+                shutil.copytree(candidate, target / "candidate")
+                break
+        results = read_results(source / "results.json")
+        write_runs(target / "runs", results, holdout)
+        lines.append("- " + round_verdict(entry, results, read_results(source / "best-results.json"), holdout))
     return "\n".join(lines) + "\n"
 
 
@@ -213,7 +279,11 @@ You improve the harness of a coding agent (ene), not the agent's model.
 Read HARNESS.md (the hook protocol), FAILURES.md (runs of a task suite that
 failed with the current harness: what the model did and what the check
 said), HISTORY.md (earlier attempts) and the current harness in
-./candidate/ (may be empty).
+./candidate/ (may be empty). ./runs/ has every run with the current
+harness in full, each call with its output, and ./earlier/round-N/ the
+candidate and the runs of each earlier round: compare the runs of one task
+across them to see what a change really did, and do not write again what
+already failed.
 
 Edit ./candidate/ so that more tasks of this kind succeed: hooks named
 init_context, hint, check_action and/or recover (executables: a #! line,
@@ -231,7 +301,7 @@ you, decides whether it helps.
 """
 
 
-def prepare_engineer(workspace, best_dir, tasks, results, holdout, rounds):
+def prepare_engineer(workspace, best_dir, tasks, results, holdout, rounds, out):
     workspace.mkdir(parents=True)
     shutil.copy(ROOT / "docs" / "harness-hooks.md", workspace / "HARNESS.md")
     candidate = workspace / "candidate"
@@ -240,7 +310,8 @@ def prepare_engineer(workspace, best_dir, tasks, results, holdout, rounds):
     else:
         candidate.mkdir()
     (workspace / "FAILURES.md").write_text(failures_report(tasks, results, holdout), encoding="utf-8")
-    (workspace / "HISTORY.md").write_text(history_report(rounds), encoding="utf-8")
+    write_runs(workspace / "runs", results, holdout)
+    (workspace / "HISTORY.md").write_text(copy_history(workspace, out, rounds, holdout), encoding="utf-8")
     return candidate
 
 
@@ -252,7 +323,10 @@ def run_engineer(opts, workspace):
     ]
     if opts.sandbox:
         readable = [Path(opts.ene)] if opts.ene.startswith("/tmp/") else []
-        command = EVALS.sandbox_command(command, workspace, readable=readable, writable=[])
+        # The tasks' checks and the other rounds' results, the holdout's
+        # among them, are on this disk too.
+        hidden = [ROOT / "evals", Path(opts.tasks).resolve(), workspace.parent.parent]
+        command = EVALS.sandbox_command(command, workspace, readable=readable, writable=[], hidden=hidden)
     env = dict(os.environ)
     env.pop("ENE_HARNESS_DIR", None)
     try:
@@ -443,6 +517,10 @@ def main(argv=None):
     parser.add_argument("--holdout", action="append", default=[], help="task never shown to the engineer (repeatable)")
     parser.add_argument("--holdout-share", type=float, default=0.25,
                         help="without --holdout: the share of the tasks to hold out, picked by name (0: none)")
+    parser.add_argument("--final", action="append", default=[],
+                        help="task kept for the check after the last round (repeatable)")
+    parser.add_argument("--final-share", type=float, default=0.15,
+                        help="without --final: the share of the tasks to keep for it, picked by name (0: none)")
     parser.add_argument("--start", help="harness to start from (default: none)")
     parser.add_argument("--baseline", help="results file of an earlier run with the --start harness, shown to the engineer instead of running the baseline first")
     parser.add_argument("--tasks", default=str(EVALS.TASKS))
@@ -470,11 +548,21 @@ def main(argv=None):
         print("no tasks found", file=sys.stderr)
         return 2
     holdout = set(opts.holdout) or pick_holdout(tasks, opts.holdout_share)
-    unknown = holdout - {task["name"] for task in tasks}
+    final = set(opts.final) or pick_final(tasks, opts.final_share, holdout)
+    unknown = (holdout | final) - {task["name"] for task in tasks}
     if unknown:
-        print(f"unknown --holdout task(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+        print(f"unknown --holdout or --final task(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
+    if holdout & final:
+        print(f"both --holdout and --final: {', '.join(sorted(holdout & final))}", file=sys.stderr)
+        return 2
+    every_task = tasks
+    tasks = [task for task in every_task if task["name"] not in final]
+    if not tasks:
+        print("no tasks left beside the final ones", file=sys.stderr)
         return 2
     print(f"holdout: {', '.join(sorted(holdout)) or 'none'}", flush=True)
+    print(f"final check: {', '.join(sorted(final)) or 'none'}", flush=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # Absolute: the sandbox binds these paths, and ene runs elsewhere.
     out = (Path(opts.out) if opts.out else ROOT / "evals" / "optimize" / stamp).resolve()
@@ -484,6 +572,7 @@ def main(argv=None):
     if opts.start:
         best_dir = out / "start"
         shutil.copytree(opts.start, best_dir)
+    start_dir = best_dir
     if opts.baseline:
         best_results = [
             result for result in json.loads(Path(opts.baseline).read_text(encoding="utf-8"))["results"]
@@ -507,14 +596,14 @@ def main(argv=None):
         round_dir = out / f"round-{number}"
         print(f"== round {number}: the engineer writes a candidate", flush=True)
         workspace = round_dir / "engineer"
-        candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds)
+        candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
         entry = {"round": number}
         ok, problem = run_engineer(opts, workspace)
         if ok:
             if problem:
                 entry["note"] = problem
                 print(f"round {number}: {problem}", flush=True)
-            problem = validate(candidate, tasks, opts.sandbox)
+            problem = validate(candidate, every_task, opts.sandbox)
         if problem:
             entry.update(verdict="rejected", reason=problem)
             print(f"round {number}: rejected: {problem}", flush=True)
@@ -542,15 +631,30 @@ def main(argv=None):
 
     report = {
         "created": stamp, "model": opts.model, "engineer_model": opts.engineer_model,
-        "repeat": opts.repeat, "holdout": sorted(holdout), "sandbox": opts.sandbox,
+        "repeat": opts.repeat, "holdout": sorted(holdout), "final": sorted(final), "sandbox": opts.sandbox,
         "baseline": baseline_score, "best": best_score,
         "best_harness": str(out / "best") if (out / "best").is_dir() else (str(best_dir) if best_dir else None),
         "rounds": rounds,
     }
-    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    def write_report():
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    # Before the final check too: a provider that is out ends the script.
+    write_report()
+    if final and best_dir != start_dir:
+        print("== final check: the winner and the starting harness on tasks no round has used", flush=True)
+        (out / "final").mkdir(exist_ok=True)
+        chosen = [task for task in every_task if task["name"] in final]
+        report["final_check"] = compare(*evaluate_pair(opts, chosen, start_dir, best_dir, out / "final"), ())
+        # Too few runs to accept or refuse anything by.
+        del report["final_check"]["accepted"]
+        write_report()
     print(f"\nbaseline {baseline_score['passes']}/{baseline_score['runs']} -> best {best_score['passes']}/{best_score['runs']}")
     for entry in rounds:
         print(f"  round {entry['round']}: {entry['verdict']}" + (f" ({entry['reason']})" if entry.get("reason") else ""))
+    if "final_check" in report:
+        print(f"final check: {report['final_check']['reason']}")
     print(f"best harness: {report['best_harness'] or 'none (no candidate beat the baseline)'}")
     print(f"report: {out / 'report.json'}")
     return 0

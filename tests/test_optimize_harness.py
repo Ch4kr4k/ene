@@ -99,6 +99,56 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertNotIn('csv-answer', failures)
         self.assertEqual(report['best']['holdout_passes'], 1)
 
+    def test_the_engineer_gets_earlier_rounds_without_the_holdout(self) -> None:
+        report = self.optimize('good', '--rounds', '2', '--holdout', 'csv-answer')
+        workspace = report['out'] / 'round-2' / 'engineer'
+        earlier = workspace / 'earlier' / 'round-1'
+        self.assertTrue((earlier / 'candidate' / 'recover').is_file())
+        self.assertEqual([path.name for path in (earlier / 'runs').iterdir()], ['fix-off-by-one-1.md'])
+        self.assertEqual([path.name for path in (workspace / 'runs').iterdir()], ['fix-off-by-one-1.md'])
+        history = (workspace / 'HISTORY.md').read_text()
+        # Two runs, one of them the holdout's: only the other one counts.
+        self.assertIn('(1/1 passed)', history)
+        self.assertIn('1 pairs won', history)
+        for path in workspace.rglob('*.md'):
+            self.assertNotIn('csv-answer', path.read_text(), path)
+
+    def test_a_rejected_candidate_is_shown_to_the_next_round(self) -> None:
+        report = self.optimize('broken', '--rounds', '2')
+        workspace = report['out'] / 'round-2' / 'engineer'
+        self.assertTrue((workspace / 'earlier' / 'round-1' / 'candidate' / 'hint').is_file())
+        self.assertIn('other than JSON', (workspace / 'HISTORY.md').read_text())
+
+    def test_final_tasks_are_used_once_at_the_end(self) -> None:
+        report = self.optimize('good', '--only', 'config-option-feature', '--final', 'config-option-feature')
+        self.assertEqual(report['baseline']['runs'], 2)
+        self.assertEqual((report['final_check']['wins'], report['final_check']['losses']), (1, 0))
+        self.assertNotIn('accepted', report['final_check'])
+        for path in (report['out'] / 'round-1').rglob('*'):
+            if path.is_file():
+                self.assertNotIn('config-option-feature', path.read_text(), path)
+
+    def test_there_is_no_final_check_without_a_new_harness(self) -> None:
+        report = self.optimize('broken', '--only', 'config-option-feature', '--final', 'config-option-feature')
+        self.assertNotIn('final_check', report)
+
+    def test_final_and_holdout_tasks_do_not_overlap(self) -> None:
+        tasks = [{'name': f'task-{number}'} for number in range(22)]
+        held = self.optimizer.pick_holdout(tasks, 0.25)
+        final = self.optimizer.pick_final(tasks, 0.15, held)
+        self.assertEqual(len(final), 3)
+        self.assertFalse(held & final)
+        self.assertEqual(self.optimizer.pick_final(tasks[:6], 0.15, set()), set())
+
+    def test_a_run_report_shows_outputs_and_hides_check_paths(self) -> None:
+        text = self.optimizer.run_report({
+            'task': 't', 'attempt': 1, 'passed': False, 'final_message': 'done',
+            'check_output': 'File ".eval_check/test_hidden.py", line 3',
+            'transcript': [{'tool': 'bash', 'input': 'make', 'output': 'boom', 'is_error': True}],
+        })
+        self.assertIn('Error:\n```\nboom', text)
+        self.assertNotIn('.eval_check', text)
+
     def test_a_candidate_naming_a_task_is_rejected(self) -> None:
         report = self.optimize('overfit')
         self.assertEqual(report['rounds'][0]['verdict'], 'rejected')
