@@ -50,44 +50,40 @@ Design (agreed 2026-10-16):
 Order: ACP server, then the Iced app (chat, input, approvals, status bar),
 then polish (diffs, session resume, `ene desktop` command, launcher entry).
 
-## Harnyx-style harness optimization (later)
+## Harnyx-style harness optimization (built, no proven harness yet)
 
-Added 2026-10-19, deferred on purpose. An optimization loop around ene's
-harness rather than the model: mine batches of failed tasks, have an
-"engineer" model propose an executable patch to one of four lifecycle hooks
-(initialize context, hint before a decision, validate/rewrite/veto an
-action, recover after feedback), run the patch in a sandbox, rerun the same
-tasks, and keep it only if task success measurably improves.
+Added 2026-10-19. An optimization loop around ene's harness rather than the
+model: an "engineer" model patches the four lifecycle hooks, the patch runs in
+a sandbox on the same tasks, and it is kept only if more of them pass. See
+`evals/README.md` and `docs/harness-hooks.md`.
 
-Prerequisites before starting:
+Built:
 
-- A repeatable task suite with automatic pass/fail checks. **Started
-  2026-11-24:** `evals/` (six tasks with hidden checks and reference
-  solutions) and `scripts/run-evals.py` (pass rate, time, tokens, baseline
-  comparison); see `evals/README.md`. Next: more tasks mined from failed
-  sessions in `.ene/sessions/` (LeanGate's type-check results and
-  `RepoSignals` failures can be graders).
-- Explicit hook points in the engine's turn for the four lifecycle stages.
-  **Done 2026-11-24:** `ene_engine::harness`: `init_context`, `hint`,
-  `check_action`, `recover` executables in `ENE_HARNESS_DIR` (JSON in, JSON
-  out; a failing hook is skipped), `scripts/run-evals.py --harness DIR`,
-  an example in `evals/harness/example/`; see `docs/harness-hooks.md`.
-- A sandboxed runner so patched harnesses cannot touch the real workspace.
-  **Done 2026-11-24:** `scripts/run-evals.py --sandbox` (on by default with
-  `--harness`) runs ene and its hooks under bubblewrap: everything
-  read-only, `~/.ene` a throwaway overlay, private `/tmp`, only the task's
-  scratch dir writable, network shared.
-- The loop. **Done 2026-11-24:** `scripts/optimize-harness.py` (baseline,
-  then rounds of: failed runs → engineer ene turn writes a candidate →
-  overfit and smoke checks → sandboxed suite run → keep if more passes and
-  no fewer holdout passes); see `evals/README.md`. Suite grown to 12
-  tasks, six of them modelled on failures `scripts/mine-sessions.py`
-  found in real sessions. Next: keep mining as sessions accumulate, and
-  run the optimizer with `--repeat 2` or more.
-- Published searches. **Done 2026-12-29:** `--method autosaddler` and
-  `--method harnessflow`, with a component library in
-  `evals/harness/library/`. Next: harder tasks, since a good model passes
-  nearly all of `evals/tasks`, and a comparison of the three methods.
+- [x] Task suite with automatic checks (2026-11-24): `scripts/run-evals.py`,
+  22 tasks in `evals/tasks` (injection and compaction since 2026-12-29) and
+  17 from real projects in `evals/repo-tasks`.
+- [x] Hooks `init_context`, `hint`, `check_action`, `recover` in
+  `ENE_HARNESS_DIR` or `harnessDir` (2026-11-24).
+- [x] Sandbox for untrusted harnesses (2026-11-24).
+- [x] The loop, `scripts/optimize-harness.py` (2026-11-24); since 2026-12-29
+  with earlier candidates and full runs for the engineer, a final task set,
+  and the searches `--method autosaddler` and `--method harnessflow`. Both
+  were tried on opencode/hy4-flash with four tiny made-up tasks, one run
+  each: that shows they work, not that they help in real use.
+
+Open, in this order:
+
+- [ ] Harder tasks: a good model passes nearly all of `evals/tasks`, so there
+  is little to learn from. Best source: turns that went wrong in real
+  sessions. `scripts/mine-sessions.py` ranks them; making a task of one is
+  manual, without private content.
+- [ ] A real optimization run on those tasks with `--repeat 3`. Takes hours
+  and much of a provider limit: ask first. An engineer session takes about
+  10 minutes on hy4-flash, so keep `--engineer-timeout` at 900 or more.
+- [ ] Compare the three methods on the same tasks and number of task runs.
+- [ ] Try the winning harness in daily use (`harnessDir`).
+- [ ] AutoSaddler's evolution session has combined several candidates only in
+  tests with a fake model; watch it in the real run.
 
 ## RL-trained compaction (CompactionRL, added 2026-12-29)
 
