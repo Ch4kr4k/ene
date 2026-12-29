@@ -260,7 +260,7 @@ fn parse_agents_max_parallel(
             Ok(OptionalConfigFile::Loaded(parsed)) => read_agents_max_parallel(&parsed.object),
             _ => None,
         })
-        .last()
+        .next_back()
         .unwrap_or(crate::agent_limiter::DEFAULT_MAX_PARALLEL);
     let requested =
         read_agents_max_parallel(merged).unwrap_or(crate::agent_limiter::DEFAULT_MAX_PARALLEL);
