@@ -23,6 +23,11 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      with the winner and the starting harness: what they show is reported
      and decides nothing.
 
+That is `--method rounds`. Two published searches use the same sandbox,
+checks and final tasks: `--method autosaddler` (scripts/harness_autosaddler.py:
+mini-batches, diagnosis, reflection, a memory of lessons) and `--method
+harnessflow` (scripts/harness_flow.py: a search tree and a component library).
+
 Everything lands in evals/optimize/<time>/ (git-ignored): each round's
 engineer workspace, frozen candidate, results and verdict, best/ (the
 winning harness) and report.json.
@@ -50,6 +55,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import harness_autosaddler  # noqa: E402
+import harness_flow  # noqa: E402
+
 STAGES = ("init_context", "hint", "check_action", "recover")
 MAX_CANDIDATE_BYTES = 200_000
 HOOK_SMOKE_TIMEOUT = 15
@@ -315,11 +324,11 @@ def prepare_engineer(workspace, best_dir, tasks, results, holdout, rounds, out):
     return candidate
 
 
-def run_engineer(opts, workspace):
+def run_engineer(opts, workspace, prompt=ENGINEER_PROMPT):
     command = [
         opts.ene, "--permission-mode", "workspace-write",
         *(["--model", opts.engineer_model] if opts.engineer_model else []),
-        "--output-format", "json", "prompt", ENGINEER_PROMPT,
+        "--output-format", "json", "prompt", prompt,
     ]
     if opts.sandbox:
         readable = [Path(opts.ene)] if opts.ene.startswith("/tmp/") else []
@@ -341,6 +350,10 @@ def run_engineer(opts, workspace):
             f"(timed out after {opts.engineer_timeout}s)\n", encoding="utf-8"
         )
         return True, f"the engineer timed out after {opts.engineer_timeout}s; its candidate is judged as it stands"
+    finally:
+        # Left by trying the hooks; no part of the harness.
+        for cache in list((workspace / "candidate").rglob("__pycache__")):
+            shutil.rmtree(cache, ignore_errors=True)
     report = EVALS.last_json_object(done.stdout) or {}
     (workspace / "ENGINEER-REPLY.md").write_text(str(report.get("message") or done.stdout[-4000:]), encoding="utf-8")
     if done.returncode != 0:
@@ -460,7 +473,7 @@ def suite_args(opts, harness, out, repeat):
     return SimpleNamespace(
         ene=opts.ene, model=opts.model, repeat=repeat, timeout=opts.timeout,
         keep=False, harness=str(harness) if harness else None, sandbox=opts.sandbox,
-        out=str(out),
+        out=str(out), jobs=opts.jobs,
     )
 
 
@@ -506,12 +519,77 @@ def save_results(opts, sides, round_dir):
             EVALS.write_results(run_args, results, EVALS.summarize(results), path=round_dir / name)
 
 
+def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known=None):
+    """The plain loop: each round one candidate against the best so far.
+    Fills `result` as it goes, so that a run cut short still has its best."""
+    if known is not None:
+        best_results = known
+    else:
+        print(f"== baseline ({best_dir or 'no harness'})", flush=True)
+        best_results = evaluate(opts, tasks, best_dir, out / "baseline.json")
+    best_score = score(best_results, holdout)
+    result.update(baseline=dict(best_score), best=best_score)
+    print(f"baseline: {best_score['passes']}/{best_score['runs']} passed", flush=True)
+    rounds = result["rounds"]
+    for number in range(1, (opts.rounds or 3) + 1):
+        started = time.monotonic()
+        round_dir = out / f"round-{number}"
+        print(f"== round {number}: the engineer writes a candidate", flush=True)
+        workspace = round_dir / "engineer"
+        candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
+        entry = {"round": number}
+        ok, problem = run_engineer(opts, workspace)
+        if ok:
+            if problem:
+                entry["note"] = problem
+                print(f"round {number}: {problem}", flush=True)
+            problem = validate(candidate, every_task, opts.sandbox)
+        if problem:
+            entry.update(verdict="rejected", reason=problem)
+            print(f"round {number}: rejected: {problem}", flush=True)
+        else:
+            frozen = round_dir / "candidate"
+            shutil.copytree(candidate, frozen)
+            print(f"== round {number}: running the suite with the candidate and the best harness", flush=True)
+            results, best_results = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
+            best_score = score(best_results, holdout)
+            candidate_score = score(results, holdout)
+            entry["score"], entry["best_score"] = candidate_score, best_score
+            entry["comparison"] = verdict = compare(results, best_results, holdout)
+            entry["reason"] = verdict["reason"]
+            if verdict["accepted"]:
+                entry["verdict"] = "accepted"
+                best_dir, best_results, best_score = frozen, results, candidate_score
+                result["best_dir"] = best_dir
+            else:
+                entry["verdict"] = "not better"
+            print(f"round {number}: {entry['verdict']} ({entry['reason']})", flush=True)
+        entry["minutes"] = round((time.monotonic() - started) / 60, 1)
+        (round_dir / "verdict.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+        rounds.append(entry)
+        result["best"] = best_score
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ene", default=os.environ.get("ENE_BIN", "ene"))
     parser.add_argument("--model", help="the model the tasks run on")
     parser.add_argument("--engineer-model", help="the model that writes candidates (default: --model)")
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--method", choices=["rounds", "autosaddler", "harnessflow"], default="rounds")
+    parser.add_argument("--rounds", type=int,
+                        help="rounds (default 3), AutoSaddler iterations (default: twice over the train tasks) "
+                             "or HarnessFlow attempts (default 15)")
+    parser.add_argument("--jobs", type=int, default=1, help="task runs at a time (not in the side-by-side runs)")
+    parser.add_argument("--seed", type=int, default=42, help="for the batches or the choice of parents")
+    saddler = parser.add_argument_group("--method autosaddler (its dev tasks are the holdout)")
+    saddler.add_argument("--batch-size", type=int, default=4)
+    saddler.add_argument("--capability-epochs", type=int, default=1,
+                         help="times over the train tasks before patches turn from capability to steering")
+    saddler.add_argument("--budget", type=int, help="most task runs to spend before the final check")
+    flow = parser.add_argument_group("--method harnessflow")
+    flow.add_argument("--shortlist", type=int, default=5, help="K: how many of the best nodes may be refined")
+    flow.add_argument("--explore", type=float, default=0.35, help="epsilon: weight of the little-explored nodes")
+    flow.add_argument("--explore-alpha", type=float, default=1.0, help="alpha: how fast children lower that weight")
     parser.add_argument("--repeat", type=int, default=2, help="runs per task and harness")
     parser.add_argument("--only", action="append", help="tasks whose name contains this")
     parser.add_argument("--holdout", action="append", default=[], help="task never shown to the engineer (repeatable)")
@@ -547,6 +625,11 @@ def main(argv=None):
     if not tasks:
         print("no tasks found", file=sys.stderr)
         return 2
+    if opts.method == "harnessflow":
+        if opts.holdout:
+            print("harnessflow has no holdout: it validates on every task but the --final ones", file=sys.stderr)
+            return 2
+        opts.holdout_share = 0
     holdout = set(opts.holdout) or pick_holdout(tasks, opts.holdout_share)
     final = set(opts.final) or pick_final(tasks, opts.final_share, holdout)
     unknown = (holdout | final) - {task["name"] for task in tasks}
@@ -561,6 +644,12 @@ def main(argv=None):
     if not tasks:
         print("no tasks left beside the final ones", file=sys.stderr)
         return 2
+    if opts.method == "autosaddler" and (not holdout or holdout >= {task["name"] for task in tasks}):
+        print("autosaddler needs dev tasks (--holdout, picked by itself from 8 tasks on) and others to train on", file=sys.stderr)
+        return 2
+    if min(opts.batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
+        print("--batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
+        return 2
     print(f"holdout: {', '.join(sorted(holdout)) or 'none'}", flush=True)
     print(f"final check: {', '.join(sorted(final)) or 'none'}", flush=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -573,66 +662,42 @@ def main(argv=None):
         best_dir = out / "start"
         shutil.copytree(opts.start, best_dir)
     start_dir = best_dir
+    known = None
     if opts.baseline:
-        best_results = [
+        known = [
             result for result in json.loads(Path(opts.baseline).read_text(encoding="utf-8"))["results"]
             if result["task"] in {task["name"] for task in tasks}
         ]
-        missing = {task["name"] for task in tasks} - {result["task"] for result in best_results}
+        missing = {task["name"] for task in tasks} - {result["task"] for result in known}
         if missing:
             print(f"--baseline has no runs of: {', '.join(sorted(missing))}", file=sys.stderr)
             return 2
         shutil.copy(opts.baseline, out / "baseline.json")
         print(f"== baseline from {opts.baseline}", flush=True)
-    else:
-        print(f"== baseline ({best_dir or 'no harness'})", flush=True)
-        best_results = evaluate(opts, tasks, best_dir, out / "baseline.json")
-    best_score = score(best_results, holdout)
-    baseline_score = dict(best_score)
-    print(f"baseline: {best_score['passes']}/{best_score['runs']} passed", flush=True)
-    rounds = []
-    for number in range(1, opts.rounds + 1):
-        started = time.monotonic()
-        round_dir = out / f"round-{number}"
-        print(f"== round {number}: the engineer writes a candidate", flush=True)
-        workspace = round_dir / "engineer"
-        candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
-        entry = {"round": number}
-        ok, problem = run_engineer(opts, workspace)
-        if ok:
-            if problem:
-                entry["note"] = problem
-                print(f"round {number}: {problem}", flush=True)
-            problem = validate(candidate, every_task, opts.sandbox)
-        if problem:
-            entry.update(verdict="rejected", reason=problem)
-            print(f"round {number}: rejected: {problem}", flush=True)
+    result = {"baseline": None, "best": None, "best_dir": start_dir, "start_dir": start_dir, "rounds": []}
+    stopped = None
+    core = SimpleNamespace(**globals())
+    try:
+        if opts.method == "autosaddler":
+            train = [task for task in tasks if task["name"] not in holdout]
+            dev = [task for task in tasks if task["name"] in holdout]
+            known_dev = known and [run for run in known if run["task"] in holdout]
+            harness_autosaddler.search(core, opts, train, dev, every_task, start_dir, out, result, known_dev)
+        elif opts.method == "harnessflow":
+            harness_flow.search(core, opts, tasks, every_task, start_dir, out, result, known)
         else:
-            frozen = round_dir / "candidate"
-            shutil.copytree(candidate, frozen)
-            print(f"== round {number}: running the suite with the candidate and the best harness", flush=True)
-            results, best_results = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
-            best_score = score(best_results, holdout)
-            candidate_score = score(results, holdout)
-            entry["score"], entry["best_score"] = candidate_score, best_score
-            entry["comparison"] = verdict = compare(results, best_results, holdout)
-            entry["reason"] = verdict["reason"]
-            if verdict["accepted"]:
-                entry["verdict"] = "accepted"
-                best_dir, best_results, best_score = frozen, results, candidate_score
-                shutil.rmtree(out / "best", ignore_errors=True)
-                shutil.copytree(frozen, out / "best")
-            else:
-                entry["verdict"] = "not better"
-            print(f"round {number}: {entry['verdict']} ({entry['reason']})", flush=True)
-        entry["minutes"] = round((time.monotonic() - started) / 60, 1)
-        (round_dir / "verdict.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
-        rounds.append(entry)
+            search_rounds(opts, tasks, every_task, holdout, start_dir, out, result, known)
+    except SystemExit as error:
+        # The provider is out: what was found so far is still reported.
+        stopped = str(error)
+    best_dir, rounds = result["best_dir"], result["rounds"]
+    if best_dir != start_dir:
+        shutil.copytree(best_dir, out / "best")
 
     report = {
-        "created": stamp, "model": opts.model, "engineer_model": opts.engineer_model,
+        "created": stamp, "method": opts.method, "stopped": stopped, "model": opts.model, "engineer_model": opts.engineer_model,
         "repeat": opts.repeat, "holdout": sorted(holdout), "final": sorted(final), "sandbox": opts.sandbox,
-        "baseline": baseline_score, "best": best_score,
+        "baseline": result["baseline"], "best": result["best"], "task_runs": result.get("task_runs"),
         "best_harness": str(out / "best") if (out / "best").is_dir() else (str(best_dir) if best_dir else None),
         "rounds": rounds,
     }
@@ -642,6 +707,8 @@ def main(argv=None):
 
     # Before the final check too: a provider that is out ends the script.
     write_report()
+    if stopped:
+        raise SystemExit(f"{stopped}\nbest harness so far: {report['best_harness'] or 'none'}; report: {out / 'report.json'}")
     if final and best_dir != start_dir:
         print("== final check: the winner and the starting harness on tasks no round has used", flush=True)
         (out / "final").mkdir(exist_ok=True)
@@ -650,9 +717,10 @@ def main(argv=None):
         # Too few runs to accept or refuse anything by.
         del report["final_check"]["accepted"]
         write_report()
+    baseline_score, best_score = result["baseline"], result["best"]
     print(f"\nbaseline {baseline_score['passes']}/{baseline_score['runs']} -> best {best_score['passes']}/{best_score['runs']}")
     for entry in rounds:
-        print(f"  round {entry['round']}: {entry['verdict']}" + (f" ({entry['reason']})" if entry.get("reason") else ""))
+        print(f"  round {entry['round']}: {entry.get('verdict')}" + (f" ({entry['reason']})" if entry.get("reason") else ""))
     if "final_check" in report:
         print(f"final check: {report['final_check']['reason']}")
     print(f"best harness: {report['best_harness'] or 'none (no candidate beat the baseline)'}")

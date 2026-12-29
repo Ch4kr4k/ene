@@ -163,6 +163,49 @@ and hook is sandboxed (`--sandbox off` to opt out). One lucky run no
 longer decides a round, but a small suite can only show large differences:
 use `--repeat 3` or more. A round costs two suite runs.
 
+### AutoSaddler and HarnessFlow
+
+`--method` picks another search. All use the sandbox, the candidate checks
+and the final tasks above, and write `best/` and `report.json`; a run the
+provider cuts short still reports the best so far (go on with `--start`).
+
+```sh
+scripts/optimize-harness.py --method autosaddler --batch-size 4 --budget 200
+scripts/optimize-harness.py --method harnessflow --rounds 15 --repeat 3
+```
+
+**`autosaddler`** (arXiv 2608.23041, `scripts/harness_autosaddler.py`) learns
+in mini-batches. The holdout is its dev set, the final tasks its test set, the
+rest its train tasks. Each iteration an evolution session prepares a base from
+the earlier candidates, a diagnosis-and-patch session finds the root causes in
+the batch's runs and patches it, and the patched harness runs on the same
+batch. Only if more runs pass does it run on the dev tasks. A reflection
+session then tells real effects from luck. Everything goes into the EvoDAG
+(`dag.json`), which the sessions query with `./evo-dag`. Patches add
+capabilities during the first pass over the train tasks and only text after it
+(`--capability-epochs`). The best dev score wins.
+
+**`harnessflow`** (arXiv 2611.06254, `scripts/harness_flow.py`) grows a search
+tree. Each attempt draws one of the `--shortlist` best harnesses, by score and
+by how rarely it was refined (`--explore`, `--explore-alpha`), and an agent
+refines it with the whole archive at hand and the components in
+`evals/harness/library/`. It validates on every task but the final ones, so it
+has no holdout. The best validation score wins (`tree.json`).
+
+| | Agent sessions | Task runs |
+|---|---|---|
+| `rounds` | 1 a round | suite x repeat, and twice that each round |
+| `autosaddler` | up to 3 an iteration | dev, then 2 batches an iteration and dev if it improved; `--budget` caps them |
+| `harnessflow` | 1 an attempt | suite x repeat, and again each attempt |
+
+Differences from the papers: both edit whole agent code bases, here a harness
+is what ene's four hooks can do. New tools, loop runners and environment
+settings are out of reach except through hooks. The papers used 65 to 100
+validation tasks; with the few here scores are coarse, so use `--repeat 3` or
+more and trust `final_check` over the search's own score. AutoSaddler skips a
+batch without failures, so a suite the model already passes gives it nothing
+to learn from.
+
 ## Finding new tasks
 
 `scripts/mine-sessions.py` scans your ene sessions (every workspace in

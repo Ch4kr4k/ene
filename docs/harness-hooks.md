@@ -8,7 +8,8 @@ if more tasks pass. Nothing has to be rebuilt.
 
 This is step 2 of the harness-optimization plan in `TODO.md`; step 1 is the
 task suite in `evals/`, and `scripts/optimize-harness.py` has a model write
-and test candidate harnesses automatically (`evals/README.md`).
+and test candidate harnesses automatically (`evals/README.md`). Parts to
+build one from are in `evals/harness/library/`.
 
 ## Turning it on
 

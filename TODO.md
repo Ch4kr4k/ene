@@ -84,6 +84,37 @@ Prerequisites before starting:
   tasks, six of them modelled on failures `scripts/mine-sessions.py`
   found in real sessions. Next: keep mining as sessions accumulate, and
   run the optimizer with `--repeat 2` or more.
+- Published searches. **Done 2026-12-29:** `--method autosaddler` and
+  `--method harnessflow`, with a component library in
+  `evals/harness/library/`. Next: harder tasks, since a good model passes
+  nearly all of `evals/tasks`, and a comparison of the three methods.
+
+## RL-trained compaction (CompactionRL, added 2026-12-29)
+
+arXiv 2607.05378. PPO training in which a model learns to write its own
+compaction summaries: the summary tokens share the reward of the task, with a
+critic, token-level loss normalization and an advantage estimate corrected
+across the compaction boundaries. Gains of 5 to 7 points on SWE-bench Verified
+and Terminal-Bench 2.0.
+
+Not a switch in ene: it changes the model's weights. The paper trains 30B and
+106B models with a critic of the same size (64 H800 GPUs, about 1,500
+GPU-hours); this computer has a 4 GB GPU, and the paper links no trained
+weights. How its rollouts compact (a model-written
+summary with the last turns kept verbatim) is what ene does already. A
+`/rlcompaction` that only changed the prompt would promise what it is not.
+
+- [ ] A model just for the summaries: a setting (say `compactionModel`) and
+  a command. Needs no training. In the paper, changing only the summarizer
+  moved SWE-bench Verified from 49.0 to 55.5.
+- [ ] Measure it with `evals/tasks/compacted-decisions` and
+  `long-handover-chain`, and more tasks that compact several times.
+- [ ] Export eval runs as training data: the segments between compactions,
+  each summary, and whether the check passed.
+- [ ] Training itself, on rented GPUs (the paper used slime,
+  github.com/THUDM/slime). Then `rlCompaction` in the settings and
+  `/rlcompaction on|off` choose the trained model for compaction. Best results
+  need it to do the task too, not only the summary.
 
 ## Turn speed and token estimates: open risks (added 2026-12-24)
 

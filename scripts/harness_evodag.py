@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""EvoDAG: what AutoSaddler (scripts/harness_autosaddler.py) remembers.
+
+A node is a harness that was tried, with its patch, results and lessons; its
+parents are the harness it was forked from and those it took parts of. The
+optimizer keeps the graph; each agent session gets a copy in ./evo and this
+file as ./evo-dag, to look things up instead of reading everything:
+
+  evo-dag summary                       the graph, best candidate, dev scores
+  evo-dag show history                  every patch: intent, results, lessons
+  evo-dag show node <n>                 one candidate
+  evo-dag show edge <parent> <child>    the code diff and what it changed
+  evo-dag show scenario <task>          one task over all candidates
+  evo-dag show current-batch            the tasks of this iteration
+  evo-dag show lineage                  parents, with the kind of each edge
+  evo-dag show lessons                  what helped, what broke, what is open
+
+and to record what the session found (kept in ./evo/session.json, which the
+optimizer reads; it takes the scores from its own files, never from here):
+
+  evo-dag update-selection --base <n> [--cherry-pick 1,3] --reason TEXT
+  evo-dag update-intent --target-scenarios a,b --diagnosis TEXT --approach TEXT
+      --patch-type TYPE [--change-summary TEXT]
+  evo-dag update-reflection --scenario <task> --cause true|stochastic|uncertain
+      --root-cause TEXT --explanation TEXT [--prevention-or-next TEXT]
+      [--generalization-note TEXT]
+  evo-dag update-reflection --batch-still-passing a,b
+"""
+
+import argparse
+import difflib
+import json
+import sys
+from pathlib import Path
+
+CAUSES = ("true", "stochastic", "uncertain")
+
+
+def outcome(before, after):
+    """What became of a task, from its passes before and after the patch
+    (`[passes, runs]`, with as many runs on both sides)."""
+    if after[0] > before[0]:
+        return "fixed"
+    if after[0] < before[0]:
+        return "regressed"
+    return "still_passing" if after[0] == after[1] else "still_failing"
+
+
+def rate(score):
+    return score["passes"] / score["runs"] if score and score["runs"] else None
+
+
+def best_node(nodes):
+    """The highest dev score; the earlier (simpler) one of equals."""
+    scored = [node for node in nodes if node.get("dev")]
+    return max(scored, key=lambda node: (rate(node["dev"]), -node["id"])) if scored else None
+
+
+def read_files(folder):
+    return {
+        str(path.relative_to(folder)): path.read_text(encoding="utf-8", errors="replace")
+        for path in sorted(folder.rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+    } if folder.is_dir() else {}
+
+
+def code_diff(old, new):
+    """The unified diff between two harness directories."""
+    before, after = read_files(old), read_files(new)
+    lines = []
+    for name in sorted(before.keys() | after.keys()):
+        lines += difflib.unified_diff(
+            before.get(name, "").splitlines(), after.get(name, "").splitlines(),
+            f"a/{name}" if name in before else "/dev/null",
+            f"b/{name}" if name in after else "/dev/null", lineterm="",
+        )
+    return "\n".join(lines)
+
+
+def dev_text(node):
+    dev = node.get("dev")
+    return f"dev {dev['passes']}/{dev['runs']} ({rate(dev):.0%})" if dev else "dev pending"
+
+
+def parents_text(node):
+    if node.get("base") is None:
+        return "root"
+    text = f"from C{node['base']}"
+    picked = node.get("cherry_pick") or []
+    return text + (f", parts of {', '.join(f'C{n}' for n in picked)}" if picked else "")
+
+
+def reflection_lines(task, reflection):
+    head = f"  - {task}: {reflection.get('status')}"
+    if reflection.get("cause"):
+        head += f" ({reflection['cause']})"
+    names = (("root_cause", "root cause"), ("explanation", "explanation"),
+             ("prevention_or_next", "next"), ("generalization_note", "generalization"))
+    return [head] + [f"      {label}: {reflection[key]}" for key, label in names if reflection.get(key)]
+
+
+def node_text(node):
+    lines = [f"C{node['id']} (iteration {node['iteration']}, {node.get('phase') or 'start'}): "
+             f"{node['verdict']}, {parents_text(node)}, {dev_text(node)}"]
+    if node.get("reason"):
+        lines.append(f"  {node['reason']}")
+    for key, value in (node.get("intent") or {}).items():
+        lines.append(f"  {key.replace('_', ' ')}: {value}")
+    for task, before in (node.get("before") or {}).items():
+        after = (node.get("after") or {}).get(task)
+        lines.append(f"  {task}: {before[0]}/{before[1]} passed before"
+                     + (f", {after[0]}/{after[1]} after" if after else ""))
+    if node.get("reflections"):
+        lines.append("  reflections:")
+        for task, reflection in node["reflections"].items():
+            lines += reflection_lines(task, reflection)
+    return "\n".join(lines)
+
+
+def lessons_text(nodes):
+    """The lessons worth repeating. Changes that were luck are left out: they
+    say nothing about the patch."""
+    groups = {"fixed": [], "regressed": [], "still_failing": []}
+    for node in nodes:
+        for task, found in (node.get("reflections") or {}).items():
+            if found.get("status") not in groups or found.get("cause") == "stochastic":
+                continue
+            text = " -> ".join(found[key] for key in ("root_cause", "explanation", "prevention_or_next") if found.get(key))
+            doubt = " (cause uncertain)" if found.get("cause") == "uncertain" else ""
+            groups[found["status"]].append(f"- C{node['id']}, {task}{doubt}: {text}")
+    titles = {"fixed": "What helped", "regressed": "What broke something", "still_failing": "Still open"}
+    return "\n\n".join(f"{titles[key]}:\n" + ("\n".join(lines) or "- nothing yet") for key, lines in groups.items())
+
+
+def show(graph, evo, what, args):
+    nodes = graph["nodes"]
+    by_id = {str(node["id"]): node for node in nodes}
+
+    def node_of(name):
+        node = by_id.get(name.lstrip("C"))
+        if node is None:
+            raise SystemExit(f"no candidate {name}; there are: {', '.join(f'C{n}' for n in by_id)}")
+        return node
+
+    need = {"node": 1, "edge": 2, "scenario": 1}.get(what, 0)
+    if len(args) != need:
+        raise SystemExit(f"show {what} takes {need} argument(s)")
+    if what == "history":
+        return "\n\n".join(node_text(node) for node in nodes)
+    if what == "node":
+        node = node_of(args[0])
+        return node_text(node) + f"\n  code: evo/candidates/C{node['id']}/\n  runs: evo/runs/C{node['id']}/before, after"
+    if what == "edge":
+        old, new = node_of(args[0]), node_of(args[1])
+        diff = code_diff(evo / "candidates" / f"C{old['id']}", evo / "candidates" / f"C{new['id']}")
+        impacts = [f"{task}: {outcome(before, new['after'][task])}"
+                   for task, before in (new.get("before") or {}).items() if task in (new.get("after") or {})]
+        return (diff or "(no difference)") + "\n\nWhat C{}'s patch changed on its batch: {}".format(
+            new["id"], "; ".join(impacts) or "not run")
+    if what == "scenario":
+        lines = []
+        for node in nodes:
+            if args[0] in (node.get("before") or {}):
+                before, after = node["before"][args[0]], (node.get("after") or {}).get(args[0])
+                lines.append(f"C{node['id']}: {before[0]}/{before[1]} before"
+                             + (f", {after[0]}/{after[1]} after" if after else "")
+                             + f"; {(node.get('intent') or {}).get('approach', '')}")
+                found = (node.get("reflections") or {}).get(args[0])
+                lines += reflection_lines(args[0], found) if found else []
+        return "\n".join(lines) or f"{args[0]} was not in a batch before"
+    if what == "current-batch":
+        return "\n".join(f"{task}: {score[0]}/{score[1]} passed" for task, score in graph["current"].items()) or "none"
+    if what == "lineage":
+        lines = []
+        for node in nodes:
+            if node.get("base") is not None:
+                lines.append(f"C{node['base']} --patch--> C{node['id']} ({node['verdict']})")
+            lines += [f"C{n} --cherry-pick--> C{node['id']}" for n in node.get("cherry_pick") or []]
+        return "\n".join(lines) or "only C0"
+    return lessons_text(nodes)
+
+
+def summary(graph):
+    best = best_node(graph["nodes"])
+    lines = [f"C{node['id']}: {node['verdict']}, {parents_text(node)}, {dev_text(node)}" for node in graph["nodes"]]
+    return "\n".join(lines + [f"best: C{best['id']}" if best else "best: none scored yet"])
+
+
+def names(text):
+    return [name.strip() for name in (text or "").split(",") if name.strip()]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="evo-dag", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dir", default=str(Path(__file__).resolve().parent / "evo"), help=argparse.SUPPRESS)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("summary")
+    shows = commands.add_parser("show")
+    shows.add_argument("what", choices=["history", "node", "edge", "scenario", "current-batch", "lineage", "lessons"])
+    shows.add_argument("args", nargs="*")
+    selection = commands.add_parser("update-selection")
+    selection.add_argument("--base", required=True)
+    selection.add_argument("--cherry-pick", default="")
+    selection.add_argument("--reason", required=True)
+    intent = commands.add_parser("update-intent")
+    for name in ("target-scenarios", "diagnosis", "approach", "patch-type"):
+        intent.add_argument(f"--{name}", required=True)
+    intent.add_argument("--change-summary", default="")
+    reflection = commands.add_parser("update-reflection")
+    reflection.add_argument("--scenario")
+    reflection.add_argument("--batch-still-passing")
+    reflection.add_argument("--cause", choices=CAUSES)
+    for name in ("root-cause", "explanation", "prevention-or-next", "generalization-note"):
+        reflection.add_argument(f"--{name}", default="")
+    opts = parser.parse_args(argv)
+
+    evo = Path(opts.dir)
+    graph = json.loads((evo / "dag.json").read_text(encoding="utf-8"))
+    if opts.command == "summary":
+        print(summary(graph))
+        return 0
+    if opts.command == "show":
+        print(show(graph, evo, opts.what, opts.args))
+        return 0
+
+    path = evo / "session.json"
+    session = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if opts.command == "update-selection":
+        known = {str(node["id"]) for node in graph["nodes"]}
+        chosen = [name.lstrip("C") for name in [opts.base, *names(opts.cherry_pick)]]
+        if unknown := [name for name in chosen if name not in known]:
+            raise SystemExit(f"no such candidate: {', '.join(unknown)}")
+        session["selection"] = {"base": int(chosen[0]), "cherry_pick": [int(n) for n in chosen[1:]], "reason": opts.reason}
+    elif opts.command == "update-intent":
+        session["intent"] = {
+            "target_scenarios": opts.target_scenarios, "diagnosis": opts.diagnosis, "approach": opts.approach,
+            "patch_type": opts.patch_type, "change_summary": opts.change_summary,
+        }
+    else:
+        found = session.setdefault("reflections", {})
+        tasks = names(opts.batch_still_passing) or names(opts.scenario)
+        unknown = [task for task in tasks if task not in graph["current"]]
+        if not tasks or unknown:
+            raise SystemExit(f"name tasks of this batch ({', '.join(graph['current'])})")
+        for task in tasks:
+            found[task] = {} if opts.batch_still_passing else {
+                "cause": opts.cause, "root_cause": opts.root_cause, "explanation": opts.explanation,
+                "prevention_or_next": opts.prevention_or_next, "generalization_note": opts.generalization_note,
+            }
+    path.write_text(json.dumps(session, indent=2) + "\n", encoding="utf-8")
+    print("recorded")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
