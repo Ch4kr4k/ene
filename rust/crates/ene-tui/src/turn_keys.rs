@@ -1391,7 +1391,8 @@ fn block_rows(cols: usize) -> Vec<String> {
         let type_ahead = TYPE_AHEAD.lock().unwrap_or_else(|e| e.into_inner());
         (type_ahead.text.clone(), type_ahead.cursor)
     };
-    let queued = queued_count();
+    let queued_prompts = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let queued = queued_prompts.len();
     let mut queued_note = if queued > 0 {
         format!("  [{queued} queued · ↑ to edit]")
     } else {
@@ -1424,12 +1425,52 @@ fn block_rows(cols: usize) -> Vec<String> {
     let mut rows = vec![String::new()];
     rows.extend(activity_rows);
     rows.push(String::new());
+    rows.extend(queued_rows(&queued_prompts, width));
     // The `/` menu, while one is being typed, is over the box as at the
     // prompt.
     rows.extend(side::box_rows(cols));
     rows.extend(menu_rows(width));
     rows.extend([rule.clone(), input_line, rule]);
     rows.push(footer_line(cols, colored, true));
+    rows
+}
+
+/// Most queued prompts shown over the input box.
+const QUEUED_ROWS: usize = 4;
+
+/// The prompts waiting for the agent, oldest first, one row each: cut to
+/// `width` cells, line breaks as `↵`. Past [`QUEUED_ROWS`] the rest are
+/// counted.
+fn queued_rows(queued: &[String], width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = queued
+        .iter()
+        .take(QUEUED_ROWS)
+        .map(|text| {
+            let room = width.saturating_sub(2);
+            let (mut shown, mut used) = (String::new(), 0);
+            for ch in text.chars() {
+                let ch = match ch {
+                    '\n' => '↵',
+                    ch if ch.is_control() => ' ',
+                    ch => ch,
+                };
+                used += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                // One cell is kept for the `…`.
+                if used >= room {
+                    shown.push('…');
+                    break;
+                }
+                shown.push(ch);
+            }
+            format!("{DIM_SGR}❯ {shown}\x1b[0m")
+        })
+        .collect();
+    if queued.len() > QUEUED_ROWS {
+        rows.push(format!(
+            "{DIM_SGR}  … {} more\x1b[0m",
+            queued.len() - QUEUED_ROWS
+        ));
+    }
     rows
 }
 
@@ -2706,6 +2747,7 @@ mod tests {
     /// The buffers are process-wide, so the steps run in one test.
     #[test]
     fn typing_during_a_turn_queues_lines_and_keeps_unfinished_text() {
+        let _exclusive = super::exclusive_queue();
         while take_queued().is_some() {}
         let _ = take_type_ahead();
 
@@ -2775,6 +2817,28 @@ mod tests {
             take_type_ahead(),
             "x",
             "Up with nothing queued does nothing"
+        );
+    }
+
+    #[test]
+    fn queued_prompts_show_their_text() {
+        let rows = |queued: &[&str], width| {
+            let queued: Vec<String> = queued.iter().map(ToString::to_string).collect();
+            super::queued_rows(&queued, width)
+                .iter()
+                .map(|row| row.replace(super::DIM_SGR, "").replace("\x1b[0m", ""))
+                .collect::<Vec<_>>()
+        };
+        assert!(rows(&[], 40).is_empty());
+        assert_eq!(
+            rows(&["run the tests", "a\nb"], 40),
+            ["❯ run the tests", "❯ a↵b"]
+        );
+        assert_eq!(rows(&["abcdefgh"], 8), ["❯ abcde…"]);
+        assert_eq!(rows(&["日本語日本語"], 8), ["❯ 日本…"]);
+        assert_eq!(
+            rows(&["1", "2", "3", "4", "5", "6"], 40).last().unwrap(),
+            "  … 2 more"
         );
     }
 

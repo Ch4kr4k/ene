@@ -534,6 +534,7 @@ mod tests {
     #[test]
     fn output_lands_above_the_block_and_unfinished_lines_stay_in_it() {
         COLS.store(80, Ordering::SeqCst);
+        let _exclusive = super::super::exclusive_queue();
         let (mut screen, captured) = screen();
         screen.begin();
         let first = captured.take();
@@ -561,6 +562,7 @@ mod tests {
     #[test]
     fn erasing_after_a_resize_counts_rewrapped_rows() {
         COLS.store(80, Ordering::SeqCst);
+        let _exclusive = super::super::exclusive_queue();
         let (mut screen, captured) = screen();
         screen.write_output(&[b'x'; 70]);
         let _ = captured.take();
@@ -581,6 +583,7 @@ mod tests {
     #[test]
     fn pausing_hands_the_screen_to_a_prompt_and_resuming_draws_again() {
         COLS.store(80, Ordering::SeqCst);
+        let _exclusive = super::super::exclusive_queue();
         let (mut screen, captured) = screen();
         screen.begin();
         screen.write_output(b"partial");

@@ -459,6 +459,7 @@ fn prompts_typed_during_the_turn_reach_the_thread() {
         }
     });
     let mut sent = false;
+    let mut announced = Vec::new();
     let outcome = Engine::new(config)
         .run_turn_blocking(
             &[],
@@ -474,9 +475,14 @@ fn prompts_typed_during_the_turn_reach_the_thread() {
                 })),
                 ..TurnControl::default()
             },
-            |_| {},
+            |event| {
+                if let EngineEvent::PromptSent { text } = event {
+                    announced.push(text.clone());
+                }
+            },
         )
         .expect("turn");
+    assert_eq!(announced, ["also check the tests"], "the caller shows it");
     assert!(requests
         .lock()
         .expect("requests")

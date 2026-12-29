@@ -533,7 +533,8 @@ took: `✻ Cooked for 1m 4s · done 10:42 PM`.
 
 The time counts the whole request; tokens are an estimate of what the model
 has sent. The input row shows what you are typing and how many messages are
-queued (`[2 queued · ↑ to edit]`). When you stop a reply, queued messages go back into the input box
+queued (`[2 queued · ↑ to edit]`); their text is listed above it (the first
+four) until the agent receives them. When you stop a reply, queued messages go back into the input box
 instead of running. A `/btw` question typed during a reply is not passed to
 the running task: it is answered at once, beside it, from the conversation as
 last sent to the model (no tools), in a [side chat](#side-chat-btw). A `local/` model

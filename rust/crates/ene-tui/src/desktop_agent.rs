@@ -1321,7 +1321,8 @@ impl EngineView {
                 AgentEvent::Info { text } => emit(&json!({"ev": "info", "text": text})),
                 _ => {}
             },
-            EngineEvent::Tool(ToolActivity::Started { .. }) => {}
+            // The page shows a message when it is sent.
+            EngineEvent::PromptSent { .. } | EngineEvent::Tool(ToolActivity::Started { .. }) => {}
             EngineEvent::Tool(ToolActivity::Finished {
                 name,
                 input,

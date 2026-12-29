@@ -58,6 +58,9 @@ pub enum EngineEvent {
     Tool(ToolActivity),
     /// A thread's driver started (`live`) or went idle.
     Lifecycle { thread: String, live: bool },
+    /// A prompt from [`TurnControl::queued_prompts`] was sent to the root
+    /// thread.
+    PromptSent { text: String },
 }
 
 /// Everything needed to run ene on the engine.
@@ -634,7 +637,8 @@ impl Engine {
                         for text in queued() {
                             idle_deadline = None;
                             alone = false;
-                            send_user_text(&sender, &root_id, text).await?;
+                            send_user_text(&sender, &root_id, text.clone()).await?;
+                            on_event(&EngineEvent::PromptSent { text });
                         }
                     }
                 }

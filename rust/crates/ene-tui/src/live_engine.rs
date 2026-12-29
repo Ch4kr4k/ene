@@ -438,6 +438,12 @@ impl TurnView {
                     crate::turn_keys::set_live_threads(self.live_children.len());
                 }
             }
+            EngineEvent::PromptSent { text } => {
+                self.flush();
+                self.group.finish();
+                render::stop_thinking();
+                crate::turn_keys::announce_sent_to_running_turn(text);
+            }
             EngineEvent::Tool(ToolActivity::Started { .. }) => {}
             EngineEvent::Tool(ToolActivity::Finished {
                 thread,
