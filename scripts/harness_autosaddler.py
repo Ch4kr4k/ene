@@ -71,7 +71,7 @@ Work in this order.
    `show scenario` for each failing task. Do not repeat what failed.
 2. Diagnose each failing run before you change anything: find the step where
    the agent went wrong and why it decided so. Weigh at least one other
-   explanation against the trace and the harness code.
+   explanation against the trace and the harness code.{consistency}
 3. Patch the root cause in ./candidate/, not the symptom. The aim is a better
    agent on tasks you cannot see; what passes now must keep passing.
 4. Verify: pipe a sample input into every hook you changed. A harness that
@@ -82,6 +82,17 @@ Work in this order.
 """ + HARNESS_RULES + """ Change files only inside ./candidate/.
 Your patch counts if the batch passes more runs than before.
 """
+
+# With --self-consistency (RHO, arXiv 2606.05922). There the attempts have no
+# verdict; here the check says which of them passed.
+CONSISTENCY = """
+   Every task ran {repeat} times with the same harness (./runs/<task>-1.md, -2, ...).
+   Compare the attempts at one task side by side: where do they first diverge,
+   in the plan, in a tool call or in the answer? Which divergence decided that
+   one passed and the other failed, and which made no difference? If all
+   attempts failed, is it at the same step or at different ones? A harness
+   that makes the good turn reliable is worth more than one for a slip that
+   happened once. Name the deciding divergence in the diagnosis."""
 
 REFLECT_PROMPT = """{mark} SESSION reflection
 A patch to the harness of a coding agent (ene) was tested. Work out what it
@@ -288,7 +299,8 @@ did not improve its batch and was not scored."""
         listing = "\n".join(f"- {task}: {passed}/{runs} passed. Prompt: {prompts[task]}"
                             for task, (passed, runs) in counts.items())
         prompt = PATCH_PROMPT.format(
-            mark=self.core.ENGINEER_MARK, batch=listing, phase=phase, types=PATCH_TYPES[phase])
+            mark=self.core.ENGINEER_MARK, batch=listing, phase=phase, types=PATCH_TYPES[phase],
+            consistency=CONSISTENCY.format(repeat=self.opts.repeat) if self.opts.self_consistency else "")
         recorded, problem = self.session(space, prompt)
         candidate = space / "candidate"
         if not problem and not evodag.code_diff(base, candidate):

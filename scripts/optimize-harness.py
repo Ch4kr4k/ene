@@ -597,6 +597,8 @@ def main(argv=None):
                          help="activesaddler: how evenly failure patterns are drawn, whatever their scores")
     saddler.add_argument("--capability-epochs", type=int, default=1,
                          help="times over the train tasks before patches turn from capability to steering")
+    saddler.add_argument("--self-consistency", action="store_true",
+                         help="have the diagnosis compare the attempts at each task (needs --repeat 2 or more)")
     saddler.add_argument("--budget", type=int, help="most task runs to spend before the final check")
     flow = parser.add_argument_group("--method harnessflow")
     flow.add_argument("--shortlist", type=int, default=5, help="K: how many of the best nodes may be refined")
@@ -661,6 +663,9 @@ def main(argv=None):
         return 2
     if min(opts.batch_size, opts.active_batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
         print("--batch-size, --active-batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
+        return 2
+    if opts.self_consistency and (opts.method not in SADDLERS or opts.repeat < 2):
+        print("--self-consistency compares repeated runs: it needs --method autosaddler or activesaddler and --repeat 2 or more", file=sys.stderr)
         return 2
     if not 0 < opts.pattern_temperature < math.inf:
         print("--pattern-temperature is above 0", file=sys.stderr)

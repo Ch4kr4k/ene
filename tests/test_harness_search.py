@@ -188,6 +188,17 @@ class AutoSaddlerTest(SearchCase):
         self.assertLessEqual(report['task_runs'], 10)
         self.assertGreaterEqual(len(report['rounds']), 1)
 
+    def test_the_diagnosis_compares_attempts_only_when_asked(self) -> None:
+        self.on('diagnosis-patch', HOOK.replace('WORD', 'useless') + 'ls runs >> "$FAKE_DIR/listed"\n')
+        for args, told in ((('--repeat', '2'), False), (('--repeat', '2', '--self-consistency'), True)):
+            self.saddle('--rounds', '1', *args)
+            self.assertEqual('first diverge' in (self.tmp / 'prompts').read_text(), told)
+            shutil.rmtree(self.out)
+        self.assertIn('Every task ran 2 times', (self.tmp / 'prompts').read_text())
+        self.assertIn('fix-off-by-one-2.md', (self.tmp / 'listed').read_text())
+        self.saddle('--self-consistency', code=2)
+        self.run_method('rounds', '--repeat', '2', '--self-consistency', code=2)
+
     def test_it_needs_dev_tasks(self) -> None:
         self.run_method('autosaddler', code=2)
 
