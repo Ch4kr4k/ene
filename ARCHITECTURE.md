@@ -523,7 +523,8 @@ added like an attachment), `hint` (`EnePrompt::invoke_model`, added to the
 one request), `check_action` and `recover` (`ToolHost::run`, around the
 permission check and after the turn guards), `pre_stop` (`Chat::stop_hook`, after
 the user's `Stop` hooks, two holds a turn at most). JSON in and out; a failing
-hook is skipped. `EngineConfig`'s constructors pick the harness up, so
+hook is skipped. Its `skills/` come before all other skills and are never
+expanded (`runtime::harness_files`). `EngineConfig`'s constructors pick the harness up, so
 sub-agents use it too.
 
 `ene_engine::provider::error_class` maps a context-overflow error

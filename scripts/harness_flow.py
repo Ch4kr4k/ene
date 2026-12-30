@@ -48,9 +48,9 @@ copy: start with ./library/README.md.
 4. Pipe a sample input into every hook you changed.
 
 Ideas from any node may be reused; do not repeat a change that did not help.
-Hooks are named init_context, hint, check_action, recover: executables with a
-#! line, Python 3 stdlib or POSIX sh, plus helper files; fast, quiet, printing
-one JSON object or nothing. The harness will be judged on tasks you cannot
+Hooks are named init_context, hint, check_action, recover, pre_stop: executables
+with a #! line, Python 3 stdlib or POSIX sh, plus helper files; fast, quiet,
+printing one JSON object or nothing. Skills are text (see HARNESS.md). The harness will be judged on tasks you cannot
 see, and one that names a task, its files or its answers is rejected. Change
 files only inside ./candidate/. Finish with a short note: what you changed, why.
 """

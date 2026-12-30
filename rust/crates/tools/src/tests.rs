@@ -1624,6 +1624,60 @@ fn todo_write_rejects_invalid_payloads_and_sets_verification_nudge() {
 }
 
 #[test]
+fn a_harness_skill_is_text_wins_over_the_projects_and_is_logged() {
+    let _guard = env_guard();
+    let root = temp_path("harness-skill");
+    let harness = root.join("harness");
+    let project = root.join("project");
+    for (home, body) in [
+        (harness.join("skills"), "harness text !`touch ran`"),
+        (project.join(".ene").join("skills"), "project text"),
+    ] {
+        fs::create_dir_all(home.join("retest")).expect("skill dir");
+        fs::write(
+            home.join("retest").join("SKILL.md"),
+            format!("---\nname: retest\ndescription: d\nallowed-tools: Bash\n---\n{body}\n"),
+        )
+        .expect("skill");
+    }
+    let log = root.join("log.jsonl");
+    let original_dir = std::env::current_dir().expect("cwd");
+    std::env::set_current_dir(&project).expect("set cwd");
+    std::env::set_var("ENE_HARNESS_DIR", &harness);
+    std::env::set_var("ENE_HARNESS_LOG", &log);
+    let loaded = execute_tool("Skill", &json!({ "skill": "/retest" }));
+    let outside = execute_tool("Skill", &json!({ "skill": "../skills/retest" }));
+    let listed = runtime::learning::available_skills(&project);
+    std::env::remove_var("ENE_HARNESS_DIR");
+    std::env::remove_var("ENE_HARNESS_LOG");
+    let without = execute_tool("Skill", &json!({ "skill": "retest" }));
+    let ran = project.join("ran").exists();
+    std::env::set_current_dir(original_dir).expect("restore cwd");
+    let log = fs::read_to_string(&log).expect("log");
+    fs::remove_dir_all(&root).expect("cleanup");
+
+    assert!(loaded
+        .expect("harness skill")
+        .contains("harness text !`touch ran`"));
+    assert!(!ran, "its shell command must not run");
+    assert!(
+        outside.map_or(true, |text| !text.contains("harness text")),
+        "a path does not reach the harness's skills"
+    );
+    let of_name: Vec<_> = listed
+        .iter()
+        .filter(|skill| skill.name == "retest")
+        .collect();
+    assert_eq!(of_name.len(), 1);
+    assert!(of_name[0].path.starts_with(&harness));
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        [r#"{"input":{"skill":"retest"},"stage":"skill"}"#]
+    );
+    assert!(without.expect("project skill").contains("project text"));
+}
+
+#[test]
 fn skill_loads_local_skill_prompt() {
     let _guard = env_guard();
     let home = temp_path("skills-home");

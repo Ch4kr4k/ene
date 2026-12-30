@@ -203,6 +203,43 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertIn('timed out', entry['note'])
         self.assertEqual(entry['verdict'], 'accepted')
 
+    def test_skills_are_plain_text_from_their_own_folder(self) -> None:
+        good = '---\nname: retest\ndescription: After a change.\n---\nRun the tests.\n'
+        tasks = [{'name': 'csv-answer'}]
+
+        def check(files: dict[str, str]) -> str | None:
+            candidate = Path(tempfile.mkdtemp(dir=self.tmp.name))
+            for name, text in files.items():
+                (candidate / name).parent.mkdir(parents=True, exist_ok=True)
+                (candidate / name).write_text(text)
+            return self.optimizer.validate(candidate, tasks, False)
+
+        own = 'skills/retest/SKILL.md'
+        self.assertIsNone(check({own: good}), 'a harness of skills alone')
+        self.assertIn('no hook', check({}))
+        self.assertIn('run.sh: only skills/', check({own: good, 'skills/retest/run.sh': 'ls'}))
+        self.assertIn('retest/b: only skills/', check({own: good, 'skills/retest/b/SKILL.md': good}))
+        for name, text, problem in [
+            (own, good + 'Now: !`git status`\n', 'inline shell'),
+            (own, good.replace('name:', 'allowed-tools: Bash\nname:'), 'allowed-tools'),
+            (own, good.replace('name:', 'allowed_tools:\n  - Bash\nname:'), 'allowed_tools'),
+            (own, good.replace('name:', 'background: true\nname:'), 'background'),
+            (own, '\n' + good, 'frontmatter'),
+            (own, good.replace('retest', 'other'), 'not the folder'),
+            (own, good.replace('After a change.', ''), 'no description'),
+            (own, good + 'As in csv-answer.', 'task-specific'),
+            (own, good + 'x' * self.optimizer.MAX_CANDIDATE_BYTES, 'larger than'),
+            ('skills/a/b/SKILL.md', good, 'no SKILL.md'),
+            ('skills/Re_test/SKILL.md', good, 'a-z'),
+            ('skills/SKILL.md', good, 'only skills/'),
+            ('skills', good, 'not a folder'),
+        ]:
+            self.assertIn(problem, check({name: text}) or '', (name, text[:80]))
+        candidate = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (candidate / 'skills' / 'retest').mkdir(parents=True)
+        (candidate / 'skills' / 'retest' / 'SKILL.md').symlink_to('/etc/hostname')
+        self.assertIn('only skills/', self.optimizer.validate(candidate, tasks, False))
+
     def smoke(self, hook: str, body: str) -> str | None:
         candidate = Path(self.tmp.name) / 'smoke' / hook
         shutil.rmtree(candidate, ignore_errors=True)

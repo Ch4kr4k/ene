@@ -18,7 +18,7 @@ build one from are in `evals/harness/library/`.
 | `ENE_HARNESS_DIR` | the harness directory (wins over the setting) |
 | `harnessDir` in `~/.ene/settings.json` | the same, for every session (user settings only: a project's `.ene.json` can't set it, so a cloned repo can't run code through it) |
 | `ENE_HARNESS_TIMEOUT_MS` | how long a hook may take (default 10000) |
-| `ENE_HARNESS_LOG` | a JSON-lines file recording every call: `stage`, `input`, `answer`, `error`, `ms` |
+| `ENE_HARNESS_LOG` | a JSON-lines file recording every call: `stage`, `input`, `answer`, `error`, `ms`; a loaded skill is stage `skill` with its name in `input` |
 
 Sub-agents (`Agent`) run with the same harness.
 
@@ -50,6 +50,26 @@ widen what ene may do. A denied call reaches the model as an error result
 its say after your own `Stop` hooks, in the same rounds (8 at most, theirs
 included). A held turn is still the same turn: `init_context` does not run
 again. A `hold` without a reason is ignored.
+
+## Skills
+
+A harness may also hold skills, `skills/<name>/SKILL.md`:
+
+```markdown
+---
+name: retest
+description: Use after changing code, before the final answer.
+---
+Run the smallest test that covers the change, then the whole suite. ...
+```
+
+The model sees every skill's name and the first 160 characters of its
+description, and loads the text with the Skill tool when it decides to, so the
+description has to say when. A harness skill goes before a skill of the same
+name in the project or the user's own folders. It is text only: ene never runs
+inline shell commands (`` !`...` ``) in it. The optimizer rejects a candidate
+with such a command, with any frontmatter but `name` and `description` (no
+`allowed-tools`), or with other files under `skills/`.
 
 ## Running untrusted harnesses
 

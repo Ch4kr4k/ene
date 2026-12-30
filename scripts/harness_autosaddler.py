@@ -44,6 +44,8 @@ PATCH_TYPES = {
     STEERING: """- rule-addition, rule-modification: the working rules init_context sends.
   Prefer to replace or merge rules: every added one weakens the others.
 - tool-description: init_context text on how one tool is meant to be used.
+- skill: instructions for one kind of work, candidate/skills/<name>/SKILL.md. The
+  agent sees its description and loads the rest when it decides to.
 - pre-tool-reminder: a short text at the right moment, before one kind of call.
 Leave what the hooks compute and decide as it is.""",
 }
@@ -54,7 +56,7 @@ the history of all candidates (`./evo-dag --help`); their code is in
 
 HARNESS_RULES = """Hooks are named init_context, hint, check_action, recover, pre_stop: executables
 with a #! line, Python 3 stdlib or POSIX sh, plus helper files; fast, quiet, printing
-one JSON object or nothing. A harness that names a task, its files or its
+one JSON object or nothing. Skills are text (see HARNESS.md). A harness that names a task, its files or its
 answers is rejected."""
 
 PATCH_PROMPT = """{mark} SESSION diagnosis-patch

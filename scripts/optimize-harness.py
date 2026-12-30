@@ -48,6 +48,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,7 @@ import harness_flow  # noqa: E402
 SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
 STAGES = ("init_context", "hint", "check_action", "recover", "pre_stop")
 MAX_CANDIDATE_BYTES = 200_000
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 HOOK_SMOKE_TIMEOUT = 15
 # A candidate that is no better may still be accepted this often per round.
 MAX_CHANCE = 0.25
@@ -316,7 +318,8 @@ already failed.
 
 Edit ./candidate/ so that more tasks of this kind succeed: hooks named
 init_context, hint, check_action, recover and/or pre_stop (executables: a #!
-line, Python 3 stdlib or POSIX sh), plus small helper files if you need them.
+line, Python 3 stdlib or POSIX sh), plus small helper files if you need them, and
+skills (text the agent can load, skills/<name>/SKILL.md; see HARNESS.md).
 Aim at the general mistakes behind the failures (skipping the tests,
 editing before reading, giving up after an error, a wrong final format),
 not at these particular tasks: the harness is scored on tasks you can't
@@ -455,11 +458,52 @@ def answer_problem(stage, answer):
     return None
 
 
+def skill_problem(folder):
+    """Why the skills in `folder` can't be used, or None. They are text: one
+    SKILL.md each, with a name, a description and instructions."""
+    if not folder.exists() and not folder.is_symlink():
+        return None
+    if folder.is_symlink() or not folder.is_dir():
+        return "skills is not a folder"
+    for path in sorted(folder.rglob("*")):
+        inside = path.relative_to(folder)
+        if path.is_symlink() or not (path.is_dir() and len(inside.parts) == 1 or path.is_file() and inside.parts[1:] == ("SKILL.md",)):
+            return f"skills/{inside}: only skills/<name>/SKILL.md is allowed there"
+        if path.is_dir():
+            if not SKILL_NAME.fullmatch(path.name):
+                return f"skills/{inside}: a skill's name is made of a-z, 0-9 and -"
+            if not (path / "SKILL.md").is_file():
+                return f"skills/{inside} has no SKILL.md"
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except ValueError:
+            return f"skills/{inside} is not UTF-8 text"
+        if "!`" in text:
+            return f"skills/{inside} has an inline shell command (!`...`); skills are text only"
+        head = re.match(r"---\n(.*?)\n---\n(.*)", text, re.DOTALL)
+        if not head:
+            return f"skills/{inside} does not start with a frontmatter (---)"
+        fields = {}
+        for line in head[1].split("\n"):
+            key, colon, value = line.partition(":")
+            if not colon or key not in ("name", "description"):
+                return f"skills/{inside}: the frontmatter has `name` and `description`, one line each, and nothing else, not {line[:80]!r}"
+            fields[key] = value.strip()
+        if fields.get("name") != path.parent.name:
+            return f"skills/{inside}: its `name` is not the folder's"
+        if not fields.get("description") or not head[2].strip():
+            return f"skills/{inside} has no description or no instructions"
+    return None
+
+
 def validate(candidate, tasks, sandbox):
     """Why `candidate` can't be used, or None."""
     hooks = [stage for stage in STAGES if (candidate / stage).is_file()]
-    if not hooks:
-        return "no hook (init_context, hint, check_action, recover or pre_stop) in candidate/"
+    if not hooks and not (candidate / "skills").exists():
+        return "no hook (init_context, hint, check_action, recover or pre_stop) and no skill in candidate/"
+    if problem := skill_problem(candidate / "skills"):
+        return problem
     files = [path for path in candidate.rglob("*") if path.is_file()]
     if sum(path.stat().st_size for path in files) > MAX_CANDIDATE_BYTES:
         return f"candidate is larger than {MAX_CANDIDATE_BYTES} bytes"

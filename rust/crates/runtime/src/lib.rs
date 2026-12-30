@@ -28,6 +28,7 @@ pub mod g004_conformance;
 mod git;
 mod git_context;
 pub mod green_contract;
+pub mod harness_files;
 mod hook_kinds;
 mod hooks;
 mod json;

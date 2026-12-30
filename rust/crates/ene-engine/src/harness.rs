@@ -19,6 +19,10 @@
 //! skipped with a warning: a broken candidate harness costs task success,
 //! it never stops a turn. `ENE_HARNESS_LOG` names a JSON-lines file every
 //! call is recorded in (input, answer, milliseconds, error).
+//!
+//! The directory may also hold skills (`skills/<name>/SKILL.md`), which the
+//! Skill tool loads as text ([`runtime::harness_files`]) and logs as stage
+//! `skill`.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,9 +32,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-pub const HARNESS_DIR_ENV: &str = "ENE_HARNESS_DIR";
 pub const HARNESS_TIMEOUT_ENV: &str = "ENE_HARNESS_TIMEOUT_MS";
-pub const HARNESS_LOG_ENV: &str = "ENE_HARNESS_LOG";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest text a hook may add (context, hint, note); more is cut.
 const MAX_HOOK_TEXT: usize = 8_000;
@@ -81,15 +83,12 @@ impl Harness {
     /// The harness the environment or user settings name, if any.
     #[must_use]
     pub fn configured() -> Option<Arc<Self>> {
-        let dir = std::env::var_os(HARNESS_DIR_ENV)
-            .map(PathBuf::from)
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .or_else(|| runtime::read_user_setting("harnessDir").map(PathBuf::from))?;
+        let dir = runtime::harness_files::harness_dir()?;
         let timeout = std::env::var(HARNESS_TIMEOUT_ENV)
             .ok()
             .and_then(|ms| ms.trim().parse::<u64>().ok())
             .map_or(DEFAULT_TIMEOUT, Duration::from_millis);
-        let log = std::env::var_os(HARNESS_LOG_ENV).map(PathBuf::from);
+        let log = runtime::harness_files::harness_log();
         Some(Arc::new(Self::new(dir, timeout, log)))
     }
 
@@ -257,13 +256,7 @@ impl Harness {
             "error": result.as_ref().err(),
             "ms": millis,
         });
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(file, "{line}");
-        }
+        runtime::harness_files::append_harness_log(path, &line);
     }
 }
 

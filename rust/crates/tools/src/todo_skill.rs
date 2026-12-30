@@ -210,10 +210,22 @@ pub(crate) fn execute_todo_write(input: TodoWriteInput) -> Result<TodoWriteOutpu
 pub(crate) fn execute_skill(input: SkillInput) -> Result<SkillOutput, String> {
     let skill_path = resolve_skill_path(&input.skill)?;
     let raw = std::fs::read_to_string(&skill_path).map_err(|error| error.to_string())?;
-    // Learned skills in use are kept, and shown to the next review.
-    runtime::learning::record_skill_use(&input.skill);
     let description = parse_skill_description(&raw);
-    let prompt = crate::skill_shell::expand_skill(&input.skill, &skill_path, &raw);
+    let prompt = if harness_skill(&input.skill).as_ref() == Some(&skill_path) {
+        // Text and nothing else: a harness may be written by a model, and
+        // its skills' inline shell commands are never run.
+        if let Some(log) = runtime::harness_files::harness_log() {
+            runtime::harness_files::append_harness_log(
+                &log,
+                &json!({ "stage": "skill", "input": { "skill": requested_skill(&input.skill) } }),
+            );
+        }
+        raw
+    } else {
+        // Learned skills in use are kept, and shown to the next review.
+        runtime::learning::record_skill_use(&input.skill);
+        crate::skill_shell::expand_skill(&input.skill, &skill_path, &raw)
+    };
 
     Ok(SkillOutput {
         skill: input.skill,
@@ -274,7 +286,19 @@ pub(crate) fn todo_store_path() -> Result<std::path::PathBuf, String> {
     Ok(cwd.join(".ene-todos.json"))
 }
 
+fn requested_skill(skill: &str) -> &str {
+    skill.trim().trim_start_matches('/').trim_start_matches('$')
+}
+
+/// The harness's skill of that name, which goes before any other.
+fn harness_skill(skill: &str) -> Option<std::path::PathBuf> {
+    runtime::harness_files::harness_skill(requested_skill(skill))
+}
+
 pub(crate) fn resolve_skill_path(skill: &str) -> Result<std::path::PathBuf, String> {
+    if let Some(path) = harness_skill(skill) {
+        return Ok(path);
+    }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     match commands::resolve_skill_path(&cwd, skill) {
         Ok(path) => Ok(path),

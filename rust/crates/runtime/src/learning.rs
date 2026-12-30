@@ -410,12 +410,15 @@ fn body_of(text: &str) -> &str {
 }
 
 /// Every skill the model can load, from the folders ene's Skill tool
-/// reads: the project's (`.ene/skills`, `.claude/skills`), ene's (where
+/// reads: the harness's (`docs/harness-hooks.md`), the project's (`.ene/skills`, `.claude/skills`), ene's (where
 /// learned ones go) and Claude Code's. A name is listed once, from the
 /// first folder that has it.
 #[must_use]
 pub fn available_skills(cwd: &Path) -> Vec<SkillInfo> {
-    let mut dirs = Vec::new();
+    // The harness's come first: a project cannot replace them.
+    let mut dirs: Vec<PathBuf> = crate::harness_files::harness_skills_dir()
+        .into_iter()
+        .collect();
     for ancestor in cwd.ancestors() {
         dirs.push(ancestor.join(".ene").join("skills"));
         dirs.push(ancestor.join(".claude").join("skills"));
