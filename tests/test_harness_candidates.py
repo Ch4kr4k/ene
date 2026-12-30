@@ -94,8 +94,8 @@ class CandidatesTest(SearchCase):
         self.assertEqual(entry['candidates'][0]['files'], ['recover'])
         self.assertEqual(sorted(path.name for path in (self.out / 'best').iterdir()), ['hint', 'recover'])
         self.assertIn('choose another one:\n- gives up', (self.tmp / 'prompts').read_text())
-        # Three tasks: the baseline, then three pairs of suites.
-        self.assertEqual(report['task_runs'], 3 + 3 * 6)
+        # Three tasks: the baseline, the best harness with both, the merge.
+        self.assertEqual(report['task_runs'], 3 + 3 * 3 + 3)
         # The second round: nothing new to try, and it sees the first.
         self.assertEqual([one['reason'] for one in report['rounds'][1]['candidates']], ['changes nothing'] * 2)
         history = (self.out / 'round-2' / 'engineer-1' / 'HISTORY.md').read_text()
@@ -121,7 +121,7 @@ class CandidatesTest(SearchCase):
         report = self.play(2)
         self.assertEqual([one['verdict'] for one in report['rounds'][0]['candidates']], ['accepted', 'accepted', 'dropped'])
         self.assertIn(report['rounds'][0]['chosen'], ('candidate-1', 'candidate-2'))
-        self.assertEqual(report['task_runs'], 3 + 12)
+        self.assertEqual(report['task_runs'], 3 + 9)
 
     def test_a_merge_that_fails_leaves_the_best_single_candidate(self) -> None:
         # Together the two are too large.
@@ -135,7 +135,7 @@ class CandidatesTest(SearchCase):
 
     def test_the_budget_covers_every_run_before_the_final_check(self) -> None:
         self.engineer(HOOK.replace('WORD', 'good'), HOOK.replace('WORD', 'good') + 'echo x > candidate/more\n')
-        for budget, verdicts in ((14, ['accepted', 'not run']), (15, ['accepted', 'accepted', 'not run'])):
+        for budget, verdicts in ((11, ['accepted', 'not run']), (14, ['accepted', 'accepted', 'not run'])):
             report = self.play(2, '--budget', str(budget))
             self.assertEqual([one['verdict'] for one in report['rounds'][0]['candidates']], verdicts)
             self.assertLessEqual(report['task_runs'], budget)

@@ -510,33 +510,40 @@ def evaluate(opts, tasks, harness, out_file):
 
 
 def evaluate_pair(opts, tasks, best, candidate, round_dir):
-    """Every task and attempt with both harnesses, one right after the other
-    and each first half of the time, so a slow hour or a provider's bad patch
-    falls on both. Returns (candidate results, best results)."""
-    sides = {"candidate": (candidate, []), "best": (best, [])}
+    """`evaluate_sides` for two. Returns (candidate results, best results)."""
+    found = evaluate_sides(opts, tasks, {
+        "best": (best, round_dir / "best-results.json"), "candidate": (candidate, round_dir / "results.json")})
+    return found["candidate"], found["best"]
+
+
+def evaluate_sides(opts, tasks, sides):
+    """Every task and attempt with each harness of {name: (harness, results
+    file)}, one right after the other and each in every place equally often, so
+    a slow hour or a provider's bad patch falls on all. Returns {name: results}."""
+    names = list(sides)
+    found = {name: [] for name in names}
     jobs = [(task, attempt) for attempt in range(1, opts.repeat + 1) for task in tasks]
     for number, (task, attempt) in enumerate(jobs):
-        for side in ("candidate", "best") if number % 2 else ("best", "candidate"):
-            harness, results = sides[side]
-            print(f"({side})", end=" ", flush=True)
-            run_args = suite_args(opts, harness, round_dir, repeat=1)
-            found = EVALS.run_suite(run_args, [task])
-            for result in found:
+        first = number % len(names)
+        for name in names[first:] + names[:first]:
+            harness, out_file = sides[name]
+            print(f"({name})", end=" ", flush=True)
+            run = EVALS.run_suite(suite_args(opts, harness, out_file.parent, repeat=1), [task])
+            for result in run:
                 result["attempt"] = attempt
-            results.extend(found)
-            if not found or EVALS.is_invalid(found[0]):
-                save_results(opts, sides, round_dir)
-                raise SystemExit(f"stopped: the provider cut a run short; see {round_dir}")
-    save_results(opts, sides, round_dir)
-    return sides["candidate"][1], sides["best"][1]
+            found[name].extend(run)
+            if not run or EVALS.is_invalid(run[0]):
+                save_results(opts, sides, found)
+                raise SystemExit(f"stopped: the provider cut a run short; see {out_file.parent}")
+    save_results(opts, sides, found)
+    return found
 
 
-def save_results(opts, sides, round_dir):
-    for side, (harness, results) in sides.items():
-        if results:
-            name = "results.json" if side == "candidate" else "best-results.json"
-            run_args = suite_args(opts, harness, round_dir, repeat=opts.repeat)
-            EVALS.write_results(run_args, results, EVALS.summarize(results), path=round_dir / name)
+def save_results(opts, sides, found):
+    for name, (harness, out_file) in sides.items():
+        if found[name]:
+            run_args = suite_args(opts, harness, out_file.parent, repeat=opts.repeat)
+            EVALS.write_results(run_args, found[name], EVALS.summarize(found[name]), path=out_file)
 
 
 def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known=None):
@@ -548,14 +555,14 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
         print(f"== baseline ({best_dir or 'no harness'})", flush=True)
         best_results = evaluate(opts, tasks, best_dir, out / "baseline.json")
     result["task_runs"] = 0 if known is not None else len(best_results)
-    pair = 2 * len(tasks) * opts.repeat
-    affordable = lambda: not opts.budget or result["task_runs"] + pair <= opts.budget
+    # How many times the suite can still run.
+    room = lambda: (opts.budget - result["task_runs"]) // (len(tasks) * opts.repeat) if opts.budget else math.inf
     best_score = score(best_results, holdout)
     result.update(baseline=dict(best_score), best=best_score)
     print(f"baseline: {best_score['passes']}/{best_score['runs']} passed", flush=True)
     rounds = result["rounds"]
     for number in range(1, (opts.rounds or 3) + 1):
-        if not affordable():
+        if room() < 2:
             result["ended"] = f"budget: {result['task_runs']} of {opts.budget} task runs used, too few left for a round"
             print(result["ended"], flush=True)
             break
@@ -564,7 +571,7 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
         if opts.candidates > 1:
             prepare = lambda workspace: prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
             entry, chosen, results, twin = harness_candidates.play_round(
-                SimpleNamespace(**globals()), opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, affordable)
+                SimpleNamespace(**globals()), opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, room)
             if chosen:
                 best_dir = result["best_dir"] = chosen
             best_results = results or twin or best_results

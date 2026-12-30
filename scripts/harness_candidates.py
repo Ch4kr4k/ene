@@ -3,9 +3,11 @@ Self-Harness (arXiv 2606.09498) and RHO's best-of-N (arXiv 2606.05922).
 
 K engineer sessions, one after the other so that each knows what the others
 aim at, write one small edit each. No-ops and duplicates are dropped, the rest
-go through the gate one by one, and the accepted ones are merged file by file.
-The merge is a harness nobody has run: it has to pass the gate as well, or the
-best single candidate is taken.
+go through the gate, all against the same runs of the best harness, and the
+accepted ones are merged file by file. The merge is a harness nobody has run:
+it has to pass the gate as well, or the best single candidate is taken. With a
+fresh run of the best harness for each, K candidates found less in as many
+task runs than K rounds of one (simulated).
 """
 
 import json
@@ -124,34 +126,44 @@ def merge(base, candidates, target):
                 shutil.copymode(source, target / name)
 
 
-def play_round(core, opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, affordable):
+def play_round(core, opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, room):
     """One round. Returns (its entry, the chosen harness or None, its results,
-    the best harness's latest results or None)."""
+    the best harness's latest results or None). `room()` is how many times the
+    suite can still run."""
     entries = write_candidates(core, opts, round_dir, prepare, best_dir)
     runs = {}
-    twin = None
 
-    def judge(entry):
-        nonlocal twin
-        folder = round_dir / entry["name"]
-        problem = core.validate(folder, every_task, opts.sandbox)
-        if problem or not affordable():
-            entry.update(verdict="rejected" if problem else "not run", reason=problem or "too little of the budget is left")
-            return
-        print(f"== {round_dir.name}: running the suite with {entry['name']} and the best harness", flush=True)
-        judged = round_dir / f"judge-{entry['name']}"
-        judged.mkdir()
-        results, twin = core.evaluate_pair(opts, tasks, best_dir, folder, judged)
-        result["task_runs"] += len(results) + len(twin)
-        verdict = core.compare(results, twin, holdout)
-        entry.update(verdict="accepted" if verdict["accepted"] else "not better", reason=verdict["reason"],
-                     score=core.score(results, holdout), best_score=core.score(twin, holdout), comparison=verdict)
-        runs[entry["name"]] = results
-        print(f"{round_dir.name}: {entry['name']} {entry['verdict']} ({entry['reason']})", flush=True)
+    def usable(entry):
+        problem = core.validate(round_dir / entry["name"], every_task, opts.sandbox)
+        if problem:
+            entry.update(verdict="rejected", reason=problem)
+        return not problem
 
-    for entry in entries:
-        if "verdict" not in entry:
-            judge(entry)
+    def run(chosen, others):
+        """Runs the suite with the chosen candidates, and with `others`, side by side."""
+        print(f"== {round_dir.name}: running the suite with {', '.join([*others, *(entry['name'] for entry in chosen)])}", flush=True)
+        for entry in chosen:
+            (round_dir / f"judge-{entry['name']}").mkdir()
+        found = core.evaluate_sides(opts, tasks, {
+            **others, **{entry["name"]: (round_dir / entry["name"], round_dir / f"judge-{entry['name']}" / "results.json") for entry in chosen}})
+        result["task_runs"] += sum(map(len, found.values()))
+        runs.update(found)
+        for entry in chosen:
+            results = found[entry["name"]]
+            # What the next round's engineers compare it with.
+            if (round_dir / "best-results.json").is_file():
+                shutil.copy(round_dir / "best-results.json", round_dir / f"judge-{entry['name']}")
+            verdict = core.compare(results, runs["best"], holdout)
+            entry.update(verdict="accepted" if verdict["accepted"] else "not better", reason=verdict["reason"],
+                         score=core.score(results, holdout), best_score=core.score(runs["best"], holdout), comparison=verdict)
+            print(f"{round_dir.name}: {entry['name']} {entry['verdict']} ({entry['reason']})", flush=True)
+
+    ready = [entry for entry in entries if "verdict" not in entry and usable(entry)]
+    # One of the suite runs is the best harness's.
+    for entry in ready[int(min(len(ready), room() - 1)):]:
+        entry.update(verdict="not run", reason="too little of the budget is left")
+    if ready := [entry for entry in ready if "verdict" not in entry]:
+        run(ready, {"best": (best_dir, round_dir / "best-results.json")})
     accepted = better_first([entry for entry in entries if entry["verdict"] == "accepted"])
     if len(accepted) > 1:
         merge(best_dir, [round_dir / entry["name"] for entry in accepted], round_dir / "merged")
@@ -159,13 +171,16 @@ def play_round(core, opts, tasks, every_task, holdout, best_dir, round_dir, prep
         entries.append(merged)
         if evodag.read_files(round_dir / "merged") == evodag.read_files(round_dir / accepted[0]["name"]):
             merged.update(verdict="dropped", reason=f"the same as {accepted[0]['name']}: the others conflict with it")
-        else:
-            judge(merged)
-            if merged["verdict"] == "accepted":
-                accepted.insert(0, merged)
+        elif usable(merged):
+            if room() < 1:
+                merged.update(verdict="not run", reason="too little of the budget is left")
+            else:
+                run([merged], {})
+                if merged["verdict"] == "accepted":
+                    accepted.insert(0, merged)
     outcome = {"verdict": "not better", "reason": "; ".join(f"{entry['name']}: {entry['reason']}" for entry in entries)}
     if not accepted:
-        return {**outcome, "candidates": entries}, None, None, twin
+        return {**outcome, "candidates": entries}, None, None, runs.get("best")
     chosen = accepted[0]
     outcome = {"verdict": "accepted", "chosen": chosen["name"], **{key: chosen[key] for key in ("reason", "score", "best_score", "comparison")}}
-    return {**outcome, "candidates": entries}, round_dir / chosen["name"], runs[chosen["name"]], twin
+    return {**outcome, "candidates": entries}, round_dir / chosen["name"], runs[chosen["name"]], runs["best"]
