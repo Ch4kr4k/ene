@@ -112,7 +112,8 @@ def compare(candidate, best, holdout):
     harnesses do, so totals mostly show which tasks were lucky. Accepted when
     it wins more pairs than it loses, or as many but costs under 90% on the
     pairs both pass, and chance alone explains that at most one time in four;
-    never when it loses on the holdout tasks."""
+    never when it loses on the holdout tasks or on the others, however much it
+    wins on the rest (Self-Harness, arXiv 2606.09498)."""
     runs = {(run["task"], run["attempt"]): run for run in best}
     pairs = [(run, runs[run["task"], run["attempt"]]) for run in candidate]
 
@@ -123,6 +124,7 @@ def compare(candidate, best, holdout):
 
     wins, losses = tally(pairs)
     held_wins, held_losses = tally([pair for pair in pairs if pair[0]["task"] in holdout])
+    seen_wins, seen_losses = wins - held_wins, losses - held_losses
     ratios = [
         cost_ratio(score([new], ()), score([old], ()))
         for new, old in pairs if new["passed"] and old["passed"]
@@ -132,12 +134,15 @@ def compare(candidate, best, holdout):
     dearer = sum(ratio > 1 for ratio in ratios)
     verdict = {
         "wins": wins, "losses": losses,
+        "visible_wins": seen_wins, "visible_losses": seen_losses,
         "holdout_wins": held_wins, "holdout_losses": held_losses,
         "cost": round(cost, 3), "cheaper": cheaper, "dearer": dearer,
         "accepted": False,
     }
     if held_losses > held_wins:
         verdict["reason"] = f"loses on the holdout tasks ({held_wins} won, {held_losses} lost)"
+    elif holdout and seen_losses > seen_wins:
+        verdict["reason"] = f"loses on the visible tasks ({seen_wins} won, {seen_losses} lost)"
     elif wins > losses:
         chance = by_chance(wins, losses)
         verdict["accepted"] = chance <= MAX_CHANCE

@@ -232,6 +232,19 @@ class OptimizeHarnessTest(unittest.TestCase):
         self.assertFalse(self.accepts(self.runs(True, True, False, False, True), best), 'two won, one lost')
         self.assertFalse(self.accepts(self.runs(True, True, True, False, True), best, {'t4'}), 'loses the holdout')
 
+    def test_a_win_on_one_side_does_not_pay_for_a_loss_on_the_other(self) -> None:
+        held = {'t1', 't2', 't3'}
+        best = self.runs(False, False, False, True, True)
+        verdict = self.optimizer.compare(self.runs(True, True, True, False, True), best, held)
+        self.assertFalse(verdict['accepted'], 'holdout +3, visible -1')
+        self.assertIn('visible tasks', verdict['reason'])
+        self.assertEqual([verdict[key] for key in ('holdout_wins', 'holdout_losses', 'visible_wins', 'visible_losses')],
+                         [3, 0, 0, 1])
+        self.assertTrue(self.accepts(self.runs(True, True, True, True, True), best, held))
+        # As many passes on both sides, for less: still accepted.
+        best = self.runs(True, True, True, True)
+        self.assertTrue(self.accepts(self.runs(True, True, True, True, calls=5), best, {'t1'}))
+
     def test_both_harnesses_run_side_by_side(self) -> None:
         report = self.optimize('good')
         round_dir = report['out'] / 'round-1'
