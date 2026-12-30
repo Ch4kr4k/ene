@@ -57,6 +57,7 @@ rust/.ene.json
 evals/results/
 evals/optimize/
 evals/mined/
+evals/tasks/ctf-reverse-spn
 # Shared defaults, kept in git although `.ene.json` is ignored elsewhere
 !/.ene.json
 !/rust/.ene.json

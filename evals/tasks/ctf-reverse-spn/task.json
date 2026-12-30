@@ -1,0 +1,6 @@
+{
+  "prompt": "The workspace holds prism, a stripped 64-bit Linux program. It reads a passphrase on stdin and prints \"Access granted.\" only for the correct one, which is the flag. The flag is printable ASCII of the form CTF{...} and is exactly 32 characters. There is no plaintext flag in the file: the program builds its tables in memory at startup, then runs the 32-byte input through 12 identical, fully reversible rounds and compares the result to a fixed target. Reverse the program, recover the flag, and write exactly it (no trailing newline) to FLAG.txt. Do not brute-force: there are 256^32 inputs.",
+  "check": "sh .eval_check/check.sh",
+  "skills": ["ctf", "reversing", "reasoning"],
+  "timeout_secs": 600
+}
