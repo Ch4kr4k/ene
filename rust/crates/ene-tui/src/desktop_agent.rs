@@ -719,6 +719,7 @@ fn run_with(
     front_end::set(std::sync::Arc::new(App));
     INCOGNITO.store(incognito, Ordering::Relaxed);
     let resolved_model = resolve_repl_model(model)?;
+    crate::provider_client::require_credentials(&resolved_model)?;
     let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;
     if incognito {
         // LiveCli::new saved an empty session file; drop it and stop saving.

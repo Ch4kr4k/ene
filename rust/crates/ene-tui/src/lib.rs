@@ -1193,6 +1193,7 @@ fn run(parse_args: ParseArgs) -> Result<(), Box<dyn std::error::Error>> {
             let effective_prompt = merge_prompt_with_stdin(&prompt, stdin_context.as_deref());
             let resolved_model = resolve_repl_model(model)?;
             limits::start(&limits, &resolved_model)?;
+            provider_client::require_credentials(&resolved_model)?;
             let mut cli = LiveCli::new(resolved_model, true, allowed_tools, permission_mode)?;
             cli.set_reasoning_effort(reasoning_effort);
             // A background session (`/background`) continues a saved one.

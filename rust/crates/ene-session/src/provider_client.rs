@@ -8,7 +8,10 @@ use crate::*;
 /// The model client a session keeps for compaction summaries.
 pub struct AnthropicRuntimeClient {
     pub runtime: tokio::runtime::Runtime,
-    pub client: ApiProviderClient,
+    /// `None` while the model's provider has no key: ene opens anyway, so
+    /// that `/login` and `/model` can be used, and each message says what is
+    /// missing.
+    pub client: Option<ApiProviderClient>,
     pub model: String,
     pub emit_output: bool,
 }
@@ -19,7 +22,11 @@ impl AnthropicRuntimeClient {
         model: String,
         emit_output: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let client = turn_client(&model, session_id)?;
+        let client = match turn_client(&model, session_id) {
+            Ok(client) => Some(client),
+            Err(error) if is_missing_credentials(error.as_ref()) => None,
+            Err(error) => return Err(error),
+        };
         Ok(Self {
             runtime: tokio::runtime::Runtime::new()?,
             client,
@@ -69,7 +76,11 @@ impl ApiClient for AnthropicRuntimeClient {
         if self.emit_output {
             front().working("summarizing the conversation");
         }
-        let fallback = (!main_local || local_writes).then_some((self.model.as_str(), &self.client));
+        let fallback = self
+            .client
+            .as_ref()
+            .filter(|_| !main_local || local_writes)
+            .map(|client| (self.model.as_str(), client));
         let text = side_task_text(&self.runtime, request, fallback);
         if self.emit_output {
             front().working_done();
@@ -166,6 +177,22 @@ pub fn turn_client(
         client.with_retry_policy(2, Duration::from_secs(1), Duration::from_secs(4))
     };
     Ok(client)
+}
+
+fn is_missing_credentials(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<api::ApiError>(),
+        Some(api::ApiError::MissingCredentials { .. })
+    )
+}
+
+/// Fails when `model`'s provider has no key. For runs nobody can `/login`
+/// in, and before switching to a model that could not answer.
+pub fn require_credentials(model: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match ApiProviderClient::from_model_with_anthropic_auth(model, None) {
+        Err(error @ api::ApiError::MissingCredentials { .. }) => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

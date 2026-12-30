@@ -60,6 +60,10 @@ pub(crate) fn run_repl(
     println!();
     mascot::animate();
     println!("{}", cli.startup_banner());
+    if let Err(error) = provider_client::require_credentials(&cli.model) {
+        println!("  \x1b[33m{} cannot be used yet: {error}\x1b[0m", cli.model);
+        println!("  Type /login to set up a provider, or /model to use another model.");
+    }
     panes::open_initial();
     if let Some(session) = resume {
         cli.resume_session(Some(session))?;

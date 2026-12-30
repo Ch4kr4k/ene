@@ -520,6 +520,39 @@ fn resolve_cli_auth_source_ignores_saved_oauth_credentials() {
 }
 
 #[test]
+fn a_session_opens_without_a_key_but_the_missing_key_is_reported() {
+    let _guard = env_lock();
+    let names = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+    let saved = names.map(|name| std::env::var(name).ok());
+    for name in names {
+        std::env::remove_var(name);
+    }
+
+    let model = "anthropic/claude-opus-5-6";
+    let opened = crate::provider_client::AnthropicRuntimeClient::new(
+        "no-key-session",
+        model.to_string(),
+        false,
+    )
+    .map(|client| client.client.is_none());
+    let required = crate::provider_client::require_credentials(model);
+
+    std::env::set_var("ANTHROPIC_API_KEY", "test-key");
+    let with_key = crate::provider_client::require_credentials(model);
+    for (name, value) in names.into_iter().zip(saved) {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+
+    assert!(opened.expect("the session should open without a key"));
+    let error = required.expect_err("the missing key should be reported");
+    assert!(error.to_string().contains("ANTHROPIC_API_KEY"));
+    with_key.expect("a key is enough");
+}
+
+#[test]
 fn merge_prompt_with_stdin_returns_prompt_unchanged_when_no_pipe() {
     // given
     let prompt = "Review this";

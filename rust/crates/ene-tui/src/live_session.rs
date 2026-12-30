@@ -60,6 +60,7 @@ impl LiveCli {
             return Ok(false);
         }
 
+        provider_client::require_credentials(&model)?;
         let previous = self.model.clone();
         let session = self.runtime.session().clone();
         let message_count = session.messages.len();
