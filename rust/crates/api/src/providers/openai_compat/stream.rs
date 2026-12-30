@@ -725,7 +725,7 @@ pub(super) fn parse_sse_frame(
     if data_lines.is_empty() {
         // Detect raw JSON error response (not SSE-framed)
         if let Ok(raw) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if let Some(err_obj) = raw.get("error") {
+            if let Some(err_obj) = raw.get("error").filter(|error| !error.is_null()) {
                 let msg = err_obj
                     .get("message")
                     .and_then(|m| m.as_str())
@@ -777,7 +777,7 @@ pub(super) fn parse_sse_frame(
     // HTTP error status. Surface the error message directly rather than letting
     // ChatCompletionChunk deserialization fail with a cryptic 'missing field' error.
     if let Ok(raw) = serde_json::from_str::<serde_json::Value>(&payload) {
-        if let Some(err_obj) = raw.get("error") {
+        if let Some(err_obj) = raw.get("error").filter(|error| !error.is_null()) {
             let msg = err_obj
                 .get("message")
                 .and_then(|m| m.as_str())
@@ -823,4 +823,21 @@ pub(super) fn parse_sse_frame(
     serde_json::from_str::<ChatCompletionChunk>(&payload)
         .map(Some)
         .map_err(|error| ApiError::json_deserialize(provider, model, &payload, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_sse_frame;
+
+    #[test]
+    fn a_chunk_whose_error_is_null_is_a_normal_chunk() {
+        let chunk = |error: &str| {
+            format!(
+                r#"data: {{"id":"1","error":{error},"model":"m","choices":[{{"index":0,"delta":{{"content":"hi"}}}}]}}"#
+            )
+        };
+        assert!(parse_sse_frame(&chunk("null"), "p", "m").unwrap().is_some());
+        let error = parse_sse_frame(&chunk(r#"{"message":"no credit"}"#), "p", "m").unwrap_err();
+        assert!(error.to_string().contains("no credit"), "{error}");
+    }
 }

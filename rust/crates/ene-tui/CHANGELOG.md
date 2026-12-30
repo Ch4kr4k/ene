@@ -15,6 +15,16 @@
 **Fixed**
 
 - Pasting a long answer into a `/login` or passphrase prompt no longer fills the screen with copies of that line: it stays on one row and shows its end.
+- Writing a file outside the project asks first however the tool call names the path; one spelling (`filename`), or an extra argument, got past the question. The approval box shows that path too.
+- An allow rule such as `bash(git:*)` no longer approves other commands in the same line (`git status; python x.py`), output into a file, or programs whose name only starts the same (`gitx`). Such calls ask now; add a rule for the other command to approve it too.
+- `WebFetch(domain:…)` rules read the address the way it is fetched, so `https://evil.com\@docs.rs` no longer counts as docs.rs.
+- `sandbox.excludedCommands` no longer lets `X=rm; $X docker …`, `LD_PRELOAD=… docker …` or `docker … > file` out of the sandbox.
+- `git push -uf`, `git push origin :branch`, `git push --prune` and `git branch -Df` ask like their longer spellings.
+- Replies no longer fail with providers that send `"error": null`.
+- Fetching a page with letters such as `İ`, or a search results page that was cut off, no longer crashes the tool.
+- An API key in quotes (`OPENAI_API_KEY="…"`) is hidden in saved sessions like one without.
+- Two ene windows saving a sign-in at the same moment no longer lose one of them.
+- Downloads refuse a redirect from a public page to a private address, as WebFetch does.
 
 ### 27 December 2026
 

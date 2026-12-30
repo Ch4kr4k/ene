@@ -491,7 +491,9 @@ pub(crate) fn extract_image_urls(html: &str, page_url: &str) -> Vec<String> {
             found.push(absolute);
         }
     };
-    let lower = html.to_lowercase();
+    // ASCII only: `to_lowercase` changes the length of some letters (`İ`),
+    // and the offsets are used on `html`.
+    let lower = html.to_ascii_lowercase();
     for (start, _) in lower.match_indices("<meta") {
         let tag = &html[start..start + lower[start..].find('>').unwrap_or(0)];
         let tag_lower = tag.to_lowercase();
@@ -512,7 +514,7 @@ pub(crate) fn extract_image_urls(html: &str, page_url: &str) -> Vec<String> {
 
 /// The value of `name="..."` (or single-quoted) inside one HTML tag.
 pub(crate) fn html_attribute(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    let lower = tag.to_ascii_lowercase();
     let mut search = 0;
     while let Some(found) = lower[search..].find(name) {
         let at = search + found;
@@ -689,7 +691,7 @@ pub(crate) fn readable_text_of(html: &str) -> String {
 
 pub(crate) fn extract_title(content: &str, raw_body: &str, content_type: &str) -> Option<String> {
     if content_type.contains("html") {
-        let lowered = raw_body.to_lowercase();
+        let lowered = raw_body.to_ascii_lowercase();
         if let Some(start) = lowered.find("<title>") {
             let after = start + "<title>".len();
             if let Some(end_rel) = lowered[after..].find("</title>") {
@@ -826,7 +828,7 @@ pub(crate) fn extract_search_hits(html: &str) -> Vec<SearchHit> {
         };
         let after_tag = &rest[close_tag_idx + 1..];
         let Some(end_anchor_idx) = after_tag.find("</a>") else {
-            remaining = &after_tag[1..];
+            remaining = after_tag;
             continue;
         };
         let title = html_to_text(&after_tag[..end_anchor_idx]);
@@ -993,5 +995,38 @@ mod image_url_tests {
                 "https://example.com/post/b.webp",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::{extract_image_urls, extract_search_hits, extract_title};
+
+    #[test]
+    fn letters_that_grow_in_lowercase_do_not_shift_the_page() {
+        let dots = "İ".repeat(30);
+        let html = format!(
+            "<p>{dots}</p><title>Gün</title><img alt=\"{dots}\" src=\"/a.png\"><p>{}</p>",
+            "é".repeat(40)
+        );
+        assert_eq!(
+            extract_image_urls(&html, "https://example.com/"),
+            ["https://example.com/a.png"]
+        );
+        assert_eq!(
+            extract_title("", &html, "text/html").as_deref(),
+            Some("Gün")
+        );
+    }
+
+    #[test]
+    fn a_results_page_cut_off_inside_a_link_is_read_up_to_there() {
+        let whole = "<a class=\"result__a\" href=\"https://a.example/\">A</a>";
+        let cut = "<a class=\"result__a\" href=\"https://b.example/\">";
+        for tail in ["", "é cut"] {
+            let hits = extract_search_hits(&format!("{whole}{cut}{tail}"));
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].url, "https://a.example/");
+        }
     }
 }

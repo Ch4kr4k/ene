@@ -105,7 +105,14 @@ pub(crate) fn tool_workspace(path: &str, allow_missing: bool) -> Result<PathBuf,
 pub(crate) fn expand_home_in_paths(input: &Value) -> Value {
     let mut input = input.clone();
     if let Value::Object(fields) = &mut input {
-        for key in ["path", "file_path", "filePath", "notebook_path", "pattern"] {
+        for key in [
+            "path",
+            "file_path",
+            "filePath",
+            "filename",
+            "notebook_path",
+            "pattern",
+        ] {
             if let Some(Value::String(value)) = fields.get_mut(key) {
                 if value == "~" || value.starts_with("~/") {
                     *value = runtime::expand_home(value).display().to_string();

@@ -18,7 +18,10 @@ pub(crate) fn approval_request(
             .and_then(|value| value.get(key))
             .and_then(serde_json::Value::as_str)
     };
-    let path = field("file_path")
+    let used = runtime::file_tool_path(&request.tool_name, &request.input);
+    let path = used
+        .as_deref()
+        .or_else(|| field("file_path"))
         .or_else(|| field("filePath"))
         .or_else(|| field("path"));
     let (title, subject) = match (request.tool_name.as_str(), command) {

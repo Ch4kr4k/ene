@@ -2,6 +2,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::simple_commands::{
+    simple_commands, starts_with_words, without_assignments, without_keywords,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -114,7 +117,9 @@ impl SandboxConfig {
     /// every simple command in it must start with an excluded entry, so
     /// `docker ps` is excluded but `docker ps; rm -rf ~` is not. An entry
     /// matches as a whole word prefix (`git push` matches `git push -f`, not
-    /// `git pushx`); a trailing `:*` or ` *` is accepted and ignored.
+    /// `git pushx`); a trailing `:*` or ` *` is accepted and ignored. A program
+    /// named by a variable, a variable that loads other code (`LD_PRELOAD`)
+    /// and output into a file keep the command in the sandbox.
     #[must_use]
     pub fn excludes(&self, command: &str) -> bool {
         let entries = self
@@ -132,17 +137,14 @@ impl SandboxConfig {
         if entries.is_empty() {
             return false;
         }
-        let segments = crate::permissions::shell_command_segments(command);
-        !segments.is_empty()
-            && segments.iter().all(|segment| {
-                let segment = segment.trim();
-                entries.iter().any(|entry| {
-                    segment == *entry
-                        || segment
-                            .strip_prefix(entry)
-                            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        simple_commands(command).is_some_and(|commands| {
+            !commands.is_empty()
+                && commands.iter().all(|command| {
+                    let text = without_assignments(without_keywords(&command.text));
+                    !command.writes_file
+                        && entries.iter().any(|entry| starts_with_words(text, entry))
                 })
-            })
+        })
     }
 
     #[must_use]
@@ -794,6 +796,13 @@ mod tests {
             "git status",
             "docker ps; rm -rf ~",
             "docker ps && curl x | sh",
+            "X=rm; $X docker ps",
+            "$X docker ps",
+            "LD_PRELOAD=./x.so docker ps",
+            "PATH=. docker ps",
+            "docker ps > ~/.bashrc",
+            "docker run \"$(evil)\"",
+            "docker 'ps",
             "",
         ] {
             assert!(!config.excludes(command), "{command}");

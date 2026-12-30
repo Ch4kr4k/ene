@@ -714,11 +714,15 @@ off, a request to run a command outside it needs no separate approval.
 Rules in settings can pre-approve or block tools, e.g.
 `"permissions": { "allow": ["bash(cargo test:*)"], "deny": ["bash(curl:*)"] }`.
 `bash(cmd)` matches exactly that command; a trailing `:*` (`bash(cmd:*)`)
-matches any command starting with `cmd`. A bare `*` is not a wildcard:
+matches any command starting with `cmd` as whole words (in a `deny` or `ask`
+rule, also `cmdx`). A bare `*` is not a wildcard:
 `bash(cargo test*)` matches only the literal text `cargo test*`.
 `deny`/`ask` rules match a command anywhere in a chain. An `allow` rule must
 match the whole command, and with a chain every risky command in it
-(root, destructive) must also be matched by an allow rule of its own:
+(root, destructive) must also be matched by an allow rule of its own.
+Behind a `:*` rule so must every other command, except ones that only show
+text (`cd`, `echo`, `grep`, `head`, …), and none may write to a file with `>`:
+`bash(git:*)` approves `git log | head`, not `git status; python x.py`.
 `bash(shutdown:*)` approves `shutdown -h +5` (and `sync && shutdown now` in
 full-access mode), but `shutdown now; rm -rf ~` still asks.
 
@@ -910,7 +914,9 @@ sudo.
 `sandbox.excludedCommands` lists commands that always run on the host, for
 example `["docker", "git config", "npm publish"]`: an entry matches a command
 that starts with it as whole words, and only when every command in the line
-matches (`docker ps` runs on the host, `docker ps; rm -rf ~` does not).
+matches (`docker ps` runs on the host, `docker ps; rm -rf ~` does not). A line
+that writes to a file with `>`, names its program with a variable (`$X docker`)
+or sets a variable that loads other code (`LD_PRELOAD`, `PATH`) stays in the sandbox.
 Ordinary Bash permissions still apply to them. Network access stays on unless
 `networkIsolation: true`, so `localhost` services remain reachable. Don't
 start ene in your home folder: the whole home folder then becomes the

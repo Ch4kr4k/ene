@@ -1529,16 +1529,32 @@ fn redact_after_marker(value: &str, marker: &str) -> String {
         let (before, after_before) = rest.split_at(index);
         output.push_str(before);
         output.push_str(marker);
-        output.push_str(JSONL_REDACTION_MARKER);
 
-        let secret_start = marker.len();
-        let after_marker = &after_before[secret_start..];
+        let after_marker = &after_before[marker.len()..];
+        // The value may be quoted, in JSON with an escaped quote.
+        let quote = after_marker.len()
+            - after_marker
+                .trim_start_matches('\\')
+                .trim_start_matches(['\'', '"'])
+                .len();
+        let (quote, after_marker) = after_marker.split_at(quote);
+        output.push_str(quote);
+        // Saved before: redacting it again would add a `]` each time.
+        if let Some(after) = after_marker.strip_prefix(JSONL_REDACTION_MARKER) {
+            output.push_str(JSONL_REDACTION_MARKER);
+            rest = after;
+            continue;
+        }
         let secret_end = after_marker
             .char_indices()
             .find_map(|(idx, ch)| {
-                (ch.is_whitespace() || matches!(ch, '\'' | '"' | ',' | '}' | ']')).then_some(idx)
+                (ch.is_whitespace() || matches!(ch, '\'' | '"' | '\\' | ',' | '}' | ']'))
+                    .then_some(idx)
             })
             .unwrap_or(after_marker.len());
+        if secret_end > 0 {
+            output.push_str(JSONL_REDACTION_MARKER);
+        }
         rest = &after_marker[secret_end..];
     }
 
@@ -1975,6 +1991,27 @@ mod tests {
 
         assert_eq!(restored.messages.len(), 2);
         assert_eq!(restored.messages[0], ConversationMessage::user_text("hi"));
+    }
+
+    #[test]
+    fn quoted_keys_are_redacted_and_only_once() {
+        for (text, wanted) in [
+            (
+                r#"OPENAI_API_KEY="sk-1" x"#,
+                r#"OPENAI_API_KEY="[redacted]" x"#,
+            ),
+            ("OPENAI_API_KEY='sk-1' x", "OPENAI_API_KEY='[redacted]' x"),
+            (
+                r#"{"command":"XAI_API_KEY=\"k1\" run"}"#,
+                r#"{"command":"XAI_API_KEY=\"[redacted]\" run"}"#,
+            ),
+            ("OPENAI_API_KEY=sk-1 x", "OPENAI_API_KEY=[redacted] x"),
+            ("OPENAI_API_KEY= x", "OPENAI_API_KEY= x"),
+        ] {
+            let once = super::redact_jsonl_secrets(text);
+            assert_eq!(once, wanted);
+            assert_eq!(super::redact_jsonl_secrets(&once), wanted);
+        }
     }
 
     #[test]

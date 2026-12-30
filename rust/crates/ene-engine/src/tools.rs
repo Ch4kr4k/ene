@@ -325,15 +325,7 @@ impl ToolHost {
             runtime::memory_provenance::note_tool_result(name, &effective_input, is_error);
             let mut held = memories.and_then(|before| before.quarantine_changed());
             if !is_error && runtime::is_file_writing_tool(name) {
-                let path = serde_json::from_str::<serde_json::Value>(&effective_input)
-                    .ok()
-                    .and_then(|value| {
-                        value
-                            .get("file_path")
-                            .or_else(|| value.get("path"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string)
-                    });
+                let path = runtime::file_tool_path(name, &effective_input);
                 held = path
                     .as_deref()
                     .and_then(runtime::memory_provenance::after_write);

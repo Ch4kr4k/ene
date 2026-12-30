@@ -73,6 +73,7 @@ pub mod scheduler;
 mod session;
 pub mod session_control;
 pub mod shell_targets;
+mod simple_commands;
 pub mod snapshots;
 pub mod trident;
 pub use session_control::SessionStore;
@@ -208,14 +209,15 @@ pub use oauth::{
     clear_oauth_credentials, code_challenge_s256, credentials_path, generate_pkce_pair,
     generate_state, load_credentials_entry, load_oauth_credentials, loopback_redirect_uri,
     parse_oauth_callback_query, parse_oauth_callback_request_target, save_credentials_entry,
-    save_oauth_credentials, OAuthAuthorizationRequest, OAuthCallbackParams, OAuthRefreshRequest,
-    OAuthTokenExchangeRequest, OAuthTokenSet, PkceChallengeMethod, PkceCodePair,
+    save_oauth_credentials, update_credentials_entry, OAuthAuthorizationRequest,
+    OAuthCallbackParams, OAuthRefreshRequest, OAuthTokenExchangeRequest, OAuthTokenSet,
+    PkceChallengeMethod, PkceCodePair,
 };
 pub use permissions::{
     bash_approval_is_exact, bash_approval_key, bash_command_destructive_risk, bash_command_risk,
-    is_file_writing_tool, is_host_execution_request, PermissionContext, PermissionMode,
-    PermissionOutcome, PermissionOverride, PermissionPolicy, PermissionPromptDecision,
-    PermissionPrompter, PermissionRequest,
+    file_tool_path, is_file_writing_tool, is_host_execution_request, PermissionContext,
+    PermissionMode, PermissionOutcome, PermissionOverride, PermissionPolicy,
+    PermissionPromptDecision, PermissionPrompter, PermissionRequest,
 };
 pub use plugin_lifecycle::{
     DegradedMode, DiscoveryResult, PluginHealthcheck, PluginLifecycle, PluginLifecycleEvent,

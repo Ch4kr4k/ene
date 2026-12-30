@@ -312,7 +312,7 @@ impl OpenAiCompatClient {
             }
         }
         if let Ok(raw) = serde_json::from_str::<serde_json::Value>(&body) {
-            if let Some(err_obj) = raw.get("error") {
+            if let Some(err_obj) = raw.get("error").filter(|error| !error.is_null()) {
                 let msg = err_obj
                     .get("message")
                     .and_then(|m| m.as_str())

@@ -26,7 +26,7 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::config::{McpOAuthConfig, McpServerConfig};
 use crate::oauth::{
     generate_pkce_pair, generate_state, load_credentials_entry, loopback_redirect_uri,
-    parse_oauth_callback_request_target, save_credentials_entry,
+    parse_oauth_callback_request_target, update_credentials_entry,
 };
 
 /// How long a sign-in waits for the user.
@@ -291,26 +291,26 @@ fn load(server: &str, url: &str) -> Option<SignIn> {
 }
 
 fn store(server: &str, url: &str, sign_in: Option<&SignIn>) -> Result<(), String> {
-    // One at a time: the file is read, changed and written back.
-    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = WRITING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut map = all();
-    match sign_in {
-        Some(sign_in) => {
-            map.insert(
-                key(server, url),
-                serde_json::to_value(sign_in).map_err(text)?,
-            );
+    let sign_in = sign_in
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(text)?;
+    update_credentials_entry(ENTRY, |old| {
+        let mut map = match old {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        match sign_in {
+            Some(sign_in) => {
+                map.insert(key(server, url), sign_in);
+            }
+            None => {
+                map.remove(&key(server, url));
+            }
         }
-        None => {
-            map.remove(&key(server, url));
-        }
-    }
-    let value = (!map.is_empty()).then_some(Value::Object(map));
-    save_credentials_entry(ENTRY, value)
-        .map_err(|error: io::Error| format!("the sign-in could not be saved: {error}"))
+        (!map.is_empty()).then_some(Value::Object(map))
+    })
+    .map_err(|error: io::Error| format!("the sign-in could not be saved: {error}"))
 }
 
 fn client() -> Result<Client, String> {

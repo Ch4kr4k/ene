@@ -1025,7 +1025,9 @@ names one, or after one that was refused there, through a handler the CLI
 sets; a refused command is never rerun by ene itself.
 
 `sandbox.excludedCommands` (`SandboxConfig::excludes`) runs a command on the
-host when every simple command in it starts with an entry; a sandboxed command
+host when every simple command in it starts with an entry. It and prefix allow
+rules split the line with `runtime::simple_commands`, which gives up, so grants
+nothing, on what it cannot follow; a sandboxed command
 that fails on a refused write gets a note telling the model to request a host
 run (`dangerouslyDisableSandbox`).
 

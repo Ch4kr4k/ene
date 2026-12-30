@@ -281,21 +281,13 @@ pub fn load_oauth_credentials() -> io::Result<Option<OAuthTokenSet>> {
 }
 
 pub fn save_oauth_credentials(token_set: &OAuthTokenSet) -> io::Result<()> {
-    let path = credentials_path()?;
-    let mut root = read_credentials_root(&path)?;
-    root.insert(
-        "oauth".to_string(),
-        serde_json::to_value(StoredOAuthCredentials::from(token_set.clone()))
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-    );
-    write_credentials_root(&path, &root)
+    let value = serde_json::to_value(StoredOAuthCredentials::from(token_set.clone()))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    save_credentials_entry("oauth", Some(value))
 }
 
 pub fn clear_oauth_credentials() -> io::Result<()> {
-    let path = credentials_path()?;
-    let mut root = read_credentials_root(&path)?;
-    root.remove("oauth");
-    write_credentials_root(&path, &root)
+    save_credentials_entry("oauth", None)
 }
 
 /// One named entry of `credentials.json` (an account's saved session).
@@ -308,16 +300,50 @@ pub fn load_credentials_entry(name: &str) -> io::Result<Option<Value>> {
 /// Sets (or with `None`, removes) one named entry of `credentials.json`,
 /// keeping the others.
 pub fn save_credentials_entry(name: &str, value: Option<Value>) -> io::Result<()> {
+    update_credentials_entry(name, |_| value)
+}
+
+/// Replaces one named entry of `credentials.json` with what `change` makes
+/// of it (`None` removes it), keeping the others. The file is locked from
+/// reading to writing: another ene saving at the same moment waits, and
+/// neither loses what the other saved.
+pub fn update_credentials_entry(
+    name: &str,
+    change: impl FnOnce(Option<Value>) -> Option<Value>,
+) -> io::Result<()> {
     let path = credentials_path()?;
+    let _lock = lock_credentials(&path)?;
     let mut root = read_credentials_root(&path)?;
-    match value {
+    let old = root.remove(name);
+    let was_there = old.is_some();
+    match change(old) {
         Some(value) => {
             root.insert(name.to_string(), value);
         }
-        None if root.remove(name).is_none() => return Ok(()),
+        None if !was_there => return Ok(()),
         None => {}
     }
     write_credentials_root(&path, &root)
+}
+
+/// Held while `credentials.json` is changed; released on drop. Not
+/// `credentials.lock`: that one is held across a whole `OpenCode` token
+/// refresh, which saves here at its end.
+fn lock_credentials(path: &Path) -> io::Result<File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("write.lock"))?;
+    match file.lock() {
+        // A file system without locks: as good as before.
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+        result => result?,
+    }
+    Ok(file)
 }
 
 pub fn parse_oauth_callback_request_target(target: &str) -> Result<OAuthCallbackParams, String> {
@@ -588,6 +614,36 @@ mod tests {
             refresh.form_params().get("scope").map(String::as_str),
             Some("org:read user:write")
         );
+    }
+
+    #[test]
+    fn saves_at_the_same_moment_keep_every_entry() {
+        let _guard = env_lock();
+        let config_home = temp_config_home();
+        std::env::set_var("ENE_CONFIG_HOME", &config_home);
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                scope.spawn(move || {
+                    for entry in 0..10 {
+                        super::save_credentials_entry(
+                            &format!("{thread}-{entry}"),
+                            Some(serde_json::json!(entry)),
+                        )
+                        .expect("save entry");
+                        super::update_credentials_entry("count", |old| {
+                            Some((old.and_then(|n| n.as_u64()).unwrap_or(0) + 1).into())
+                        })
+                        .expect("count");
+                    }
+                });
+            }
+        });
+        let path = credentials_path().expect("credentials path");
+        let root = super::read_credentials_root(&path).expect("read back");
+        std::env::remove_var("ENE_CONFIG_HOME");
+        std::fs::remove_dir_all(config_home).expect("cleanup temp dir");
+        assert_eq!(root.len(), 81);
+        assert_eq!(root["count"], 80);
     }
 
     #[test]

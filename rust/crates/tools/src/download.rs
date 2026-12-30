@@ -188,15 +188,29 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(candidate)
 }
 
-fn download(url: &str, dir: &Path, chosen: Option<String>) -> Result<Value, String> {
-    let client = Client::builder()
+fn client() -> reqwest::blocking::ClientBuilder {
+    Client::builder()
         .timeout(TIMEOUT)
         .connect_timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        // Like WebFetch: never from a public page to a private address.
+        .redirect(crate::web::redirect_policy())
         .user_agent("Mozilla/5.0 (X11; Linux x86_64) ene")
-        .build()
-        .map_err(|error| error.to_string())?;
-    let mut response = client.get(url).send().map_err(|error| error.to_string())?;
+}
+
+/// The error with its cause: why a redirect was refused is only in there.
+fn describe(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(error) = cause {
+        text.push_str(&format!(": {error}"));
+        cause = error.source();
+    }
+    text
+}
+
+fn download(url: &str, dir: &Path, chosen: Option<String>) -> Result<Value, String> {
+    let client = client().build().map_err(|error| error.to_string())?;
+    let mut response = client.get(url).send().map_err(|error| describe(&error))?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("HTTP {} for {url}", status.as_u16()));
@@ -399,5 +413,35 @@ mod tests {
         }
         assert_eq!(free_path(&out, "src.txt"), out.join("src (2).txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_public_address_may_not_redirect_to_a_private_one() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0_u8; 1024];
+                let _ = stream.read(&mut request);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{}/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    address.port()
+                );
+            }
+        });
+        // `.invalid` never resolves, so it counts as public.
+        let error = super::client()
+            .no_proxy()
+            .resolve("files.invalid", address)
+            .build()
+            .unwrap()
+            .get(format!("http://files.invalid:{}/a", address.port()))
+            .send()
+            .unwrap_err();
+        let text = super::describe(&error);
+        assert!(text.contains("refused a redirect"), "{text}");
     }
 }

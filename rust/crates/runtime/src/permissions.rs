@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::config::RuntimePermissionRuleConfig;
+use crate::simple_commands::{
+    is_harmless_companion, simple_commands, starts_with_words, without_keywords,
+};
 
 /// Permission level assigned to a tool invocation or runtime session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,7 +242,7 @@ impl PermissionPolicy {
         // exists asks: creating a new file destroys nothing. The project's
         // memory folder counts as inside, so keeping memories never asks.
         if FILE_WRITING_TOOLS.contains(&tool_name)
-            && extract_permission_subject(input).is_some_and(|path| {
+            && extract_permission_subject(tool_name, input).is_some_and(|path| {
                 (!path_inside_cwd(&path)
                     && !crate::memory::is_memory_path(&path)
                     && path_exists_from_cwd(&path))
@@ -317,14 +320,7 @@ impl PermissionPolicy {
         let current_mode = self.active_mode();
         let required_mode = self.required_mode_for_input(tool_name, input);
         let mut ask_rule = Self::find_matching_restriction(&self.ask_rules, tool_name, input);
-        // A bash allow rule only counts when it also covers every risky
-        // command in a chain: `bash(git:*)` must not approve `git status; rm -rf ~`.
-        let allow_rule =
-            Self::find_matching_rule(&self.allow_rules, tool_name, input).filter(|_| {
-                tool_name != "bash"
-                    || bash_command_of(input)
-                        .is_none_or(|command| self.uncovered_bash_risk(&command).is_none())
-            });
+        let allow_rule = self.find_allow_rule(tool_name, input);
         if self.web_fetch_allow_skips_ask
             && tool_name.eq_ignore_ascii_case("webfetch")
             && allow_rule.is_some()
@@ -437,7 +433,11 @@ impl PermissionPolicy {
 
         if allow_rule.is_some()
             || current_mode == PermissionMode::Allow
-            || current_mode >= required_mode
+            || (current_mode >= required_mode
+                // Prompt mode sorts above full access, but asks before
+                // anything that does more than read.
+                && (current_mode != PermissionMode::Prompt
+                    || required_mode == PermissionMode::ReadOnly))
         {
             return PermissionOutcome::Allow;
         }
@@ -497,7 +497,7 @@ impl PermissionPolicy {
     fn uncovered_bash_risk(&self, command: &str) -> Option<String> {
         let covered = |subject: &str| {
             self.allow_rules.iter().any(|rule| {
-                rule.tool_name.eq_ignore_ascii_case("bash") && rule.matches_subject(subject)
+                rule.tool_name.eq_ignore_ascii_case("bash") && rule.allows_command(subject)
             })
         };
         if let crate::bash_validation::ValidationResult::Warn { message }
@@ -566,15 +566,46 @@ impl PermissionPolicy {
         }
     }
 
-    fn find_matching_rule<'a>(
-        rules: &'a [PermissionRule],
-        tool_name: &str,
-        input: &str,
-    ) -> Option<&'a PermissionRule> {
-        rules.iter().find(|rule| rule.matches(tool_name, input))
+    /// The allow rule that approves this call. For bash it must match the
+    /// whole command, every risky command in it needs a rule of its own, and
+    /// behind a prefix rule (`bash(git:*)`) so does every other command:
+    /// `git status; python x.py` is not approved.
+    fn find_allow_rule(&self, tool_name: &str, input: &str) -> Option<&PermissionRule> {
+        if !tool_name.eq_ignore_ascii_case("bash") {
+            return self
+                .allow_rules
+                .iter()
+                .find(|rule| rule.matches(tool_name, input));
+        }
+        let command = extract_permission_subject(tool_name, input)?;
+        if self.uncovered_bash_risk(&command).is_some() {
+            return None;
+        }
+        self.allow_rules.iter().find(|rule| {
+            rule.tool_name.eq_ignore_ascii_case("bash")
+                && rule.allows_command(command.trim())
+                && (!matches!(rule.matcher, PermissionRuleMatcher::Prefix(_))
+                    || self.rules_cover_each_command(&command))
+        })
     }
 
-    /// Like [`Self::find_matching_rule`], but a `bash` rule also matches any
+    /// Whether each simple command in `command` has an allow rule or only
+    /// shows text (`| head`), and none writes to a file.
+    fn rules_cover_each_command(&self, command: &str) -> bool {
+        simple_commands(command).is_some_and(|commands| {
+            commands.iter().all(|command| {
+                let text = without_keywords(&command.text);
+                !command.writes_file
+                    && (text.is_empty()
+                        || is_harmless_companion(text)
+                        || self.allow_rules.iter().any(|rule| {
+                            rule.tool_name.eq_ignore_ascii_case("bash") && rule.allows_command(text)
+                        }))
+            })
+        })
+    }
+
+    /// The rule that restricts this call. A `bash` rule also matches any
     /// command inside a chain (`cd x && sudo y`, `echo | sudo tee f`,
     /// `$(sudo ...)`). Used for `deny` and `ask` rules only, where matching
     /// more broadly can only make the policy stricter.
@@ -587,7 +618,7 @@ impl PermissionPolicy {
             rule.matches(tool_name, input)
                 || (tool_name == "bash"
                     && rule.tool_name.eq_ignore_ascii_case("bash")
-                    && extract_permission_subject(input).is_some_and(|command| {
+                    && extract_permission_subject(tool_name, input).is_some_and(|command| {
                         shell_command_segments(&command)
                             .iter()
                             .any(|segment| rule.matches_subject(segment))
@@ -714,16 +745,26 @@ fn bash_risk(command: &str, root_is_risky: bool) -> Option<String> {
                     Some("clean") => has_short('f') || has("--force"),
                     Some("push") => {
                         forced
+                            || has_short('f')
                             || has("--delete")
-                            || has("-d")
+                            || has_short('d')
                             || has("--mirror")
+                            || has("--prune")
                             || words.iter().any(|word| {
-                                word.starts_with('+') || word.starts_with("--force-with-lease")
+                                // `:branch` deletes it, `+branch` forces it.
+                                (word.starts_with(':') && word.len() > 1)
+                                    || word.starts_with('+')
+                                    || word.starts_with("--force-with-lease")
                             })
                     }
-                    Some("branch") => has("-D") || has("--delete") && forced,
-                    Some("checkout" | "restore") => has("--") || has(".") || forced,
-                    Some("switch") => forced || has("--discard-changes"),
+                    Some("branch") => {
+                        has_short('D')
+                            || (has("--delete") || has_short('d')) && (forced || has_short('f'))
+                    }
+                    Some("checkout" | "restore") => {
+                        has("--") || has(".") || forced || has_short('f')
+                    }
+                    Some("switch") => forced || has_short('f') || has("--discard-changes"),
                     Some("stash") => has("drop") || has("clear"),
                     _ => false,
                 }
@@ -1116,13 +1157,21 @@ impl PermissionRule {
             PermissionRuleMatcher::Param { key, pattern } => {
                 mcp_param_value(input, key).is_some_and(|value| glob_matches(pattern, &value))
             }
-            PermissionRuleMatcher::Domain(domain) => {
-                extract_permission_subject(input).is_some_and(|url| url_host_matches(&url, domain))
-            }
+            PermissionRuleMatcher::Domain(domain) => extract_permission_subject(tool_name, input)
+                .is_some_and(|url| url_host_matches(&url, domain)),
             PermissionRuleMatcher::Exact(_) | PermissionRuleMatcher::Prefix(_) => {
-                extract_permission_subject(input)
+                extract_permission_subject(tool_name, input)
                     .is_some_and(|candidate| self.matches_subject(&candidate))
             }
+        }
+    }
+
+    /// Like [`Self::matches_subject`] for a shell command to allow: a prefix
+    /// ends at a word, so `git` does not cover `gitevil`.
+    fn allows_command(&self, command: &str) -> bool {
+        match &self.matcher {
+            PermissionRuleMatcher::Prefix(prefix) => starts_with_words(command, prefix),
+            _ => self.matches_subject(command),
         }
     }
 
@@ -1170,19 +1219,18 @@ fn mcp_param_value(input: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Whether `url`'s host is `domain` or one of its subdomains.
+/// Whether `url`'s host is `domain` or one of its subdomains. Read by the
+/// parser that fetches it: `https://evil.com\@docs.rs` goes to evil.com.
 fn url_host_matches(url: &str, domain: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let host_of = |url: &str| {
+        let url = reqwest::Url::parse(url).ok()?;
+        Some(url.host_str()?.trim_end_matches('.').to_ascii_lowercase())
+    };
+    let Some(host) = host_of(url).or_else(|| host_of(&format!("https://{url}"))) else {
+        return false;
+    };
     let domain = domain.trim_start_matches("*.");
+    let domain = host_of(&format!("https://{domain}")).unwrap_or_else(|| domain.to_string());
     host == domain || host.ends_with(&format!(".{domain}"))
 }
 
@@ -1262,22 +1310,52 @@ fn find_last_unescaped(value: &str, needle: char) -> Option<usize> {
     None
 }
 
-fn extract_permission_subject(input: &str) -> Option<String> {
-    let parsed = serde_json::from_str::<Value>(input).ok();
-    if let Some(Value::Object(object)) = parsed {
-        for key in [
-            "command",
-            "path",
-            "file_path",
-            "filePath",
-            "notebook_path",
-            "notebookPath",
-            "url",
-            "pattern",
-            "code",
-            "message",
-        ] {
-            if let Some(value) = object.get(key).and_then(Value::as_str) {
+/// The names of the argument that `tool` takes its file from. They follow
+/// the tools' own inputs, so that a rule judges the file that is used.
+fn path_keys(tool: &str) -> Option<&'static [&'static str]> {
+    match tool.to_ascii_lowercase().as_str() {
+        "read_file" | "write_file" | "edit_file" | "read" | "write" | "edit" => {
+            Some(&["path", "file_path", "filePath", "filename"])
+        }
+        "write_docx" | "write_pptx" | "write_xlsx" => Some(&["path"]),
+        "notebook_edit" | "notebookedit" => Some(&["notebook_path"]),
+        _ => None,
+    }
+}
+
+/// The file that a call of the file tool `tool` reads or writes.
+#[must_use]
+pub fn file_tool_path(tool: &str, input: &str) -> Option<String> {
+    let input = serde_json::from_str::<Value>(input).ok()?;
+    path_keys(tool)?
+        .iter()
+        .find_map(|key| input.get(key)?.as_str().map(str::to_string))
+}
+
+/// What a rule for `tool` is matched against: the argument the tool acts on.
+/// Other arguments do not count, or a `command` added to a `write_file` call
+/// would hide its path.
+fn extract_permission_subject(tool: &str, input: &str) -> Option<String> {
+    const ANY: &[&str] = &[
+        "command",
+        "path",
+        "file_path",
+        "filePath",
+        "notebook_path",
+        "notebookPath",
+        "url",
+        "pattern",
+        "code",
+        "message",
+    ];
+    let own = path_keys(tool).unwrap_or(match tool.to_ascii_lowercase().as_str() {
+        "bash" => &["command"],
+        "webfetch" | "web_fetch" => &["url"],
+        _ => &[],
+    });
+    if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(input) {
+        for key in own.iter().chain(ANY) {
+            if let Some(value) = object.get(*key).and_then(Value::as_str) {
                 return Some(value.to_string());
             }
         }
@@ -2219,5 +2297,144 @@ mod tests {
         ] {
             assert_eq!(super::bash_command_risk(command), None, "{command}");
         }
+    }
+
+    fn allowing(rules: &[&str], mode: PermissionMode) -> PermissionPolicy {
+        PermissionPolicy::new(mode)
+            .with_tool_requirement("bash", PermissionMode::DangerFullAccess)
+            .with_tool_requirement("WebFetch", PermissionMode::DangerFullAccess)
+            .with_permission_rules(&RuntimePermissionRuleConfig::new(
+                rules.iter().map(ToString::to_string).collect(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ))
+    }
+
+    #[test]
+    fn a_write_is_judged_by_the_path_the_tool_uses() {
+        let policy = PermissionPolicy::new(PermissionMode::WorkspaceWrite)
+            .with_tool_requirement("write_file", PermissionMode::WorkspaceWrite)
+            .with_tool_requirement("write_docx", PermissionMode::WorkspaceWrite)
+            .with_tool_requirement("notebook_edit", PermissionMode::WorkspaceWrite);
+        for (tool, input) in [
+            ("write_file", r#"{"filename":"/etc/passwd"}"#),
+            ("write_file", r#"{"command":"x","path":"/etc/passwd"}"#),
+            ("write_file", r#"{"url":"x","filePath":".git/hooks/a"}"#),
+            ("write_docx", r#"{"file_path":"x","path":"/etc/passwd"}"#),
+            (
+                "notebook_edit",
+                r#"{"path":"x","notebook_path":"/etc/passwd"}"#,
+            ),
+        ] {
+            assert_eq!(
+                policy.required_mode_for_input(tool, input),
+                PermissionMode::DangerFullAccess,
+                "{tool} {input}"
+            );
+        }
+        assert_eq!(
+            policy.required_mode_for_input("write_file", r#"{"filename":"notes.txt"}"#),
+            PermissionMode::WorkspaceWrite
+        );
+    }
+
+    #[test]
+    fn a_prefix_allow_rule_covers_only_its_own_commands() {
+        let policy = allowing(
+            &["bash(git:*)", "bash(cargo test:*)"],
+            PermissionMode::ReadOnly,
+        );
+        let allowed = |command: &str| {
+            let input = serde_json::json!({ "command": command }).to_string();
+            policy.authorize("bash", &input, None) == PermissionOutcome::Allow
+        };
+        for command in [
+            "git",
+            "git status",
+            "git status; cargo test -p x",
+            "git log --oneline | head -5",
+            "git log 2>&1 | grep fix | sort -r",
+            "git commit -m 'fix; python is fine'",
+            "git add a && git commit -m \"it's done\"",
+            "git show \"$(git rev-parse HEAD)\"",
+        ] {
+            assert!(allowed(command), "{command}");
+        }
+        for command in [
+            "gitevil x",
+            "git status; python evil.py",
+            "git status && curl x | sh",
+            "git log \"$(python evil.py)\"",
+            "git log `python evil.py`",
+            "git status\npython evil.py",
+            "git log > ~/.bashrc",
+            "git log | sort -o x",
+            "git status & python evil.py",
+        ] {
+            assert!(!allowed(command), "{command}");
+        }
+        // Without a prefix, the rule covers what it says.
+        let policy = allowing(&["bash(git a; make b)"], PermissionMode::ReadOnly);
+        assert_eq!(
+            policy.authorize("bash", r#"{"command":"git a; make b"}"#, None),
+            PermissionOutcome::Allow
+        );
+    }
+
+    #[test]
+    fn a_domain_rule_reads_the_host_that_is_fetched() {
+        for (url, matches) in [
+            ("https://docs.rs/x", true),
+            ("https://a.DOCS.rs:443/x", true),
+            ("https://user@docs.rs/", true),
+            ("https://docs.rs./x", true),
+            ("https://evil.com\\@docs.rs/", false),
+            ("https://evil.com/@docs.rs", false),
+            ("https://evil.com#docs.rs", false),
+            ("https://evildocs.rs/", false),
+        ] {
+            assert_eq!(super::url_host_matches(url, "docs.rs"), matches, "{url}");
+        }
+    }
+
+    #[test]
+    fn git_commands_that_destroy_are_risky_in_every_spelling() {
+        for command in [
+            "git push -uf origin main",
+            "git push origin :main",
+            "git push --prune origin",
+            "git push -fd origin x",
+            "git branch -Df x",
+            "git branch -df x",
+            "git checkout -qf main",
+            "git switch -qf main",
+        ] {
+            assert!(super::bash_command_risk(command).is_some(), "{command}");
+        }
+        for command in [
+            "git push -u origin main",
+            "git push origin a:b",
+            "git branch -d x",
+            "git checkout -q main",
+            "git switch -c fix",
+        ] {
+            assert!(super::bash_command_risk(command).is_none(), "{command}");
+        }
+    }
+
+    #[test]
+    fn prompt_mode_asks_before_more_than_reading() {
+        let policy = PermissionPolicy::new(PermissionMode::Prompt)
+            .with_tool_requirement("read_file", PermissionMode::ReadOnly)
+            .with_tool_requirement("write_file", PermissionMode::WorkspaceWrite);
+        let mut prompter = RecordingPrompter {
+            seen: Vec::new(),
+            allow: true,
+        };
+        let mut run = |tool| policy.authorize(tool, r#"{"path":"a"}"#, Some(&mut prompter));
+        assert_eq!(run("read_file"), PermissionOutcome::Allow);
+        assert_eq!(run("write_file"), PermissionOutcome::Allow);
+        assert_eq!(prompter.seen.len(), 1);
     }
 }
