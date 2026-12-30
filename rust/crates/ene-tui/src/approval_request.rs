@@ -132,10 +132,20 @@ pub(crate) fn approval_request(
         None
     } else {
         Some((
-            "Yes, and don't ask again for ".to_string(),
+            "Yes, for this session: ".to_string(),
             session_scope.to_string(),
         ))
     };
+    let project = approvals::can_approve_for_project().then(|| {
+        (
+            "Yes, always in this project: ".to_string(),
+            if diff.is_some() {
+                "all edits".to_string()
+            } else {
+                session_scope.to_string()
+            },
+        )
+    });
     approval::Request {
         title,
         description: shown_path.clone().filter(|_| diff.is_some()).or_else(|| {
@@ -149,6 +159,7 @@ pub(crate) fn approval_request(
         note: request.reason.clone(),
         question: (question.0.to_string(), question.1),
         always,
+        project,
     }
 }
 

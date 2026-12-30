@@ -293,6 +293,16 @@ impl LiveCli {
         });
     }
 
+    /// An autonomous run chosen in the approval box during the turn that just
+    /// ended: the full access it includes starts now.
+    pub(crate) fn adopt_autonomous(&mut self) {
+        if runtime::is_autonomous() && self.permission_mode != PermissionMode::DangerFullAccess {
+            self.permission_mode = PermissionMode::DangerFullAccess;
+            self.runtime
+                .set_permission_mode(PermissionMode::DangerFullAccess);
+        }
+    }
+
     /// Shift+Tab: read-only -> workspace-write -> danger-full-access -> ...
     /// Applies `presses` presses at once: those made at the prompt (when it
     /// returns) or during a turn (when the turn ends).

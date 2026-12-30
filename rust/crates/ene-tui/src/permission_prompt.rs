@@ -1,5 +1,6 @@
 //! The terminal's approval prompt for tool calls that need more than the
-//! current permission mode: allow once, always (for this session), or deny.
+//! current permission mode: allow once, for this session, always in this
+//! project, everything from now on (an autonomous run), or deny.
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
@@ -43,6 +44,20 @@ impl runtime::PermissionPrompter for CliPermissionPrompter {
                     decision @ (approval::Decision::Allow | approval::Decision::AllowForSession),
                 ) => {
                     approvals::approve(request, decision == approval::Decision::AllowForSession);
+                    runtime::PermissionPromptDecision::Allow
+                }
+                Ok(approval::Decision::AllowForProject) => {
+                    if let Err(error) = approvals::approve_for_project(request) {
+                        ene_session::front().notice(&format!(
+                            "The approval holds for this session only; it could not be saved for the project: {error}"
+                        ));
+                    }
+                    runtime::PermissionPromptDecision::Allow
+                }
+                // The turn goes on in its mode, but nothing asks any more;
+                // full access follows when it ends (`adopt_autonomous`).
+                Ok(approval::Decision::Autonomous) => {
+                    runtime::set_autonomous(true);
                     runtime::PermissionPromptDecision::Allow
                 }
                 Ok(approval::Decision::Deny(None)) => runtime::PermissionPromptDecision::Deny {

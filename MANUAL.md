@@ -638,18 +638,20 @@ more than the current mode, you are asked:
  sudo emerge --sync
 
  Do you want to proceed?
- ❯ 1. Yes
-   2. Yes, and don't ask again for sudo emerge
-   3. No
+ ❯ 1. Yes (y)
+   2. Yes, for this session: sudo emerge (a)
+   3. Yes, always in this project: sudo emerge (p)
+   4. Yes to everything from now on (autonomous) (shift+o)
+   5. No (n)
 
  tab to amend · esc to cancel
 ```
 
-Pick with ↑/↓ and Enter, or press the number. For an edit or a new file, the
+Pick with ↑/↓ and Enter, or press the number or the letter in brackets. For an edit or a new file, the
 change is shown as a diff.
 
-- **1** (or `y`): allow this one call.
-- **2** (or `a`): allow it for the rest of the session. For bash, this covers the
+- **Yes** (`y`): allow this one call.
+- **For this session** (`a`): allow it for the rest of the session. For bash, this covers the
   first two words of each command that needed approval, so approving
   `sudo emerge` does not approve `sudo tee`. A command that destroys or stops
   something (`rm`, `kill`, `git push --force`, …) is covered only as the exact
@@ -662,11 +664,19 @@ change is shown as a diff.
   same command in the same folder (or the same job or address to watch), not
   the whole tool. **Always allow** in the web app and in editors works the
   same way.
-- **3** (or `n`, Esc): refuse. The model is told and continues.
+- **Always in this project** (`p`): the same approval, also in later sessions
+  started in this folder. It is saved in `~/.ene/project-approvals.json`;
+  remove its line there to be asked again. Your `deny` rules still refuse, but
+  an `ask` rule does not ask again for what you approved this way. The choice is
+  missing when `~/.ene` is inside the folder (ene started in your home folder).
+- **Yes to everything** (Shift+O): allow this call and start an autonomous run,
+  like `/autonomous` (see *No questions at all* below). Nothing asks any more,
+  destructive commands included; full access starts when the turn ends.
+- **No** (`n`, Esc): refuse. The model is told and continues.
 - **Tab**: refuse, and type what to do instead.
 - **Tools that work in many small steps** (`Browser`, `Pty`,
-  `TaskUpdate`, `TaskStop`) ask once: their **1** reads *Yes, for the rest of
-  this session*, and there is no separate choice for always. A `Pty` call
+  `TaskUpdate`, `TaskStop`) ask once: their **Yes** reads *Yes, for the rest of
+  this session*, and there is no separate choice for the session. A `Pty` call
   that starts a program, or types a command that is itself risky (`sudo`,
   `rm`, …), still asks. So does a call one of your `ask` rules matches. When
   such a call is approved for good (an **always**, e.g. in auto mode), the
@@ -693,7 +703,7 @@ You are always asked, even in `workspace-write`, for:
 - writing files outside the current directory (use `/add-dir PATH` to allow
   another directory).
 
-**No questions at all.** `ene --autonomous`, or `/autonomous` in a session, gives
+**No questions at all.** `ene --autonomous`, `/autonomous` in a session, or Shift+O in the approval box gives
 full access and answers every permission question with yes: deleting,
 `sudo`, overwriting, leaving the sandbox, whatever `bashApproval` and
 `autoMode.soft_deny` say. When the model asks you something, it is told to

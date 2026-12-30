@@ -1,7 +1,8 @@
 //! Permission prompt for a tool call, like Claude Code's: under a rule, what
 //! the tool will do, then a menu picked with the arrow keys or a number:
-//! allow once, allow for the rest of the session, or refuse. Tab says what
-//! the model should do instead.
+//! allow once, for the session, for the project, everything from now on, or
+//! refuse. Each choice shows its letter. Tab says what the model should do
+//! instead.
 //!
 //! Key handling ([`Prompt::handle_key`]) is separate from drawing so it can
 //! be tested without a terminal.
@@ -26,6 +27,10 @@ pub enum Decision {
     Allow,
     /// Allow this and matching requests for the rest of the session.
     AllowForSession,
+    /// The same, also in later sessions in this folder.
+    AllowForProject,
+    /// Allow this and ask nothing any more (`/autonomous`).
+    Autonomous,
     /// Refuse; `Some` carries what the user wants done instead.
     Deny(Option<String>),
 }
@@ -53,8 +58,21 @@ pub struct Request {
     /// The question, and the name in bold that ends it.
     pub question: (String, String),
     /// The second choice, and what it covers in bold, e.g. "sudo emerge".
-    /// `None` when "Yes" already lasts for the session: then there are two.
+    /// `None` when "Yes" already lasts for the session.
     pub always: Option<(String, String)>,
+    /// The same for the choice that lasts in this project; `None` when it
+    /// cannot be kept.
+    pub project: Option<(String, String)>,
+}
+
+/// One row of the menu.
+struct Choice<'a> {
+    label: &'a str,
+    /// What it covers, in bold.
+    scope: &'a str,
+    /// The key that picks it, as shown.
+    key: &'static str,
+    decision: Decision,
 }
 
 struct Prompt {
@@ -76,13 +94,34 @@ impl Prompt {
         }
     }
 
-    /// The number of choices; the last one refuses.
-    fn rows(&self) -> usize {
-        if self.request.always.is_some() {
-            3
+    /// The menu's rows; the last one refuses.
+    fn choices(&self) -> Vec<Choice<'_>> {
+        let choice = |label, scope, key, decision| Choice {
+            label,
+            scope,
+            key,
+            decision,
+        };
+        let yes = if self.request.always.is_some() {
+            "Yes"
         } else {
-            2
+            "Yes, for the rest of this session"
+        };
+        let mut choices = vec![choice(yes, "", "y", Decision::Allow)];
+        if let Some((label, scope)) = &self.request.always {
+            choices.push(choice(label, scope, "a", Decision::AllowForSession));
         }
+        if let Some((label, scope)) = &self.request.project {
+            choices.push(choice(label, scope, "p", Decision::AllowForProject));
+        }
+        choices.push(choice(
+            "Yes to everything from now on (autonomous)",
+            "",
+            "shift+o",
+            Decision::Autonomous,
+        ));
+        choices.push(choice("No", "", "n", Decision::Deny(None)));
+        choices
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome {
@@ -105,7 +144,7 @@ impl Prompt {
             self.chord = true;
             return KeyOutcome::Continue;
         }
-        let rows = self.rows();
+        let rows = self.choices().len();
         if let Some(text) = &mut self.feedback {
             match key.code {
                 KeyCode::Enter => {
@@ -129,16 +168,21 @@ impl Prompt {
                 self.cursor = rows - 1;
                 self.feedback = Some(String::new());
             }
-            KeyCode::Char(digit @ '1'..='3') => {
+            KeyCode::Char(digit @ '1'..='9') => {
                 let row = digit as usize - '1' as usize;
                 if row < rows {
                     self.cursor = row;
                     return self.select();
                 }
             }
-            // The old prompt's letters still work.
             KeyCode::Char('y') => return KeyOutcome::Done(Decision::Allow),
             KeyCode::Char('a') => return KeyOutcome::Done(Decision::AllowForSession),
+            KeyCode::Char('p') if self.request.project.is_some() => {
+                return KeyOutcome::Done(Decision::AllowForProject);
+            }
+            // With Shift, so that a letter typed as the box opens does not
+            // turn every later question off.
+            KeyCode::Char('O') if !ctrl => return KeyOutcome::Done(Decision::Autonomous),
             KeyCode::Char('n') => return KeyOutcome::Done(Decision::Deny(None)),
             KeyCode::Enter => return self.select(),
             KeyCode::Esc => return KeyOutcome::Done(Decision::Deny(None)),
@@ -148,11 +192,7 @@ impl Prompt {
     }
 
     fn select(&mut self) -> KeyOutcome {
-        match self.cursor {
-            0 => KeyOutcome::Done(Decision::Allow),
-            1 if self.rows() == 3 => KeyOutcome::Done(Decision::AllowForSession),
-            _ => KeyOutcome::Done(Decision::Deny(None)),
-        }
+        KeyOutcome::Done(self.choices().swap_remove(self.cursor).decision)
     }
 
     /// The prompt's screen lines, `width` columns wide.
@@ -227,23 +267,29 @@ impl Prompt {
             " {question}{}?",
             paint(BOLD, &fit(name, inner.saturating_sub(question.width() + 1)))
         ));
-        let mut labels = vec![("Yes", String::new())];
-        if let Some((always, scope)) = &self.request.always {
-            // `❯ 2. ` and the words before the scope.
-            let scope = fit(scope, inner.saturating_sub(always.width() + 6).max(8));
-            labels.push((always, scope));
-        } else {
-            labels[0].0 = "Yes, for the rest of this session";
-        }
-        labels.push(("No", String::new()));
-        let last = labels.len() - 1;
-        for (index, (label, bold)) in labels.iter().enumerate() {
+        let choices = self.choices();
+        let last = choices.len() - 1;
+        for (index, choice) in choices.iter().enumerate() {
             let selected = index == self.cursor;
             let style = if selected { ACCENT } else { "" };
             let pointer = paint(style, if selected { "❯" } else { " " });
             let number = paint(DIM, &format!("{}.", index + 1));
-            let mut row = format!(" {pointer} {number} {}", paint(style, label));
-            row.push_str(&paint(&format!("{style}{BOLD}"), bold));
+            // While the user types after "No", its letter is only a letter.
+            let key = if index == last && self.feedback.is_some() {
+                String::new()
+            } else {
+                format!(" ({})", choice.key)
+            };
+            // Beside `❯ 2. ` and the key.
+            let room = inner.saturating_sub(5 + key.width());
+            let label = fit(choice.label, room);
+            let scope = match room.saturating_sub(label.width()) {
+                0 => String::new(),
+                left => fit(choice.scope, left),
+            };
+            let mut row = format!(" {pointer} {number} {}", paint(style, &label));
+            row.push_str(&paint(&format!("{style}{BOLD}"), &scope));
+            row.push_str(&paint(DIM, &key));
             if let Some(text) = self.feedback.as_ref().filter(|_| index == last) {
                 row.push_str(", ");
                 if text.is_empty() {
@@ -404,7 +450,11 @@ mod tests {
             diff: None,
             question: ("Do you want to proceed".to_string(), String::new()),
             always: Some((
-                "Yes, and don't ask again for ".to_string(),
+                "Yes, for this session: ".to_string(),
+                "sudo emerge".to_string(),
+            )),
+            project: Some((
+                "Yes, always in this project: ".to_string(),
                 "sudo emerge".to_string(),
             )),
         })
@@ -433,7 +483,7 @@ mod tests {
         );
         let mut p = prompt();
         press(&mut p, KeyCode::Up);
-        assert_eq!(p.cursor, 2);
+        assert_eq!(p.cursor, 4);
         assert_eq!(
             press(&mut p, KeyCode::Char('2')),
             KeyOutcome::Done(Decision::AllowForSession)
@@ -441,17 +491,19 @@ mod tests {
     }
 
     #[test]
-    fn a_yes_that_lasts_leaves_two_choices() {
+    fn choices_that_do_not_apply_are_left_out() {
         let mut p = prompt();
         p.request.always = None;
+        p.request.project = None;
         p.request.deletes = vec!["/srv/data".to_string()];
         let text = p.lines(60, false).join("\n");
         assert!(text.contains("1. Yes, for the rest of this session"));
-        assert!(text.contains("2. No") && !text.contains("3."));
+        assert!(text.contains("3. No") && !text.contains("4."));
         assert!(text.contains("Deletes /srv/data"));
-        assert_eq!(press(&mut p, KeyCode::Char('3')), KeyOutcome::Continue);
+        assert_eq!(press(&mut p, KeyCode::Char('4')), KeyOutcome::Continue);
+        assert_eq!(press(&mut p, KeyCode::Char('p')), KeyOutcome::Continue);
         assert_eq!(
-            press(&mut p, KeyCode::Char('2')),
+            press(&mut p, KeyCode::Char('3')),
             KeyOutcome::Done(Decision::Deny(None))
         );
     }
@@ -476,7 +528,7 @@ mod tests {
         );
         let mut p = prompt();
         assert_eq!(
-            press(&mut p, KeyCode::Char('3')),
+            press(&mut p, KeyCode::Char('5')),
             KeyOutcome::Done(Decision::Deny(None)),
             "a plain No"
         );
@@ -516,17 +568,36 @@ mod tests {
     }
 
     #[test]
-    fn old_letter_answers_still_work() {
-        let mut p = prompt();
+    fn every_choice_has_a_letter_and_shows_it() {
+        for (row, (letter, decision)) in [
+            ('y', Decision::Allow),
+            ('a', Decision::AllowForSession),
+            ('p', Decision::AllowForProject),
+            ('O', Decision::Autonomous),
+            ('n', Decision::Deny(None)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let done = KeyOutcome::Done(decision);
+            assert_eq!(press(&mut prompt(), KeyCode::Char(letter)), done);
+            let digit = char::from(b'1' + u8::try_from(row).unwrap());
+            assert_eq!(press(&mut prompt(), KeyCode::Char(digit)), done);
+        }
+        // Without Shift it does not end all questions.
         assert_eq!(
-            press(&mut p, KeyCode::Char('y')),
-            KeyOutcome::Done(Decision::Allow)
+            press(&mut prompt(), KeyCode::Char('o')),
+            KeyOutcome::Continue
         );
-        let mut p = prompt();
-        assert_eq!(
-            press(&mut p, KeyCode::Char('a')),
-            KeyOutcome::Done(Decision::AllowForSession)
-        );
+    }
+
+    #[test]
+    fn rows_stay_on_one_line_in_a_narrow_window() {
+        for width in [30, 45, 60, 80] {
+            let lines = prompt().lines(width, false);
+            assert!(lines.iter().all(|line| line.width() <= width), "{lines:#?}");
+            assert!(lines.iter().any(|line| line.ends_with("(shift+o)")));
+        }
     }
 
     #[test]
@@ -539,17 +610,25 @@ mod tests {
         assert_eq!(lines[2], " Install slock");
         let row = |text: &str| lines.iter().position(|line| line == text);
         let question = row(" Do you want to proceed?").expect("the question");
-        assert_eq!(lines[question + 1], " ❯ 1. Yes");
+        assert_eq!(lines[question + 1], " ❯ 1. Yes (y)");
         assert_eq!(
             lines[question + 2],
-            "   2. Yes, and don't ask again for sudo emerge"
+            "   2. Yes, for this session: sudo emerge (a)"
         );
-        assert_eq!(lines[question + 3], "   3. No");
+        assert_eq!(
+            lines[question + 3],
+            "   3. Yes, always in this project: sudo emerge (p)"
+        );
+        assert_eq!(
+            lines[question + 4],
+            "   4. Yes to everything from now on (autonomous) (shift+o)"
+        );
+        assert_eq!(lines[question + 5], "   5. No (n)");
         assert!(row(" sudo emerge -av x11-misc/slock").is_some());
         assert!(lines.iter().all(|line| line.width() <= 60), "{lines:#?}");
         press(&mut p, KeyCode::Tab);
         press(&mut p, KeyCode::Char('h'));
-        assert!(p.lines(60, false).contains(&" ❯ 3. No, h▏".to_string()));
+        assert!(p.lines(60, false).contains(&" ❯ 5. No, h▏".to_string()));
     }
 
     #[test]

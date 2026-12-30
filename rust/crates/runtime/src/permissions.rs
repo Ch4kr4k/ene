@@ -977,7 +977,7 @@ fn names_host_config(path: &Path) -> bool {
     names.contains(&".git")
         || matches!(
             file,
-            ".envrc" | ".ene.json" | "trusted-project-configs.json"
+            ".envrc" | ".ene.json" | "trusted-project-configs.json" | "project-approvals.json"
         )
         || (parent == Some(".ene") && file.starts_with("settings"))
         || names.ends_with(&[".config", "ene", "settings.json"])
@@ -1927,6 +1927,7 @@ mod tests {
             ".ene/settings.json",
             ".ene/settings.local.json",
             ".config/ene/settings.json",
+            "project-approvals.json",
         ] {
             for tool in ["write_file", "edit_file"] {
                 assert!(

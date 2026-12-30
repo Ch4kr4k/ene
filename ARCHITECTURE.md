@@ -616,9 +616,14 @@ turn's prompt, that prompt is appended verbatim to the summary message.
    `ask` bash rules match any command inside a chain; `allow` rules only
    match the whole command, so they can never widen access by accident.
 4. If the call needs more than the current mode, `CliPermissionPrompter` asks:
-   `[y]es / [a]lways for <key> this session / [N]o`. "Always" remembers the
+   yes, for this session, always in this project, everything (autonomous) or
+   no. The session and project choices remember the
    tool plus, for bash, the first two words of the risky command (`sudo
    emerge`), so it doesn't also approve `sudo rm`.
+   Project approvals are in `~/.ene/project-approvals.json`, by folder
+   (`ene-session/src/project_approvals.rs`). An autonomous run chosen there
+   answers the turn's later questions; `adopt_autonomous` switches to full
+   access when the turn ends.
 
 `permissions.bashApproval: "risky"` limits bash prompts to privileged or
 destructive commands.

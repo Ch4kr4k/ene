@@ -28,6 +28,7 @@ pub mod limits;
 pub mod mcp_state;
 pub mod model_routing;
 pub mod output_style;
+mod project_approvals;
 pub mod provider_client;
 pub mod provider_recovery;
 mod quiet_progress;

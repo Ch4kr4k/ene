@@ -1,10 +1,13 @@
-//! The approvals given in this session, and what each one covers.
+//! The approvals given in this session or for this project, and what each
+//! one covers.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use runtime::{PermissionMode, PermissionRequest};
 use serde_json::Value;
+
+use crate::project_approvals;
 
 /// Kept until ene exits; shared by the turn, its sub-agents and the apps.
 static APPROVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -147,16 +150,44 @@ fn step_key(request: &PermissionRequest) -> String {
     format!("steps:{}", request.tool_name)
 }
 
-/// Whether an earlier answer in this session already covers `request`, or
-/// nothing is asked at all (an autonomous run).
+/// Whether an earlier answer, in this session or for this project, already
+/// covers `request`, or nothing is asked at all (an autonomous run, which
+/// may have been chosen in the middle of a turn of a narrower mode).
 #[must_use]
 pub fn is_approved(request: &PermissionRequest) -> bool {
-    if runtime::is_autonomous() && request.current_mode == PermissionMode::DangerFullAccess {
+    if runtime::is_autonomous() && request.current_mode != PermissionMode::ReadOnly {
         return true;
     }
-    let approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
-    approved.contains(&always_key(request))
-        || (yes_lasts(request) && approved.contains(&step_key(request)))
+    let key = always_key(request);
+    {
+        let approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
+        if approved.contains(&key) || (yes_lasts(request) && approved.contains(&step_key(request)))
+        {
+            return true;
+        }
+    }
+    std::env::current_dir().is_ok_and(|project| {
+        project_approvals::contains(&runtime::default_config_home(), &project, &key)
+    })
+}
+
+/// Whether an approval can be kept for the project ene runs in.
+#[must_use]
+pub fn can_approve_for_project() -> bool {
+    std::env::current_dir().is_ok_and(|project| {
+        project_approvals::available(&runtime::default_config_home(), &project)
+    })
+}
+
+/// [`approve`] with `always`, also in later sessions in this folder. When
+/// that cannot be saved, the approval still holds for this session.
+pub fn approve_for_project(request: &PermissionRequest) -> std::io::Result<()> {
+    approve(request, true);
+    project_approvals::add(
+        &runtime::default_config_home(),
+        &std::env::current_dir()?,
+        always_key(request),
+    )
 }
 
 /// Remembers a "yes" to `request`: `always` for everything
@@ -217,6 +248,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The tests share one global `AUTONOMOUS` flag and `APPROVED` set, so
+    /// they run one at a time rather than leaking state into each other.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn request(tool: &str, input: &Value, by_mode: bool) -> PermissionRequest {
         PermissionRequest {
             tool_name: tool.to_string(),
@@ -230,6 +268,7 @@ mod tests {
 
     #[test]
     fn one_yes_to_the_browser_covers_its_later_steps() {
+        let _serial = serial();
         let step = |action: &str| request("Browser", &json!({ "action": action }), true);
         assert!(!is_approved(&step("open")));
         approve(&step("open"), false);
@@ -246,6 +285,7 @@ mod tests {
 
     #[test]
     fn a_yes_to_a_terminal_does_not_cover_new_programs_or_risky_input() {
+        let _serial = serial();
         let send = |text: &str| request("Pty", &json!({"action": "send", "input": text}), true);
         approve(&send("print(1)"), false);
         assert!(is_approved(&send("print(2)")));
@@ -258,6 +298,7 @@ mod tests {
 
     #[test]
     fn a_yes_to_other_tools_is_for_one_call() {
+        let _serial = serial();
         let post = request("Download", &json!({ "url": "https://a.example/x" }), true);
         approve(&post, false);
         assert!(!is_approved(&post));
@@ -267,6 +308,7 @@ mod tests {
 
     #[test]
     fn always_for_a_deletion_covers_that_target_only() {
+        let _serial = serial();
         let bash = |command: &str| request("bash", &json!({ "command": command }), false);
         approve(&bash("rm -rf /approvals-test-build"), true);
         assert!(is_approved(&bash("rm -rf /approvals-test-build")));
@@ -283,6 +325,7 @@ mod tests {
 
     #[test]
     fn always_for_a_deletion_in_the_project_covers_the_others_there() {
+        let _serial = serial();
         let bash = |command: &str| request("bash", &json!({ "command": command }), false);
         let first = bash("rm -r src/approvals-a");
         assert_eq!(approval_scope(&first), "deletes inside this project folder");
@@ -302,19 +345,24 @@ mod tests {
     }
 
     #[test]
-    fn an_autonomous_run_asks_nothing_but_only_with_full_access() {
+    fn an_autonomous_run_asks_nothing_unless_read_only() {
+        let _serial = serial();
         let mut call = request("bash", &json!({ "command": "dd of=/dev/approvals" }), false);
         runtime::set_autonomous(true);
+        // Chosen in the approval box, in the middle of a turn.
         let limited = is_approved(&call);
         call.current_mode = PermissionMode::DangerFullAccess;
         let full = is_approved(&call);
+        call.current_mode = PermissionMode::ReadOnly;
+        let read_only = is_approved(&call);
         runtime::set_autonomous(false);
-        assert!(!limited && full);
+        assert!(limited && full && !read_only);
         assert!(!is_approved(&call));
     }
 
     #[test]
     fn always_for_powershell_and_monitor_covers_that_source_only() {
+        let _serial = serial();
         let ps = |command: &str, timeout: u64| {
             request(
                 "PowerShell",
@@ -348,6 +396,7 @@ mod tests {
 
     #[test]
     fn always_for_a_terminal_covers_that_program_not_the_whole_tool() {
+        let _serial = serial();
         let start = |cmd: &str| request("Pty", &json!({"action": "start", "command": cmd}), true);
         approve(&start("gdb ./approvals-crackme"), true);
         // The same program is covered; a different one still asks.
@@ -375,6 +424,7 @@ mod tests {
 
     #[test]
     fn always_for_execute_code_covers_that_script_only() {
+        let _serial = serial();
         let code = |source: &str| request("ExecuteCode", &json!({"code": source}), true);
         approve(&code("print('approvals-aaa')"), true);
         assert!(is_approved(&code("print('approvals-aaa')")));
@@ -384,6 +434,7 @@ mod tests {
 
     #[test]
     fn host_approval_is_separate_and_covers_the_complete_command() {
+        let _serial = serial();
         let bash = |command: &str, host: bool| {
             request(
                 "bash",

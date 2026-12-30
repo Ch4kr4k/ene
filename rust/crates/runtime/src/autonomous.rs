@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static AUTONOMOUS: AtomicBool = AtomicBool::new(false);
 
 /// Whether questions are answered with yes instead of being asked. For tool
-/// calls that holds in full-access mode only: see `approvals::is_approved`.
+/// calls that holds in every mode but read-only: see `approvals::is_approved`.
 #[must_use]
 pub fn is_autonomous() -> bool {
     AUTONOMOUS.load(Ordering::Relaxed)

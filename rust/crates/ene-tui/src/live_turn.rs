@@ -55,6 +55,7 @@ impl LiveCli {
         diff_panel::refresh();
         // Shift+Tab pressed while the turn ran: switch modes now it is over.
         self.step_reasoning_effort(crate::turn_keys::take_effort_steps());
+        self.adopt_autonomous();
         if let Err(error) = self.cycle_permission_mode_by(crate::turn_keys::take_mode_presses()) {
             eprintln!("error: {error}");
         }
