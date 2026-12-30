@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import io
 import json
+import random
 import shutil
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -161,6 +163,73 @@ class RegistryTest(EvoDagCase):
             self.ask(graph, 'show', 'pattern', 'P7')
         with self.assertRaisesRegex(SystemExit, 'without the failure patterns'):
             self.ask({}, 'show', 'patterns')
+
+
+class FakeRun:
+    """A Search whose sessions record what the test says."""
+
+    def __init__(self, *recorded) -> None:
+        self.recorded = list(recorded)
+        self.core = SimpleNamespace(ENGINEER_MARK='MARK')
+        self.prompts = []
+
+    def workspace(self, iteration, name, harness, current, extra=None):
+        return extra
+
+    def session(self, space, prompt):
+        self.prompts.append(prompt)
+        found = self.recorded.pop(0)
+        return ({}, 'it failed') if found is None else (found, None)
+
+
+class ScoreTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.registry = patterns.Registry(folder / 'patterns.json')
+        for name in 'abc':
+            self.registry.named(name, 'd', 1)['tasks'].append(name)
+
+    def rating(self, severity: object, side_effects: object = 0.0) -> dict:
+        return {'severity': severity, 'fixability': 1, 'breadth': 0.5, 'side_effects': side_effects}
+
+    def pick(self, recorded, seed: int = 1, temperature: float = 0.15):
+        return patterns.pick_pattern(FakeRun(recorded), self.registry, 1, None, temperature, random.Random(seed))
+
+    def test_the_score_is_the_mean_with_side_effects_turned_round(self) -> None:
+        self.assertEqual(patterns.read_scores({'ratings': {'P1': self.rating(0.5, 0.2)}}, ['P1']), {'P1': 0.7})
+
+    def test_bad_ratings_give_equal_scores(self) -> None:
+        good = {name: self.rating(0.5) for name in ('P1', 'P2', 'P3')}
+        bad = [{'ratings': junk} for junk in JUNK]
+        bad += [{'ratings': {**good, 'P2': self.rating(value)}} for value in (1.1, -1, '1', True, None, float('nan'), 10 ** 400)]
+        bad += [None, {}, {'ratings': {'P1': good['P1']}}]
+        for recorded in bad:
+            _, choice = self.pick(recorded)
+            self.assertFalse(choice['rated'], recorded)
+            self.assertEqual(set(choice['probabilities'].values()), {0.3333}, recorded)
+        self.assertTrue(self.pick({'ratings': good})[1]['rated'])
+
+    def test_softmax_is_the_papers_and_cannot_overflow(self) -> None:
+        chances = patterns.softmax({'a': 0.86, 'b': 0.11}, 0.15)
+        self.assertAlmostEqual(chances['a'] / chances['b'], 2.718281828 ** (0.75 / 0.15), places=3)
+        self.assertEqual(patterns.softmax({'a': 1.0, 'b': 0.0}, 1e-9), {'a': 1.0, 'b': 0.0})
+
+    def test_the_same_seed_picks_the_same_and_high_scores_more_often(self) -> None:
+        recorded = {'ratings': {'P1': self.rating(0), 'P2': self.rating(1), 'P3': self.rating(0, 1.0)}}
+        picks = [self.pick(recorded, seed)[0]['id'] for seed in range(60)]
+        self.assertEqual(picks, [self.pick(recorded, seed)[0]['id'] for seed in range(60)])
+        self.assertGreater(picks.count('P2'), picks.count('P1'))
+        self.assertGreater(picks.count('P1'), 0)
+
+    def test_only_open_patterns_are_scored_and_one_needs_no_session(self) -> None:
+        self.registry.get('P1')['status'] = 'resolved'
+        run = FakeRun(None)
+        patterns.pick_pattern(run, self.registry, 1, None, 0.15, random.Random(1))
+        self.assertNotIn('P1 ', run.prompts[0])
+        self.registry.get('P3')['status'] = 'not_fixable'
+        picked, choice = patterns.pick_pattern(FakeRun(), self.registry, 1, None, 0.15, random.Random(1))
+        self.assertEqual((picked['id'], choice['probabilities']), ('P2', {'P2': 1.0}))
 
 
 if __name__ == '__main__':

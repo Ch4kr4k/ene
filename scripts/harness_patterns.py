@@ -12,6 +12,7 @@ pattern of its own.
 """
 
 import json
+import math
 import os
 
 import harness_evodag as evodag
@@ -228,3 +229,74 @@ def normalize(run, registry, iteration, harness, failed, symptoms):
     recorded, problem = run.session(space, NORMALIZE_PROMPT.format(mark=run.core.ENGINEER_MARK))
     known = {pattern["id"] for pattern in registry.patterns}
     return [] if problem else read_assignments(recorded, symptoms, known, [task["name"] for task in run.every_task])
+
+
+SCORE_PROMPT = """{mark} SESSION score
+One failure pattern of a coding agent's harness (ene) will be worked on next.
+Estimate for each open one how much better the agent would get, on tasks nobody
+has seen, if the next patch went to it. HARNESS.md is what a harness can do;
+./candidate/ is the harness now.
+
+{patterns}
+
+1. Read `./evo-dag show history`, `show lessons` and `show pattern <id>` for
+   each: what was tried, and what came of it. Passing once can be luck.
+2. Rate each from 0 to 1:
+   - severity: does the harness as it is now still have the weakness, and how
+     much does it cost?
+   - fixability: could a hook fix it? Lower after attempts that changed nothing.
+   - breadth: how many other tasks would gain?
+   - side effects: how likely would a fix break what passes? 1 is the worst.
+3. Record each: `./evo-dag update-rating --pattern <id> --severity <n>
+   --fixability <n> --breadth <n> --side-effects <n> --reason TEXT`. If one is
+   missing, no rating counts. Change nothing else.
+"""
+
+
+def read_scores(recorded, wanted):
+    """{pattern id: score}, or None unless every wanted pattern has a usable
+    rating. The score is the mean of the four, side effects turned round."""
+    said = recorded.get("ratings")
+    scores = {}
+    for name in wanted:
+        found = said.get(name) if isinstance(said, dict) else None
+        values = [found.get(key) for key in evodag.RATINGS] if isinstance(found, dict) else [None]
+        if not all(evodag.is_share(value) for value in values):
+            return None
+        scores[name] = round((sum(values[:3]) + 1 - values[3]) / 4, 4)
+    return scores
+
+
+def softmax(scores, temperature):
+    """{name: probability}. The maximum goes first, so that no exponent is
+    above 0 however small the temperature is."""
+    top = max(scores.values())
+    weights = {name: math.exp((value - top) / temperature) for name, value in scores.items()}
+    total = sum(weights.values())
+    return {name: weight / total for name, weight in weights.items()}
+
+
+def pick_pattern(run, registry, iteration, harness, temperature, rng):
+    """(the pattern to work on, what to report of the choice)."""
+    patterns = registry.open()
+    names = [pattern["id"] for pattern in patterns]
+    scores = None
+    # One pattern needs no comparison.
+    if len(names) > 1:
+        print(f"== iteration {iteration}: scoring {len(names)} patterns", flush=True)
+        space = run.workspace(iteration, "score", harness, {}, {
+            "may": ["update-rating"], "patterns": registry.patterns, "rate": names})
+        recorded, problem = run.session(space, SCORE_PROMPT.format(
+            mark=run.core.ENGINEER_MARK, patterns="\n".join("- " + evodag.pattern_line(pattern) for pattern in patterns)))
+        scores = None if problem else read_scores(recorded, names)
+    rated = scores is not None
+    scores = scores or dict.fromkeys(names, 1.0)
+    chances = softmax(scores, temperature)
+    for pattern in patterns:
+        pattern["score"] = scores[pattern["id"]] if rated else None
+    registry.save()
+    chosen = rng.choices(names, [chances[name] for name in names])[0]
+    return registry.get(chosen), {
+        "pattern": chosen, "rated": rated, "scores": scores,
+        "probabilities": {name: round(chance, 4) for name, chance in chances.items()},
+    }

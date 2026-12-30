@@ -37,6 +37,8 @@ sees the patterns only if they are in it:
   evo-dag update-pattern --symptoms a,b --pattern P1[,P2]
   evo-dag update-pattern --symptoms a,b --name TEXT --description TEXT
       [--not-fixable]
+  evo-dag update-rating --pattern P1 --severity <0-1> --fixability <0-1>
+      --breadth <0-1> --side-effects <0-1> --reason TEXT
 """
 
 import argparse
@@ -58,6 +60,14 @@ def outcome(before, after):
     if after[0] < before[0]:
         return "regressed"
     return "still_passing" if after[0] == after[1] else "still_failing"
+
+
+RATINGS = ("severity", "fixability", "breadth", "side_effects")
+
+
+def is_share(value):
+    # NaN is in no range.
+    return type(value) in (int, float) and 0 <= value <= 1
 
 
 def step_fits(step, calls):
@@ -298,6 +308,11 @@ def main(argv=None):
     for name in ("pattern", "name", "description"):
         pattern.add_argument(f"--{name}", default="")
     pattern.add_argument("--not-fixable", action="store_true")
+    rating = commands.add_parser("update-rating")
+    rating.add_argument("--pattern", required=True)
+    for name in RATINGS:
+        rating.add_argument(f"--{name.replace('_', '-')}", type=float, required=True)
+    rating.add_argument("--reason", required=True)
     opts = parser.parse_args(argv)
 
     evo = Path(opts.dir)
@@ -328,6 +343,13 @@ def main(argv=None):
         session.setdefault("symptoms", {})[opts.run] = checked_symptom(graph, opts)
     elif opts.command == "update-pattern":
         session.setdefault("patterns", []).append(checked_pattern(graph, opts))
+    elif opts.command == "update-rating":
+        if opts.pattern not in graph["rate"]:
+            raise SystemExit(f"no open pattern {opts.pattern}; there are: {', '.join(graph['rate'])}")
+        values = {name: getattr(opts, name) for name in RATINGS}
+        if not all(map(is_share, values.values())):
+            raise SystemExit("ratings are from 0 to 1")
+        session.setdefault("ratings", {})[opts.pattern] = {**values, "reason": opts.reason}
     else:
         found = session.setdefault("reflections", {})
         tasks = names(opts.batch_still_passing) or names(opts.scenario)
