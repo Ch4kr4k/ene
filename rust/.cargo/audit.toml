@@ -1,0 +1,18 @@
+# Read by `cargo audit` (.github/workflows/audit.yml).
+
+[advisories]
+# All about zip 8, which only umya-spreadsheet 3 (writing .xlsx files) still
+# uses; ene's own reading is on zip 9. Remove these once a stable umya is.
+ignore = [
+    # ZipArchive::extract and ZipStreamReader: neither umya nor ene calls them.
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0546",
+    "RUSTSEC-2026-0548",
+    # AES and the legacy decoders: features that are not compiled in (umya
+    # asks for deflate only).
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0547",
+]

@@ -1052,10 +1052,7 @@ impl TerminalRenderer {
         let mut in_code_block = false;
 
         // Pieces of text are joined, so an address with `_` in it is whole.
-        for event in TextMergeStream::new(Parser::new_ext(
-            &normalized,
-            Options::all() - Options::ENABLE_SMART_PUNCTUATION,
-        )) {
+        for event in TextMergeStream::new(Parser::new_ext(&normalized, markdown_options())) {
             self.render_event(
                 event,
                 &mut state,
@@ -2173,6 +2170,13 @@ fn strip_ansi(input: &str) -> String {
     output
 }
 
+/// The markdown extensions the terminal draws. Without wikilinks: nothing
+/// here draws them, and their parsing has blown up on a line of crafted text
+/// (RUSTSEC-2026-0414, RUSTSEC-2026-0433).
+fn markdown_options() -> Options {
+    Options::all() - Options::ENABLE_SMART_PUNCTUATION - Options::ENABLE_WIKILINKS
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -2183,6 +2187,16 @@ mod tests {
         let mut out = super::MarginWriter::with_width(Vec::new(), Some(cols), 2);
         out.write_all(text.as_bytes()).expect("write");
         String::from_utf8(out.into_inner().expect("flush")).expect("utf8")
+    }
+
+    #[test]
+    fn wikilinks_are_plain_text() {
+        use super::markdown_options;
+        use pulldown_cmark::{Options, Parser};
+        assert!(!markdown_options().contains(Options::ENABLE_WIKILINKS));
+        // Millions of events with wikilinks on in pulldown-cmark 0.13.3.
+        let text = "[[a|]] ".repeat(22);
+        assert!(Parser::new_ext(&text, markdown_options()).count() < 1_000);
     }
 
     #[test]
