@@ -339,6 +339,7 @@ API accounts manage limits with their API provider; this command does not change
                 crate::forget_available_models();
             }
             "/auto-mode-setup" => self.auto_mode_setup(args)?,
+            "/autonomous" => self.set_autonomous(args)?,
             "/schedule" => schedule(args)?,
             "/ultrareview" | "/autofix-pr" => {
                 let prompt = agent_workflow_prompt(name, args);

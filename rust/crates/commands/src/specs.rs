@@ -631,6 +631,13 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         resume_supported: false,
     },
     SlashCommandSpec {
+        name: "autonomous",
+        aliases: &[],
+        summary: "Run without asking anything, destructive commands included, until turned off or ene closes",
+        argument_hint: Some("[on|off]"),
+        resume_supported: false,
+    },
+    SlashCommandSpec {
         name: "schedule",
         aliases: &[],
         summary: "Local routines: run a prompt with `ene -p` on a cron schedule on this machine",

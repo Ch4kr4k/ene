@@ -936,6 +936,7 @@ fn global_flag_without_value(flag: &str) -> bool {
             | "-V"
             | "--dangerously-skip-permissions"
             | "--skip-permissions"
+            | "--autonomous"
             | "--plan"
             | "--dry-run"
             | "--compact"
@@ -2121,7 +2122,11 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "  --dangerously-skip-permissions, --skip-permissions  Skip all permission checks"
+        "  --dangerously-skip-permissions, --skip-permissions  Full access; asks only what bashApproval and your rules keep"
+    )?;
+    writeln!(
+        out,
+        "  --autonomous               Full access and no questions at all, destructive commands included"
     )?;
     writeln!(
         out,

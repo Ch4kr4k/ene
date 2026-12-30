@@ -153,6 +153,9 @@ impl Chat {
         );
         config.prompter = Some(Arc::new(Mutex::new(Box::new(prompter))));
         config.executor = Some(Arc::new(move |name: &str, input: &serde_json::Value| {
+            if name == "AskUserQuestion" && runtime::is_autonomous() {
+                return Ok(runtime::NOBODY_ANSWERS.to_string());
+            }
             if name == "AskUserQuestion" && session_hooks::someone_is_here() {
                 let question = input.get("question").and_then(serde_json::Value::as_str);
                 session_hooks::notify(&hooks, "question", question.unwrap_or("ene has a question"));

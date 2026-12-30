@@ -745,7 +745,7 @@ fn renders_help_from_shared_specs() {
     assert!(help.contains("/reflect [focus]"));
     assert!(help.contains("/fallback [model|off]"));
     assert!(help.contains("/learn [now|undo|pin <skill>|unpin <skill>|on|off]"));
-    assert_eq!(slash_command_specs().len(), 131);
+    assert_eq!(slash_command_specs().len(), 132);
     assert!(resume_supported_slash_commands().len() >= 32);
 }
 

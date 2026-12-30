@@ -127,11 +127,18 @@ impl LiveCli {
             return Ok(false);
         };
 
+        // Choosing a mode ends an autonomous run, whichever mode it is.
+        let was_autonomous = runtime::is_autonomous();
         let normalized = normalize_permission_mode(&mode).ok_or_else(|| {
             format!(
                 "invalid_flag_value: unsupported permission mode '{mode}'.\nUsage: --permission-mode read-only|workspace-write|danger-full-access"
             )
         })?;
+
+        runtime::set_autonomous(false);
+        if was_autonomous {
+            println!("Autonomous run ended: ene asks again as this mode says.");
+        }
 
         if normalized == self.permission_mode.as_str() {
             println!("{}", format_permissions_report(normalized));
@@ -145,6 +152,30 @@ impl LiveCli {
             format_permissions_switch_report(&previous, normalized)
         );
         Ok(true)
+    }
+
+    /// `/autonomous [on|off]`: full access, and nothing stops to ask.
+    pub(crate) fn set_autonomous(&mut self, args: &str) -> Result<(), Box<dyn std::error::Error>> {
+        match args {
+            "" | "on" => {
+                self.apply_permission_mode(PermissionMode::DangerFullAccess)?;
+                runtime::set_autonomous(true);
+                println!(
+                    "Autonomous run on: ene asks nothing, not before deleting files, running as root or overwriting anything, anywhere your account can write. It decides open questions itself.\n  Still refused: your deny rules, autoMode.hard_deny and hooks.\n  /autonomous off, Shift+Tab or closing ene ends it."
+                );
+            }
+            "off" => {
+                let was_on = runtime::is_autonomous();
+                runtime::set_autonomous(false);
+                println!(
+                    "Autonomous run {}: mode {}, with its usual questions.",
+                    if was_on { "ended" } else { "was not on" },
+                    self.permission_mode.as_str()
+                );
+            }
+            _ => return Err("usage: /autonomous [on|off]".into()),
+        }
+        Ok(())
     }
 
     /// `# note`: appends the note to the user's AGENTS.md (like Claude
@@ -194,7 +225,15 @@ impl LiveCli {
     /// Fills the status line under the input box: the permission mode, the
     /// model and how much of the context window the conversation uses.
     pub(crate) fn refresh_footer_status(&self) {
-        let (mode, mode_sgr) = permission_mode_indicator(self.permission_mode.as_str());
+        let (mode, mode_sgr) = match permission_mode_indicator(self.permission_mode.as_str()) {
+            (_, sgr)
+                if runtime::is_autonomous()
+                    && self.permission_mode == PermissionMode::DangerFullAccess =>
+            {
+                ("⏵⏵ autonomous on, nothing is asked", sgr)
+            }
+            shown => shown,
+        };
         let used = self.context_in_use();
         // Unknown hosted models show only the tokens used.
         let window = known_context_window(&self.model).map(|window| window as usize);
@@ -272,6 +311,7 @@ impl LiveCli {
         // policy changes: no runtime rebuild (plugins, MCP servers) and no
         // session write, so the switch is instant.
         let mode = permission_mode_from_label(next);
+        runtime::set_autonomous(false);
         self.permission_mode = mode;
         self.runtime.set_permission_mode(mode);
         Ok(())

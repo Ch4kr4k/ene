@@ -126,7 +126,7 @@ impl FrontEnd for Terminal {
     }
 
     fn sign_in(&self, server: &str) -> bool {
-        crate::browser_sign_in(server)
+        !runtime::is_autonomous() && crate::browser_sign_in(server)
     }
 
     fn side_exchanges(&self) -> Vec<(String, String)> {

@@ -791,10 +791,11 @@ fn terminal_keys_paused<T>(f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 /// Asks for what `ssh` needs while a command runs, usually a key
 /// passphrase: `SSH_ASKPASS` reaches here through [`runtime::askpass`].
 /// Typed characters show as `•` unless the prompt expects a visible answer
-/// (yes/no, a user name). `None` when cancelled, or outside a turn, where
+/// (yes/no, a user name). `None` when cancelled, in an autonomous run, or outside a turn, where
 /// the line editor owns the keyboard.
 pub fn ask_secret(prompt: &str) -> Option<String> {
-    if !crate::turn_keys::watching()
+    if runtime::is_autonomous()
+        || !crate::turn_keys::watching()
         || !io::stdin().is_terminal()
         || !crate::turn_keys::stdout_is_terminal()
     {

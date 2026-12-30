@@ -653,8 +653,11 @@ change is shown as a diff.
   first two words of each command that needed approval, so approving
   `sudo emerge` does not approve `sudo tee`. A command that destroys or stops
   something (`rm`, `kill`, `git push --force`, …) is covered only as the exact
-  same command in the same folder: approving `rm -rf build` approves no other
-  `rm -rf`. (`shutdown`, `reboot`, `poweroff` and `halt` have no target, so
+  same command in the same folder: approving `rm -rf /srv/old` approves no other
+  `rm -rf`. When a command only deletes files inside the project folder, the
+  choice reads *deletes inside this project folder* and covers every later
+  `rm` and `rmdir` there. The project folder itself, all of it by `*`, anything in
+  a `.git`, links that lead out, and paths with variables still ask. (`shutdown`, `reboot`, `poweroff` and `halt` have no target, so
   any time or option is covered.) For PowerShell and Monitor it covers the
   same command in the same folder (or the same job or address to watch), not
   the whole tool. **Always allow** in the web app and in editors works the
@@ -689,6 +692,18 @@ You are always asked, even in `workspace-write`, for:
   `$(…)` is checked;
 - writing files outside the current directory (use `/add-dir PATH` to allow
   another directory).
+
+**No questions at all.** `ene --autonomous`, or `/autonomous` in a session, gives
+full access and answers every permission question with yes: deleting,
+`sudo`, overwriting, leaving the sandbox, whatever `bashApproval` and
+`autoMode.soft_deny` say. When the model asks you something, it is told to
+decide itself; requests for passphrases, and sign-ins and questions of MCP servers,
+are declined. Your `deny` rules, `autoMode.hard_deny`, denied tools and hooks still
+refuse. `/autonomous off`, Shift+Tab, `/permissions MODE` or closing ene ends
+it, and no settings file can turn it on. Nothing brings back what it deletes,
+and a web page or file the model reads can mislead it, so use it in a
+container or on a project with a backup. (The `autonomous` preset of
+`/auto-mode-setup` is milder: it still asks before destructive commands.)
 
 To be asked only about privileged or destructive bash commands, set:
 
@@ -838,6 +853,7 @@ remain read-only; the new editing operations require a live session.
 |---|---|
 | `/config` (`/settings`) | The settings screen, with the tabs Status, Config, Usage and Stats (`/status`, `/usage` or `/cost`, and `/stats` open it on theirs). ←/→ or Tab switch tabs, Esc closes. In Config, ↑↓ choose, Space or Enter changes: on/off settings change in place, rows ending in `›` open their own menu and come back; `/` searches. Personal settings go to `~/.ene/settings.json`, those marked "this project" to `.ene/settings.local.json`; a note says when something else overrides the value. In Stats, ↓ moves to its views (Overview, Models, Speed), ↑ back to the tabs, and `r` cycles all time, 7 and 30 days. Ctrl+S copies a tab as text. The mouse works too: click a tab, a view or a row (a second click on a row changes it), or scroll. In the full-screen view it also opens while a reply runs, and closes when ene has to ask you something or the reply ends; rows that open a menu need the reply to end. Without a terminal, and during a reply outside the full-screen view, these commands print their reports as text |
 | `/config key=value ...` | Save validated settings to `.ene/settings.local.json` and apply them to this session. `/config --help` lists keys; `/config edit` opens the file in `$VISUAL` or `$EDITOR` |
+| `/autonomous [on\|off]` | Run without any question, destructive commands included, until turned off or ene closes |
 | `/permissions list` | Show effective permission rules |
 | `/permissions add allow\|ask\|deny <rule>` | Add a project-local rule; for example `/permissions add allow Bash(git status)` |
 | `/permissions remove allow\|ask\|deny <rule>` | Remove a project-local rule. Rules inherited from other files must be edited in those files; rules across scopes are additive |

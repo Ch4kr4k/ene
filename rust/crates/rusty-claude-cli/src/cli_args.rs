@@ -138,6 +138,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
                     push_duplicate_flag("--permission-mode (overwriting previous value)");
                 }
                 permission_mode_override = Some(parse_permission_mode_arg(value)?);
+                runtime::set_autonomous(false);
                 index += 2;
             }
 
@@ -148,10 +149,17 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
             }
             flag if flag.starts_with("--permission-mode=") => {
                 permission_mode_override = Some(parse_permission_mode_arg(&flag[18..])?);
+                runtime::set_autonomous(false);
                 index += 1;
             }
             "--dangerously-skip-permissions" | "--skip-permissions" => {
                 permission_mode_override = Some(PermissionMode::DangerFullAccess);
+                runtime::set_autonomous(false);
+                index += 1;
+            }
+            "--autonomous" => {
+                permission_mode_override = Some(PermissionMode::DangerFullAccess);
+                runtime::set_autonomous(true);
                 index += 1;
             }
             // Plan / dry run: read-only tools, and the model is told to
@@ -161,6 +169,7 @@ fn parse_action(args: &[String], limits: &mut PromptLimits) -> Result<CliAction,
                     push_duplicate_flag("--plan (overwriting previous permission mode)");
                 }
                 permission_mode_override = Some(PermissionMode::ReadOnly);
+                runtime::set_autonomous(false);
                 index += 1;
             }
             "--compact" => {
@@ -1026,6 +1035,7 @@ const CLI_OPTION_SUGGESTIONS: &[&str] = &[
     "--directory",
     "-C",
     "--skip-permissions",
+    "--autonomous",
     "--dangerously-skip-permissions",
     "--plan",
     "--dry-run",

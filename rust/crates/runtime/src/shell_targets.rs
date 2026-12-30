@@ -1,10 +1,13 @@
 //! What a deleting shell command would delete, as full paths, so that the
 //! approval prompt shows `rm -rf build` and `rm -rf /` apart.
 //!
-//! Only for showing: whether a command needs approval is decided in
-//! `permissions`, from the command itself.
+//! Whether a command needs approval is decided in `permissions`, from the
+//! command itself. [`deletes_only_inside`] tells whether an approval of
+//! deletions in the project covers a command.
 
 use std::path::{Component, Path, PathBuf};
+
+use crate::simple_commands::{is_harmless_companion, simple_commands};
 
 /// Programs whose arguments are the files they delete or empty.
 const DELETING: &[&str] = &["rm", "rmdir", "unlink", "shred", "truncate", "wipefs"];
@@ -33,7 +36,9 @@ fn commands(line: &str) -> Vec<Vec<Word>> {
             (Some(open), _) if ch == open => quote = None,
             (None, '\'' | '"') => {
                 quote = Some(ch);
-                word.get_or_insert_default().quoted = true;
+                let word = word.get_or_insert_default();
+                // `~/"a b"` still means the home folder.
+                word.quoted |= word.text.is_empty();
             }
             (None | Some('"'), '\\') => {
                 if let Some(next) = chars.next().filter(|next| *next != '\n') {
@@ -139,6 +144,134 @@ pub fn deleted_paths(command: &str, cwd: &Path) -> Vec<String> {
     found
 }
 
+/// Whether `command`, run in `root`, does nothing but delete files below
+/// `root` (`rm`, `rmdir`, `unlink`, next to commands that only show text), as
+/// far as can be told for certain. Not when it names `root` itself, a `.git`
+/// or everything in `root` by a wildcard, nor when a variable, a link or
+/// anything else leaves a target open.
+#[must_use]
+pub fn deletes_only_inside(command: &str, root: &Path) -> bool {
+    let Ok(root) = root.canonicalize() else {
+        return false;
+    };
+    if root.parent().is_none()
+        || crate::expand_home("~")
+            .canonicalize()
+            .is_ok_and(|h| h == root)
+    {
+        return false;
+    }
+    let Some((folder, command)) = after_cd(command.trim(), &root) else {
+        return false;
+    };
+    let Some(parts) = simple_commands(command) else {
+        return false;
+    };
+    let mut deletes = false;
+    for part in &parts {
+        if part.writes_file {
+            return false;
+        }
+        let words = commands(&part.text);
+        let [words] = words.as_slice() else {
+            return false;
+        };
+        match words[0].text.as_str() {
+            "rm" | "rmdir" | "unlink" => {
+                if !targets_are_inside(&words[1..], &folder, &root) {
+                    return false;
+                }
+                deletes = true;
+            }
+            // Only at the start, where it is known to take effect.
+            "cd" => return false,
+            _ if is_harmless_companion(&part.text) => {}
+            _ => return false,
+        }
+    }
+    deletes
+}
+
+/// Takes `cd FOLDER &&` off the front of `command`: the folder the rest runs
+/// in and the rest. `None` when that folder is not known or not in `root`.
+fn after_cd<'a>(command: &'a str, root: &Path) -> Option<(PathBuf, &'a str)> {
+    let Some(rest) = command.strip_prefix("cd ") else {
+        return Some((root.to_path_buf(), command));
+    };
+    let (to, rest) = rest.split_once("&&")?;
+    let to = to.trim();
+    let plain = !to.is_empty()
+        && !to.starts_with('-')
+        && to
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    // `cd x` may go elsewhere with CDPATH.
+    let elsewhere = !to.starts_with(['/', '.']) && std::env::var_os("CDPATH").is_some();
+    if !plain || elsewhere {
+        return None;
+    }
+    let folder = root.join(to).canonicalize().ok()?;
+    (folder.is_dir() && folder.starts_with(root)).then_some((folder, rest))
+}
+
+fn targets_are_inside(words: &[Word], folder: &Path, root: &Path) -> bool {
+    let mut options = true;
+    let mut targets = 0;
+    for word in words {
+        let text = word.text.as_str();
+        if options && text == "--" {
+            options = false;
+        } else if options && text.len() > 1 && text.starts_with('-') {
+            let known = matches!(text, "--recursive" | "--force" | "--verbose" | "--dir")
+                || text[1..].chars().all(|c| "rRfivdI".contains(c));
+            if !known {
+                return false;
+            }
+        } else if word.unknown || !target_is_inside(word, folder, root) {
+            return false;
+        } else {
+            targets += 1;
+        }
+    }
+    targets > 0
+}
+
+fn target_is_inside(word: &Word, folder: &Path, root: &Path) -> bool {
+    let is_wild = |text: &str| text.contains(['*', '?', '[']);
+    // `{a,/b}` is several paths, and `~x` another user's home.
+    if word.text.is_empty()
+        || word.text.contains(['{', '}'])
+        || (word.text.starts_with('~') && (word.quoted || !word.text.starts_with("~/")))
+    {
+        return false;
+    }
+    let path = folder.join(crate::expand_home(&word.text));
+    let full = full_path(&path);
+    // Its folder must exist, or links in it were not followed.
+    let Some(parent) = full.parent().and_then(|parent| parent.canonicalize().ok()) else {
+        return false;
+    };
+    // `link/` can mean what the link points to.
+    if word.text.ends_with(['/', '.']) && full.is_symlink() {
+        return false;
+    }
+    let Ok(below) = full.strip_prefix(root) else {
+        return false;
+    };
+    let names = below
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>();
+    let Some(last) = names.last() else {
+        return false;
+    };
+    parent.starts_with(root)
+        && !names.iter().any(|name| name == ".git")
+        && !names[..names.len() - 1].iter().any(|name| is_wild(name))
+        // A wildcard right in the project could be all of it; `.g*` a `.git`.
+        && !(is_wild(last) && (names.len() == 1 || last.starts_with('.')))
+}
+
 fn describe(word: &Word, folder: Option<&Path>) -> String {
     if word.unknown {
         return format!("{} (depends on a variable or command)", word.text);
@@ -196,5 +329,91 @@ mod tests {
                 root.join("link").display().to_string()
             ]
         );
+    }
+
+    #[test]
+    fn a_quoted_name_in_the_home_folder_is_shown_there() {
+        let cwd = tempfile::tempdir().unwrap();
+        let shown = &deleted_paths("rm ~/\"a b\"", cwd.path())[0];
+        assert!(!shown.contains('~'), "{shown}");
+        assert!(!shown.starts_with(cwd.path().to_str().unwrap()), "{shown}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_deletions_surely_inside_the_project_count() {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for folder in ["old/sub", "build", ".git/hooks", "a b"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        std::fs::write(root.join("old/a.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
+        let inside = |command: &str| deletes_only_inside(command, &root);
+        let full = root.display();
+        for command in [
+            "rm old/a.txt",
+            "rm -rf old",
+            "rm -r old build/ 'a b'",
+            "rm -fr ./old/../build 2>/dev/null",
+            "rm -rf build/*.o",
+            "rm -- -x",
+            "rm link",
+            "rmdir old/sub && ls",
+            "echo cleaning; rm -rf old",
+            "cd old && rm a.txt",
+            &format!("rm -rf {full}/old"),
+            &format!("cd {full}/old && rm -rf sub && ls"),
+        ] {
+            assert!(inside(command), "{command}");
+        }
+        for command in [
+            "ls",
+            "rm",
+            "rm -rf .",
+            "rm -rf ..",
+            "rm -rf ./",
+            "rm -rf *",
+            "rm -rf ./*",
+            "rm -rf .g*",
+            "rm -rf old/.*",
+            "rm -rf */sub",
+            "rm -rf /",
+            "rm -rf ~",
+            "rm -rf ~/x",
+            "rm -rf ~/\"x\"",
+            "rm -rf ~root/x",
+            "rm -rf old ../x",
+            "rm -rf old /etc",
+            "rm -rf old/../..",
+            "rm -rf .git",
+            "rm .git/hooks/x",
+            "rm -rf link/x",
+            "rm -rf link/",
+            "rm -rf $DIR",
+            "rm -rf old/$X",
+            "rm -rf \"$(pwd)\"",
+            "rm -rf {old,/etc}",
+            "rm -rf missing/x",
+            "sudo rm -rf old",
+            "rm -rf old; python x.py",
+            "rm -rf old && git reset --hard",
+            "find old -delete",
+            "rm -rf old > ../log",
+            "rmdir -p old/sub",
+            "(cd old); rm -rf ../x",
+            "cd old | rm -rf ../x",
+            "cd old; rm a.txt",
+            "cd .. && rm -rf x",
+            "cd missing && rm -rf x",
+            "cd $X && rm -rf x",
+            "cd old && cd .. && rm -rf build",
+            "xargs rm < list",
+            "rm -rf 'old",
+        ] {
+            assert!(!inside(command), "{command}");
+        }
+        assert!(!deletes_only_inside("rm -rf etc", Path::new("/")));
     }
 }

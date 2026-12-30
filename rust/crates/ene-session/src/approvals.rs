@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use runtime::PermissionRequest;
+use runtime::{PermissionMode, PermissionRequest};
 use serde_json::Value;
 
 /// Kept until ene exits; shared by the turn, its sub-agents and the apps.
@@ -101,6 +101,19 @@ fn step_exec_scope(request: &PermissionRequest) -> Option<(String, String)> {
     }
 }
 
+/// The project folder, when `request` only deletes files in it. An "always"
+/// then covers every such deletion: the model seldom writes the same `rm`
+/// twice, so approving the exact command would not spare a question.
+fn deletes_in_project(request: &PermissionRequest) -> Option<std::path::PathBuf> {
+    if request.tool_name != "bash"
+        || runtime::is_host_execution_request(&request.tool_name, &request.input)
+    {
+        return None;
+    }
+    let root = std::env::current_dir().ok()?.canonicalize().ok()?;
+    runtime::shell_targets::deletes_only_inside(&command_of(request)?, &root).then_some(root)
+}
+
 /// What an "always" answer to `request` covers, as remembered.
 fn always_key(request: &PermissionRequest) -> String {
     let tool = &request.tool_name;
@@ -117,6 +130,9 @@ fn always_key(request: &PermissionRequest) -> String {
         // A pty/exec grant pins to the program or script, not the whole tool.
         return format!("{tool}:{fragment}");
     }
+    if let Some(root) = deletes_in_project(request) {
+        return format!("deletes-in:{}", serde_json::json!(root));
+    }
     match command_of(request).filter(|_| tool == "bash") {
         // The same words name another target in another folder.
         Some(command) if runtime::bash_approval_is_exact(&command) => {
@@ -131,9 +147,13 @@ fn step_key(request: &PermissionRequest) -> String {
     format!("steps:{}", request.tool_name)
 }
 
-/// Whether an earlier answer in this session already covers `request`.
+/// Whether an earlier answer in this session already covers `request`, or
+/// nothing is asked at all (an autonomous run).
 #[must_use]
 pub fn is_approved(request: &PermissionRequest) -> bool {
+    if runtime::is_autonomous() && request.current_mode == PermissionMode::DangerFullAccess {
+        return true;
+    }
     let approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
     approved.contains(&always_key(request))
         || (yes_lasts(request) && approved.contains(&step_key(request)))
@@ -169,6 +189,9 @@ pub fn approval_scope(request: &PermissionRequest) -> String {
     if let Some((_, scope)) = step_exec_scope(request) {
         return scope;
     }
+    if deletes_in_project(request).is_some() {
+        return "deletes inside this project folder".to_string();
+    }
     match command_of(request).filter(|_| tool == "bash") {
         Some(command) if runtime::bash_approval_is_exact(&command) => {
             "this exact command in this folder".to_string()
@@ -192,7 +215,6 @@ pub fn deleted_paths(request: &PermissionRequest) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use runtime::PermissionMode;
     use serde_json::json;
 
     fn request(tool: &str, input: &Value, by_mode: bool) -> PermissionRequest {
@@ -246,17 +268,49 @@ mod tests {
     #[test]
     fn always_for_a_deletion_covers_that_target_only() {
         let bash = |command: &str| request("bash", &json!({ "command": command }), false);
-        approve(&bash("rm -rf ./approvals-test-build"), true);
-        assert!(is_approved(&bash("rm -rf ./approvals-test-build")));
+        approve(&bash("rm -rf /approvals-test-build"), true);
+        assert!(is_approved(&bash("rm -rf /approvals-test-build")));
         assert!(!is_approved(&bash("rm -rf /")));
-        assert!(!is_approved(&bash("rm -rf ./approvals-test-build ~")));
+        assert!(!is_approved(&bash("rm -rf /approvals-test-build ~")));
         assert_eq!(
-            approval_scope(&bash("rm -rf x")),
+            approval_scope(&bash("rm -rf /x")),
             "this exact command in this folder"
         );
         approve(&bash("sudo approvals-tool --sync"), true);
         assert!(is_approved(&bash("sudo approvals-tool -av vim")));
         assert!(!is_approved(&bash("sudo approvals-tool a; rm -rf x")));
+    }
+
+    #[test]
+    fn always_for_a_deletion_in_the_project_covers_the_others_there() {
+        let bash = |command: &str| request("bash", &json!({ "command": command }), false);
+        let first = bash("rm -r src/approvals-a");
+        assert_eq!(approval_scope(&first), "deletes inside this project folder");
+        approve(&first, false);
+        assert!(!is_approved(&first));
+        approve(&first, true);
+        assert!(is_approved(&bash("rm -rf approvals-b")));
+        for command in ["rm -rf .", "rm -rf ../x", "git clean -fdx", "rm -rf a; id"] {
+            assert!(!is_approved(&bash(command)), "{command}");
+        }
+        let host = request(
+            "bash",
+            &json!({ "command": "rm -rf approvals-b", "dangerouslyDisableSandbox": true }),
+            false,
+        );
+        assert!(!is_approved(&host));
+    }
+
+    #[test]
+    fn an_autonomous_run_asks_nothing_but_only_with_full_access() {
+        let mut call = request("bash", &json!({ "command": "dd of=/dev/approvals" }), false);
+        runtime::set_autonomous(true);
+        let limited = is_approved(&call);
+        call.current_mode = PermissionMode::DangerFullAccess;
+        let full = is_approved(&call);
+        runtime::set_autonomous(false);
+        assert!(!limited && full);
+        assert!(!is_approved(&call));
     }
 
     #[test]

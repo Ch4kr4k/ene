@@ -120,6 +120,8 @@ impl Chat {
         &mut self,
         mode: PermissionMode,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        // Only `/autonomous` turns it on, after this.
+        runtime::set_autonomous(false);
         self.permission_mode = mode;
         self.rebuild_runtime()
     }

@@ -910,6 +910,7 @@ const DESKTOP_SLASH_COMMANDS: &[&str] = &[
     "export",
     "sandbox",
     "permissions",
+    "autonomous",
     "background",
     "stop",
     "reload-skills",

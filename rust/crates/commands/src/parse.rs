@@ -201,6 +201,10 @@ pub fn validate_slash_command_input(
             name: "/auto-mode-setup",
             args: remainder,
         },
+        "autonomous" => SlashCommand::LocalAction {
+            name: "/autonomous",
+            args: remainder,
+        },
         "schedule" => SlashCommand::LocalAction {
             name: "/schedule",
             args: remainder,

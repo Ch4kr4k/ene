@@ -322,6 +322,9 @@ impl CliToolExecutor {
         if let Some(result) = self.mcp_skill(tool_name, &value) {
             return self.report_result(tool_name, input, result);
         }
+        if tool_name == "AskUserQuestion" && runtime::is_autonomous() {
+            return self.report_result(tool_name, input, Ok(runtime::NOBODY_ANSWERS.to_string()));
+        }
         if tool_name == "AskUserQuestion" && front().is_app() {
             return self.report_result(
                 tool_name,

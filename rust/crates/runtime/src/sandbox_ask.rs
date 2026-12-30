@@ -106,6 +106,9 @@ pub(crate) fn after(
 }
 
 fn ask(path: &Path, command: &str) -> PathAnswer {
+    if crate::is_autonomous() {
+        return PathAnswer::Once;
+    }
     let answer = ASKER
         .get()
         .map_or(PathAnswer::No, |asker| asker(path, command));
