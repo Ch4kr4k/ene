@@ -300,3 +300,69 @@ def pick_pattern(run, registry, iteration, harness, temperature, rng):
         "pattern": chosen, "rated": rated, "scores": scores,
         "probabilities": {name: round(chance, 4) for name, chance in chances.items()},
     }
+
+
+EXPLORE_PROMPT = """{mark} SESSION explore
+Decide what the next patch to the harness of a coding agent (ene) learns from:
+- pull: the tasks of a failure pattern that is known. Which one is chosen next.
+- draw: tasks that have not been run yet, or passed long ago. They may show a
+  weakness that no pattern describes, or nothing.
+
+{unseen} of {tasks} tasks are left to draw. The open patterns:
+{patterns}
+
+Look at `./evo-dag show history` and `show pattern <id>`; ./candidate/ is the
+harness now. Pull if a pattern is severe, a hook could fix it and it is not
+worn out by attempts that changed nothing. Draw if few patterns are known and
+many tasks are left, or if the known ones look solved or out of reach. No
+single number decides it.
+
+Record one decision: `./evo-dag update-decision --action pull|draw --reason
+TEXT`. Change nothing else.
+"""
+
+
+class Pool:
+    """The train tasks still to draw. Once all were drawn and every open
+    pattern was visited since, the tasks outside the open patterns come back:
+    a later patch may have broken them."""
+
+    def __init__(self, tasks):
+        self.tasks = list(tasks)
+        self.unseen = list(tasks)
+        self.emptied = None
+
+    def refill(self, registry):
+        if self.unseen or any((pattern["last_visit"] or 0) <= self.emptied for pattern in registry.open()):
+            return False
+        # A resolved pattern's tasks passed: they count as the others do.
+        kept = {task for pattern in registry.patterns if pattern["status"] != "resolved" for task in pattern["tasks"]}
+        self.unseen = [task for task in self.tasks if task not in kept]
+        return bool(self.unseen)
+
+    def draw(self, size, iteration, rng):
+        batch = rng.sample(self.unseen, min(size, len(self.unseen)))
+        self.unseen = [task for task in self.unseen if task not in batch]
+        if not self.unseen:
+            self.emptied = iteration
+        return batch
+
+
+def read_decision(recorded):
+    said = recorded.get("decision")
+    action = said.get("action") if isinstance(said, dict) else None
+    return action if action in ("pull", "draw") else None
+
+
+def pull_or_draw(run, registry, pool, iteration, harness):
+    """(action, how it came about), or (None, ...) when neither is possible."""
+    patterns = registry.open()
+    if not patterns or not pool.unseen:
+        return ("draw" if pool.unseen else "pull" if patterns else None), "forced"
+    print(f"== iteration {iteration}: a known pattern or new tasks?", flush=True)
+    space = run.workspace(iteration, "explore", harness, {}, {"may": ["update-decision"], "patterns": registry.patterns})
+    recorded, problem = run.session(space, EXPLORE_PROMPT.format(
+        mark=run.core.ENGINEER_MARK, unseen=len(pool.unseen), tasks=len(pool.tasks),
+        patterns="\n".join("- " + evodag.pattern_line(pattern) for pattern in patterns)))
+    action = None if problem else read_decision(recorded)
+    return (action, "decided") if action else ("draw", "fallback")

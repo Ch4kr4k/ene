@@ -39,6 +39,7 @@ sees the patterns only if they are in it:
       [--not-fixable]
   evo-dag update-rating --pattern P1 --severity <0-1> --fixability <0-1>
       --breadth <0-1> --side-effects <0-1> --reason TEXT
+  evo-dag update-decision --action pull|draw --reason TEXT
 """
 
 import argparse
@@ -313,6 +314,9 @@ def main(argv=None):
     for name in RATINGS:
         rating.add_argument(f"--{name.replace('_', '-')}", type=float, required=True)
     rating.add_argument("--reason", required=True)
+    decision = commands.add_parser("update-decision")
+    decision.add_argument("--action", choices=["pull", "draw"], required=True)
+    decision.add_argument("--reason", required=True)
     opts = parser.parse_args(argv)
 
     evo = Path(opts.dir)
@@ -343,6 +347,8 @@ def main(argv=None):
         session.setdefault("symptoms", {})[opts.run] = checked_symptom(graph, opts)
     elif opts.command == "update-pattern":
         session.setdefault("patterns", []).append(checked_pattern(graph, opts))
+    elif opts.command == "update-decision":
+        session["decision"] = {"action": opts.action, "reason": opts.reason}
     elif opts.command == "update-rating":
         if opts.pattern not in graph["rate"]:
             raise SystemExit(f"no open pattern {opts.pattern}; there are: {', '.join(graph['rate'])}")

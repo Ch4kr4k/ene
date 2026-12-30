@@ -232,5 +232,52 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((picked['id'], choice['probabilities']), ('P2', {'P2': 1.0}))
 
 
+class ExploreTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.registry = patterns.Registry(folder / 'patterns.json')
+        self.pool = patterns.Pool('abcde')
+
+    def open(self, name: str, *tasks: str) -> dict:
+        pattern = self.registry.named(name, 'd', 1)
+        pattern['tasks'] += tasks
+        return pattern
+
+    def decide(self, *recorded):
+        return patterns.pull_or_draw(FakeRun(*recorded), self.registry, self.pool, 1, None)
+
+    def test_the_session_decides_unless_only_one_is_possible(self) -> None:
+        self.assertEqual(self.decide(), ('draw', 'forced'))
+        self.open('n', 'a')
+        self.assertEqual(self.decide({'decision': {'action': 'pull'}}), ('pull', 'decided'))
+        for recorded in (None, {}, *({'decision': junk} for junk in [*JUNK, {'action': 'stop'}, {'action': ['pull']}])):
+            self.assertEqual(self.decide(recorded), ('draw', 'fallback'), recorded)
+        self.pool.unseen = []
+        self.assertEqual(self.decide(), ('pull', 'forced'))
+        self.registry.get('P1')['status'] = 'not_fixable'
+        self.assertEqual(self.decide(), (None, 'forced'))
+
+    def test_a_draw_takes_each_task_once(self) -> None:
+        rng = random.Random(1)
+        drawn = [self.pool.draw(3, at, rng) for at in (1, 2)]
+        self.assertEqual([len(batch) for batch in drawn], [3, 2])
+        self.assertEqual(sorted(sum(drawn, [])), list('abcde'))
+        again = patterns.Pool('abcde')
+        self.assertEqual([again.draw(3, at, rng) for rng in [random.Random(1)] for at in (1, 2)], drawn)
+
+    def test_passing_tasks_return_once_every_open_pattern_was_visited(self) -> None:
+        old, new = self.open('old', 'a'), self.open('new', 'b')
+        self.open('hopeless', 'c')['status'] = 'not_fixable'
+        self.open('solved', 'd')['status'] = 'resolved'
+        self.assertFalse(self.pool.refill(self.registry), 'tasks are left')
+        self.pool.draw(5, 4, random.Random(1))
+        old['last_visit'], new['last_visit'] = 5, 3
+        self.assertFalse(self.pool.refill(self.registry), 'one was last visited before the last draw')
+        new['last_visit'] = 6
+        self.assertTrue(self.pool.refill(self.registry))
+        self.assertEqual(self.pool.unseen, ['d', 'e'])
+
+
 if __name__ == '__main__':
     unittest.main()
