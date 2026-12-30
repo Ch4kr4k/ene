@@ -32,9 +32,6 @@ const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const DEFAULT_MAX_BACKOFF: Duration = Duration::from_secs(128);
 const DEFAULT_MAX_RETRIES: u32 = 8;
 
-/// The `anthropic-beta` value a claude.ai subscription OAuth token must carry.
-pub const OAUTH_BETA: &str = "oauth-2025-04-20";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthSource {
     None,
@@ -44,10 +41,6 @@ pub enum AuthSource {
         api_key: String,
         bearer_token: String,
     },
-    /// A claude.ai subscription OAuth access token: sent as a bearer with the
-    /// `anthropic-beta: oauth-2025-04-20` header and no `x-api-key`, so the
-    /// subscription (not an API key) is billed.
-    OAuthBearer(String),
 }
 
 impl AuthSource {
@@ -61,12 +54,7 @@ impl AuthSource {
             }),
             (Some(api_key), None) => Ok(Self::ApiKey(api_key)),
             (None, Some(bearer_token)) => Ok(Self::BearerToken(bearer_token)),
-            // No API key or auth token: fall back to a Claude Pro/Max
-            // subscription login (ene's own, else the one Claude Code stored).
-            (None, None) => match runtime::anthropic_oauth::load_subscription() {
-                Some(sub) => Ok(Self::OAuthBearer(sub.access_token)),
-                None => Err(anthropic_missing_credentials()),
-            },
+            (None, None) => Err(anthropic_missing_credentials()),
         }
     }
 
@@ -74,7 +62,7 @@ impl AuthSource {
     pub fn api_key(&self) -> Option<&str> {
         match self {
             Self::ApiKey(api_key) | Self::ApiKeyAndBearer { api_key, .. } => Some(api_key),
-            Self::None | Self::BearerToken(_) | Self::OAuthBearer(_) => None,
+            Self::None | Self::BearerToken(_) => None,
         }
     }
 
@@ -82,7 +70,6 @@ impl AuthSource {
     pub fn bearer_token(&self) -> Option<&str> {
         match self {
             Self::BearerToken(token)
-            | Self::OAuthBearer(token)
             | Self::ApiKeyAndBearer {
                 bearer_token: token,
                 ..
@@ -106,11 +93,6 @@ impl AuthSource {
         }
         if let Some(token) = self.bearer_token() {
             request_builder = request_builder.bearer_auth(token);
-        }
-        // A subscription OAuth token must carry the oauth beta so the
-        // subscription is billed rather than being rejected as an API key.
-        if matches!(self, Self::OAuthBearer(_)) {
-            request_builder = request_builder.header("anthropic-beta", OAUTH_BETA);
         }
         request_builder
     }

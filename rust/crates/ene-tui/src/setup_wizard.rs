@@ -46,8 +46,6 @@ enum SignIn {
     ApiKey,
     /// The saved `OpenCode` account; no key is stored in the settings.
     OpencodeAccount,
-    /// A claude.ai Pro/Max subscription OAuth login; no key is stored.
-    AnthropicSubscription,
 }
 
 /// One provider `/login` can set up.
@@ -71,11 +69,6 @@ impl ProviderChoice {
     /// Offers the account sign-in too.
     fn is_opencode(&self) -> bool {
         self.key_env == api::opencode::API_KEY_ENV
-    }
-
-    /// Offers the Claude Pro/Max subscription login too.
-    fn is_anthropic(&self) -> bool {
-        self.kind == "anthropic"
     }
 }
 
@@ -216,8 +209,6 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
     let same_provider = current.kind() == Some(choice.kind);
     let sign_in = if choice.is_opencode() {
         opencode_sign_in()?
-    } else if choice.is_anthropic() {
-        anthropic_sign_in()?
     } else {
         SignIn::ApiKey
     };
@@ -226,10 +217,8 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
             prompt_api_key(choice, &current, same_provider)?,
             prompt_base_url(choice, &current, same_provider)?,
         ),
-        // Neither sign-in stores a key: the OpenCode account token goes only
-        // to the Console, and the subscription token is stored by the OAuth
-        // login and picked up by AuthSource when no API key is set.
-        SignIn::OpencodeAccount | SignIn::AnthropicSubscription => (String::new(), None),
+        // The account's token only goes to the Console's own address.
+        SignIn::OpencodeAccount => (String::new(), None),
     };
     let models = fetch_models(choice, &sign_in, &api_key, base_url.as_deref());
     // The model in use counts as current when it belongs to this provider.
@@ -322,61 +311,6 @@ fn opencode_sign_in() -> Result<SignIn, Box<dyn std::error::Error>> {
     api::opencode::save_session(&session)?;
     println!("  \x1b[32m✓ Signed in as {}\x1b[0m", session.label());
     Ok(SignIn::OpencodeAccount)
-}
-
-/// Offers an API key or a Claude Pro/Max subscription login for Anthropic.
-fn anthropic_sign_in() -> Result<SignIn, Box<dyn std::error::Error>> {
-    let key = (
-        "API key".to_string(),
-        Some("sk-ant-… from console.anthropic.com".to_string()),
-    );
-    let subscription = (
-        "Claude Pro/Max subscription".to_string(),
-        Some("log in with your browser; no API key".to_string()),
-    );
-    match choose(
-        "How do you want to use Claude?",
-        &[key, subscription],
-        0,
-        false,
-    )? {
-        Pick::Index(0) => Ok(SignIn::ApiKey),
-        Pick::Index(_) => {
-            anthropic_subscription_login()?;
-            Ok(SignIn::AnthropicSubscription)
-        }
-        _ => Err(Box::new(Cancelled)),
-    }
-}
-
-/// The claude.ai paste-the-code login; stores the subscription tokens so
-/// `AuthSource` uses them when no API key is set.
-fn anthropic_subscription_login() -> Result<(), Box<dyn std::error::Error>> {
-    use runtime::anthropic_oauth as oauth;
-    let (pkce, state) = oauth::start_login()?;
-    let url = oauth::authorize_url(&pkce, &state);
-    println!();
-    println!("  Approve the login in your browser, then paste the code it shows back here:");
-    println!();
-    println!("    \x1b[4m{url}\x1b[0m");
-    println!();
-    open_in_browser(&url);
-    let code = text("Code:", false)?;
-    if code.trim().is_empty() {
-        return Err(Box::new(Cancelled));
-    }
-    print!("  Exchanging the code …");
-    let _ = io::stdout().flush();
-    match oauth::blocking_complete_login(code.trim(), &pkce.verifier, &state) {
-        Ok(_) => {
-            println!("\r\x1b[2K  \x1b[32m✓ Signed in to your Claude subscription\x1b[0m");
-            Ok(())
-        }
-        Err(error) => {
-            println!();
-            Err(format!("subscription login failed: {error}; run /login to try again").into())
-        }
-    }
 }
 
 /// Opens the sign-in page and waits until it is approved there.
