@@ -184,8 +184,9 @@ class Search:
         graph = {"nodes": self.nodes, "current": {}}
         (self.out / "dag.json").write_text(json.dumps(graph, indent=2) + "\n", encoding="utf-8")
 
-    def workspace(self, iteration, name, harness, current):
-        """A session's directory: the harness to work on and the EvoDAG."""
+    def workspace(self, iteration, name, harness, current, extra=None):
+        """A session's directory: the harness to work on and the EvoDAG, with
+        what else this session may see or record in `extra`."""
         space = self.out / f"iteration-{iteration}" / name
         space.mkdir(parents=True)
         shutil.copy(self.core.ROOT / "docs" / "harness-hooks.md", space / "HARNESS.md")
@@ -195,7 +196,8 @@ class Search:
         for folder in ("candidates", "runs"):
             if (self.out / folder).is_dir():
                 shutil.copytree(self.out / folder, evo / folder)
-        (evo / "dag.json").write_text(json.dumps({"nodes": self.nodes, "current": current}, indent=2), encoding="utf-8")
+        graph = {"nodes": self.nodes, "current": current, **(extra or {})}
+        (evo / "dag.json").write_text(json.dumps(graph, indent=2), encoding="utf-8")
         shutil.copy(evodag.__file__, space / "evo-dag")
         (space / "evo-dag").chmod(0o755)
         return space

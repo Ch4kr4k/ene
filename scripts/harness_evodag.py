@@ -25,6 +25,14 @@ optimizer reads; it takes the scores from its own files, never from here):
       --root-cause TEXT --explanation TEXT [--prevention-or-next TEXT]
       [--generalization-note TEXT]
   evo-dag update-reflection --batch-still-passing a,b
+
+Only in the sessions for failure patterns (scripts/harness_patterns.py); a
+session may record no more than the optimizer lists for it in dag.json:
+
+  evo-dag update-symptom --run <name> --check TEXT --behavior TEXT --step <n>
+  evo-dag update-pattern --symptoms a,b --pattern P1[,P2]
+  evo-dag update-pattern --symptoms a,b --name TEXT --description TEXT
+      [--not-fixable]
 """
 
 import argparse
@@ -34,6 +42,8 @@ import sys
 from pathlib import Path
 
 CAUSES = ("true", "stochastic", "uncertain")
+# What a session may record unless its graph says otherwise ("may").
+RECORDS = ("update-selection", "update-intent", "update-reflection")
 
 
 def outcome(before, after):
@@ -44,6 +54,11 @@ def outcome(before, after):
     if after[0] < before[0]:
         return "regressed"
     return "still_passing" if after[0] == after[1] else "still_failing"
+
+
+def step_fits(step, calls):
+    """Calls are numbered from 1; 0 is for a run without any."""
+    return 1 <= step <= calls if calls else step == 0
 
 
 def rate(score):
@@ -186,6 +201,34 @@ def summary(graph):
     return "\n".join(lines + [f"best: C{best['id']}" if best else "best: none scored yet"])
 
 
+def checked_symptom(graph, opts):
+    if opts.run not in graph["failed"]:
+        raise SystemExit(f"no such run; there are: {', '.join(graph['failed'])}")
+    calls = graph["failed"][opts.run]
+    if not step_fits(opts.step, calls):
+        raise SystemExit(f"--step is from 1 to {calls}" if calls else "the run has no calls: --step 0")
+    return {"check": opts.check, "behavior": opts.behavior, "step": opts.step}
+
+
+def checked_pattern(graph, opts):
+    symptoms = names(opts.symptoms)
+    if unknown := [name for name in symptoms if name not in graph["symptoms"]]:
+        raise SystemExit(f"no such symptom: {', '.join(unknown)}; there are: {', '.join(graph['symptoms'])}")
+    if chosen := names(opts.pattern):
+        known = [pattern["id"] for pattern in graph["patterns"]]
+        if unknown := [name for name in chosen if name not in known]:
+            raise SystemExit(f"no such pattern: {', '.join(unknown)}; there are: {', '.join(known) or 'none'}")
+        if opts.name or opts.description or opts.not_fixable:
+            raise SystemExit("--pattern matches existing patterns; --name, --description and --not-fixable make a new one")
+        return {"symptoms": symptoms, "patterns": chosen}
+    if not opts.name.strip() or not opts.description.strip():
+        raise SystemExit("give --pattern, or --name and --description for a new one")
+    tasks = {task for node in graph["nodes"] for task in node.get("before") or {}}
+    if named := [task for task in tasks if task in opts.name]:
+        raise SystemExit(f"a pattern is a weakness that other tasks can show too, not {named[0]}")
+    return {"symptoms": symptoms, "name": opts.name, "description": opts.description, "not_fixable": opts.not_fixable}
+
+
 def names(text):
     return [name.strip() for name in (text or "").split(",") if name.strip()]
 
@@ -212,6 +255,15 @@ def main(argv=None):
     reflection.add_argument("--cause", choices=CAUSES)
     for name in ("root-cause", "explanation", "prevention-or-next", "generalization-note"):
         reflection.add_argument(f"--{name}", default="")
+    symptom = commands.add_parser("update-symptom")
+    for name in ("run", "check", "behavior"):
+        symptom.add_argument(f"--{name}", required=True)
+    symptom.add_argument("--step", type=int, required=True)
+    pattern = commands.add_parser("update-pattern")
+    pattern.add_argument("--symptoms", required=True)
+    for name in ("pattern", "name", "description"):
+        pattern.add_argument(f"--{name}", default="")
+    pattern.add_argument("--not-fixable", action="store_true")
     opts = parser.parse_args(argv)
 
     evo = Path(opts.dir)
@@ -223,6 +275,8 @@ def main(argv=None):
         print(show(graph, evo, opts.what, opts.args))
         return 0
 
+    if opts.command not in graph.get("may", RECORDS):
+        raise SystemExit(f"{opts.command} is not for this session")
     path = evo / "session.json"
     session = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if opts.command == "update-selection":
@@ -236,6 +290,10 @@ def main(argv=None):
             "target_scenarios": opts.target_scenarios, "diagnosis": opts.diagnosis, "approach": opts.approach,
             "patch_type": opts.patch_type, "change_summary": opts.change_summary,
         }
+    elif opts.command == "update-symptom":
+        session.setdefault("symptoms", {})[opts.run] = checked_symptom(graph, opts)
+    elif opts.command == "update-pattern":
+        session.setdefault("patterns", []).append(checked_pattern(graph, opts))
     else:
         found = session.setdefault("reflections", {})
         tasks = names(opts.batch_still_passing) or names(opts.scenario)
