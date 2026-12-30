@@ -12,6 +12,10 @@
 - A finding can carry a `CVSS:3.1` vector; ene validates and scores it (the `cvss` crate, not hand-rolled) and stores the vector, base score and severity. `/findings [list|view <id>|clear|export [path]]` views, clears, or exports the findings as a SARIF 2.1.0 report for GitHub code-scanning / ASPM tools (CVSS drives `security-severity`).
 - The system prompt now frames authorized security testing as legitimate work (validate/verify/reproduce, don't stop at a shallow check), paired with strict scope discipline: the engagement scope is a whitelist, out-of-scope targets are recorded and skipped, and ene still asks before anything destructive and never weakens the sandbox, permission or scope checks.
 
+**Fixed**
+
+- Pasting a long answer into a `/login` or passphrase prompt no longer fills the screen with copies of that line: it stays on one row and shows its end.
+
 ### 27 December 2026
 
 **You may need to change something**

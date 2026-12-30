@@ -13,6 +13,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::render::{current_theme, ThemeName, OUTPUT_MARGIN};
 
@@ -849,6 +850,44 @@ impl SecretInput {
     }
 }
 
+/// `prompt` and the `answer` typed so far on one row of `width` cells. A
+/// wrapped row would not be counted when the prompt is redrawn, and every
+/// key would leave a copy of it behind: a long answer shows its end, after
+/// a `…`, and may push out the end of a long prompt.
+fn answer_line(prompt: &str, answer: &str, width: usize) -> String {
+    let answer_width = answer.width();
+    let prompt = start_within(
+        prompt,
+        width.saturating_sub(1 + answer_width.min(width / 3)),
+    );
+    let room = width.saturating_sub(prompt.width() + 1);
+    if answer_width <= room {
+        return format!("{prompt} {answer}");
+    }
+    let mut used = 1; // the `…`
+    let mut start = answer.len();
+    for (index, ch) in answer.char_indices().rev() {
+        used += ch.width().unwrap_or(0);
+        if used > room {
+            break;
+        }
+        start = index;
+    }
+    format!("{prompt} …{}", &answer[start..])
+}
+
+/// The start of `text` that fits in `width` cells.
+fn start_within(text: &str, width: usize) -> &str {
+    let mut used = 0;
+    for (index, ch) in text.char_indices() {
+        used += ch.width().unwrap_or(0);
+        if used > width {
+            return &text[..index];
+        }
+    }
+    text
+}
+
 fn read_input(prompt: &str, visible: bool) -> io::Result<Option<String>> {
     let margin = " ".repeat(OUTPUT_MARGIN);
     let mut stdout = io::stdout();
@@ -870,8 +909,7 @@ fn read_input(prompt: &str, visible: bool) -> io::Result<Option<String>> {
                 .map(|line| line.chars().take(width).collect())
                 .collect();
             if let Some(last) = lines.last_mut() {
-                last.push(' ');
-                last.push_str(&shown);
+                *last = answer_line(last, &shown, width);
             }
             lines.push("\x1b[2mEnter to accept · Esc to cancel\x1b[0m".to_string());
             let mut frame = String::new();
@@ -931,6 +969,7 @@ fn read_input(prompt: &str, visible: bool) -> io::Result<Option<String>> {
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use serde_json::json;
+    use unicode_width::UnicodeWidthStr;
 
     use super::{Answer, AskInput, KeyOutcome, Picker};
 
@@ -1127,6 +1166,26 @@ mod tests {
             Some(super::WaitKey::Cancel)
         );
         assert_eq!(press(KeyCode::Char('c'), none), None);
+    }
+
+    #[test]
+    fn a_long_answer_stays_on_one_row_and_shows_its_end() {
+        assert_eq!(super::answer_line("Code:", "abc", 20), "Code: abc");
+        assert_eq!(super::answer_line("Code:", "", 20), "Code: ");
+        assert_eq!(
+            super::answer_line("Code:", "0123456789abcdefghij", 20),
+            "Code: …789abcdefghij"
+        );
+        let long_prompt = "Enter passphrase for key '/home/u/.ssh/id_ed25519':";
+        for prompt in ["Code:", long_prompt] {
+            for answer in ["x", &"•".repeat(200), &"漢字".repeat(60)] {
+                for width in 20..90 {
+                    let line = super::answer_line(prompt, answer, width);
+                    assert!(line.width() <= width, "{width}: {line}");
+                    assert!(line.ends_with(answer.chars().last().unwrap()));
+                }
+            }
+        }
     }
 
     #[test]
