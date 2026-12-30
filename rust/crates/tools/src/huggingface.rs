@@ -532,11 +532,12 @@ fn read(hub: &Hub, input: &HfInput) -> Result<String, String> {
             ));
         }
     }
-    let bytes = response.bytes().map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > MAX_READ_BYTES || bytes.contains(&0) {
+    // The length above is only there when the server gives it.
+    let (bytes, too_big) = crate::web::read_up_to(response, MAX_READ_BYTES)?;
+    if too_big || bytes.contains(&0) {
         return Err(format!(
-            "{path} is binary or too big ({}); use the Download tool with {url}",
-            human_bytes(bytes.len() as u64)
+            "{path} is binary or larger than {}; use the Download tool with {url}",
+            human_bytes(MAX_READ_BYTES)
         ));
     }
     Ok(cut(String::from_utf8_lossy(&bytes).into_owned(), MAX_TEXT))

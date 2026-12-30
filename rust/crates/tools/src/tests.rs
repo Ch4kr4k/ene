@@ -4233,6 +4233,39 @@ impl HttpResponse {
     }
 }
 
+/// A server that never stops sending (no Content-Length).
+#[test]
+fn web_fetch_reads_only_the_start_of_an_endless_page() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut request = [0_u8; 4096];
+        let _ = stream.read(&mut request).expect("request");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n")
+            .expect("headers");
+        let block = [b'a'; 65536];
+        let mut sent = 0_usize;
+        // Ends when ene hangs up.
+        while stream.write_all(&block).is_ok() {
+            sent += block.len();
+            assert!(sent < 200_000_000, "ene goes on reading");
+        }
+    });
+    let output = execute_tool(
+        "WebFetch",
+        &json!({ "url": format!("http://{address}/"), "prompt": "what is it" }),
+    )
+    .expect("the start of the page");
+    let output: serde_json::Value = serde_json::from_str(&output).expect("json");
+    assert_eq!(output["bytes"], 5_000_000);
+    assert!(output["result"]
+        .as_str()
+        .is_some_and(|text| text.contains("larger than 5 MB")));
+    server.join().expect("server");
+}
+
 #[test]
 fn document_tools_write_and_read_back_within_the_workspace() {
     let _guard = env_guard();

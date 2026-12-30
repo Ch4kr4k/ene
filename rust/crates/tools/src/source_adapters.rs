@@ -158,7 +158,7 @@ fn get_json(client: &Client, url: &str, github: bool) -> Result<Value, String> {
     if !status.is_success() {
         return Err(format!("HTTP {status} from {url}"));
     }
-    response.json().map_err(|error| error.to_string())
+    serde_json::from_str(&whole_text(response, url)?).map_err(|error| error.to_string())
 }
 
 fn get_text(client: &Client, url: &str) -> Result<String, String> {
@@ -173,7 +173,15 @@ fn get_text(client: &Client, url: &str) -> Result<String, String> {
     if !status.is_success() {
         return Err(format!("HTTP {status} from {url}"));
     }
-    response.text().map_err(|error| error.to_string())
+    whole_text(response, url)
+}
+
+/// A cut answer is no use here: the page itself is fetched instead.
+fn whole_text(response: reqwest::blocking::Response, url: &str) -> Result<String, String> {
+    match crate::web::read_text(response)? {
+        (text, false) => Ok(text),
+        (_, true) => Err(format!("the answer from {url} is too large")),
+    }
 }
 
 fn text(value: &Value, key: &str) -> String {

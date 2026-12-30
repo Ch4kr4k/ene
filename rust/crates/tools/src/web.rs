@@ -153,6 +153,31 @@ pub(crate) fn run_web_search(input: WebSearchInput) -> Result<String, String> {
     to_pretty_json(output)
 }
 
+/// The most of a page that is read. A server decides how much it sends, and
+/// without a limit it could fill the memory.
+pub(crate) const MAX_PAGE_BYTES: u64 = 5_000_000;
+
+/// The first `limit` bytes of a response's body (as decompressed), and
+/// whether there was more. The rest is not downloaded.
+pub(crate) fn read_up_to(body: impl std::io::Read, limit: u64) -> Result<(Vec<u8>, bool), String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    body.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let cut = bytes.len() as u64 > limit;
+    if cut {
+        bytes.pop();
+    }
+    Ok((bytes, cut))
+}
+
+/// The text of a page, up to [`MAX_PAGE_BYTES`], and whether it was cut.
+pub(crate) fn read_text(body: impl std::io::Read) -> Result<(String, bool), String> {
+    let (bytes, cut) = read_up_to(body, MAX_PAGE_BYTES)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
+}
+
 pub(crate) fn execute_web_fetch(input: &WebFetchInput) -> Result<WebFetchOutput, String> {
     let started = Instant::now();
     // Sites with a clean API (Wikipedia, arXiv, GitHub, Semantic Scholar)
@@ -187,19 +212,28 @@ pub(crate) fn execute_web_fetch(input: &WebFetchInput) -> Result<WebFetchOutput,
         .to_string();
     if content_type.starts_with("image/") {
         // Binary: decoding it as text only feeds the model noise.
-        let bytes = response.bytes().map_err(|error| error.to_string())?.len();
+        // The picture itself is not used, so it is not downloaded.
+        let bytes = response
+            .content_length()
+            .and_then(|length| usize::try_from(length).ok())
+            .unwrap_or_default();
+        let size = if bytes > 0 {
+            format!(", {bytes} bytes")
+        } else {
+            String::new()
+        };
         return Ok(WebFetchOutput {
             bytes,
             code,
             code_text,
             result: format!(
-                "Fetched {final_url}\nThis is an image ({content_type}, {bytes} bytes). To show it to the user, put ![description]({final_url}) in the reply."
+                "Fetched {final_url}\nThis is an image ({content_type}{size}). To show it to the user, put ![description]({final_url}) in the reply."
             ),
             duration_ms: started.elapsed().as_millis(),
             url: final_url,
         });
     }
-    let body = response.text().map_err(|error| error.to_string())?;
+    let (body, cut) = read_text(response)?;
     let bytes = body.len();
     let normalized = normalize_fetched_content(&body, &content_type);
     let mut result =
@@ -212,6 +246,12 @@ pub(crate) fn execute_web_fetch(input: &WebFetchInput) -> Result<WebFetchOutput,
                 result.push_str(&format!("- {image}\n"));
             }
         }
+    }
+    if cut {
+        result.push_str(&format!(
+            "\n[the page is larger than {} MB: only its start was read; the Download tool saves all of it]",
+            MAX_PAGE_BYTES / 1_000_000
+        ));
     }
 
     Ok(WebFetchOutput {
@@ -307,7 +347,7 @@ pub(crate) fn duckduckgo_hits(query: &str) -> Result<Vec<SearchHit>, String> {
         .send()
         .map_err(|error| error.to_string())?;
     let final_url = response.url().clone();
-    let html = response.text().map_err(|error| error.to_string())?;
+    let (html, _) = read_text(response)?;
     let mut hits = extract_search_hits(&html);
     if hits.is_empty() && final_url.host_str().is_some() {
         hits = extract_search_hits_from_generic_links(&html);

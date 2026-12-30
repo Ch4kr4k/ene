@@ -63,7 +63,8 @@ pub(crate) fn searxng(query: &str) -> Option<(String, Vec<SearchHit>)> {
         &[("q", query), ("format", "json")],
     )
     .ok()?;
-    let body: Value = client.get(url).send().ok()?.json().ok()?;
+    let (body, _) = crate::web::read_text(client.get(url).send().ok()?).ok()?;
+    let body: Value = serde_json::from_str(&body).ok()?;
     let mut engines: Vec<String> = Vec::new();
     let hits: Vec<SearchHit> = body
         .get("results")?
@@ -118,7 +119,8 @@ pub(crate) fn search(query: &str) -> Option<(&'static str, Vec<SearchHit>)> {
         response
             .status()
             .is_success()
-            .then(|| response.text().ok())?
+            .then(|| crate::web::read_text(response).ok())?
+            .map(|(html, _)| html)
     };
     if let Some(hits) = fetch("https://search.brave.com/search")
         .map(|html| brave_hits(&html))

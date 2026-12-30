@@ -1655,6 +1655,7 @@ Besides reading, editing, shell and web tools, the agent has:
   their APIs instead of scraping the page; the result starts with a short
   header naming the source and the links worth following next. Set
   `GITHUB_TOKEN` and `SEMANTIC_SCHOLAR_API_KEY` to avoid their rate limits.
+  At most 5 MB of a page is read; the result says when there was more.
 - **WebSearch** asks, in order: your local SearXNG (below), DuckDuckGo,
   then Brave Search and Bing. After DuckDuckGo answers with its bot check,
   ene leaves it alone for 30 minutes instead of asking on every search.

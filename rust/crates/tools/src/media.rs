@@ -144,6 +144,9 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// The largest image downloaded to be looked at.
+const MAX_IMAGE_BYTES: u64 = 50_000_000;
+
 /// A local copy of the image: the file itself, or a download of a URL.
 fn local_image(source: &str) -> Result<PathBuf, String> {
     if source.starts_with("http://") || source.starts_with("https://") {
@@ -155,7 +158,13 @@ fn local_image(source: &str) -> Result<PathBuf, String> {
         if !response.status().is_success() {
             return Err(format!("download failed: HTTP {}", response.status()));
         }
-        let bytes = response.bytes().map_err(|error| error.to_string())?;
+        let (bytes, cut) = crate::web::read_up_to(response, MAX_IMAGE_BYTES)?;
+        if cut {
+            return Err(format!(
+                "the image is larger than {} MB",
+                MAX_IMAGE_BYTES / 1_000_000
+            ));
+        }
         let kind =
             sniff(&bytes).ok_or("the URL did not return a png, jpeg, gif, webp or bmp image")?;
         let dir = std::env::temp_dir().join("ene-vision");
