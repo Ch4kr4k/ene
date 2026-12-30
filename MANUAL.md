@@ -834,11 +834,18 @@ tool — both the program it launches and what you later type into an interactiv
 session, so a reverse shell or an `ssh` hop driven through a pty cannot leave
 the scope either. With no `engagement.json`, nothing is enforced.
 
+In such a tool's command every word that looks like a hostname counts as a
+target, and names are not looked up. If your scope lists only addresses,
+`nmap box.example` is refused: add the hostname or `*.domain` to `allow`. A file
+name with a dot looks the same, so write it as a path: `-oN ./scan.txt`, not
+`-oN scan.txt`.
+
 This is a best-effort **policy** layer, not a kernel boundary: it checks the
-targets it can see in the command — IP/CIDR, `user@host`, and `scheme://host`.
-A target hidden in a file (`nmap -iL targets.txt`) or a bare hostname is not
-checked, so for a hard boundary pair it with network isolation (the sandbox's
-`isolate_network`).
+targets written out in the command. It does not see targets in shell variables
+(`nmap $HOST`) or files (`nmap -iL targets.txt`), IPv6 addresses, bare names inside
+a flag (`--url=host.example`) or a comma list, or, unless denied, names without a
+dot. For a hard boundary use the sandbox's `isolate_network`, which cuts commands
+off from the network altogether.
 
 ## 7. Slash commands
 

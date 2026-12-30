@@ -16,6 +16,7 @@
 
 **Fixed**
 
+- `engagement.json` also covers hostnames that stand alone: a denied one is refused in every command (`curl forbidden.example`), and attack tools must have theirs in `allow` (`nmap out.example`). File names with a dot in such commands now need a path (`./scan.txt`).
 - Pasting a long answer into a `/login` or passphrase prompt no longer fills the screen with copies of that line: it stays on one row and shows its end.
 - Writing a file outside the project asks first however the tool call names the path; one spelling (`filename`), or an extra argument, got past the question. The approval box shows that path too.
 - An allow rule such as `bash(git:*)` no longer approves other commands in the same line (`git status; python x.py`), output into a file, or programs whose name only starts the same (`gitx`). Such calls ask now; add a rule for the other command to approve it too.

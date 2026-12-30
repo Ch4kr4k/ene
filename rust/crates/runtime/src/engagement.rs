@@ -12,15 +12,29 @@
 //!
 //! Two rules, so the guard constrains attacks without blocking the agent's own
 //! tooling (fetching from GitHub, pip, apt):
-//! - **deny** applies to *every* command — those hosts are never touched.
+//! - **deny** applies to *every* command: one that names a denied host is
+//!   refused, also when the name stands alone (`curl forbidden.example`).
 //! - **allow** applies only to commands that invoke a recognised offensive or
 //!   scanning tool (nmap, hydra, sqlmap, ssh, …); their targets must be in
 //!   scope. `git`/`curl`/`pip` to an out-of-scope host are not blocked.
 //!
-//! This is a best-effort policy layer, not a kernel boundary: it checks the
-//! targets it can see in the command (IP/CIDR, `user@host`, `scheme://host`).
-//! A target hidden behind a file or a variable is not seen — pair it with
-//! network isolation (the sandbox's `isolate_network`) for a hard boundary.
+//! In an attack command every word that looks like a hostname counts as a
+//! target, and names are not resolved: with a scope written only as addresses,
+//! `nmap box.example` is refused even if its address is in scope. Add the
+//! hostname or `*.domain` to `allow`. A file name with a dot (`-oN scan.txt`)
+//! looks the same and is refused too; written as a path (`./scan.txt`) it is
+//! not taken for a host.
+//!
+//! This is best-effort, over the targets visible as literals in the command;
+//! it is not a kernel boundary. It does not see:
+//! - targets in shell variables or command output (`nmap $HOST`);
+//! - targets read from a file (`nmap -iL targets.txt`) or by a script;
+//! - bare names inside a flag (`--url=host.example`) or a comma list, and in
+//!   attack commands names without a dot (`nmap fileserver`), unless denied;
+//! - IPv6: literals and CIDRs are not matched (known follow-up).
+//!
+//! The hard boundary is the sandbox's `isolate_network`, which cuts a command
+//! off from the network altogether (only while the sandbox is on).
 
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -74,13 +88,17 @@ impl Engagement {
     /// Returns the human-readable reason a command is out of scope.
     pub fn check(&self, command: &str) -> Result<(), String> {
         let targets = extract_targets(command);
-        if targets.is_empty() {
-            return Ok(());
-        }
         // Deny wins, for any command.
         for target in &targets {
             if self.deny.iter().any(|rule| rule.matches(target)) {
                 return Err(format!("`{target}` is on the engagement deny list"));
+            }
+        }
+        // A denied name may also stand alone. Looking for the names the user
+        // wrote does not mistake other words for hosts.
+        for host in argument_hosts(command) {
+            if self.deny.iter().any(|rule| rule.matches_name(&host)) {
+                return Err(format!("`{host}` is on the engagement deny list"));
             }
         }
         // Allow-scope applies only to offensive/scanning tools.
@@ -89,6 +107,13 @@ impl Engagement {
                 if !self.allow.iter().any(|rule| rule.matches(target)) {
                     return Err(format!(
                         "`{target}` is not in the engagement allow scope (engagement.json)"
+                    ));
+                }
+            }
+            for host in argument_hosts(command).filter(|host| looks_like_hostname(host)) {
+                if !self.allow.iter().any(|rule| rule.matches_name(&host)) {
+                    return Err(format!(
+                        "`{host}` is not in the engagement allow scope (engagement.json). Names are not resolved: if this host is in scope, add it or `*.domain` to `allow`; if it is a file, write it as a path (`./{host}`)"
                     ));
                 }
             }
@@ -162,6 +187,11 @@ impl Rule {
             }
         }
     }
+
+    /// Whether this is a hostname or domain rule that covers `host`.
+    fn matches_name(&self, host: &str) -> bool {
+        matches!(self, Rule::Host(_) | Rule::Domain(_)) && self.matches(host)
+    }
 }
 
 /// Whether `addr` is inside the IPv4 network `base`/`prefix`.
@@ -176,7 +206,7 @@ fn in_cidr(addr: Ipv4Addr, base: Ipv4Addr, prefix: u8) -> bool {
 /// Pulls the high-confidence network targets out of a command: IPv4 addresses
 /// (the host part of a `/CIDR`), `user@host`, and `scheme://host`. Bare
 /// hostnames are deliberately not extracted — too easily confused with file
-/// names — so a hostname target is best given as a URL or `user@host`.
+/// names; `check` looks at those itself, where that is safe.
 fn extract_targets(command: &str) -> Vec<String> {
     let mut targets = Vec::new();
     let mut push = |value: String| {
@@ -198,60 +228,95 @@ fn extract_targets(command: &str) -> Vec<String> {
     targets
 }
 
+/// Splits a command into words, at blanks and shell operators.
+fn tokens(command: &str) -> impl Iterator<Item = &str> {
+    command.split(|c: char| c.is_whitespace() || matches!(c, '|' | ';' | '&' | '(' | ')'))
+}
+
+/// The host each argument would name if it were a target. Flags and the names
+/// of the tools are left out.
+fn argument_hosts(command: &str) -> impl Iterator<Item = String> + '_ {
+    tokens(command)
+        .map(|token| token.trim_matches(['"', '\'', '`']))
+        .filter(|token| !token.starts_with('-') && !ATTACK_TOOLS.contains(token))
+        .map(host_of)
+        .filter(|host| !host.is_empty())
+}
+
+/// The host part of `scheme://user@host:port/path`, all but the host optional,
+/// lowercased and without the dot that may end a full name.
+fn host_of(token: &str) -> String {
+    let rest = token.split_once("://").map_or(token, |(_, rest)| rest);
+    let rest = rest.split(['/', '?', '#', '<', '>']).next().unwrap_or("");
+    let rest = rest.rsplit('@').next().unwrap_or("");
+    let host = rest.split(':').next().unwrap_or("");
+    host.trim_end_matches('.').to_lowercase()
+}
+
+/// Whether `host` has the form of a hostname with a domain. An IPv4 address
+/// has not: `extract_targets` finds those.
+fn looks_like_hostname(host: &str) -> bool {
+    host.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        && host
+            .rsplit_once('.')
+            .is_some_and(|(_, last)| !last.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Recognised offensive and scanning tools.
+const ATTACK_TOOLS: &[&str] = &[
+    "nmap",
+    "masscan",
+    "hydra",
+    "medusa",
+    "ncrack",
+    "patator",
+    "nikto",
+    "gobuster",
+    "dirb",
+    "dirbuster",
+    "feroxbuster",
+    "ffuf",
+    "wpscan",
+    "sqlmap",
+    "msfconsole",
+    "msfvenom",
+    "metasploit",
+    "enum4linux",
+    "crackmapexec",
+    "cme",
+    "netexec",
+    "nxc",
+    "responder",
+    "hping3",
+    "sslscan",
+    "testssl.sh",
+    "onesixtyone",
+    "snmpwalk",
+    "smbclient",
+    "smbmap",
+    "evil-winrm",
+    "nc",
+    "ncat",
+    "netcat",
+    "telnet",
+    "ssh",
+    "scp",
+    "sftp",
+    "rdesktop",
+    "xfreerdp",
+    "wfuzz",
+    "amass",
+    "nuclei",
+];
+
 /// Whether the command's program is a recognised offensive or scanning tool,
 /// so allow-scope should constrain its targets.
 fn is_attack_command(command: &str) -> bool {
-    const ATTACK_TOOLS: &[&str] = &[
-        "nmap",
-        "masscan",
-        "hydra",
-        "medusa",
-        "ncrack",
-        "patator",
-        "nikto",
-        "gobuster",
-        "dirb",
-        "dirbuster",
-        "feroxbuster",
-        "ffuf",
-        "wpscan",
-        "sqlmap",
-        "msfconsole",
-        "msfvenom",
-        "metasploit",
-        "enum4linux",
-        "crackmapexec",
-        "cme",
-        "netexec",
-        "nxc",
-        "responder",
-        "hping3",
-        "sslscan",
-        "testssl.sh",
-        "onesixtyone",
-        "snmpwalk",
-        "smbclient",
-        "smbmap",
-        "evil-winrm",
-        "nc",
-        "ncat",
-        "netcat",
-        "telnet",
-        "ssh",
-        "scp",
-        "sftp",
-        "rdesktop",
-        "xfreerdp",
-        "wfuzz",
-        "amass",
-        "nuclei",
-    ];
-    command
-        .split(|c: char| c.is_whitespace() || matches!(c, '|' | ';' | '&' | '(' | ')'))
-        .any(|token| {
-            let name = token.rsplit('/').next().unwrap_or(token);
-            ATTACK_TOOLS.contains(&name)
-        })
+    tokens(command).any(|token| {
+        let name = token.rsplit('/').next().unwrap_or(token);
+        ATTACK_TOOLS.contains(&name)
+    })
 }
 
 fn ipv4_re() -> &'static Regex {
@@ -360,5 +425,95 @@ mod tests {
             "10.49.128.0".parse().unwrap(),
             24
         ));
+    }
+
+    #[test]
+    fn a_bare_hostname_given_to_an_attack_tool_must_be_in_scope() {
+        let eng = engagement(&["10.49.128.0/24"], &[]);
+        for command in [
+            "nmap out.example",
+            "sqlmap -u out.example/a?id=1",
+            "sqlmap -u 'out.example/a?id=1'",
+            "sudo /usr/bin/nmap -sV \"out.example\"",
+            "nmap OUT.example.",
+            "nc out.example:80",
+            "scp notes out.example:/tmp/",
+            "sqlmap -u out.example/nc",
+            "nmap 10.49.128.5 out.example",
+        ] {
+            let refused = eng.check(command);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|why| why.contains("out.example") && why.contains("*.domain")),
+                "{command}: {refused:?}"
+            );
+        }
+        // Paths, the tools' own names and addresses are not hostnames.
+        for command in [
+            "nmap -sV 10.49.128.5 -oN ./scan.txt",
+            "hydra -P /usr/share/wordlists/rockyou.txt 10.49.128.5",
+            "testssl.sh 10.49.128.5",
+            "nmap 10.49.128.5 2>/dev/null",
+        ] {
+            assert_eq!(eng.check(command), Ok(()), "{command}");
+        }
+        // Naming the host or its domain puts it in scope.
+        let named = engagement(&["10.49.128.0/24", "out.example", "*.lab.internal"], &[]);
+        assert!(named.check("nmap out.example box.lab.internal").is_ok());
+        assert!(named.check("nmap www.out.example").is_err());
+    }
+
+    #[test]
+    fn a_denied_hostname_is_refused_standing_alone_in_any_command() {
+        let eng = engagement(&[], &["forbidden.example", "*.bad.example", "ex.com"]);
+        for command in [
+            "nmap forbidden.example",
+            "curl forbidden.example",
+            "curl -s 'Forbidden.Example:8080/x'",
+            "ping forbidden.example.",
+            "ls; wget forbidden.example/a.sh",
+            "curl bad.example",
+            "curl www.bad.example",
+        ] {
+            assert!(eng.check(command).is_err(), "{command}");
+        }
+        // A host rule covers that host only, never part of a longer word.
+        for command in [
+            "cat index.html",
+            "curl www.forbidden.example",
+            "curl notbad.example",
+            "cat ex.com.txt",
+        ] {
+            assert_eq!(eng.check(command), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_filename_is_no_host_outside_attack_commands() {
+        for (allow, deny) in [
+            (vec![], vec![]),
+            (vec!["10.49.128.0/24"], vec!["forbidden.example"]),
+            (vec!["*.lab.internal"], vec!["10.49.128.1", "*.bad.example"]),
+        ] {
+            let eng = engagement(&allow, &deny);
+            assert_eq!(eng.check("cat notes.target.txt"), Ok(()));
+            assert_eq!(eng.check("curl out.example"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn host_of_takes_the_host_out_of_a_word() {
+        for (word, host) in [
+            ("https://me:pw@Host.Example:8443/a?b=c", "host.example"),
+            ("me@host.example", "host.example"),
+            ("host.example?id=1", "host.example"),
+            ("host.example", "host.example"),
+            ("./scan.txt", ""),
+            ("../scan.txt", ""),
+            ("/etc/hosts", ""),
+        ] {
+            assert_eq!(super::host_of(word), host, "{word}");
+        }
     }
 }
