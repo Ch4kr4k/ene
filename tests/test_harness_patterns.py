@@ -112,5 +112,56 @@ class RecordTest(EvoDagCase):
                 self.ask(graph, *bad)
 
 
+class RegistryTest(EvoDagCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.registry = patterns.Registry(self.evo / 'patterns.json')
+        self.failed = patterns.failed_runs([run_of('a', False), run_of('b', False)], [])
+        self.symptom = {'check': 'c', 'behavior': 'ends untested', 'step': 1}
+
+    def file(self, *assignments: dict, iteration: int = 1) -> None:
+        self.registry.update(iteration, self.failed, {name: self.symptom for name in self.failed}, list(assignments))
+
+    def test_one_pattern_covers_several_tasks_and_is_saved(self) -> None:
+        self.file({'symptoms': ['before-a-1', 'before-b-1'], 'name': 'n', 'description': 'd', 'not_fixable': False})
+        saved = json.loads((self.evo / 'patterns.json').read_text())['patterns']
+        self.assertEqual([(p['id'], p['tasks'], p['status'], p['created']) for p in saved], [('P1', ['a', 'b'], 'open', 1)])
+        self.assertEqual([path.name for path in self.evo.iterdir()], ['patterns.json'])
+
+    def test_a_failed_task_without_a_record_gets_its_own_pattern_once(self) -> None:
+        self.file({'symptoms': ['before-a-1'], 'name': 'n', 'description': 'd', 'not_fixable': True})
+        self.file(iteration=2)
+        found = [(p['name'], p['tasks'], p['status']) for p in self.registry.patterns]
+        self.assertEqual(found, [('n', ['a'], 'not_fixable'), ('failures of b', ['b'], 'open'), ('failures of a', ['a'], 'open')])
+        self.assertEqual(self.registry.open(), self.registry.patterns[1:])
+
+    def test_a_pattern_resolves_when_its_batch_passes_and_reopens(self) -> None:
+        self.file()
+        pattern = self.registry.get('P1')
+        node = {'id': 1, 'verdict': 'improved', 'intent': {}}
+        self.registry.visited(pattern, 2, node, [run_of('a', False), run_of('a', False, 2)], [run_of('a', True), run_of('a', False, 2)])
+        self.assertEqual((pattern['status'], pattern['visits']), ('open', 1))
+        self.registry.visited(pattern, 3, None, [run_of('a', True)], [])
+        self.assertEqual((pattern['status'], pattern['last_visit']), ('resolved', 3))
+        self.file({'symptoms': ['before-a-1'], 'patterns': ['P1']}, iteration=4)
+        self.assertEqual(pattern['status'], 'open')
+        # An unusable patch was never run: nothing is resolved.
+        self.registry.visited(pattern, 5, {**node, 'verdict': 'invalid'}, [run_of('a', False)], [])
+        self.assertEqual(pattern['status'], 'open')
+
+    def test_sessions_look_patterns_up_if_they_may(self) -> None:
+        self.file()
+        self.registry.visited(self.registry.get('P1'), 2, None, [run_of('a', True)], [])
+        graph = {'patterns': self.registry.patterns}
+        self.assertIn('P2 (open, 0 visits, since iteration 1): failures of b', self.ask(graph, 'show', 'patterns'))
+        text = self.ask(graph, 'show', 'pattern', 'P1')
+        self.assertIn('ends untested, at call 1; check: c', text)
+        self.assertIn('visited in iteration 2: all passed, 1/1', text)
+        with self.assertRaisesRegex(SystemExit, 'there are: P1, P2'):
+            self.ask(graph, 'show', 'pattern', 'P7')
+        with self.assertRaisesRegex(SystemExit, 'without the failure patterns'):
+            self.ask({}, 'show', 'patterns')
+
+
 if __name__ == '__main__':
     unittest.main()

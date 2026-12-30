@@ -27,7 +27,11 @@ optimizer reads; it takes the scores from its own files, never from here):
   evo-dag update-reflection --batch-still-passing a,b
 
 Only in the sessions for failure patterns (scripts/harness_patterns.py); a
-session may record no more than the optimizer lists for it in dag.json:
+session may record no more than the optimizer lists for it in dag.json, and
+sees the patterns only if they are in it:
+
+  evo-dag show patterns                 every pattern: tasks, status, visits
+  evo-dag show pattern <id>             one, with its evidence and attempts
 
   evo-dag update-symptom --run <name> --check TEXT --behavior TEXT --step <n>
   evo-dag update-pattern --symptoms a,b --pattern P1[,P2]
@@ -147,6 +151,26 @@ def lessons_text(nodes):
     return "\n\n".join(f"{titles[key]}:\n" + ("\n".join(lines) or "- nothing yet") for key, lines in groups.items())
 
 
+def pattern_line(pattern):
+    return (f"{pattern['id']} ({pattern['status']}, {pattern['visits']} visits, since iteration {pattern['created']}): "
+            f"{pattern['name']}; tasks: {', '.join(pattern['tasks'])}")
+
+
+def pattern_text(pattern):
+    lines = [pattern_line(pattern), f"  {pattern['description']}"]
+    if pattern["score"] is not None:
+        lines.append(f"  last score: {pattern['score']}")
+    for seen in pattern["evidence"]:
+        lines.append(f"  iteration {seen['iteration']}, {seen['task']} (run {seen['attempt']}, {seen['side']} the patch): "
+                     f"{seen['behavior'] or 'not described'}" + (f", at call {seen['step']}" if seen["step"] else "")
+                     + f"; check: {seen['check']}")
+    for visit in pattern["history"]:
+        lines.append(f"  visited in iteration {visit['iteration']}: {visit['verdict']}, {visit['before'][0]}/{visit['before'][1]} passed before"
+                     + (f", {visit['after'][0]}/{visit['after'][1]} after C{visit['candidate']}" if visit["after"][1] else "")
+                     + (f"; {visit['approach']}" if visit["approach"] else ""))
+    return "\n".join(lines)
+
+
 def show(graph, evo, what, args):
     nodes = graph["nodes"]
     by_id = {str(node["id"]): node for node in nodes}
@@ -157,9 +181,18 @@ def show(graph, evo, what, args):
             raise SystemExit(f"no candidate {name}; there are: {', '.join(f'C{n}' for n in by_id)}")
         return node
 
-    need = {"node": 1, "edge": 2, "scenario": 1}.get(what, 0)
+    need = {"node": 1, "edge": 2, "scenario": 1, "pattern": 1}.get(what, 0)
     if len(args) != need:
         raise SystemExit(f"show {what} takes {need} argument(s)")
+    if what in ("patterns", "pattern"):
+        if "patterns" not in graph:
+            raise SystemExit("this session works without the failure patterns")
+        if what == "patterns":
+            return "\n".join(map(pattern_line, graph["patterns"])) or "none yet"
+        for pattern in graph["patterns"]:
+            if pattern["id"] == args[0]:
+                return pattern_text(pattern)
+        raise SystemExit(f"no pattern {args[0]}; there are: {', '.join(p['id'] for p in graph['patterns']) or 'none'}")
     if what == "history":
         return "\n\n".join(node_text(node) for node in nodes)
     if what == "node":
@@ -239,7 +272,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("summary")
     shows = commands.add_parser("show")
-    shows.add_argument("what", choices=["history", "node", "edge", "scenario", "current-batch", "lineage", "lessons"])
+    shows.add_argument("what", choices=["history", "node", "edge", "scenario", "current-batch", "lineage", "lessons",
+                                          "patterns", "pattern"])
     shows.add_argument("args", nargs="*")
     selection = commands.add_parser("update-selection")
     selection.add_argument("--base", required=True)

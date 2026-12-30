@@ -11,6 +11,9 @@ range and names, and a failed task that no usable record covers gets a
 pattern of its own.
 """
 
+import json
+import os
+
 import harness_evodag as evodag
 
 TEXT_LIMIT = 2000
@@ -129,3 +132,99 @@ def write_failed(run, space, failed):
     (space / "failed").mkdir()
     for name, found in failed.items():
         (space / "failed" / f"{name}.md").write_text(run.core.run_report(found["result"]), encoding="utf-8")
+
+
+class Registry:
+    """The patterns, kept in out/patterns.json. A pattern is open until every
+    task picked for it passes every run, and open again when it shows again."""
+
+    def __init__(self, path):
+        self.path = path
+        self.patterns = []
+
+    def save(self):
+        # In one step: a run cut short leaves the old file or the new one.
+        fresh = self.path.with_suffix(".tmp")
+        fresh.write_text(json.dumps({"patterns": self.patterns}, indent=2) + "\n", encoding="utf-8")
+        os.replace(fresh, self.path)
+
+    def open(self):
+        return [pattern for pattern in self.patterns if pattern["status"] == "open"]
+
+    def get(self, name):
+        return next(pattern for pattern in self.patterns if pattern["id"] == name)
+
+    def named(self, name, description, iteration, not_fixable=False):
+        """The pattern of that name, made if there is none."""
+        for pattern in self.patterns:
+            if pattern["name"] == name:
+                return pattern
+        self.patterns.append({
+            "id": f"P{len(self.patterns) + 1}", "name": name, "description": description, "tasks": [], "evidence": [],
+            "score": None, "visits": 0, "last_visit": None, "history": [],
+            "status": "not_fixable" if not_fixable else "open", "created": iteration,
+        })
+        return self.patterns[-1]
+
+    def add(self, pattern, iteration, found, symptom):
+        """One failed run that shows the pattern."""
+        if found["task"] not in pattern["tasks"]:
+            pattern["tasks"].append(found["task"])
+        pattern["evidence"].append({"iteration": iteration, **{key: found[key] for key in ("side", "task", "attempt")}, **symptom})
+        if pattern["status"] == "resolved":
+            pattern["status"] = "open"
+
+    def update(self, iteration, failed, symptoms, assignments, mask=str):
+        """Files the symptoms. A failed task that none of them put into a
+        pattern gets one of its own."""
+        covered = set()
+        for item in assignments:
+            targets = [self.get(name) for name in item["patterns"]] if "patterns" in item else [
+                self.named(item["name"], item["description"], iteration, item["not_fixable"])]
+            for name in item["symptoms"]:
+                covered.add(failed[name]["task"])
+                for pattern in targets:
+                    self.add(pattern, iteration, failed[name], symptoms[name])
+        for name, found in failed.items():
+            if found["task"] not in covered:
+                pattern = self.named(f"failures of {found['task']}", "Not described: what this task's runs have in common.", iteration)
+                check = mask((found["result"].get("check_output") or "")[-500:])
+                self.add(pattern, iteration, found, symptoms.get(name) or {"check": check, "behavior": "", "step": None})
+        self.save()
+
+    def visited(self, pattern, iteration, node, before, after):
+        """The outcome of a batch run on the pattern's tasks. `node` is the
+        patched candidate, None when the batch passed without a patch."""
+        last = before if node is None else after
+        pattern["visits"] += 1
+        pattern["last_visit"] = iteration
+        pattern["history"].append({
+            "iteration": iteration, "candidate": node and node["id"], "verdict": node["verdict"] if node else "all passed",
+            "approach": node["intent"].get("approach", "") if node else "",
+            **{side: [sum(run["passed"] for run in runs), len(runs)] for side, runs in (("before", before), ("after", after))},
+        })
+        if last and all(run["passed"] for run in last):
+            pattern["status"] = "resolved"
+        self.save()
+
+
+def learn(run, registry, iteration, harness, before, after):
+    """Turns an iteration's failures into patterns."""
+    failed = failed_runs(before, after)
+    if not failed:
+        return
+    symptoms = extract(run, iteration, harness, failed)
+    assignments = normalize(run, registry, iteration, harness, failed, symptoms) if symptoms else []
+    registry.update(iteration, failed, symptoms, assignments, run.core.mask_hidden)
+
+
+def normalize(run, registry, iteration, harness, failed, symptoms):
+    """The second session."""
+    print(f"== iteration {iteration}: patterns of {len(symptoms)} symptoms", flush=True)
+    space = run.workspace(iteration, "normalize", harness, {}, {
+        "may": ["update-pattern"], "symptoms": symptoms, "patterns": registry.patterns})
+    write_failed(run, space, failed)
+    (space / "symptoms.json").write_text(json.dumps(symptoms, indent=2) + "\n", encoding="utf-8")
+    recorded, problem = run.session(space, NORMALIZE_PROMPT.format(mark=run.core.ENGINEER_MARK))
+    known = {pattern["id"] for pattern in registry.patterns}
+    return [] if problem else read_assignments(recorded, symptoms, known, [task["name"] for task in run.every_task])
