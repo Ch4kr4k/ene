@@ -71,6 +71,12 @@ Built:
   and the searches `--method autosaddler` and `--method harnessflow`. Both
   were tried on opencode/hy4-flash with four tiny made-up tasks, one run
   each: that shows they work, not that they help in real use.
+- [x] Ideas from three more papers (2026-12-31): `--method activesaddler`
+  (ActiveSaddler, arXiv 2610.00906), a gate that lets neither side of the
+  holdout split lose and `--candidates` (Self-Harness, arXiv 2606.09498),
+  `--self-consistency` (RHO, arXiv 2606.05922). Only the four hooks can change,
+  not the agent's code as in the papers. Tested with a fake model and a
+  simulation only: no gain is proven yet.
 
 Open, in this order:
 
@@ -81,7 +87,11 @@ Open, in this order:
 - [ ] A real optimization run on those tasks with `--repeat 3`. Takes hours
   and much of a provider limit: ask first. An engineer session takes about
   10 minutes on hy4-flash, so keep `--engineer-timeout` at 900 or more.
-- [ ] Compare the three methods on the same tasks and number of task runs.
+- [ ] Compare the methods on the same tasks and number of task runs, first
+  `autosaddler` with `activesaddler` (same `--budget`, `--seed` and batch size,
+  `--rounds` high enough that the budget ends the search).
+- [ ] The rest of RHO: pick hard and varied past sessions (DPP), replay them and
+  rank pairs of runs without checks. Needs their old workspaces restored first.
 - [ ] Try the winning harness in daily use (`harnessDir`).
 - [ ] AutoSaddler's evolution session has combined several candidates only in
   tests with a fake model; watch it in the real run.

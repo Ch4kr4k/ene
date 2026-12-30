@@ -145,8 +145,9 @@ scripts/optimize-harness.py --model local/qwen4-35b-a3b-uncensored \
    both. Each candidate run is compared with its twin. The candidate becomes
    the best when it wins more pairs than it loses (or as many, for under 90%
    of the cost: time, tool calls and tokens), chance alone would explain that
-   at most one time in four, and it does not lose on the holdout tasks, whose
-   failures the engineer never sees. Without `--holdout` a quarter of the
+   at most one time in four, and it loses neither on the holdout tasks, whose
+   failures the engineer never sees, nor on the others: a gain on one side
+   does not pay for a loss on the other (Self-Harness, arXiv 2606.09498). Without `--holdout` a quarter of the
    tasks is held out (`--holdout-share`; none in a suite under 8 tasks).
 5. The holdout judges every round, so a harness slowly comes to fit it too.
    The final tasks (`--final`, else 15% of the suite, `--final-share`; none
@@ -161,9 +162,20 @@ Output in `evals/optimize/<time>/` (git-ignored): `baseline.json`,
 `report.json`. Every ene run
 and hook is sandboxed (`--sandbox off` to opt out). One lucky run no
 longer decides a round, but a small suite can only show large differences:
-use `--repeat 3` or more. A round costs two suite runs.
+use `--repeat 3` or more. A round costs two suite runs. `--budget N` ends the
+search before it has used more than N task runs; the final check comes on top.
 
-### AutoSaddler and HarnessFlow
+`--candidates K` writes K candidates a round (Self-Harness; best-of-N in RHO,
+arXiv 2606.05922). Each engineer session is told what the others aim at, makes
+the smallest edit for another failure and notes target, hook, expected effect
+and risk in `proposal.json`. No-ops and duplicates are dropped. All run side by
+side with the best harness, each has to pass the gate of step 4, and the
+accepted ones are merged file by file with `git merge-file`; where two conflict
+the better one's file stays. The merge has to pass the gate too, or the best
+single candidate is taken. A round costs K + 1 suite runs, and one more for a
+merge.
+
+### AutoSaddler, ActiveSaddler and HarnessFlow
 
 `--method` picks another search. All use the sandbox, the candidate checks
 and the final tasks above, and write `best/` and `report.json`; a run the
@@ -171,6 +183,7 @@ provider cuts short still reports the best so far (go on with `--start`).
 
 ```sh
 scripts/optimize-harness.py --method autosaddler --batch-size 4 --budget 200
+scripts/optimize-harness.py --method activesaddler --active-batch-size 3 --budget 200
 scripts/optimize-harness.py --method harnessflow --rounds 15 --repeat 3
 ```
 
@@ -185,6 +198,32 @@ session then tells real effects from luck. Everything goes into the EvoDAG
 capabilities during the first pass over the train tasks and only text after it
 (`--capability-epochs`). The best dev score wins.
 
+**`activesaddler`** (arXiv 2610.00906, `scripts/harness_activesaddler.py`,
+`scripts/harness_patterns.py`) is AutoSaddler with batches that are chosen, not
+shuffled. After an iteration with failures one session describes each failed
+run as a symptom, without knowing the patterns so far; a second one sorts the
+symptoms into failure patterns, weaknesses of the harness that several tasks
+can show (`patterns.json`, `./evo-dag show patterns`). A pattern no hook can
+fix is marked `not_fixable` and left alone. Then each iteration
+
+1. draws tasks not run yet or pulls a known pattern, as a session decides;
+2. on a pull, has a session rate every open pattern (how severe, fixable and
+   broad it is, how risky a fix) and draws one with
+   `softmax(score / --pattern-temperature)`;
+3. runs up to `--active-batch-size` of its tasks and goes on as AutoSaddler.
+
+A pattern is resolved when every task picked for it passes every run, and opens
+again when it shows again. Once all tasks were drawn and every open pattern was
+visited since, the tasks outside the open patterns can be drawn again: a later
+patch may have broken them. The choice, scores and probabilities of each
+iteration are in `report.json`. Unusable answers of a session never stop the
+search: a failed task gets a pattern of its own, scores are equal, new tasks
+are drawn.
+
+With `--self-consistency` (RHO) and `--repeat 2` or more the diagnosis of both
+compares the attempts at one task: where they first part, and which difference
+decided between pass and fail.
+
 **`harnessflow`** (arXiv 2611.06254, `scripts/harness_flow.py`) grows a search
 tree. Each attempt draws one of the `--shortlist` best harnesses, by score and
 by how rarely it was refined (`--explore`, `--explore-alpha`), and an agent
@@ -195,16 +234,39 @@ has no holdout. The best validation score wins (`tree.json`).
 | | Agent sessions | Task runs |
 |---|---|---|
 | `rounds` | 1 a round | suite x repeat, and twice that each round |
+| `rounds --candidates K` | K a round | suite x repeat, and K + 1 times that each round, once more for a merge |
 | `autosaddler` | up to 3 an iteration | dev, then 2 batches an iteration and dev if it improved; `--budget` caps them |
+| `activesaddler` | up to 7 an iteration | as `autosaddler` |
 | `harnessflow` | 1 an attempt | suite x repeat, and again each attempt |
 
-Differences from the papers: both edit whole agent code bases, here a harness
+Differences from the papers: they edit whole agent code bases, here a harness
 is what ene's four hooks can do. New tools, loop runners and environment
 settings are out of reach except through hooks. The papers used 65 to 100
 validation tasks; with the few here scores are coarse, so use `--repeat 3` or
 more and trust `final_check` over the search's own score. AutoSaddler skips a
 batch without failures, so a suite the model already passes gives it nothing
 to learn from.
+
+- **ActiveSaddler:** its sessions weigh dev scores; here none is told any, not
+  even a total, and evolution judges by the batches (`autosaddler` does show
+  totals). The paper never retires a pattern, here a resolved one is not drawn
+  until it shows again. A single open pattern is not rated.
+- **Self-Harness:** it groups failures by an exact signature, here a model
+  sorts them, and only for `activesaddler`. Its gate accepts any gain without a
+  loss; ours also asks that chance is an unlikely explanation, and accepts
+  equal passes at lower cost. Its proposer runs with the harness it improves,
+  ene's engineer without one. How to merge is our own.
+- **RHO:** only the comparison of attempts and several candidates a round.
+  There no checks exist and a model ranks pairs of runs, here the checks
+  decide. Choosing and replaying past sessions is not built.
+
+**No gain is proven yet** for any of these methods with a real model. In a
+simulation (made-up weaknesses, noisy runs, sessions that are often wrong)
+`activesaddler` found somewhat more than `autosaddler` with 80 to 160 task runs
+and as much with 300 to 600, for nearly three times the agent sessions;
+`--candidates` 2 or 3 did as well as single candidates for as many task runs,
+and better with `--repeat 2` when many tasks fail. That shows that the searches
+work as meant, not that they help ene.
 
 ## Finding new tasks
 
