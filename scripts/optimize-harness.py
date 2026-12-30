@@ -60,6 +60,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import harness_activesaddler  # noqa: E402
 import harness_autosaddler  # noqa: E402
+import harness_candidates  # noqa: E402
 import harness_flow  # noqa: E402
 
 SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
@@ -280,6 +281,16 @@ def copy_history(workspace, out, rounds, holdout):
     lines = ["# Earlier rounds", "", "Each round's candidate/ and runs/ are in earlier/round-N/.", ""]
     for entry in rounds:
         source = out / f"round-{entry['round']}"
+        for one in entry.get("candidates", ()):
+            target, judged = workspace / "earlier" / source.name / one["name"], source / f"judge-{one['name']}"
+            shutil.copytree(source / one["name"], target / "candidate")
+            results = read_results(judged / "results.json")
+            write_runs(target / "runs", results, holdout)
+            lines.append("- " + round_verdict({**one, "round": f"{entry['round']}, {one['name']}"}, results,
+                                              read_results(judged / "best-results.json"), holdout))
+            lines += [f"  {key}: {text}" for key, text in one["proposal"].items()]
+        if "candidates" in entry:
+            continue
         target = workspace / "earlier" / source.name
         # A rejected candidate was not frozen: it is where it was written.
         for candidate in (source / "candidate", source / "engineer" / "candidate"):
@@ -536,13 +547,31 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
     else:
         print(f"== baseline ({best_dir or 'no harness'})", flush=True)
         best_results = evaluate(opts, tasks, best_dir, out / "baseline.json")
+    result["task_runs"] = 0 if known is not None else len(best_results)
+    pair = 2 * len(tasks) * opts.repeat
+    affordable = lambda: not opts.budget or result["task_runs"] + pair <= opts.budget
     best_score = score(best_results, holdout)
     result.update(baseline=dict(best_score), best=best_score)
     print(f"baseline: {best_score['passes']}/{best_score['runs']} passed", flush=True)
     rounds = result["rounds"]
     for number in range(1, (opts.rounds or 3) + 1):
+        if not affordable():
+            result["ended"] = f"budget: {result['task_runs']} of {opts.budget} task runs used, too few left for a round"
+            print(result["ended"], flush=True)
+            break
         started = time.monotonic()
         round_dir = out / f"round-{number}"
+        if opts.candidates > 1:
+            prepare = lambda workspace: prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
+            entry, chosen, results, twin = harness_candidates.play_round(
+                SimpleNamespace(**globals()), opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, affordable)
+            if chosen:
+                best_dir = result["best_dir"] = chosen
+            best_results = results or twin or best_results
+            best_score = score(best_results, holdout)
+            finish_round(number, entry, started, round_dir, rounds, result, best_score)
+            print(f"round {number}: {entry['verdict']} ({entry['reason']})", flush=True)
+            continue
         print(f"== round {number}: the engineer writes a candidate", flush=True)
         workspace = round_dir / "engineer"
         candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
@@ -561,6 +590,7 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
             shutil.copytree(candidate, frozen)
             print(f"== round {number}: running the suite with the candidate and the best harness", flush=True)
             results, best_results = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
+            result["task_runs"] += len(results) + len(best_results)
             best_score = score(best_results, holdout)
             candidate_score = score(results, holdout)
             entry["score"], entry["best_score"] = candidate_score, best_score
@@ -573,10 +603,14 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
             else:
                 entry["verdict"] = "not better"
             print(f"round {number}: {entry['verdict']} ({entry['reason']})", flush=True)
-        entry["minutes"] = round((time.monotonic() - started) / 60, 1)
-        (round_dir / "verdict.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
-        rounds.append(entry)
-        result["best"] = best_score
+        finish_round(number, entry, started, round_dir, rounds, result, best_score)
+
+
+def finish_round(number, entry, started, round_dir, rounds, result, best_score):
+    entry.update(round=number, minutes=round((time.monotonic() - started) / 60, 1))
+    (round_dir / "verdict.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+    rounds.append(entry)
+    result["best"] = best_score
 
 
 def main(argv=None):
@@ -588,6 +622,10 @@ def main(argv=None):
     parser.add_argument("--rounds", type=int,
                         help="rounds (default 3), AutoSaddler iterations (default: twice over the train tasks) "
                              "or HarnessFlow attempts (default 15)")
+    parser.add_argument("--budget", type=int,
+                        help="most task runs to spend before the final check (not with harnessflow)")
+    parser.add_argument("--candidates", type=int, default=1,
+                        help="--method rounds: candidates a round, each for another failure; the accepted ones are merged")
     parser.add_argument("--jobs", type=int, default=1, help="task runs at a time (not in the side-by-side runs)")
     parser.add_argument("--seed", type=int, default=42, help="for the batches or the choice of parents")
     saddler = parser.add_argument_group("--method autosaddler and activesaddler (their dev tasks are the holdout)")
@@ -599,7 +637,6 @@ def main(argv=None):
                          help="times over the train tasks before patches turn from capability to steering")
     saddler.add_argument("--self-consistency", action="store_true",
                          help="have the diagnosis compare the attempts at each task (needs --repeat 2 or more)")
-    saddler.add_argument("--budget", type=int, help="most task runs to spend before the final check")
     flow = parser.add_argument_group("--method harnessflow")
     flow.add_argument("--shortlist", type=int, default=5, help="K: how many of the best nodes may be refined")
     flow.add_argument("--explore", type=float, default=0.35, help="epsilon: weight of the little-explored nodes")
@@ -661,6 +698,9 @@ def main(argv=None):
     if opts.method in SADDLERS and (not holdout or holdout >= {task["name"] for task in tasks}):
         print(f"{opts.method} needs dev tasks (--holdout, picked by itself from 8 tasks on) and others to train on", file=sys.stderr)
         return 2
+    if opts.candidates < 1 or opts.candidates > 1 and opts.method != "rounds":
+        print("--candidates starts at 1 and belongs to --method rounds", file=sys.stderr)
+        return 2
     if min(opts.batch_size, opts.active_batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
         print("--batch-size, --active-batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
         return 2
@@ -670,8 +710,9 @@ def main(argv=None):
     if not 0 < opts.pattern_temperature < math.inf:
         print("--pattern-temperature is above 0", file=sys.stderr)
         return 2
-    if opts.method == "activesaddler" and opts.budget and not opts.baseline and opts.budget < len(holdout) * opts.repeat:
-        print(f"--budget {opts.budget} is too small to score the starting harness on the dev tasks", file=sys.stderr)
+    first = {"activesaddler": len(holdout), "rounds": len(tasks)}.get(opts.method, 0) * opts.repeat
+    if opts.budget and not opts.baseline and opts.budget < first:
+        print(f"--budget {opts.budget} is too small to score the starting harness ({first} task runs)", file=sys.stderr)
         return 2
     print(f"holdout: {', '.join(sorted(holdout)) or 'none'}", flush=True)
     print(f"final check: {', '.join(sorted(final)) or 'none'}", flush=True)
