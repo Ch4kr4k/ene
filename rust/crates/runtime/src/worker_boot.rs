@@ -13,7 +13,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1181,20 +1180,13 @@ fn mentioned_repo_paths(task_prompt: &str) -> Vec<String> {
 }
 
 fn git_tracks_path(cwd: &Path, path: &str) -> bool {
-    Command::new("git")
-        .arg("ls-files")
-        .arg("--error-unmatch")
-        .arg("--")
-        .arg(path)
-        .current_dir(cwd)
+    crate::git_command(cwd, &["ls-files", "--error-unmatch", "--", path])
         .output()
         .is_ok_and(|output| output.status.success())
 }
 
 fn git_metadata_path(cwd: &Path) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--git-dir"])
-        .current_dir(cwd)
+    let output = crate::git_command(cwd, &["rev-parse", "--git-dir"])
         .output()
         .ok()?;
     if !output.status.success() {

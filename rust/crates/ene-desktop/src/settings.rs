@@ -83,11 +83,13 @@ pub fn install_skill(source: &str) -> Result<Vec<String>, String> {
         || source.starts_with("git@");
     if is_url {
         let temp = temp_dir("skill-clone");
-        let status = Command::new("git")
-            .args(["clone", "--depth", "1", "--quiet", source])
-            .arg(&temp)
-            .status()
-            .map_err(|error| format!("could not run git: {error}"))?;
+        let status = runtime::git_command(
+            Path::new("."),
+            &["clone", "--depth", "1", "--quiet", source],
+        )
+        .arg(&temp)
+        .status()
+        .map_err(|error| format!("could not run git: {error}"))?;
         if !status.success() {
             let _ = fs::remove_dir_all(&temp);
             return Err(format!("git clone {source} failed"));

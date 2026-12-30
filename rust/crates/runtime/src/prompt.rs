@@ -1,7 +1,6 @@
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::config::{
     claude_config_home, default_config_home, ConfigError, ConfigLoader, RulesImportConfig,
@@ -577,11 +576,12 @@ fn push_framework_imports(
 }
 
 fn read_git_status(cwd: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .args(["--no-optional-locks", "status", "--short", "--branch"])
-        .current_dir(cwd)
-        .output()
-        .ok()?;
+    let output = crate::git_command(
+        cwd,
+        &["--no-optional-locks", "status", "--short", "--branch"],
+    )
+    .output()
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -690,11 +690,7 @@ fn truncate_diff(mut diff: String) -> String {
 }
 
 fn read_git_output(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
+    let output = crate::git_command(cwd, args).output().ok()?;
     if !output.status.success() {
         return None;
     }

@@ -337,6 +337,10 @@ pub type ParseArgs = fn(&[String]) -> Result<CliAction, String>;
 
 /// Runs `ene`: what the command line asks for, read by `parse_args`.
 pub fn cli_main(parse_args: ParseArgs) {
+    if let Err(error) = runtime::ensure_home() {
+        eprintln!("ene: {error}");
+        std::process::exit(1);
+    }
     front_end::set(Arc::new(terminal::Terminal));
     set_prompt_date(DEFAULT_DATE);
     tools::set_keyboard_pause(|| Box::new(turn_keys::pause()));
@@ -2038,7 +2042,7 @@ fn print_help_to(out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "  ene trust")?;
     writeln!(
         out,
-        "      Review and approve this directory's project config files"
+        "      Review and approve this directory's project config files and skill commands"
     )?;
     writeln!(out, "  ene doctor")?;
     writeln!(

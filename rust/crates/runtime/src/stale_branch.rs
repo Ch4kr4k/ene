@@ -1,6 +1,5 @@
 #![allow(clippy::must_use_candidate)]
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchFreshness {
@@ -138,10 +137,8 @@ fn format_missing_fixes(missing_fixes: &[String]) -> String {
 }
 
 fn rev_list_count(a: &str, b: &str, repo_path: &Path) -> usize {
-    let output = Command::new("git")
-        .args(["rev-list", "--count", &format!("{b}..{a}")])
-        .current_dir(repo_path)
-        .output();
+    let output =
+        crate::git_command(repo_path, &["rev-list", "--count", &format!("{b}..{a}")]).output();
     match output {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .trim()
@@ -152,10 +149,8 @@ fn rev_list_count(a: &str, b: &str, repo_path: &Path) -> usize {
 }
 
 fn missing_fix_subjects(a: &str, b: &str, repo_path: &Path) -> Vec<String> {
-    let output = Command::new("git")
-        .args(["log", "--format=%s", &format!("{b}..{a}")])
-        .current_dir(repo_path)
-        .output();
+    let output =
+        crate::git_command(repo_path, &["log", "--format=%s", &format!("{b}..{a}")]).output();
     match output {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
@@ -170,6 +165,7 @@ fn missing_fix_subjects(a: &str, b: &str, repo_path: &Path) -> Vec<String> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir() -> std::path::PathBuf {

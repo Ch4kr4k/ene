@@ -55,6 +55,7 @@ mod session_tools;
 mod shell;
 mod signals;
 mod skill_shell;
+mod skill_trust;
 mod source_adapters;
 mod tasks;
 mod todo_events;
@@ -66,7 +67,6 @@ pub mod workflow;
 mod workspace;
 
 // The modules of the built-in families see each other's items through here.
-#[allow(unused_imports)]
 pub use agent::*;
 #[allow(unused_imports)]
 pub use ask_user::*;
@@ -82,6 +82,8 @@ pub use session_search::session_files;
 pub use session_tools::*;
 #[allow(unused_imports)]
 pub use shell::*;
+#[allow(unused_imports)]
+pub use skill_trust::{untrusted_project_skills, UntrustedSkill};
 #[allow(unused_imports)]
 pub use tasks::*;
 #[allow(unused_imports)]

@@ -196,10 +196,22 @@ pub(crate) fn run_git_status(input: GitStatusInput) -> Result<String, String> {
     }
 }
 
+/// Refuses a revision or path git would take as an option: `--ext-diff` would
+/// run the repository's diff program, `--output=<file>` write a file.
+fn not_an_option(value: &str) -> Result<(), String> {
+    if value.starts_with('-') {
+        return Err(format!("`{value}` is an option, not a revision or path"));
+    }
+    Ok(())
+}
+
 #[allow(clippy::needless_pass_by_value)]
 /// Execute `git diff` with optional --cached, commit, and path filters.
 /// Returns the diff output wrapped in a JSON object.
 pub(crate) fn run_git_diff(input: GitDiffInput) -> Result<String, String> {
+    for revision in [&input.commit, &input.commit2].into_iter().flatten() {
+        not_an_option(revision)?;
+    }
     let mut args: Vec<String> = vec!["diff".to_string()];
     if input.staged.unwrap_or(false) {
         args.push("--cached".to_string());
@@ -263,6 +275,7 @@ pub(crate) fn run_git_log(input: GitLogInput) -> Result<String, String> {
 /// Execute `git show` for a given commit, optionally with --stat or a file path.
 /// Uses the `commit:path` syntax when a path is specified.
 pub(crate) fn run_git_show(input: GitShowInput) -> Result<String, String> {
+    not_an_option(&input.commit)?;
     let mut args: Vec<String> = vec!["show".to_string()];
 
     match input.format.as_deref() {
@@ -311,6 +324,7 @@ pub(crate) fn run_git_show(input: GitShowInput) -> Result<String, String> {
 #[allow(clippy::needless_pass_by_value)]
 /// Execute `git blame` on a file, optionally restricted to a line range.
 pub(crate) fn run_git_blame(input: GitBlameInput) -> Result<String, String> {
+    not_an_option(&input.path)?;
     let mut args: Vec<String> = vec!["blame".to_string()];
     if let (Some(start), Some(end)) = (input.start_line, input.end_line) {
         args.push(format!("-L{start},{end}"));

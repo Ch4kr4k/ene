@@ -25,6 +25,7 @@ pub mod engagement;
 mod file_ops;
 pub mod findings;
 pub mod g004_conformance;
+mod git;
 mod git_context;
 pub mod green_contract;
 mod hook_kinds;
@@ -135,11 +136,11 @@ pub use compact::{
     truncate_large_tool_results, CompactionConfig, CompactionResult, SUMMARY_SYSTEM_PROMPT,
 };
 pub use config::{
-    claude_config_home, clear_user_provider_settings, default_config_home, hold_untrusted_warnings,
-    keep_config_home_private, read_user_setting, read_user_setting_value,
+    claude_config_home, clear_user_provider_settings, default_config_home, ensure_home,
+    hold_untrusted_warnings, keep_config_home_private, read_user_setting, read_user_setting_value,
     release_untrusted_warnings, remove_user_setting, save_user_provider_settings,
     save_user_setting, save_user_setting_value, set_session_mcp_servers, settings_to_change,
-    suppress_config_warnings_for_json_mode, ApiTimeoutConfig, ConfigEntry, ConfigError,
+    suppress_config_warnings_for_json_mode, user_home, ApiTimeoutConfig, ConfigEntry, ConfigError,
     ConfigFileReport, ConfigFileStatus, ConfigInspection, ConfigLoader, ConfigSource, HookKind,
     HookOnFailure, McpConfigCollection, McpInvalidServerConfig, McpManagedProxyServerConfig,
     McpOAuthConfig, McpRemoteServerConfig, McpSdkServerConfig, McpServerConfig,
@@ -165,6 +166,7 @@ pub use file_ops::{
     write_file_in_workspace, EditFileOutput, GlobSearchOutput, GrepSearchInput, GrepSearchOutput,
     ReadFileOutput, StructuredPatchHunk, TextFilePayload, WriteFileOutput,
 };
+pub use git::git_command;
 pub use git_context::{GitCommitEntry, GitContext};
 pub use hook_kinds::{set_hook_asker, HookQuestion};
 pub use hooks::{
@@ -230,7 +232,7 @@ pub use policy_engine::{
     PolicyAction, PolicyCondition, PolicyDecisionEvent, PolicyDecisionKind, PolicyEngine,
     PolicyEvaluation, PolicyRule, ReconcileReason, ReviewStatus,
 };
-pub use project_trust::trust_store_path;
+pub use project_trust::{trust_store_path, ProjectSkillFile};
 pub use prompt::{
     load_system_prompt, load_system_prompt_with_context, prepend_bullets, time_reminder,
     ContextFile, InstructionWatch, ModelFamilyIdentity, ProjectContext, PromptBuildError,

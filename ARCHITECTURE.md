@@ -1039,6 +1039,20 @@ run (`dangerouslyDisableSandbox`).
 Project config files are gated in `ConfigLoader` (`project_trust`): until the
 user approves a file's exact content, only presentation keys are merged, so a
 cloned repository cannot turn the sandbox off or add hooks and MCP servers.
+Project skills use the same store (`ProjectSkillFile`): a skill can grant itself
+`allowed-tools: Bash`, so `tools/src/skill_trust.rs` holds back the inline
+commands of one that is not the user's own until its content is approved.
+
+`runtime::git_command` (`runtime/src/git.rs`) is how ene itself runs git. It
+turns off every program a repository's own config can name; filter drivers have
+free names, so it looks them up, in nested repositories too, and overrides each.
+Use it instead of `Command::new("git")` (the `plugins` crate, which `runtime`
+does not reach, only clones).
+
+`default_config_home` is never relative: without `HOME` it asks the user
+database (`user_home`), and without either ene exits, since a relative `.ene`
+would make the project's config the user's. `ensure_home` sets `HOME` at startup
+for everything else that reads it.
 
 `PermissionPolicy` treats Bash `dangerouslyDisableSandbox: true` as a separate
 host permission request, after deny rules and before allow rules/mode shortcuts.

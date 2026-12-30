@@ -4,7 +4,7 @@
 //! where they are. Nothing is ever overwritten.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const NAMES: [(&str, &str); 4] = [
     (".claw", ".ene"),
@@ -119,10 +119,7 @@ fn repair_worktrees(repo: &Path, worktrees: &Path) {
         .filter(|path| path.join(".git").is_file())
         .collect();
     if !moved.is_empty() {
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["worktree", "repair"])
+        let _ = crate::git_command(repo, &["worktree", "repair"])
             .args(moved)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -132,10 +129,7 @@ fn repair_worktrees(repo: &Path, worktrees: &Path) {
 }
 
 fn tracked_by_git(dir: &Path, name: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["ls-files", "--", name])
+    crate::git_command(dir, &["ls-files", "--", name])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -146,6 +140,7 @@ fn tracked_by_git(dir: &Path, name: &str) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Command;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ene-legacy-{name}-{}", std::process::id()));

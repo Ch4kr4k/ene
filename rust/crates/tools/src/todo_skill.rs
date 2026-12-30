@@ -213,7 +213,7 @@ pub(crate) fn execute_skill(input: SkillInput) -> Result<SkillOutput, String> {
     // Learned skills in use are kept, and shown to the next review.
     runtime::learning::record_skill_use(&input.skill);
     let description = parse_skill_description(&raw);
-    let prompt = crate::skill_shell::expand_skill(&input.skill, &raw);
+    let prompt = crate::skill_shell::expand_skill(&input.skill, &skill_path, &raw);
 
     Ok(SkillOutput {
         skill: input.skill,
@@ -311,12 +311,27 @@ pub(crate) struct SkillLookupRoot {
     origin: SkillLookupOrigin,
 }
 
+impl SkillLookupRoot {
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
 pub(crate) fn skill_lookup_roots() -> Vec<SkillLookupRoot> {
     let mut roots = Vec::new();
 
     if let Ok(cwd) = std::env::current_dir() {
         push_project_skill_lookup_roots(&mut roots, &cwd);
     }
+    for root in user_skill_lookup_roots() {
+        push_skill_lookup_root(&mut roots, root.path, root.origin);
+    }
+    roots
+}
+
+/// The user's own skill folders, whatever the working directory.
+pub(crate) fn user_skill_lookup_roots() -> Vec<SkillLookupRoot> {
+    let mut roots = Vec::new();
 
     if let Ok(ene_config_home) = std::env::var("ENE_CONFIG_HOME") {
         push_prefixed_skill_lookup_roots(&mut roots, std::path::Path::new(&ene_config_home));

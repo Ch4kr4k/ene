@@ -257,14 +257,14 @@ pub(crate) fn resolve_main_ref(branch: &str) -> Option<String> {
 }
 
 pub(crate) fn git_ref_exists(reference: &str) -> bool {
-    Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", reference])
+    let args = ["rev-parse", "--verify", "--quiet", reference];
+    runtime::git_command(Path::new("."), &args)
         .output()
         .is_ok_and(|output| output.status.success())
 }
 
 pub(crate) fn git_stdout(args: &[&str]) -> Option<String> {
-    let output = Command::new("git").args(args).output().ok()?;
+    let output = runtime::git_command(Path::new("."), args).output().ok()?;
     if !output.status.success() {
         return None;
     }

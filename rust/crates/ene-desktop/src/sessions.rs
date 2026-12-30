@@ -42,14 +42,11 @@ pub enum Entry {
 
 /// `~/.ene` (or `$ENE_CONFIG_HOME`).
 pub fn config_home() -> PathBuf {
-    std::env::var_os("ENE_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ene")))
-        .unwrap_or_else(|| PathBuf::from(".ene"))
+    runtime::default_config_home()
 }
 
 pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    runtime::user_home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Session folders to look in: the global one plus `<dir>/.ene/sessions`

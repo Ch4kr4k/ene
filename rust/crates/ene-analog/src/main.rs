@@ -387,6 +387,7 @@ fn build_config(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let root = RootCli::parse();
+    runtime::ensure_home()?;
     match root.command {
         Some(Commands::Doctor(d)) => {
             let code = doctor::run_doctor(d);

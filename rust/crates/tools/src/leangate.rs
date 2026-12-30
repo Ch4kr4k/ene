@@ -15,7 +15,6 @@
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -154,10 +153,7 @@ fn repo_root(path: &Path) -> Option<PathBuf> {
     } else {
         dir
     };
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["rev-parse", "--show-toplevel"])
+    let output = runtime::git_command(&dir, &["rev-parse", "--show-toplevel"])
         .output()
         .ok()?;
     output

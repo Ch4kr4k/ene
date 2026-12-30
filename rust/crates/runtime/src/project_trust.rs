@@ -12,6 +12,10 @@
 //! back to untrusted until the user approves the new content (`ene trust`).
 //! Edits the user makes through ene itself (`/permissions`, `/config`,
 //! `/init`) re-approve the file, but only when it was trusted before.
+//!
+//! The skills a project ships go through the same store
+//! ([`ProjectSkillFile`]): one can grant itself `allowed-tools: Bash`, and
+//! its inline commands would run as soon as the model loads it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -45,8 +49,11 @@ const TRUST_FILE: &str = "trusted-project-configs.json";
 #[must_use]
 pub(crate) fn config_digest(object: &BTreeMap<String, JsonValue>) -> String {
     let rendered = JsonValue::Object(object.clone()).render();
-    let digest = Sha256::digest(rendered.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&Sha256::digest(rendered.as_bytes()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn trust_key(path: &Path) -> Option<String> {
@@ -82,20 +89,80 @@ pub(crate) fn is_trusted(
     path: &Path,
     object: &BTreeMap<String, JsonValue>,
 ) -> bool {
+    let key = trust_key(path);
+    let workspace = key.as_deref().and_then(|key| workspace_of(Path::new(key)));
+    is_digest_trusted(config_home, path, workspace, &config_digest(object))
+}
+
+/// Whether `path`, which belongs to `workspace`, was approved with content
+/// `digest`.
+fn is_digest_trusted(
+    config_home: &Path,
+    path: &Path,
+    workspace: Option<&Path>,
+    digest: &str,
+) -> bool {
     let Some(key) = trust_key(path) else {
         return false;
     };
     // The trust store must not live inside the workspace it vouches for, or
     // the workspace could vouch for itself.
-    if let (Ok(home), Some(workspace)) = (config_home.canonicalize(), workspace_of(Path::new(&key)))
-    {
+    if let (Ok(home), Some(workspace)) = (config_home.canonicalize(), workspace) {
         if home.starts_with(workspace) {
             return false;
         }
     }
     read_trust_store(config_home)
         .get(&key)
-        .is_some_and(|digest| *digest == config_digest(object))
+        .is_some_and(|trusted| trusted == digest)
+}
+
+/// A skill file (`SKILL.md` or a command's `.md`) that came with a project,
+/// as it was read. Its inline shell commands run only once the user approved
+/// this content; the approvals are kept with those of the config files.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectSkillFile<'a> {
+    pub path: &'a Path,
+    /// The folder whose `.ene`, `.claude`, … holds the skill.
+    pub workspace: Option<&'a Path>,
+    pub contents: &'a str,
+}
+
+impl ProjectSkillFile<'_> {
+    fn digest(&self) -> String {
+        hex(&Sha256::digest(self.contents.as_bytes()))
+    }
+
+    /// Whether the user approved this exact content.
+    #[must_use]
+    pub fn is_trusted(&self, config_home: &Path) -> bool {
+        let workspace = self.workspace.and_then(|path| path.canonicalize().ok());
+        is_digest_trusted(config_home, self.path, workspace.as_deref(), &self.digest())
+    }
+
+    /// Whether the user saw this exact content and left it untrusted.
+    #[must_use]
+    pub fn is_ignored(&self, config_home: &Path) -> bool {
+        is_digest_ignored(config_home, self.path, &self.digest())
+    }
+
+    /// Records the user's approval. Only for an explicit user action, never
+    /// a tool the model can call.
+    ///
+    /// # Errors
+    /// When the file is gone or the trust store cannot be written.
+    pub fn trust(&self, config_home: &Path) -> std::io::Result<()> {
+        trust(config_home, self.path, &self.digest())
+    }
+
+    /// Records that the user leaves this content untrusted, so ene does not
+    /// ask about it again.
+    ///
+    /// # Errors
+    /// As for [`Self::trust`].
+    pub fn keep_ignoring(&self, config_home: &Path) -> std::io::Result<()> {
+        ignore(config_home, self.path, &self.digest())
+    }
 }
 
 /// Store value for a file the user chose to leave untrusted: no digest
@@ -112,10 +179,14 @@ pub(crate) fn is_ignored(
     path: &Path,
     object: &BTreeMap<String, JsonValue>,
 ) -> bool {
+    is_digest_ignored(config_home, path, &config_digest(object))
+}
+
+fn is_digest_ignored(config_home: &Path, path: &Path, digest: &str) -> bool {
     trust_key(path).is_some_and(|key| {
         read_trust_store(config_home)
             .get(&key)
-            .is_some_and(|mark| *mark == ignored_mark(&config_digest(object)))
+            .is_some_and(|mark| *mark == ignored_mark(digest))
     })
 }
 

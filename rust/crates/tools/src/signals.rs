@@ -81,12 +81,7 @@ fn from<T: for<'de> Deserialize<'de>>(input: Value) -> Result<T, String> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
+    let output = runtime::git_command(root, args).output().ok()?;
     output
         .status
         .success()

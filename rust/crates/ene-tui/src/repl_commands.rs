@@ -745,15 +745,15 @@ pub(crate) fn stop_task(id: &str) -> Result<String, String> {
 /// to files under its own folder (the root one to all), as Claude Code's
 /// `/code-review` reads them.
 fn review_guides() -> String {
-    let Ok(output) = std::process::Command::new("git")
-        .args(["ls-files", "--full-name", "--", "REVIEW.md", "*/REVIEW.md"])
-        .output()
-    else {
+    let Ok(output) = runtime::git_command(
+        std::path::Path::new("."),
+        &["ls-files", "--full-name", "--", "REVIEW.md", "*/REVIEW.md"],
+    )
+    .output() else {
         return String::new();
     };
-    let Ok(root) = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
+    let Ok(root) =
+        runtime::git_command(std::path::Path::new("."), &["rev-parse", "--show-toplevel"]).output()
     else {
         return String::new();
     };

@@ -147,9 +147,7 @@ pub(crate) fn build_boot_preflight_snapshot(
 }
 
 pub(crate) fn run_git_bool(cwd: &Path, args: &[&str]) -> bool {
-    Command::new("git")
-        .args(args)
-        .current_dir(cwd)
+    runtime::git_command(cwd, args)
         .output()
         .is_ok_and(|output| output.status.success())
 }
@@ -218,11 +216,7 @@ pub(crate) fn resolve_git_branch_for(cwd: &Path) -> Option<String> {
 }
 
 pub(crate) fn run_git_capture_in(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
+    let output = runtime::git_command(cwd, args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -230,10 +224,7 @@ pub(crate) fn run_git_capture_in(cwd: &Path, args: &[&str]) -> Option<String> {
 }
 
 pub(crate) fn find_git_root_in(cwd: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let output = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(cwd)
-        .output()?;
+    let output = runtime::git_command(cwd, &["rev-parse", "--show-toplevel"]).output()?;
     if !output.status.success() {
         return Err("not a git repository".into());
     }

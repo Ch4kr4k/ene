@@ -382,9 +382,7 @@ impl LiveCli {
 /// Repositories are listed once, by their top-level directory.
 pub(crate) fn diff_roots(cwd: &Path, added: &[PathBuf]) -> Vec<(String, PathBuf)> {
     fn toplevel(dir: &Path) -> Option<PathBuf> {
-        let output = std::process::Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(dir)
+        let output = runtime::git_command(dir, &["rev-parse", "--show-toplevel"])
             .output()
             .ok()
             .filter(|output| output.status.success())?;

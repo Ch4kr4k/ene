@@ -1,13 +1,65 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+const NO_HOME: &str = "no home folder: HOME is not set and the user database has none for this \
+     user. Set HOME, or ENE_CONFIG_HOME to the folder for ene's settings";
+
+/// Returns the default per-user config directory used by the runtime:
+/// `$ENE_CONFIG_HOME`, else `.ene` in the home folder.
+///
+/// Never a folder relative to the working directory: the config there is the
+/// project's, and would count as the user's own. Without a home folder the
+/// process ends with an error.
 #[must_use]
-/// Returns the default per-user config directory used by the runtime.
 pub fn default_config_home() -> PathBuf {
+    if let Some(home) = config_home_override() {
+        return home;
+    }
+    let Some(home) = user_home() else {
+        eprintln!("ene: {NO_HOME}");
+        std::process::exit(1);
+    };
+    home.join(".ene")
+}
+
+/// `$ENE_CONFIG_HOME`; an empty one counts as not set.
+fn config_home_override() -> Option<PathBuf> {
     std::env::var_os("ENE_CONFIG_HOME")
+        .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ene")))
-        .unwrap_or_else(|| PathBuf::from(".ene"))
+}
+
+/// The user's home folder: `$HOME`, else the one in the user database
+/// (`/etc/passwd`), as containers, cron and systemd may not set `HOME`.
+/// Always an absolute path.
+#[must_use]
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        // Asks the user database when `HOME` is not set.
+        .or_else(std::env::home_dir)
+        .filter(|home| home.is_absolute())
+}
+
+/// Sets `HOME` when it is missing or not an absolute path, so that all of
+/// ene and the programs it starts agree on the home folder. Call it first
+/// thing, before any thread starts.
+///
+/// # Errors
+/// When there is no home folder and `ENE_CONFIG_HOME` does not say where
+/// ene's settings are either.
+pub fn ensure_home() -> Result<(), String> {
+    if std::env::var_os("HOME").is_some_and(|home| Path::new(&home).is_absolute()) {
+        return Ok(());
+    }
+    std::env::remove_var("HOME");
+    match user_home() {
+        Some(home) => std::env::set_var("HOME", home),
+        None if config_home_override().is_some() => {}
+        None => return Err(NO_HOME.to_string()),
+    }
+    Ok(())
 }
 
 /// Lets only its owner into `~/.ene`: sessions, history and cookies are in
@@ -240,5 +292,41 @@ mod tests {
         fs::write(&path, r#"{"theme": "dark" "model": "m"}"#).unwrap();
         let error = settings_to_change(&path).unwrap_err().to_string();
         assert!(error.contains("was not changed"), "{error}");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn config_home_is_never_relative_to_the_project() {
+        let _lock = crate::test_env_lock();
+        let names = ["HOME", "ENE_CONFIG_HOME"];
+        let previous = names.map(std::env::var_os);
+        std::env::remove_var("HOME");
+        std::env::remove_var("ENE_CONFIG_HOME");
+        let from_database = user_home();
+        if let Some(home) = &from_database {
+            assert_eq!(default_config_home(), home.join(".ene"));
+            // An empty setting is no setting.
+            std::env::set_var("ENE_CONFIG_HOME", "");
+            assert!(default_config_home().is_absolute());
+            std::env::remove_var("ENE_CONFIG_HOME");
+            for broken in ["", "relative"] {
+                std::env::set_var("HOME", broken);
+                assert_eq!(ensure_home(), Ok(()));
+                assert_eq!(std::env::var_os("HOME"), Some(home.into()));
+            }
+        }
+        std::env::set_var("HOME", "/somewhere");
+        assert_eq!(default_config_home(), Path::new("/somewhere/.ene"));
+        for (name, value) in names.iter().zip(previous) {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert!(from_database.is_none_or(|home| home.is_absolute()));
     }
 }

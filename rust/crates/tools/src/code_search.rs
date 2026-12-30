@@ -184,11 +184,7 @@ pub(crate) fn split_identifier(word: &str) -> Vec<String> {
 /// Files to search: git's view (tracked and untracked, minus ignored) in a
 /// repository, otherwise a walk that skips build and dependency folders.
 pub(crate) fn list_files(root: &Path) -> Vec<String> {
-    let git = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
-        .output();
+    let git = runtime::git_command(root, &["ls-files", "-co", "--exclude-standard", "-z"]).output();
     if let Ok(output) = git {
         if output.status.success() {
             return String::from_utf8_lossy(&output.stdout)
@@ -244,10 +240,7 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) {
 }
 
 fn index_path(root: &Path) -> PathBuf {
-    let home = std::env::var_os("ENE_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ene")))
-        .unwrap_or_else(|| PathBuf::from(".ene"));
+    let home = runtime::default_config_home();
     // FNV-1a of the root path names the cache file.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in root.to_string_lossy().bytes() {

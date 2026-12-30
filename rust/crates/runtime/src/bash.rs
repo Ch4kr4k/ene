@@ -479,8 +479,7 @@ fn detect_and_emit_ship_prepared(command: &str) {
 }
 
 fn get_current_branch() -> Option<String> {
-    let output = Command::new("git")
-        .args(["branch", "--show-current"])
+    let output = crate::git_command(std::path::Path::new("."), &["branch", "--show-current"])
         .output()
         .ok()?;
     if output.status.success() {
@@ -491,8 +490,7 @@ fn get_current_branch() -> Option<String> {
 }
 
 fn get_head_commit() -> Option<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
+    let output = crate::git_command(std::path::Path::new("."), &["rev-parse", "--short", "HEAD"])
         .output()
         .ok()?;
     if output.status.success() {
@@ -503,8 +501,7 @@ fn get_head_commit() -> Option<String> {
 }
 
 fn get_git_actor() -> Option<String> {
-    let name = Command::new("git")
-        .args(["config", "user.name"])
+    let name = crate::git_command(std::path::Path::new("."), &["config", "user.name"])
         .output()
         .ok()
         .filter(|o| o.status.success())

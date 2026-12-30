@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -636,23 +636,23 @@ impl GitSnapshots {
         stdin: Stdio,
         input: Option<&str>,
     ) -> GitOutput {
-        let mut command = Command::new("git");
-        command.current_dir(&self.work_tree);
+        let git_dir = format!("--git-dir={}", self.git_dir.display());
+        let work_tree = format!("--work-tree={}", self.work_tree.display());
+        let mut all = Vec::new();
         if use_repo {
-            command.arg(format!("--git-dir={}", self.git_dir.display()));
-            command.arg(format!("--work-tree={}", self.work_tree.display()));
+            all.extend([git_dir.as_str(), work_tree.as_str()]);
             for config in [
                 "core.autocrlf=false",
                 "core.quotepath=false",
-                "core.fsmonitor=false",
                 "commit.gpgsign=false",
                 "maintenance.auto=false",
             ] {
-                command.args(["-c", config]);
+                all.extend(["-c", config]);
             }
         }
+        all.extend(args);
+        let mut command = crate::git_command(&self.work_tree, &all);
         command
-            .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
@@ -909,6 +909,7 @@ impl CheckpointStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn git_available() -> bool {
         Command::new("git")

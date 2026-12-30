@@ -2046,6 +2046,21 @@ again at any time. Elsewhere (`-p`, pipes) ene prints a warning instead. Trust i
 needs a new approval. Edits you make through ene (`/permissions`, `/config`,
 `/auto-mode-setup`, `/init`) keep a file trusted when it was trusted before.
 
+A project's skills go through the same approval when they have inline
+commands (`` !`command` ``): the skill loads, but its commands do not run until
+you trust the file. ene asks about each when it opens in a terminal, and
+`ene trust` lists them too. Your own skills (`~/.ene/skills`,
+`~/.claude/skills`, …) need no approval.
+
+**A repository's git config runs nothing in ene's own git commands.** ene runs
+git by itself (status for the prompt, the diff panel, `/diff`, checkpoints,
+worktrees). In those, the programs a repository's `.git/config` can name are
+off: `core.fsmonitor`, hooks, external diff and textconv drivers, filter
+drivers, `gpg.program`, and fetching missing objects in a partial clone.
+Filters in your own `~/.gitconfig`, such as git-lfs, still work. So a worktree
+ene makes does not run the repository's `post-checkout` hook. Git commands
+typed in a shell are not changed.
+
 **Every key.** `~/.ene/settings.json` can list all of them; `null` means
 "not set" (the default applies, and a lower file's value is kept), so a full
 file works as a template.
@@ -2216,7 +2231,8 @@ Staged: !`git diff --cached --stat`
 A command runs only when the skill's `allowed-tools` grants it (`Bash`,
 `Bash(<exact command>)` or `Bash(<prefix>:*)`; chained commands need `Bash`),
 `disableSkillShellExecution` is off and no `PreSkillShellCommand` hook denies
-it. Otherwise the text says why it did not run.
+it. Otherwise the text says why it did not run. A skill
+that came with the project must also be trusted (`ene trust`).
 
 `background: true` in a skill's frontmatter runs it as a background agent
 (the Skill tool's `run_in_background` asks for the same); `background: false`
@@ -2232,6 +2248,7 @@ always keeps it in the conversation.
 | `ENE_SERVER_START`, `ENE_SERVER_STOP`, `ENE_SERVER_HEALTH`, `ENE_SERVER_STOP_ON_EXIT`, `ENE_MANAGE_SERVER` | Override `modelServers` (start/stop a model server with ene; see PROVIDERS.md) |
 | `ENE_SEARXNG_URL` | SearXNG for WebSearch (default `http://127.0.0.1:8888`, `off` skips it) |
 | `ENE_CONFIG_HOME` | Use another directory instead of `~/.ene` |
+| `HOME` | Your home folder. When it is not set (containers, cron, systemd), ene takes the one in the user database (`/etc/passwd`), and stops with an error if there is none |
 | `ENE_SSH_PASSWORD` | A password (or a `@cred:NAME` / `@file:PATH` handle) ene feeds to an `ssh`/`scp`/git-over-ssh prompt non-interactively; set it on the command. See §6, SSH key passphrases |
 | `ENE_SUDO_PASSWORD` | The same, for a `sudo -A` password prompt (kept separate from the ssh one). See §6 |
 | `ENE_BASH_BACKGROUND_SECS` | Seconds without output (default 120) after which a foreground command with no timeout of its own goes on as a background job. `0` turns it off. See §9 |

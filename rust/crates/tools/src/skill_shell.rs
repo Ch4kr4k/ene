@@ -6,10 +6,13 @@
 //! - `disableSkillShellExecution` is not set (a user-level `true` wins);
 //! - the skill's `allowed-tools` frontmatter grants it: `Bash`, or a
 //!   `Bash(<command>)` / `Bash(<prefix>:*)` entry that matches;
+//! - the skill is the user's own, or a project's that the user trusted
+//!   ([`crate::skill_trust`]);
 //! - no `PreSkillShellCommand` hook denies it.
 //!
 //! Otherwise the snippet is replaced by a note saying why it did not run.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -26,6 +29,8 @@ pub(crate) type HookCheck<'a> = &'a dyn Fn(&str) -> Option<String>;
 pub(crate) struct ShellGate<'a> {
     pub disabled: bool,
     pub allowed_tools: Vec<String>,
+    /// The skill came with a project and the user has not approved it.
+    pub untrusted: bool,
     pub hook: Option<HookCheck<'a>>,
 }
 
@@ -40,6 +45,12 @@ impl ShellGate<'_> {
             .any(|rule| bash_rule_allows(rule, command))
         {
             return Err("the skill's allowed-tools does not grant it".to_string());
+        }
+        if self.untrusted {
+            return Err(
+                "this skill came with the project and is not trusted; the user can review and approve it with `ene trust` in a terminal"
+                    .to_string(),
+            );
         }
         if let Some(reason) = self.hook.and_then(|hook| hook(command)) {
             return Err(format!("a PreSkillShellCommand hook denied it: {reason}"));
@@ -61,6 +72,15 @@ pub(crate) fn inline_commands(body: &str) -> Vec<String> {
         }
         rest = &after[end + 1..];
     }
+    commands
+}
+
+/// The inline commands of a whole skill file that its own `allowed-tools`
+/// grants.
+pub(crate) fn granted_commands(contents: &str) -> Vec<String> {
+    let rules = allowed_tools(contents);
+    let mut commands = inline_commands(contents);
+    commands.retain(|command| rules.iter().any(|rule| bash_rule_allows(rule, command)));
     commands
 }
 
@@ -238,9 +258,9 @@ pub(crate) fn run_shell(command: &str) -> String {
     output
 }
 
-/// Expands `contents` (a whole SKILL.md) for skill `skill` with the session's
-/// settings and hooks.
-pub(crate) fn expand_skill(skill: &str, contents: &str) -> String {
+/// Expands `contents` (a whole SKILL.md, read from `path`) for skill `skill`
+/// with the session's settings and hooks.
+pub(crate) fn expand_skill(skill: &str, path: &Path, contents: &str) -> String {
     if inline_commands(contents).is_empty() {
         return contents.to_string();
     }
@@ -260,6 +280,7 @@ pub(crate) fn expand_skill(skill: &str, contents: &str) -> String {
     let gate = ShellGate {
         disabled,
         allowed_tools: allowed_tools(contents),
+        untrusted: !crate::skill_trust::may_run_commands(path, contents),
         hook: Some(&hook_check),
     };
     expand(contents, &gate, run_shell)
@@ -273,6 +294,7 @@ mod tests {
         ShellGate {
             disabled: false,
             allowed_tools: tools.iter().map(ToString::to_string).collect(),
+            untrusted: false,
             hook: None,
         }
     }
@@ -333,6 +355,7 @@ mod tests {
         let hooked = ShellGate {
             disabled: false,
             allowed_tools: vec!["Bash".to_string()],
+            untrusted: false,
             hook: Some(&deny),
         };
         assert!(expand("!`ls`", &hooked, |_| String::new()).contains("hook denied it: not here"));

@@ -302,7 +302,7 @@ impl LiveCli {
             }
             "/upgrade" | "/usage-credits" | "/privacy-settings" => open_account_page(name)?,
             "/install-github-app" => {
-                let remote = Command::new("git").args(["remote", "get-url", "origin"]).output()?;
+                let remote = runtime::git_command(Path::new("."), &["remote", "get-url", "origin"]).output()?;
                 let remote = String::from_utf8_lossy(&remote.stdout);
                 if !(remote.starts_with("https://github.com/") || remote.starts_with("git@github.com:") || remote.starts_with("ssh://git@github.com/")) {
                     return Err("/install-github-app requires an origin remote on github.com".into());

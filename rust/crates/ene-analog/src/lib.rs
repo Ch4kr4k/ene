@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io::{self, IsTerminal};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use api::{
@@ -782,9 +782,7 @@ fn tool_calls_for_json(content: &[OutputContentBlock]) -> Vec<Value> {
 }
 
 fn git_gate_is_repo(workspace: &Path) -> Result<(), String> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(workspace)
+    let out = runtime::git_command(workspace, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .map_err(|e| format!("git not available: {e}"))?;
     if !out.status.success() {
@@ -818,10 +816,8 @@ fn read_pipe_capped(r: impl std::io::Read, cap: usize) -> std::io::Result<(Vec<u
 
 fn run_git_capped(workspace: &Path, args: &[String], cap: usize) -> Result<String, String> {
     git_gate_is_repo(workspace)?;
-    let mut child = Command::new("git")
-        .arg("--no-optional-locks")
-        .args(args)
-        .current_dir(workspace)
+    let args = [&["--no-optional-locks".to_string()], args].concat();
+    let mut child = runtime::git_command(workspace, &args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -2280,6 +2276,7 @@ pub fn dispatch_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::sync::{Mutex, OnceLock};
 
     fn mock_env_lock() -> std::sync::MutexGuard<'static, ()> {

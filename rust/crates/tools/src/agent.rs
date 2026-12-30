@@ -1711,8 +1711,7 @@ pub(crate) fn extract_commit_sha(result: &str) -> Option<String> {
 }
 
 pub(crate) fn current_git_branch() -> Option<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+    let output = runtime::git_command(Path::new("."), &["rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()?;
     output

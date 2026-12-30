@@ -853,11 +853,7 @@ pub(crate) fn is_idle_shell_command(command: &str) -> bool {
 }
 
 pub(crate) fn git_worktree_is_dirty(workspace: &Path) -> bool {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(workspace)
-        .args(["status", "--porcelain"])
-        .output();
+    let output = runtime::git_command(workspace, &["status", "--porcelain"]).output();
     output
         .ok()
         .filter(|output| output.status.success())

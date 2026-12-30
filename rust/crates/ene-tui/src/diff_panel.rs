@@ -135,13 +135,8 @@ fn show(files: Vec<FileDiff>) {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["-c", "core.quotepath=off"])
-        .args(args)
-        .output()
-        .ok()?;
+    let args = [&["-c", "core.quotepath=off"], args].concat();
+    let output = runtime::git_command(cwd, &args).output().ok()?;
     output.status.success().then_some(output.stdout)
 }
 

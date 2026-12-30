@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 
 /// A single git commit entry from the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,9 +26,7 @@ impl GitContext {
     #[must_use]
     pub fn detect(cwd: &Path) -> Option<Self> {
         // Quick gate: is this a git repo at all?
-        let rev_parse = Command::new("git")
-            .args(["rev-parse", "--is-inside-work-tree"])
-            .current_dir(cwd)
+        let rev_parse = crate::git_command(cwd, &["rev-parse", "--is-inside-work-tree"])
             .output()
             .ok()?;
         if !rev_parse.status.success() {
@@ -79,9 +76,7 @@ impl GitContext {
 }
 
 fn read_branch(cwd: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
+    let output = crate::git_command(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()?;
     if !output.status.success() {
@@ -97,18 +92,19 @@ fn read_branch(cwd: &Path) -> Option<String> {
 }
 
 fn read_recent_commits(cwd: &Path) -> Vec<GitCommitEntry> {
-    let output = Command::new("git")
-        .args([
+    let output = crate::git_command(
+        cwd,
+        &[
             "--no-optional-locks",
             "log",
             "--oneline",
             "-n",
             &MAX_RECENT_COMMITS.to_string(),
             "--no-decorate",
-        ])
-        .current_dir(cwd)
-        .output()
-        .ok();
+        ],
+    )
+    .output()
+    .ok();
     let Some(output) = output else {
         return Vec::new();
     };
@@ -133,11 +129,12 @@ fn read_recent_commits(cwd: &Path) -> Vec<GitCommitEntry> {
 }
 
 fn read_staged_files(cwd: &Path) -> Vec<String> {
-    let output = Command::new("git")
-        .args(["--no-optional-locks", "diff", "--cached", "--name-only"])
-        .current_dir(cwd)
-        .output()
-        .ok();
+    let output = crate::git_command(
+        cwd,
+        &["--no-optional-locks", "diff", "--cached", "--name-only"],
+    )
+    .output()
+    .ok();
     let Some(output) = output else {
         return Vec::new();
     };

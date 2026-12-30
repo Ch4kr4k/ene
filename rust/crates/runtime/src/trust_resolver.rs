@@ -442,11 +442,7 @@ fn extract_repo_name(cwd: &str) -> Option<String> {
     // classify synthetic/nonexistent paths as an unrelated parent repo (for
     // example `/tmp/.git`), which makes trust events point at the wrong repo.
     if path.is_dir() {
-        if let Ok(output) = std::process::Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(path)
-            .output()
-        {
+        if let Ok(output) = crate::git_command(path, &["rev-parse", "--show-toplevel"]).output() {
             if output.status.success() {
                 let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 if !root.is_empty() {

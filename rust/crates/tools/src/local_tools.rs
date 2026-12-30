@@ -832,10 +832,7 @@ pub(crate) mod worktree {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let output = runtime::git_command(dir, args)
         .output()
         .map_err(|error| error.to_string())?;
     if output.status.success() {

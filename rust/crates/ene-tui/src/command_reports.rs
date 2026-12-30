@@ -461,7 +461,8 @@ pub(crate) fn init_claude_md() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 /// `ene trust`: shows each project config file in the current directory
-/// whose settings are being ignored, and records the user's approval of that
+/// whose settings are being ignored, and each project skill whose inline
+/// commands do not run, and records the user's approval of that
 /// exact content. Asks on a terminal only, so a command the model runs
 /// (`echo y | ene trust`) cannot approve anything; inside the sandbox the
 /// trust store is hidden as well.
@@ -469,9 +470,10 @@ pub(crate) fn run_trust() -> Result<(), Box<dyn std::error::Error>> {
     let cwd = env::current_dir()?;
     let loader = ConfigLoader::default_for(&cwd);
     let files = loader.untrusted_files();
-    if files.is_empty() {
+    let skills = tools::untrusted_project_skills(&cwd);
+    if files.is_empty() && skills.is_empty() {
         println!(
-            "Nothing to trust: every config file in {} already applies.",
+            "Nothing to trust: every config file and skill in {} already applies.",
             cwd.display()
         );
         return Ok(());
@@ -484,18 +486,46 @@ pub(crate) fn run_trust() -> Result<(), Box<dyn std::error::Error>> {
     }
     for file in files {
         show_untrusted_file(&file);
-        print!("Trust this exact content? Hooks, MCP servers and sandbox or permission settings in it apply on this machine. [y/N] ");
-        io::stdout().flush()?;
-        let mut answer = String::new();
-        io::stdin().read_line(&mut answer)?;
-        if matches!(answer.trim(), "y" | "Y" | "yes") {
+        if confirm_trust(
+            "Hooks, MCP servers and sandbox or permission settings in it apply on this machine.",
+        )? {
             loader.trust(&file)?;
-            println!("Trusted. Any later change to the file needs a new approval.\n");
-        } else {
-            println!("Left untrusted.\n");
+        }
+    }
+    for skill in skills {
+        show_untrusted_skill(&skill);
+        if confirm_trust("The commands run on this machine whenever the model loads the skill.")? {
+            skill.trust()?;
         }
     }
     Ok(())
+}
+
+fn confirm_trust(effect: &str) -> io::Result<bool> {
+    print!("Trust this exact content? {effect} [y/N] ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let trusted = matches!(answer.trim(), "y" | "Y" | "yes");
+    println!(
+        "{}\n",
+        if trusted {
+            "Trusted. Any later change to the file needs a new approval."
+        } else {
+            "Left untrusted."
+        }
+    );
+    Ok(trusted)
+}
+
+fn show_untrusted_skill(skill: &tools::UntrustedSkill) {
+    println!("── {} ──", printable(&skill.path.display().to_string()));
+    println!("{}", printable(skill.contents.trim_end()));
+    println!("──");
+    println!("Commands not run until trusted:");
+    for command in &skill.commands {
+        println!("  {}", printable(command));
+    }
 }
 
 fn show_untrusted_file(file: &runtime::UntrustedConfigFile) {
@@ -523,11 +553,13 @@ fn printable(text: &str) -> String {
 }
 
 /// When ene opens in a terminal: asks about each project config file that is
-/// being ignored, once per content. Returns whether one was trusted, so its
+/// being ignored and each project skill with inline commands, once per
+/// content. Returns whether a config file was trusted, so its
 /// settings have to be read again. Like `ene trust`, nothing the model runs
 /// can answer it.
 pub(crate) fn ask_about_untrusted_files() -> Result<bool, Box<dyn std::error::Error>> {
-    let loader = ConfigLoader::default_for(env::current_dir()?);
+    let cwd = env::current_dir()?;
+    let loader = ConfigLoader::default_for(&cwd);
     let mut trusted = false;
     for file in loader.untrusted_files() {
         if file.ignored {
@@ -555,6 +587,28 @@ pub(crate) fn ask_about_untrusted_files() -> Result<bool, Box<dyn std::error::Er
             }
             ask::Pick::Index(_) => loader.keep_ignoring(&file)?,
             // Not now: asks again next time.
+            _ => {}
+        }
+    }
+    for skill in tools::untrusted_project_skills(&cwd) {
+        if skill.ignored {
+            continue;
+        }
+        println!("This project has a skill that runs commands when it loads:\n");
+        show_untrusted_skill(&skill);
+        let options = [
+            (
+                "Do not run them".to_string(),
+                Some("the skill still loads; do not ask again unless it changes".to_string()),
+            ),
+            (
+                "Let them run".to_string(),
+                Some("only if you know who wrote this: they run on this machine".to_string()),
+            ),
+        ];
+        match ask::pick("Let this skill run its commands?", &options, 0, false)? {
+            ask::Pick::Index(1) => skill.trust()?,
+            ask::Pick::Index(_) => skill.keep_ignoring()?,
             _ => {}
         }
     }
@@ -634,9 +688,7 @@ pub(crate) fn render_diff_report_for(cwd: &Path) -> Result<String, Box<dyn std::
     // Verify we are inside a git repository before calling `git diff`.
     // Running `git diff --cached` outside a git tree produces a misleading
     // "unknown option `cached`" error because git falls back to --no-index mode.
-    let in_git_repo = std::process::Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(cwd)
+    let in_git_repo = runtime::git_command(cwd, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .is_ok_and(|o| o.status.success());
     if !in_git_repo {
@@ -668,9 +720,7 @@ pub(crate) fn render_diff_report_for(cwd: &Path) -> Result<String, Box<dyn std::
 pub(crate) fn render_diff_json_for(
     cwd: &Path,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let in_git_repo = std::process::Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(cwd)
+    let in_git_repo = runtime::git_command(cwd, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .is_ok_and(|o| o.status.success());
     if !in_git_repo {
@@ -720,9 +770,7 @@ pub(crate) fn render_diff_summary_for(
     cwd: &Path,
     mode: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let in_git_repo = std::process::Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(cwd)
+    let in_git_repo = runtime::git_command(cwd, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .is_ok_and(|o| o.status.success());
     if !in_git_repo {
@@ -731,9 +779,7 @@ pub(crate) fn render_diff_summary_for(
             cwd.display()
         ));
     }
-    let has_head = std::process::Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .current_dir(cwd)
+    let has_head = runtime::git_command(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .output()
         .is_ok_and(|o| o.status.success());
     // Before the first commit only the index has anything to compare.
@@ -767,10 +813,7 @@ pub(crate) fn run_git_diff_command_in(
     cwd: &Path,
     args: &[&str],
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()?;
+    let output = runtime::git_command(cwd, args).output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!("git {} failed: {stderr}", args.join(" ")).into());
@@ -971,10 +1014,7 @@ pub(crate) fn format_issue_report(context: Option<&str>) -> String {
 }
 
 pub(crate) fn git_output(args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(env::current_dir()?)
-        .output()?;
+    let output = runtime::git_command(&env::current_dir()?, args).output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!("git {} failed: {stderr}", args.join(" ")).into());
@@ -983,10 +1023,7 @@ pub(crate) fn git_output(args: &[&str]) -> Result<String, Box<dyn std::error::Er
 }
 
 pub(crate) fn git_status_ok(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(env::current_dir()?)
-        .output()?;
+    let output = runtime::git_command(&env::current_dir()?, args).output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!("git {} failed: {stderr}", args.join(" ")).into());
