@@ -11,6 +11,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - From `rust/`: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
   - The workspace is clean under `-D warnings` (since 2026-11-03); keep it that way. CI runs the same command (since 2026-12-12) and fails on any warning.
   - The Rust version is pinned in `rust-toolchain.toml` (1.100.1); the workflows pin the same one. Bump both together and fix what the new clippy finds.
+  - `.github/workflows/audit.yml` runs `cargo audit` weekly and when dependencies change; advisories that cannot affect ene are listed, with the reason, in `rust/.cargo/audit.toml`.
+  - Workflow actions are pinned to commit SHAs (a tag can move); keep the version in the comment beside each.
   - CI's test job installs `bubblewrap` and `ripgrep`: tests run shell commands in ene's sandbox.
   - Unit tests of `ene-tui/src/lib.rs` and `tools/src/lib.rs` live in the sibling `tests.rs` (`mod tests;`).
   - Faster loops: `cargo test -p <crate>`, e.g. `cargo test -p ene-tui --lib` for REPL/editor tests.

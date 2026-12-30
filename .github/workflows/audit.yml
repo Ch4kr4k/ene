@@ -1,0 +1,48 @@
+name: Dependency audit
+
+# Fails on a known vulnerability in Cargo.lock. Unmaintained and unsound
+# crates are listed only. Weekly as well, since advisories appear for
+# dependencies that did not change.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/audit.yml
+      - rust/Cargo.lock
+      - rust/**/Cargo.toml
+      - rust/.cargo/audit.toml
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/audit.yml
+      - rust/Cargo.lock
+      - rust/**/Cargo.toml
+      - rust/.cargo/audit.toml
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-31
+        with:
+          toolchain: 1.100.1  # as in rust-toolchain.toml
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: Check Cargo.lock against the RustSec database
+        run: cargo audit
