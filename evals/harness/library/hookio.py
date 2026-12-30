@@ -19,5 +19,10 @@ def deny(reason):
     answer(decision="deny", reason=reason)
 
 
+def hold(reason):
+    """pre_stop: the turn goes on, twice at most."""
+    answer(decision="hold", reason=reason)
+
+
 def rewrite(tool_input):
     answer(decision="rewrite", input=tool_input)

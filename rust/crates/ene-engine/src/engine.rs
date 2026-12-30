@@ -215,6 +215,9 @@ pub struct TurnControl {
     /// would hold them), so the caller can keep them safe while the turn
     /// runs: otherwise a long turn that is killed loses every step.
     pub checkpoint: Option<Box<dyn FnMut(Vec<ConversationMessage>)>>,
+    /// A hook sent the model back at the end of its turn: the same turn
+    /// goes on, so the harness's `init_context` is not run again.
+    pub goes_on: bool,
 }
 
 /// What one turn did.
@@ -474,11 +477,10 @@ impl Engine {
             .collect();
         // The harness's context goes with the prompt, like an attachment:
         // seen by this turn, not kept in the session.
-        if let Some(harness) = self
-            .config
-            .harness
-            .clone()
-            .filter(|harness| harness.has(crate::harness::Stage::InitContext))
+        if let Some(harness) =
+            self.config.harness.clone().filter(|harness| {
+                !control.goes_on && harness.has(crate::harness::Stage::InitContext)
+            })
         {
             let asked = prompt.clone();
             if let Ok(Some(context)) =

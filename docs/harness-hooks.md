@@ -1,6 +1,6 @@
 # Harness hooks
 
-ene's turn has four points where a *harness*, rather than the model, can
+ene's turn has five points where a *harness*, rather than the model, can
 steer it. Each is an optional executable in one directory, so a candidate
 harness is just a directory: an optimizer (or you) can write one, run the
 task suite with it (`scripts/run-evals.py --harness DIR`), and keep it only
@@ -22,7 +22,7 @@ build one from are in `evals/harness/library/`.
 
 Sub-agents (`Agent`) run with the same harness.
 
-## The four stages
+## The five stages
 
 Each hook gets one JSON object on stdin, with `stage` and `cwd` plus the
 fields below, and prints one JSON object (or nothing, meaning "no opinion").
@@ -33,6 +33,7 @@ fields below, and prints one JSON object (or nothing, meaning "no opinion").
 | `hint` | before every model request (sub-agents and child threads too) | `thread`, `request` (number in the turn), `last_calls` (`[{name, input}]`), `last_results` (`[{output, is_error}]`) | `{"hint": text}`: added to that request as `[harness hint]` |
 | `check_action` | before each tool call is authorized | `thread`, `tool`, `input` | `{"decision": "allow"}`, `{"decision": "deny", "reason": text}`, or `{"decision": "rewrite", "input": {...}}` |
 | `recover` | after each tool call returns | `thread`, `tool`, `input`, `output` (first 16k chars), `is_error` | `{"note": text}`: appended to the result as `[harness] text` |
+| `pre_stop` | when the model is done with the turn (not in sub-agents) | `last_message` (first 16k chars), `holds` (0 or 1: how often this turn was held) | `{"decision": "hold", "reason": text}`: the model goes on, with the reason as its instruction |
 
 Context and hints reach the model for that turn or request only; they are
 not saved in the session, so a harness can't grow the conversation. Texts
@@ -44,6 +45,11 @@ input they change is not shown to `check_action` a second time. It is then
 authorized like any other (permission mode, approvals), so a harness can't
 widen what ene may do. A denied call reaches the model as an error result
 ("the harness refused this call: …").
+
+`pre_stop` can hold a turn twice; after that ene does not ask it again. It has
+its say after your own `Stop` hooks, in the same rounds (8 at most, theirs
+included). A held turn is still the same turn: `init_context` does not run
+again. A `hold` without a reason is ignored.
 
 ## Running untrusted harnesses
 
@@ -83,4 +89,5 @@ The results file records the harness and, per run, how often each hook ran
 (`ToolHost::run`: `check_action` after PreToolUse hooks and before the
 permission check, `recover` after PostToolUse hooks and the turn guards);
 `provider.rs` (`EnePrompt::invoke_model`: `hint`); `engine.rs`
-(`init_context`, added to the turn like an attachment).
+(`init_context`, added to the turn like an attachment);
+`ene-session/src/session_hooks.rs` (`Chat::stop_hook`: `pre_stop`).

@@ -518,10 +518,11 @@ instead of ending the turn silently.
 
 **Harness hooks** (`ene_engine::harness`, `docs/harness-hooks.md`): when
 `ENE_HARNESS_DIR` (or the user setting `harnessDir`) names a directory, its
-executables run at four points of every engine turn: `init_context` (engine,
+executables run at five points of a turn: `init_context` (engine,
 added like an attachment), `hint` (`EnePrompt::invoke_model`, added to the
 one request), `check_action` and `recover` (`ToolHost::run`, around the
-permission check and after the turn guards). JSON in and out; a failing
+permission check and after the turn guards), `pre_stop` (`Chat::stop_hook`, after
+the user's `Stop` hooks, two holds a turn at most). JSON in and out; a failing
 hook is skipped. `EngineConfig`'s constructors pick the harness up, so
 sub-agents use it too.
 

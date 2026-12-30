@@ -240,7 +240,7 @@ has no holdout. The best validation score wins (`tree.json`).
 | `harnessflow` | 1 an attempt | suite x repeat, and again each attempt |
 
 Differences from the papers: they edit whole agent code bases, here a harness
-is what ene's four hooks can do. New tools, loop runners and environment
+is what ene's five hooks can do. New tools, loop runners and environment
 settings are out of reach except through hooks. The papers used 65 to 100
 validation tasks; with the few here scores are coarse, so use `--repeat 3` or
 more and trust `final_check` over the search's own score. AutoSaddler skips a

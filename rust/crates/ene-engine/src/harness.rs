@@ -1,9 +1,9 @@
-//! Harness hooks: the four points of a turn where a harness (rather than
+//! Harness hooks: the five points of a turn where a harness (rather than
 //! the model) can steer it, as executables an optimizer can swap without
 //! rebuilding ene (see `docs/harness-hooks.md`).
 //!
 //! A harness is a directory, named by `ENE_HARNESS_DIR` (or the user
-//! setting `harnessDir`), holding any of four executables:
+//! setting `harnessDir`), holding any of five executables:
 //!
 //! | Stage | When | Answer |
 //! |---|---|---|
@@ -11,6 +11,7 @@
 //! | `hint` | before every model request | `{"hint": text}`: added to that request only |
 //! | `check_action` | before a tool call is authorized | `{"decision": "allow" \| "deny" \| "rewrite", "reason": text, "input": {...}}` |
 //! | `recover` | after a tool call returned | `{"note": text}`: appended to the result the model sees |
+//! | `pre_stop` | the model is done with the turn | `{"decision": "hold", "reason": text}`: it goes on, [`MAX_HOLDS`] times a turn at most |
 //!
 //! Each gets one JSON object on stdin (`stage` plus the stage's fields) and
 //! prints one JSON object (or nothing) on stdout. A hook that fails, times
@@ -34,13 +35,17 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest text a hook may add (context, hint, note); more is cut.
 const MAX_HOOK_TEXT: usize = 8_000;
 
-/// One of the four lifecycle stages.
+/// How often `pre_stop` may hold one turn, whatever it answers.
+pub const MAX_HOLDS: usize = 2;
+
+/// One of the five lifecycle stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     InitContext,
     Hint,
     CheckAction,
     Recover,
+    PreStop,
 }
 
 impl Stage {
@@ -51,6 +56,7 @@ impl Stage {
             Self::Hint => "hint",
             Self::CheckAction => "check_action",
             Self::Recover => "recover",
+            Self::PreStop => "pre_stop",
         }
     }
 }
@@ -178,6 +184,28 @@ impl Harness {
             }),
         )?;
         text_field(&answer, "note")
+    }
+
+    /// Why the turn may not end yet. `last_message` is the model's answer,
+    /// `holds` how often this turn was held before; from [`MAX_HOLDS`] on
+    /// the hook is not asked.
+    #[must_use]
+    pub fn pre_stop(&self, last_message: &str, holds: usize) -> Option<String> {
+        if holds >= MAX_HOLDS {
+            return None;
+        }
+        let answer = self.call(
+            Stage::PreStop,
+            json!({ "last_message": head(last_message, 16_000), "holds": holds }),
+        )?;
+        if answer.get("decision").and_then(Value::as_str) != Some("hold") {
+            return None;
+        }
+        let reason = text_field(&answer, "reason");
+        if reason.is_none() {
+            self.warn(Stage::PreStop, "`hold` without a `reason`");
+        }
+        reason
     }
 
     /// Runs `stage`'s hook with `fields` (plus `stage` and `cwd`); its JSON
@@ -425,6 +453,36 @@ esac"#,
             harness.check_action("t", "bash", &json!({"command": "ls"})),
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn pre_stop_holds_with_a_reason_and_twice_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let harness = harness(dir.path());
+        assert_eq!(harness.pre_stop("done", 0), None, "no hook");
+        hook(
+            dir.path(),
+            "pre_stop",
+            r#"echo '{"decision":"hold","reason":"run the tests"}'"#,
+        );
+        for holds in 0..MAX_HOLDS {
+            assert_eq!(
+                harness.pre_stop("done", holds).as_deref(),
+                Some("run the tests")
+            );
+        }
+        assert_eq!(harness.pre_stop("done", MAX_HOLDS), None);
+        let log = std::fs::read_to_string(dir.path().join("log.jsonl")).unwrap();
+        assert_eq!(log.lines().count(), MAX_HOLDS, "not asked again");
+        for answer in [
+            r#"{"decision":"hold"}"#,
+            r#"{"decision":"hold","reason":" "}"#,
+            r#"{"decision":"allow","reason":"x"}"#,
+            r#"{"reason":"x"}"#,
+        ] {
+            hook(dir.path(), "pre_stop", &format!("echo '{answer}'"));
+            assert_eq!(harness.pre_stop("done", 0), None, "{answer}");
+        }
     }
 
     #[test]

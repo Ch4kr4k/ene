@@ -426,6 +426,24 @@ class LibraryTest(unittest.TestCase):
         self.assertIn('not installed', self.call('recover', **event)['note'])
         self.assertEqual(self.call('recover', **{**event, 'output': 'fine', 'is_error': False}), {})
 
+    def test_the_readmes_pre_stop_asks_for_a_retest_after_a_change(self) -> None:
+        bodies = re.findall(r'```python\n#!.*?\n(.*?)```', (LIBRARY / 'README.md').read_text(), re.S)
+        self.hook('recover', bodies[0])
+        self.hook('pre_stop', bodies[1])
+        done = {'last_message': 'done', 'holds': 0}
+        edit = {'tool': 'edit_file', 'input': {'path': 'a.py'}, 'output': 'ok', 'is_error': False}
+        test = {'tool': 'bash', 'input': {'command': 'python3 -m unittest'}, 'output': 'OK', 'is_error': False}
+        self.assertEqual(self.call('pre_stop', **done), {})
+        self.call('recover', **edit)
+        answer = self.call('pre_stop', **done)
+        self.assertEqual(answer['decision'], 'hold')
+        self.assertIn('a.py', answer['reason'])
+        self.assertEqual(self.call('pre_stop', **{**done, 'holds': 1}), {}, 'asked once')
+        self.call('recover', **{**test, 'is_error': True})
+        self.assertEqual(self.call('pre_stop', **done)['decision'], 'hold', 'a failed run is no test')
+        self.call('recover', **test)
+        self.assertEqual(self.call('pre_stop', **done), {})
+
     def test_state_is_shared_between_hooks_and_reset_each_turn(self) -> None:
         self.hook('init_context', '''
 from context import file_map, render

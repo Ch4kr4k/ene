@@ -40,6 +40,25 @@ if event.get("is_error"):
     answer(note=advise(event.get("output", ""), attempt["failed"])[1])
 ```
 
+With that `recover` hook, a `pre_stop` hook that asks for a new test run when
+files changed since the last one (add `fresh=True` in `init_context`):
+
+```python
+#!/usr/bin/env python3
+from evidence import unchecked_text
+from hookio import hold, read_event
+from state import turn_state
+
+event = read_event()
+with turn_state(event) as state:
+    changed = unchecked_text(state)
+if changed and not event["holds"]:
+    hold(f"{changed} Run the tests that cover it, and fix what fails.")
+```
+
+- `pre_stop` can hold a turn twice; the third time ene does not ask. A held
+  turn is still the same one: `init_context` does not run again, and the state
+  is kept.
 - Start hooks with `#!/usr/bin/env python3`. With `python3 -I` they cannot
   import their neighbours.
 - `init_context` runs once a turn: open the state there with `fresh=True`.

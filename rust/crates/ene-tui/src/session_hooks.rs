@@ -88,7 +88,7 @@ impl LiveCli {
             if self.last_turn_was_stopped() || self.turn_failure.is_some() {
                 break;
             }
-            if self.hooks_for(runtime::HookEvent::Stop).is_none() {
+            if !self.has_stop_hooks() {
                 break;
             }
             let abort = runtime::HookAbortSignal::new();

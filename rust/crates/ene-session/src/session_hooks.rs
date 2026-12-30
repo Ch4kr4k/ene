@@ -94,6 +94,11 @@ pub fn watch_messages() {
 }
 
 /// The text of the agent's last reply in `session`.
+fn stop_harness() -> Option<Arc<ene_engine::Harness>> {
+    ene_engine::Harness::configured()
+        .filter(|harness| harness.has(ene_engine::harness::Stage::PreStop))
+}
+
 fn last_answer(session: &runtime::Session) -> String {
     session
         .messages
@@ -274,10 +279,47 @@ impl Chat {
         true
     }
 
-    /// Asks the `Stop` hooks whether the finished turn may end: what to send
-    /// the agent when it has to go on. `active`: it already did for a hook.
-    /// `abort` stops the hooks (and lets the turn end).
+    /// Whether anything has a say in the end of a turn.
+    pub fn has_stop_hooks(&self) -> bool {
+        stop_harness().is_some() || self.hooks_for(runtime::HookEvent::Stop).is_some()
+    }
+
+    /// Asks the `Stop` hooks, then the harness's `pre_stop`, whether the
+    /// finished turn may end: what to send the agent when it has to go on.
+    /// `active`: it already did for a hook. `abort` stops the hooks (and
+    /// lets the turn end).
     pub fn stop_hook(
+        &mut self,
+        active: bool,
+        abort: Option<&runtime::HookAbortSignal>,
+    ) -> Option<String> {
+        if !active {
+            self.harness_holds = 0;
+        }
+        let reason = self.user_stop_hook(active, abort).or_else(|| {
+            let aborted = abort.is_some_and(runtime::HookAbortSignal::is_aborted);
+            (!aborted).then(|| self.harness_stop())?
+        });
+        self.goes_on = reason.is_some();
+        reason
+    }
+
+    /// Asks the harness's `pre_stop` hook, which may hold a turn
+    /// [`ene_engine::harness::MAX_HOLDS`] times.
+    fn harness_stop(&mut self) -> Option<String> {
+        let last = last_answer(self.runtime.session());
+        let reason = stop_harness()?.pre_stop(&last, self.harness_holds)?;
+        self.harness_holds += 1;
+        say(&format!(
+            "the harness sends ene back to work: {}",
+            reason.lines().next().unwrap_or_default()
+        ));
+        Some(format!(
+            "<system-reminder>\n[harness] The turn does not end yet:\n{reason}\n\nDo what it asks, then give your whole final answer again. If you cannot, say why.\n</system-reminder>"
+        ))
+    }
+
+    fn user_stop_hook(
         &self,
         active: bool,
         abort: Option<&runtime::HookAbortSignal>,

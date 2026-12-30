@@ -301,6 +301,7 @@ impl Chat {
         input: &str,
         watch: Option<&dyn Fn() -> RunWatcher>,
     ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
+        let goes_on = std::mem::take(&mut self.goes_on);
         self.recover_inflight()?;
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut sent = input.to_string();
@@ -324,6 +325,7 @@ impl Chat {
                     }
                     checkpoint(messages);
                 })),
+                goes_on,
                 ..TurnControl::default()
             };
             let progress = crate::quiet_progress::QuietProgress::start();

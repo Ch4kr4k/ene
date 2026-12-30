@@ -38,8 +38,9 @@ PATCH_TYPES = {
 - argument-modification: check_action rewrites a call's input so that it works.
 - implementation-fix: recover computes something the tool's result leaves out
   (say, a syntax check of the file just edited) and appends it.
-- loop-logic: hint, check_action or recover keep state over the turn and act on
-  it: budget reminders, repeated calls, a check before the work ends.""",
+- loop-logic: hint, check_action, recover or pre_stop keep state over the turn
+  and act on it: budget reminders, repeated calls. pre_stop can hold a turn that
+  ends without a check.""",
     STEERING: """- rule-addition, rule-modification: the working rules init_context sends.
   Prefer to replace or merge rules: every added one weakens the others.
 - tool-description: init_context text on how one tool is meant to be used.
@@ -51,8 +52,8 @@ SESSION_FILES = """HARNESS.md is the hook protocol. ./candidate/ is the harness.
 the history of all candidates (`./evo-dag --help`); their code is in
 ./evo/candidates/, their runs in ./evo/runs/."""
 
-HARNESS_RULES = """Hooks are named init_context, hint, check_action, recover: executables with a
-#! line, Python 3 stdlib or POSIX sh, plus helper files; fast, quiet, printing
+HARNESS_RULES = """Hooks are named init_context, hint, check_action, recover, pre_stop: executables
+with a #! line, Python 3 stdlib or POSIX sh, plus helper files; fast, quiet, printing
 one JSON object or nothing. A harness that names a task, its files or its
 answers is rejected."""
 

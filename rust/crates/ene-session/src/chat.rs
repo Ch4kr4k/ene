@@ -27,6 +27,10 @@ pub struct Chat {
     pub output_style: Option<OutputStyle>,
     /// The model `/advisor` set for the model to consult.
     pub advisor: Option<String>,
+    /// How often the harness's `pre_stop` held the current turn.
+    pub harness_holds: usize,
+    /// The next run goes on with the turn that a hook did not let end.
+    pub goes_on: bool,
 }
 
 impl Chat {
@@ -66,6 +70,8 @@ impl Chat {
             pending_attachments: Vec::new(),
             output_style: saved_output_style(),
             advisor: None,
+            harness_holds: 0,
+            goes_on: false,
         })
     }
 

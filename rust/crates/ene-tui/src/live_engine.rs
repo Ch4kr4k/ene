@@ -26,11 +26,12 @@ impl LiveCli {
         &mut self,
         input: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let goes_on = std::mem::take(&mut self.goes_on);
         self.recover_inflight()?;
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = TurnRecovery::default();
         let mut sent = input.to_string();
-        while let Some(next) = self.run_engine_turn_attempt(&sent, input, &mut recovery)? {
+        while let Some(next) = self.run_engine_turn_attempt(&sent, input, &mut recovery, goes_on)? {
             sent = next;
         }
         Ok(())
@@ -44,6 +45,7 @@ impl LiveCli {
         input: &str,
         request: &str,
         recovery: &mut TurnRecovery,
+        goes_on: bool,
     ) -> Result<Option<String>, Box<dyn std::error::Error>> {
         let mut config = self.engine_config()?;
         config.compact_at = self.compact_at(recovery);
@@ -60,6 +62,7 @@ impl LiveCli {
             // from turn to turn, so a local server's prompt cache holds.
             thread_id: Some(self.session.id.clone()),
             checkpoint: Some(self.inflight_checkpoint()),
+            goes_on,
         };
         let mut spinner = Spinner::new();
         let mut stdout = io::stdout();

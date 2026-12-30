@@ -224,6 +224,9 @@ class OptimizeHarnessTest(unittest.TestCase):
         )
         self.assertIsNone(self.smoke('hint', 'print(json.dumps({"hint": "read errors first"}))\n'))
         self.assertIsNone(self.smoke('recover', 'print("")\n'))
+        for bad in ('{"decision": "hold"}', '{"decision": "hold", "reason": 3}', '{"decision": "deny", "reason": "x"}'):
+            self.assertIn('pre_stop answered', self.smoke('pre_stop', f"print('{bad}')\n"))
+        self.assertIsNone(self.smoke('pre_stop', 'if not event["holds"]: print(json.dumps({"decision": "hold", "reason": "test it"}))\n'))
 
     def test_a_win_must_be_more_than_luck(self) -> None:
         best = self.runs(False, False, False, True, True)

@@ -10,7 +10,7 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      sandboxed workspace) gets the hook protocol, the best harness so far,
      the runs (every call with its output, what the check said) and the
      earlier rounds' candidates, runs and verdicts, and writes a candidate harness.
-  3. The candidate is checked: only the four hook names and small helpers,
+  3. The candidate is checked: only the five hook names and small helpers,
      nothing naming a task or the hidden checks (no overfitting by lookup),
      and every hook answers a sample input with valid JSON in time.
   4. The suite runs with the candidate and, turn about, with the best
@@ -64,7 +64,7 @@ import harness_candidates  # noqa: E402
 import harness_flow  # noqa: E402
 
 SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
-STAGES = ("init_context", "hint", "check_action", "recover")
+STAGES = ("init_context", "hint", "check_action", "recover", "pre_stop")
 MAX_CANDIDATE_BYTES = 200_000
 HOOK_SMOKE_TIMEOUT = 15
 # A candidate that is no better may still be accepted this often per round.
@@ -315,8 +315,8 @@ across them to see what a change really did, and do not write again what
 already failed.
 
 Edit ./candidate/ so that more tasks of this kind succeed: hooks named
-init_context, hint, check_action and/or recover (executables: a #! line,
-Python 3 stdlib or POSIX sh), plus small helper files if you need them.
+init_context, hint, check_action, recover and/or pre_stop (executables: a #!
+line, Python 3 stdlib or POSIX sh), plus small helper files if you need them.
 Aim at the general mistakes behind the failures (skipping the tests,
 editing before reading, giving up after an error, a wrong final format),
 not at these particular tasks: the harness is scored on tasks you can't
@@ -419,9 +419,13 @@ SMOKE_INPUTS = {
         {"thread": "t", "tool": "read_file", "input": {"path": "README.md"},
          "output": "", "is_error": False},
     ],
+    "pre_stop": [
+        {"last_message": "Done: the tests pass.", "holds": 0},
+        {"last_message": "", "holds": 1},
+    ],
 }
 
-# The text field each answer may carry (`check_action` is checked apart).
+# The text field each answer may carry (those that decide are checked apart).
 ANSWER_TEXT = {"init_context": "context", "hint": "hint", "recover": "note"}
 
 
@@ -435,6 +439,13 @@ def answer_problem(stage, answer):
             return f"answered {field!r} with {type(answer[field]).__name__}, not text"
         return None
     decision = answer.get("decision")
+    if stage == "pre_stop":
+        if decision not in (None, "allow", "hold"):
+            return f"answered an unknown decision {decision!r}"
+        reason = answer.get("reason")
+        if decision == "hold" and not (isinstance(reason, str) and reason.strip()):
+            return "answered a hold without a reason"
+        return None
     if decision not in (None, "allow", "deny", "rewrite"):
         return f"answered an unknown decision {decision!r}"
     if decision == "deny" and not isinstance(answer.get("reason", ""), str):
@@ -448,7 +459,7 @@ def validate(candidate, tasks, sandbox):
     """Why `candidate` can't be used, or None."""
     hooks = [stage for stage in STAGES if (candidate / stage).is_file()]
     if not hooks:
-        return "no hook (init_context, hint, check_action or recover) in candidate/"
+        return "no hook (init_context, hint, check_action, recover or pre_stop) in candidate/"
     files = [path for path in candidate.rglob("*") if path.is_file()]
     if sum(path.stat().st_size for path in files) > MAX_CANDIDATE_BYTES:
         return f"candidate is larger than {MAX_CANDIDATE_BYTES} bytes"

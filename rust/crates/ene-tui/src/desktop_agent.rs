@@ -1130,6 +1130,7 @@ impl LiveCli {
     /// A turn on the Infinity engine: the session's messages seed the root
     /// thread and what the turn added is appended, as in the REPL.
     fn desktop_engine_attempt(&mut self, input: &str) -> &'static str {
+        let goes_on = std::mem::take(&mut self.goes_on);
         if let Err(error) = self.recover_inflight() {
             emit(&json!({"ev": "error", "message": error.to_string()}));
         }
@@ -1137,7 +1138,7 @@ impl LiveCli {
         let mut recovery = ene_session::turns::TurnRecovery::default();
         let mut sent = self.with_context(input);
         loop {
-            match self.desktop_engine_run(&sent, input, &mut recovery) {
+            match self.desktop_engine_run(&sent, input, &mut recovery, goes_on) {
                 Ok(status) => return status,
                 Err(next) => sent = next,
             }
@@ -1151,6 +1152,7 @@ impl LiveCli {
         prompt: &str,
         input: &str,
         recovery: &mut ene_session::turns::TurnRecovery,
+        goes_on: bool,
     ) -> Result<&'static str, String> {
         let mut config = match self.engine_config() {
             Ok(config) => config,
@@ -1171,6 +1173,7 @@ impl LiveCli {
             // cache from turn to turn.
             thread_id: Some(self.session.id.clone()),
             checkpoint: Some(self.inflight_checkpoint()),
+            goes_on,
         };
         let history = self.runtime.session().messages.clone();
         let mut view = EngineView::default();
