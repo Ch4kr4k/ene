@@ -118,13 +118,11 @@ Prepare the harness of a coding agent (ene) that the next patch will build on.
 
 {summary}
 
-The dev score stands for tasks nobody sees. It is noisy: back small
-differences with the regressions and the code. "pending" means the candidate
-did not improve its batch and was not scored.
+{scores}
 
 1. Read all of `./evo-dag show history`. Sort the patches: which to revert
-   (true regressions, a lower dev score) and which to keep (true fixes that
-   lasted, a higher dev score).
+   (true regressions, {worse}) and which to keep (true fixes that
+   lasted, {better}).
 2. Compare the code of the two or three best candidates.
 3. Choose: go on from C{base} with its harmful lines reverted; or switch to a
    better candidate (replace all of ./candidate/ with its code); or combine
@@ -164,13 +162,34 @@ def text_of(value, limit=2000):
     return value[:limit] if isinstance(value, str) else ""
 
 
+def tidy(folder):
+    """Leaves only plain files in a harness an agent wrote: a link could point
+    at files its sandbox hid, and copying the harness would follow it."""
+    if folder.is_symlink() or not folder.is_dir():
+        folder.unlink(missing_ok=True)
+        folder.mkdir()
+    for path in list(folder.rglob("*")):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            path.unlink()
+
+
 class Search:
+    # What the sessions are told of the dev tasks: the scores, or nothing.
+    shows_dev = True
+    about_scores = """The dev score stands for tasks nobody sees. It is noisy: back small
+differences with the regressions and the code. "pending" means the candidate
+did not improve its batch and was not scored."""
+    worse, better = "a lower dev score", "a higher dev score"
+
     def __init__(self, core, opts, train, dev, every_task, out, result):
         self.core, self.opts = core, opts
         self.train, self.dev, self.every_task = train, dev, every_task
         self.out, self.result = out, result
         self.nodes = []
         self.executed = 0
+        self.batch_size = opts.batch_size
+        self.draws = batches(train, opts.batch_size, random.Random(opts.seed))
+        self.choice = {}
 
     # -- files --------------------------------------------------------------
 
@@ -184,6 +203,12 @@ class Search:
         graph = {"nodes": self.nodes, "current": {}}
         (self.out / "dag.json").write_text(json.dumps(graph, indent=2) + "\n", encoding="utf-8")
 
+    def shown(self):
+        """The nodes as the sessions see them."""
+        if self.shows_dev:
+            return self.nodes
+        return [{key: value for key, value in node.items() if key != "dev"} for node in self.nodes]
+
     def workspace(self, iteration, name, harness, current, extra=None):
         """A session's directory: the harness to work on and the EvoDAG, with
         what else this session may see or record in `extra`."""
@@ -196,7 +221,7 @@ class Search:
         for folder in ("candidates", "runs"):
             if (self.out / folder).is_dir():
                 shutil.copytree(self.out / folder, evo / folder)
-        graph = {"nodes": self.nodes, "current": current, **(extra or {})}
+        graph = {"nodes": self.shown(), "current": current, **(extra or {})}
         (evo / "dag.json").write_text(json.dumps(graph, indent=2), encoding="utf-8")
         shutil.copy(evodag.__file__, space / "evo-dag")
         (space / "evo-dag").chmod(0o755)
@@ -205,11 +230,12 @@ class Search:
     def session(self, space, prompt):
         """Runs an agent session. Returns (what it recorded, problem)."""
         ok, note = self.core.run_engineer(self.opts, space, prompt)
+        tidy(space / "candidate")
         if note:
             print(f"  {space.name}: {note}", flush=True)
         try:
             recorded = json.loads((space / "evo" / "session.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             recorded = {}
         return (recorded if isinstance(recorded, dict) else {}), (None if ok else note)
 
@@ -236,7 +262,8 @@ class Search:
         print(f"== iteration {iteration}: evolution", flush=True)
         space = self.workspace(iteration, "evolution", self.code(parent), {})
         prompt = EVOLVE_PROMPT.format(
-            mark=self.core.ENGINEER_MARK, base=parent, summary=evodag.summary({"nodes": self.nodes}))
+            mark=self.core.ENGINEER_MARK, base=parent, summary=evodag.summary({"nodes": self.shown()}),
+            scores=self.about_scores, worse=self.worse, better=self.better)
         recorded, problem = self.session(space, prompt)
         base = space / "candidate"
         # An empty harness is the start without one: nothing to check.
@@ -246,7 +273,7 @@ class Search:
             print(f"  evolution not used: {problem}", flush=True)
             return fallback
         selection = recorded.get("selection") if isinstance(recorded.get("selection"), dict) else {}
-        known = {node["id"] for node in self.nodes}
+        known = [node["id"] for node in self.nodes]
         chosen = selection.get("base")
         picked = selection.get("cherry_pick")
         picked = picked if isinstance(picked, list) else []
@@ -281,7 +308,7 @@ class Search:
             f"- {task}: {statuses[task]} ({count[0]}/{count[1]} before, {node['after'][task][0]}/{node['after'][task][1]} after)"
             for task, count in node["before"].items())
         parent = next(other for other in self.nodes if other["id"] == node["base"])
-        dev = f"\n{evodag.dev_text(node)}; its parent C{parent['id']}: {evodag.dev_text(parent)}" if node["dev"] else ""
+        dev = f"\n{evodag.dev_text(node)}; its parent C{parent['id']}: {evodag.dev_text(parent)}" if node["dev"] and self.shows_dev else ""
         prompt = REFLECT_PROMPT.format(
             mark=self.core.ENGINEER_MARK, batch=listing, dev=dev, intent=json.dumps(node["intent"], indent=2))
         recorded, _ = self.session(space, prompt)
@@ -299,6 +326,19 @@ class Search:
         return reflections
 
     # -- the loop -------------------------------------------------------------
+
+    def next_batch(self, iteration, prepared):
+        """(the tasks to run next, the base if it is prepared by now), or
+        (None, None) to end the search."""
+        batch = next(self.draws)
+        most = (2 * len(batch) + len(self.dev)) * self.opts.repeat
+        if self.opts.budget and self.executed + most > self.opts.budget:
+            print(f"budget: {self.executed} of {self.opts.budget} task runs used, too few left for an iteration", flush=True)
+            return None, None
+        return batch, prepared
+
+    def learn(self, iteration, harness, node, before, after):
+        """After each iteration; `node` is None when nothing was patched."""
 
     def update_best(self):
         best = evodag.best_node(self.nodes)
@@ -319,6 +359,7 @@ class Search:
             "before": {}, "after": {}, "dev": dev, "intent": {}, "reflections": {},
         })
         self.result["baseline"] = dev
+        self.result["task_runs"] = self.executed
         self.update_best()
         self.save()
         print(f"dev: {dev['passes']}/{dev['runs']} passed", flush=True)
@@ -328,12 +369,13 @@ class Search:
         next iteration has to evolve one."""
         base, parent, picked = prepared or self.evolve(iteration)
         folder = self.out / f"iteration-{iteration}"
-        entry = {"round": iteration, "phase": phase, "batch": [task["name"] for task in batch]}
+        entry = {"round": iteration, "phase": phase, "batch": [task["name"] for task in batch], **self.choice}
         self.result["rounds"].append(entry)
         print(f"== iteration {iteration}: C{parent}'s successor on {', '.join(entry['batch'])}", flush=True)
         before = self.evaluate(batch, base, folder / "before.json")
         if all(result["passed"] for result in before):
             entry.update(verdict="nothing to fix", reason="the whole batch passed")
+            self.learn(iteration, base, None, before, [])
             return base, parent, picked
         node = {
             "id": len(self.nodes), "iteration": iteration, "phase": phase, "base": parent, "cherry_pick": picked,
@@ -343,6 +385,7 @@ class Search:
         shutil.copytree(candidate, self.code(node["id"]))
         self.core.write_runs(self.runs(node["id"], "before"), before, ())
         entry["candidate"] = node["id"]
+        after = []
         if problem:
             node.update(verdict="invalid", reason=problem)
         else:
@@ -362,24 +405,22 @@ class Search:
         best = self.update_best()
         entry.update(verdict=node["verdict"], reason=node["reason"] + (f"; {evodag.dev_text(node)}" if node["dev"] else ""))
         print(f"iteration {iteration}: C{node['id']} {entry['verdict']} ({entry['reason']}); best: C{best['id']}", flush=True)
+        self.learn(iteration, base if problem else self.code(node["id"]), node, before, after)
         return None
 
 
-def search(core, opts, train, dev, every_task, start_dir, out, result, known_dev=None):
+def search(core, opts, train, dev, every_task, start_dir, out, result, known_dev=None, method=Search):
     """Fills `result` as it goes, so that a run cut short still has its best."""
-    run = Search(core, opts, train, dev, every_task, out, result)
-    per_epoch = math.ceil(len(train) / opts.batch_size)
+    run = method(core, opts, train, dev, every_task, out, result)
+    per_epoch = math.ceil(len(train) / run.batch_size)
     rounds = opts.rounds or 2 * per_epoch
     run.start(start_dir, known_dev)
-    draws = batches(train, opts.batch_size, random.Random(opts.seed))
     prepared = None
     for iteration in range(1, rounds + 1):
-        batch = next(draws)
-        most = (2 * len(batch) + len(dev)) * opts.repeat
-        if opts.budget and run.executed + most > opts.budget:
-            print(f"budget: {run.executed} of {opts.budget} task runs used, too few left for an iteration", flush=True)
-            break
         started = time.monotonic()
+        batch, prepared = run.next_batch(iteration, prepared)
+        if batch is None:
+            break
         phase = CAPABILITY if iteration <= opts.capability_epochs * per_epoch else STEERING
         prepared = run.iterate(iteration, phase, batch, prepared)
         result["task_runs"] = run.executed

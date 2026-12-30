@@ -23,9 +23,11 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      with the winner and the starting harness: what they show is reported
      and decides nothing.
 
-That is `--method rounds`. Two published searches use the same sandbox,
+That is `--method rounds`. Three published searches use the same sandbox,
 checks and final tasks: `--method autosaddler` (scripts/harness_autosaddler.py:
-mini-batches, diagnosis, reflection, a memory of lessons) and `--method
+mini-batches, diagnosis, reflection, a memory of lessons), `--method
+activesaddler` (scripts/harness_activesaddler.py: the same, with batches chosen
+by failure pattern) and `--method
 harnessflow` (scripts/harness_flow.py: a search tree and a component library).
 
 Everything lands in evals/optimize/<time>/ (git-ignored): each round's
@@ -56,9 +58,11 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import harness_activesaddler  # noqa: E402
 import harness_autosaddler  # noqa: E402
 import harness_flow  # noqa: E402
 
+SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
 STAGES = ("init_context", "hint", "check_action", "recover")
 MAX_CANDIDATE_BYTES = 200_000
 HOOK_SMOKE_TIMEOUT = 15
@@ -580,14 +584,17 @@ def main(argv=None):
     parser.add_argument("--ene", default=os.environ.get("ENE_BIN", "ene"))
     parser.add_argument("--model", help="the model the tasks run on")
     parser.add_argument("--engineer-model", help="the model that writes candidates (default: --model)")
-    parser.add_argument("--method", choices=["rounds", "autosaddler", "harnessflow"], default="rounds")
+    parser.add_argument("--method", choices=["rounds", *SADDLERS, "harnessflow"], default="rounds")
     parser.add_argument("--rounds", type=int,
                         help="rounds (default 3), AutoSaddler iterations (default: twice over the train tasks) "
                              "or HarnessFlow attempts (default 15)")
     parser.add_argument("--jobs", type=int, default=1, help="task runs at a time (not in the side-by-side runs)")
     parser.add_argument("--seed", type=int, default=42, help="for the batches or the choice of parents")
-    saddler = parser.add_argument_group("--method autosaddler (its dev tasks are the holdout)")
-    saddler.add_argument("--batch-size", type=int, default=4)
+    saddler = parser.add_argument_group("--method autosaddler and activesaddler (their dev tasks are the holdout)")
+    saddler.add_argument("--batch-size", type=int, default=4, help="autosaddler: tasks in a batch")
+    saddler.add_argument("--active-batch-size", type=int, default=3, help="activesaddler: most tasks in a batch")
+    saddler.add_argument("--pattern-temperature", type=float, default=0.15,
+                         help="activesaddler: how evenly failure patterns are drawn, whatever their scores")
     saddler.add_argument("--capability-epochs", type=int, default=1,
                          help="times over the train tasks before patches turn from capability to steering")
     saddler.add_argument("--budget", type=int, help="most task runs to spend before the final check")
@@ -649,11 +656,17 @@ def main(argv=None):
     if not tasks:
         print("no tasks left beside the final ones", file=sys.stderr)
         return 2
-    if opts.method == "autosaddler" and (not holdout or holdout >= {task["name"] for task in tasks}):
-        print("autosaddler needs dev tasks (--holdout, picked by itself from 8 tasks on) and others to train on", file=sys.stderr)
+    if opts.method in SADDLERS and (not holdout or holdout >= {task["name"] for task in tasks}):
+        print(f"{opts.method} needs dev tasks (--holdout, picked by itself from 8 tasks on) and others to train on", file=sys.stderr)
         return 2
-    if min(opts.batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
-        print("--batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
+    if min(opts.batch_size, opts.active_batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
+        print("--batch-size, --active-batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
+        return 2
+    if not 0 < opts.pattern_temperature < math.inf:
+        print("--pattern-temperature is above 0", file=sys.stderr)
+        return 2
+    if opts.method == "activesaddler" and opts.budget and not opts.baseline and opts.budget < len(holdout) * opts.repeat:
+        print(f"--budget {opts.budget} is too small to score the starting harness on the dev tasks", file=sys.stderr)
         return 2
     print(f"holdout: {', '.join(sorted(holdout)) or 'none'}", flush=True)
     print(f"final check: {', '.join(sorted(final)) or 'none'}", flush=True)
@@ -683,11 +696,12 @@ def main(argv=None):
     stopped = None
     core = SimpleNamespace(**globals())
     try:
-        if opts.method == "autosaddler":
+        if opts.method in SADDLERS:
             train = [task for task in tasks if task["name"] not in holdout]
             dev = [task for task in tasks if task["name"] in holdout]
             known_dev = known and [run for run in known if run["task"] in holdout]
-            harness_autosaddler.search(core, opts, train, dev, every_task, start_dir, out, result, known_dev)
+            harness_autosaddler.search(core, opts, train, dev, every_task, start_dir, out, result, known_dev,
+                                       SADDLERS[opts.method])
         elif opts.method == "harnessflow":
             harness_flow.search(core, opts, tasks, every_task, start_dir, out, result, known)
         else:
@@ -703,6 +717,7 @@ def main(argv=None):
         "created": stamp, "method": opts.method, "stopped": stopped, "model": opts.model, "engineer_model": opts.engineer_model,
         "repeat": opts.repeat, "holdout": sorted(holdout), "final": sorted(final), "sandbox": opts.sandbox,
         "baseline": result["baseline"], "best": result["best"], "task_runs": result.get("task_runs"),
+        **({"ended": result["ended"]} if "ended" in result else {}),
         "best_harness": str(out / "best") if (out / "best").is_dir() else (str(best_dir) if best_dir else None),
         "rounds": rounds,
     }

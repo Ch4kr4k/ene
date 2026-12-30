@@ -112,6 +112,11 @@ def dev_text(node):
     return f"dev {dev['passes']}/{dev['runs']} ({rate(dev):.0%})" if dev else "dev pending"
 
 
+def dev_part(node):
+    """Nothing in a graph without dev scores: this session may not know them."""
+    return f", {dev_text(node)}" if "dev" in node else ""
+
+
 def parents_text(node):
     if node.get("base") is None:
         return "root"
@@ -131,7 +136,7 @@ def reflection_lines(task, reflection):
 
 def node_text(node):
     lines = [f"C{node['id']} (iteration {node['iteration']}, {node.get('phase') or 'start'}): "
-             f"{node['verdict']}, {parents_text(node)}, {dev_text(node)}"]
+             f"{node['verdict']}, {parents_text(node)}{dev_part(node)}"]
     if node.get("reason"):
         lines.append(f"  {node['reason']}")
     for key, value in (node.get("intent") or {}).items():
@@ -240,8 +245,10 @@ def show(graph, evo, what, args):
 
 
 def summary(graph):
+    lines = [f"C{node['id']}: {node['verdict']}, {parents_text(node)}{dev_part(node)}" for node in graph["nodes"]]
+    if not any("dev" in node for node in graph["nodes"]):
+        return "\n".join(lines)
     best = best_node(graph["nodes"])
-    lines = [f"C{node['id']}: {node['verdict']}, {parents_text(node)}, {dev_text(node)}" for node in graph["nodes"]]
     return "\n".join(lines + [f"best: C{best['id']}" if best else "best: none scored yet"])
 
 

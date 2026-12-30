@@ -31,6 +31,7 @@ case "$*" in
 *HARNESS-ENGINEER*)
     session=$(printf '%s' "$*" | grep -o 'SESSION [a-z-]*' | head -1 | cut -d' ' -f2)
     echo "$session" >> "$FAKE_DIR/sessions"
+    printf '%s\n' "$*" >> "$FAKE_DIR/prompts"
     if grep -rqE 'csv-answer|log-analysis' . 2>/dev/null; then echo "$session" >> "$FAKE_DIR/leaks"; fi
     [ -f "$FAKE_DIR/$session.sh" ] && . "$FAKE_DIR/$session.sh"
     echo '{"message":"what I changed","model":"fake/model"}'
@@ -206,6 +207,126 @@ class AutoSaddlerTest(SearchCase):
         epochs = [sum((next(draws) for _ in range(3)), []) for _ in range(2)]
         for epoch in epochs:
             self.assertEqual(sorted(epoch), list('abcde'))
+
+
+class ActiveSaddlerTest(SearchCase):
+    EXTRACT = """for file in failed/*.md; do
+        ./evo-dag update-symptom --run "$(basename "$file" .md)" --check "wrong" --behavior "gives up" --step 0 >/dev/null
+    done
+    ls evo/dag.json >/dev/null; grep -q '"patterns"' evo/dag.json && echo seen >> "$FAKE_DIR/extract-saw-patterns"
+    """
+    NORMALIZE = """names=$(ls failed | sed 's/[.]md$//' | paste -sd,)
+    ./evo-dag update-pattern --symptoms "$names" --pattern P1 >/dev/null 2>&1 ||
+        ./evo-dag update-pattern --symptoms "$names" --name "gives up early" --description "stops after an error" >/dev/null
+    """
+
+    def saddle(self, *args: str, **kwargs) -> dict:
+        return self.run_method('activesaddler', '--holdout', DEV, *args, **kwargs)
+
+    def patterns(self) -> list[dict]:
+        return json.loads((self.out / 'patterns.json').read_text())['patterns']
+
+    def scripted(self, word: str = 'good') -> None:
+        self.on('diagnosis-patch', HOOK.replace('WORD', word) + INTENT)
+        self.on('extract', self.EXTRACT)
+        self.on('normalize', self.NORMALIZE)
+
+    def test_a_pattern_is_found_pulled_resolved_and_passing_tasks_return(self) -> None:
+        self.scripted()
+        report = self.saddle('--rounds', '4')
+        rounds = report['rounds']
+        self.assertEqual([entry['action'] for entry in rounds], ['draw', 'pull', 'draw', 'draw'])
+        self.assertEqual([entry['verdict'] for entry in rounds], ['improved'] + ['nothing to fix'] * 3)
+        self.assertEqual([entry['passed_tasks_returned'] for entry in rounds], [False, False, True, True])
+        self.assertEqual((rounds[1]['pattern'], rounds[1]['probabilities']), ('P1', {'P1': 1.0}))
+        for entry in rounds:
+            self.assertEqual(sorted(entry['batch']), sorted(TRAIN))
+        pattern, = self.patterns()
+        self.assertEqual((pattern['name'], sorted(pattern['tasks']), pattern['status'], pattern['visits'], pattern['created']),
+                         ('gives up early', sorted(TRAIN), 'resolved', 1, 1))
+        self.assertEqual(pattern['evidence'][0]['step'], 0)
+        self.assertEqual(report['best']['passes'], 1)
+        # A passing batch gets no session at all, and no second run.
+        self.assertEqual(self.sessions(), ['diagnosis-patch', 'reflection', 'extract', 'normalize', 'evolution'])
+        self.assertEqual(report['task_runs'], (1 + 2 + 2 + 1) + 2 + 2 + 2)
+        self.assertFalse((self.tmp / 'extract-saw-patterns').exists())
+
+    def test_no_session_sees_dev_or_final_tasks_or_a_dev_score(self) -> None:
+        self.scripted('good$(ls evo/candidates | wc -l)')
+        self.on('evolution', HOOK.replace('WORD', 'bad') + './evo-dag summary >> "$FAKE_DIR/prompts"\n'
+                './evo-dag show history >> "$FAKE_DIR/prompts"\n')
+        self.on('explore', './evo-dag update-decision --action pull --reason x >/dev/null\n')
+        self.saddle('--rounds', '4', '--active-batch-size', '1')
+        self.assertIn('explore', self.sessions())
+        self.assertFalse((self.tmp / 'leaks').exists())
+        self.assertNotRegex((self.tmp / 'prompts').read_text(), r'dev (\d|pending|score)')
+        graphs = list(self.out.glob('iteration-*/*/evo/dag.json'))
+        self.assertGreater(len(graphs), 6)
+        for path in graphs:
+            for node in json.loads(path.read_text())['nodes']:
+                self.assertNotIn('dev', node, path)
+        # run_engineer hides the directory two above a session's.
+        for path in graphs:
+            self.assertEqual(path.parents[3], self.out)
+        self.assertIn('dev', json.loads((self.out / 'dag.json').read_text())['nodes'][0])
+
+    def test_junk_from_every_session_uses_the_fallbacks(self) -> None:
+        self.on('diagnosis-patch', HOOK.replace('WORD', 'useless$(date +%N)'))
+        junk = """python3 -c 'import json; json.dump(dict.fromkeys(
+            ["symptoms", "patterns", "ratings", "decision", "selection", "intent", "reflections"], [[1], None]), open("evo/session.json", "w"))'
+        """
+        for session in ('extract', 'normalize', 'score', 'explore', 'evolution', 'reflection'):
+            self.on(session, junk)
+        report = self.saddle('--rounds', '3', '--active-batch-size', '1')
+        self.assertEqual([(entry['action'], entry['how']) for entry in report['rounds']],
+                         [('draw', 'forced'), ('draw', 'fallback'), ('pull', 'forced')])
+        self.assertEqual(report['rounds'][2]['probabilities'], {'P1': 0.5, 'P2': 0.5})
+        self.assertFalse(report['rounds'][2]['rated'])
+        self.assertEqual(sorted(p['name'] for p in self.patterns()), sorted(f'failures of {task}' for task in TRAIN))
+        # Not JSON, and nested past what Python reads.
+        for text in ('nonsense', '[' * 200_000):
+            shutil.rmtree(self.out)
+            (self.tmp / 'junk').write_text(text)
+            for session in ('extract', 'explore', 'evolution'):
+                self.on(session, 'cp "$FAKE_DIR/junk" evo/session.json\n')
+            self.assertEqual(len(self.saddle('--rounds', '2', '--active-batch-size', '1')['rounds']), 2)
+
+    def test_links_in_a_harness_are_not_followed(self) -> None:
+        secret = self.tmp / 'secret'
+        secret.write_text('hidden')
+        self.on('diagnosis-patch', HOOK.replace('WORD', 'useless') + f'ln -s {secret} candidate/x; mkfifo candidate/y\n')
+        self.on('evolution', f'rm -rf candidate; ln -s {self.tmp} candidate\n')
+        self.saddle('--rounds', '2')
+        self.assertEqual([path.name for path in (self.out / 'candidates' / 'C1').iterdir()], ['recover'])
+
+    def test_the_same_seed_makes_the_same_choices(self) -> None:
+        self.on('diagnosis-patch', HOOK.replace('WORD', 'useless$(ls evo/candidates | wc -l)'))
+        choices = []
+        for _ in range(2):
+            report = self.saddle('--rounds', '5', '--active-batch-size', '1', '--seed', '7')
+            choices.append([{key: value for key, value in entry.items() if key != 'minutes'} for entry in report['rounds']])
+            shutil.rmtree(self.out)
+        self.assertEqual(*choices)
+        self.assertEqual(len(choices[0]), 5)
+
+    def test_the_budget_is_never_exceeded(self) -> None:
+        self.on('diagnosis-patch', HOOK.replace('WORD', 'useless$(date +%N)'))
+        for budget in (2, 4, 7, 11):
+            (self.tmp / 'runs').unlink(missing_ok=True)
+            report = self.saddle('--rounds', '9', '--budget', str(budget))
+            ran = len((self.tmp / 'runs').read_text().split())
+            self.assertEqual(report['task_runs'], ran)
+            self.assertLessEqual(ran, budget)
+            self.assertIn('budget', report['ended'])
+            shutil.rmtree(self.out)
+        self.saddle('--budget', '1', '--repeat', '2', code=2)
+
+    def test_it_stops_when_nothing_is_left_to_choose(self) -> None:
+        self.scripted('useless')
+        self.on('normalize', self.NORMALIZE.replace('--name', '--not-fixable --name'))
+        report = self.saddle('--rounds', '5')
+        self.assertEqual(len(report['rounds']), 1)
+        self.assertIn('no open pattern', report['ended'])
 
 
 class HarnessFlowTest(SearchCase):
