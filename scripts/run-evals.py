@@ -371,6 +371,22 @@ def ene_config_home():
     return Path.home() / ".ene"
 
 
+def sandbox_problem():
+    """Why bwrap can't make the sandbox here, or None. The overlay came with
+    bubblewrap 0.11; without it every run fails and looks like the agent's."""
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            tried = subprocess.run(
+                ["bwrap", "--ro-bind", "/", "/", "--overlay-src", folder, "--tmp-overlay", folder, "true"],
+                capture_output=True, text=True, timeout=30)
+            if tried.returncode == 0:
+                return None
+            version = subprocess.run(["bwrap", "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"the sandbox needs bubblewrap 0.11 or newer: {error}"
+    return f"the sandbox needs bubblewrap 0.11 or newer with overlays; found {version or 'an unknown version'}: {tried.stderr.strip()[:300]}"
+
+
 def sandbox_command(command, work, readable, writable, hidden=()):
     """`command` under bubblewrap: the whole filesystem read-only (your home
     and projects included), ene's config home as a throwaway overlay (ene
@@ -873,6 +889,9 @@ def main(argv=None):
     if args.sandbox == "auto":
         args.sandbox = "on" if args.harness else "off"
     args.sandbox = args.sandbox == "on"
+    if args.sandbox and not args.self_test and shutil.which("bwrap") and (problem := sandbox_problem()):
+        print(problem, file=sys.stderr)
+        return 2
     if args.sandbox and shutil.which("bwrap") is None and not args.self_test:
         print("--sandbox needs bubblewrap (bwrap); install it or pass --sandbox off", file=sys.stderr)
         return 2

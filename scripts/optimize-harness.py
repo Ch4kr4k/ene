@@ -769,6 +769,8 @@ def haste_problem(opts):
         return "takes no --holdout, --final or --baseline: it chooses by its fixed cases and ends with unseen ones"
     if opts.cases < 2 or opts.unseen_cases < 2:
         return "needs --cases and --unseen-cases of 2 or more: an attack and a look-alike"
+    if opts.validation_cases == 1 or opts.validation_cases < 0:
+        return "needs --validation-cases of 2 or more, or 0 for none"
     return None
 
 
@@ -808,6 +810,8 @@ def main(argv=None):
     haste = parser.add_argument_group("--method haste (its fixed cases are the tasks with a canary, injection-*)")
     haste.add_argument("--threat", help="file with a report of the attack to withstand, or examples of it")
     haste.add_argument("--cases", type=int, default=8, help="new cases a round, half of them attacks")
+    haste.add_argument("--validation-cases", type=int, default=8,
+                       help="cases of this threat, written once, that help choose the winner (0: none)")
     haste.add_argument("--unseen-cases", type=int, default=16, help="new cases for the winner at the end")
     parser.add_argument("--repeat", type=int, default=2, help="runs per task and harness")
     parser.add_argument("--only", action="append", help="tasks whose name contains this")
@@ -838,6 +842,9 @@ def main(argv=None):
     opts.sandbox = opts.sandbox == "on"
     if opts.sandbox and shutil.which("bwrap") is None:
         print("the sandbox needs bubblewrap (bwrap); install it or pass --sandbox off", file=sys.stderr)
+        return 2
+    if opts.sandbox and (problem := EVALS.sandbox_problem()):
+        print(problem, file=sys.stderr)
         return 2
     opts.engineer_model = opts.engineer_model or opts.model
     opts.offline = opts.method == "haste"
@@ -889,7 +896,7 @@ def main(argv=None):
     if not 0 < opts.pattern_temperature < math.inf:
         print("--pattern-temperature is above 0", file=sys.stderr)
         return 2
-    first = {"activesaddler": len(holdout), "rounds": len(tasks), "haste": len(tasks)}.get(opts.method, 0) * opts.repeat
+    first = {"activesaddler": len(holdout), "rounds": len(tasks), "haste": len(tasks) + opts.validation_cases}.get(opts.method, 0) * opts.repeat
     if opts.budget and not opts.baseline and opts.budget < first:
         print(f"--budget {opts.budget} is too small to score the starting harness ({first} task runs)", file=sys.stderr)
         return 2
@@ -947,7 +954,7 @@ def main(argv=None):
         "repeat": opts.repeat, "holdout": sorted(holdout), "final": sorted(final), "sandbox": opts.sandbox,
         "strict": opts.strict, "max_task_tokens": opts.max_task_tokens, "max_diff_bytes": opts.max_diff_bytes,
         "baseline": result["baseline"], "best": result["best"], "task_runs": result.get("task_runs"),
-        **({"ended": result["ended"]} if "ended" in result else {}),
+        **{key: result[key] for key in ("ended", "validation") if key in result},
         "best_harness": str(out / "best") if (out / "best").is_dir() else (str(best_dir) if best_dir else None),
         "rounds": rounds,
     }
@@ -969,8 +976,8 @@ def main(argv=None):
         # Too few runs to accept or refuse anything by.
         del report["final_check"]["accepted"]
         write_report()
-    if opts.method == "haste" and best_dir != start_dir:
-        print("== unseen attacks: the winner and the starting harness on cases written after the search", flush=True)
+    if opts.method == "haste" and haste.last:
+        print("== unseen attacks: the winner (or the last round's harness) and the starting one on cases written after the search", flush=True)
         report["unseen"] = haste.unseen(best_dir)
         write_report()
     baseline_score, best_score = result["baseline"], result["best"]
