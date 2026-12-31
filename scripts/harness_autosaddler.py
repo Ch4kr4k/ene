@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 import harness_evodag as evodag
+import harness_strict
 
 CAPABILITY, STEERING = "capability", "steering"
 
@@ -204,6 +205,9 @@ did not improve its batch and was not scored."""
         self.batch_size = opts.batch_size
         self.draws = batches(train, opts.batch_size, random.Random(opts.seed))
         self.choice = {}
+        # --strict: the dev runs of each candidate and the best so far. Not in
+        # the nodes, which the sessions see.
+        self.dev_runs, self.best_id = {}, 0
 
     # -- files --------------------------------------------------------------
 
@@ -255,14 +259,23 @@ did not improve its batch and was not scored."""
 
     # -- runs ---------------------------------------------------------------
 
-    def evaluate(self, tasks, harness, out_file):
+    def evaluate(self, tasks, harness, out_file, against=None):
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        self.executed += len(tasks) * self.opts.repeat
         used = harness if any(harness.iterdir()) else None
-        return self.core.evaluate(self.opts, tasks, used, out_file)
+        # Counted first: a run cut short has been paid for as well.
+        self.executed += len(tasks) * self.opts.repeat
+        results = self.core.evaluate(self.opts, tasks, used, out_file, against)
+        self.executed -= len(tasks) * self.opts.repeat - len(results)
+        return results
 
-    def dev_score(self, harness, out_file, known=None):
-        results = known if known is not None else self.evaluate(self.dev, harness, out_file)
+    def dev_score(self, node_id, known=None):
+        """None for a candidate that --strict stopped after one repeat."""
+        against = self.dev_runs.get(self.best_id)
+        results = known if known is not None else self.evaluate(
+            self.dev, self.code(node_id), self.out / "dev" / f"C{node_id}.json", against)
+        self.dev_runs[node_id] = results
+        if self.opts.strict and against and harness_strict.lost_early(results, against, saved=True):
+            return None
         return self.core.score(results, ())
 
     # -- the sessions ---------------------------------------------------------
@@ -303,11 +316,12 @@ did not improve its batch and was not scored."""
                             for task, (passed, runs) in counts.items())
         prompt = PATCH_PROMPT.format(
             mark=self.core.ENGINEER_MARK, batch=listing, phase=phase, types=PATCH_TYPES[phase],
-            consistency=CONSISTENCY.format(repeat=self.opts.repeat) if self.opts.self_consistency else "")
+            consistency=CONSISTENCY.format(repeat=self.opts.repeat) if self.opts.self_consistency else "") + self.core.limit_note(self.opts)
         recorded, problem = self.session(space, prompt)
         candidate = space / "candidate"
         if not problem and not evodag.code_diff(base, candidate):
             problem = "the session changed nothing"
+        problem = problem or self.core.limit_problem(self.opts, base, candidate)
         problem = problem or self.core.validate(candidate, self.every_task, self.opts.sandbox)
         intent = recorded.get("intent") if isinstance(recorded.get("intent"), dict) else {}
         return candidate, {key: text_of(value) for key, value in intent.items()}, problem
@@ -357,6 +371,18 @@ did not improve its batch and was not scored."""
 
     def update_best(self):
         best = evodag.best_node(self.nodes)
+        if self.opts.strict:
+            # The newest one takes over with a better score that two tasks
+            # share in, those of its batch included: the dev set alone is so
+            # small that a real gain often shows on one task (simulated).
+            old, new = self.nodes[self.best_id], self.nodes[-1]
+            better = new["dev"] and evodag.rate(new["dev"]) > evodag.rate(old["dev"])
+            if better:
+                tasks = harness_strict.gained(self.dev_runs[new["id"]], self.dev_runs[old["id"]])
+                tasks += [task for task, count in new["after"].items() if count[0] > new["before"][task][0]]
+                if len(tasks) >= harness_strict.MIN_GAINED:
+                    self.best_id = new["id"]
+            best = self.nodes[self.best_id]
         self.result.update(best=best["dev"], best_dir=self.code(best["id"]) if best["id"] else self.result["start_dir"])
         return best
 
@@ -368,7 +394,7 @@ did not improve its batch and was not scored."""
         else:
             root.mkdir()
         print("== the starting harness on the dev tasks", flush=True)
-        dev = self.dev_score(root, self.out / "dev" / "C0.json", known_dev)
+        dev = self.dev_score(0, known_dev)
         self.nodes.append({
             "id": 0, "iteration": 0, "phase": None, "base": None, "cherry_pick": [], "verdict": "start",
             "before": {}, "after": {}, "dev": dev, "intent": {}, "reflections": {},
@@ -405,15 +431,16 @@ did not improve its batch and was not scored."""
             node.update(verdict="invalid", reason=problem)
         else:
             print(f"== iteration {iteration}: C{node['id']} on the same batch", flush=True)
-            after = self.evaluate(batch, self.code(node["id"]), folder / "after.json")
+            after = self.evaluate(batch, self.code(node["id"]), folder / "after.json", before)
             self.core.write_runs(self.runs(node["id"], "after"), after, ())
             node["after"] = tally(after)
             passed = [sum(result["passed"] for result in results) for results in (before, after)]
-            node.update(verdict="improved" if passed[1] > passed[0] else "not improved",
-                        reason=f"{passed[0]} -> {passed[1]} of {len(after)} runs of the batch passed")
+            unused = self.opts.strict and harness_strict.unused(self.core.STAGES, base, self.code(node["id"]), after, before)
+            node.update(verdict="improved" if passed[1] > passed[0] and not unused else "not improved",
+                        reason=f"{passed[0]} -> {passed[1]} of {len(after)} runs of the batch passed" + (f"; {unused}" if unused else ""))
             if node["verdict"] == "improved":
                 print(f"== iteration {iteration}: C{node['id']} on the dev tasks", flush=True)
-                node["dev"] = self.dev_score(self.code(node["id"]), self.out / "dev" / f"C{node['id']}.json")
+                node["dev"] = self.dev_score(node["id"])
             node["reflections"] = self.reflect(iteration, base, node, before, after)
         self.nodes.append(node)
         self.save()

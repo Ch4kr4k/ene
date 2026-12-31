@@ -175,6 +175,32 @@ the better one's file stays. The merge has to pass the gate too, or the best
 single candidate is taken. A round costs K + 1 suite runs, and one more for a
 merge.
 
+### Stricter choices: `--strict`
+
+`--strict` works with every method and is off by default, so that results stay
+comparable with earlier runs (`scripts/harness_strict.py`):
+
+- **The edit was used.** At least one changed hook must have answered something
+  (a context, hint, note, deny, rewrite or hold), or a changed skill been
+  loaded, in the candidate's runs or, for an edit that silences a hook, in the
+  other side's. A changed helper counts for the hooks that name it. A hook that
+  only collects state for another one does not count by itself.
+- **One repeat first.** With `--repeat 2` or more, a candidate that fails three
+  or more tasks the best harness solved in the first repeat gets no others.
+  Against saved runs (harnessflow, dev tasks) newly solved tasks are set off.
+- **Two tasks.** More passes count only if at least two tasks gained them; for
+  the saddlers batch and dev tasks together. As many passes at a lower cost are
+  still accepted; by RSIBench's rule they would not be.
+
+In a simulation each rule changed the pass rate of the harness found by less
+than one percentage point, up or down, and the screen saved 3 to 7% of the task
+runs. Without the two adjustments (saved runs, batch tasks) harnessflow and
+autosaddler lost three to four points.
+
+Two limits work with or without it: `--max-task-tokens N` counts a run that used
+more as failed (it is not stopped at N: ene reports tokens at the end), and
+`--max-diff-bytes N` rejects a larger edit before it costs a run.
+
 ### AutoSaddler, ActiveSaddler and HarnessFlow
 
 `--method` picks another search. All use the sandbox, the candidate checks

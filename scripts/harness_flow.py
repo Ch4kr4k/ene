@@ -27,6 +27,7 @@ import shutil
 import time
 
 import harness_evodag as evodag
+import harness_strict
 
 PROMPT = """{mark} SESSION refinement
 You improve the harness of a coding agent (ene), not the agent's model.
@@ -110,9 +111,20 @@ def search(core, opts, tasks, every_task, start_dir, out, result, known=None):
     archive = out / "archive"
     nodes, failed = {}, []
 
-    def evaluate(harness, name):
+    kept = {}
+
+    def evaluate(harness, name, against=None):
         used = harness if any(harness.iterdir()) else None
-        return core.evaluate(opts, tasks, used, out / "scores" / f"{name}.json")
+        return core.evaluate(opts, tasks, used, out / "scores" / f"{name}.json", against)
+
+    def best_node(node_id):
+        if not opts.strict:
+            return max(nodes.values(), key=lambda node: (rate(node), -node["id"]))
+        best = nodes[kept.get("best", 0)]
+        if rate(nodes[node_id]) > rate(best) and len(harness_strict.gained(kept[node_id], kept[best["id"]])) >= harness_strict.MIN_GAINED:
+            best = nodes[node_id]
+        kept["best"] = best["id"]
+        return best
 
     def add(node_id, parent, results, note):
         """A new node: into the archive, the tree and its parent's count."""
@@ -123,7 +135,8 @@ def search(core, opts, tasks, every_task, start_dir, out, result, known=None):
             nodes[parent]["children"] += 1
             diff = evodag.code_diff(archive / f"node-{parent}" / "candidate", folder / "candidate")
             (folder / "changes.diff").write_text(diff + "\n", encoding="utf-8")
-        best = max(nodes.values(), key=lambda node: (rate(node), -node["id"]))
+        kept[node_id] = results
+        best = best_node(node_id)
         result.update(best=best["score"],
                       best_dir=archive / f"node-{best['id']}" / "candidate" if best["id"] else start_dir)
         (out / "tree.json").write_text(json.dumps(list(nodes.values()), indent=2) + "\n", encoding="utf-8")
@@ -156,7 +169,7 @@ def search(core, opts, tasks, every_task, start_dir, out, result, known=None):
         shutil.copytree(core.ROOT / "evals" / "harness" / "library", space / "library",
                         ignore=shutil.ignore_patterns("__pycache__"))
         (space / "TREE.md").write_text(tree_text(nodes, failed), encoding="utf-8")
-        ok, note = core.run_engineer(opts, space, PROMPT.format(mark=core.ENGINEER_MARK, parent=parent))
+        ok, note = core.run_engineer(opts, space, PROMPT.format(mark=core.ENGINEER_MARK, parent=parent) + core.limit_note(opts))
         candidate = space / "candidate"
         if ok and note:
             entry["note"] = note
@@ -164,14 +177,24 @@ def search(core, opts, tasks, every_task, start_dir, out, result, known=None):
         problem = None if ok else note
         if not problem and not evodag.code_diff(archive / f"node-{parent}" / "candidate", candidate):
             problem = "the refinement changed nothing"
+        problem = problem or core.limit_problem(opts, archive / f"node-{parent}" / "candidate", candidate)
         problem = problem or core.validate(candidate, every_task, opts.sandbox)
+        results = []
+        if not problem:
+            frozen = archive / f"node-{attempt}" / "candidate"
+            shutil.copytree(candidate, frozen)
+            results = evaluate(frozen, f"node-{attempt}", kept[parent])
+            if opts.strict:
+                problem = harness_strict.lost_early(results, kept[parent], saved=True) or harness_strict.unused(
+                    core.STAGES, archive / f"node-{parent}" / "candidate", frozen, results, kept[parent])
+            if problem:
+                # No node: archived as an attempt below.
+                shutil.rmtree(frozen.parent)
         if problem:
             entry.update(verdict="invalid", reason=problem)
             failed.append(entry)
             shutil.copytree(candidate, archive / f"attempt-{attempt}" / "candidate")
         else:
-            shutil.copytree(candidate, archive / f"node-{attempt}" / "candidate")
-            results = evaluate(archive / f"node-{attempt}" / "candidate", f"node-{attempt}")
             reply = (space / "ENGINEER-REPLY.md").read_text(encoding="utf-8")
             before = result["best"]
             best = add(attempt, parent, results, reply)

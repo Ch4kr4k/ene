@@ -57,7 +57,7 @@ def write_candidates(core, opts, round_dir, prepare, best_dir):
         targets = [f"- {entry['proposal']['target']}" for entry in entries if entry["proposal"].get("target")]
         taken = "Others aim at these already, choose another one:\n" + "\n".join(targets) if targets else ""
         ok, problem = core.run_engineer(opts, workspace, core.ENGINEER_PROMPT + PROPOSAL.format(
-            count=opts.candidates, number=number, taken=taken))
+            count=opts.candidates, number=number, taken=taken) + core.limit_note(opts))
         tidy(workspace / "candidate")
         entry = {"name": name, "proposal": read_proposal(workspace / "proposal.json")}
         entries.append(entry)
@@ -134,7 +134,9 @@ def play_round(core, opts, tasks, every_task, holdout, best_dir, round_dir, prep
     runs = {}
 
     def usable(entry):
-        problem = core.validate(round_dir / entry["name"], every_task, opts.sandbox)
+        # The merge is as large as its parts.
+        problem = "of" not in entry and core.limit_problem(opts, best_dir, round_dir / entry["name"])
+        problem = problem or core.validate(round_dir / entry["name"], every_task, opts.sandbox)
         if problem:
             entry.update(verdict="rejected", reason=problem)
         return not problem
@@ -153,7 +155,8 @@ def play_round(core, opts, tasks, every_task, holdout, best_dir, round_dir, prep
             # What the next round's engineers compare it with.
             if (round_dir / "best-results.json").is_file():
                 shutil.copy(round_dir / "best-results.json", round_dir / f"judge-{entry['name']}")
-            verdict = core.compare(results, runs["best"], holdout)
+            verdict = core.judge(opts, best_dir, round_dir / entry["name"], results, runs["best"], holdout)
+            entry.update(core.unused_note(opts, best_dir, round_dir / entry["name"], results, runs["best"], holdout))
             entry.update(verdict="accepted" if verdict["accepted"] else "not better", reason=verdict["reason"],
                          score=core.score(results, holdout), best_score=core.score(runs["best"], holdout), comparison=verdict)
             print(f"{round_dir.name}: {entry['name']} {entry['verdict']} ({entry['reason']})", flush=True)

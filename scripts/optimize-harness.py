@@ -62,7 +62,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import harness_activesaddler  # noqa: E402
 import harness_autosaddler  # noqa: E402
 import harness_candidates  # noqa: E402
+import harness_evodag  # noqa: E402
 import harness_flow  # noqa: E402
+import harness_strict  # noqa: E402
 
 SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
 STAGES = ("init_context", "hint", "check_action", "recover", "pre_stop")
@@ -164,6 +166,22 @@ def compare(candidate, best, holdout):
     else:
         verdict["reason"] = f"{wins} pairs won, {losses} lost, {cost:.0%} of the cost"
     return verdict
+
+
+def judge(opts, best, candidate, results, best_results, holdout):
+    """`compare`, and with --strict the rules of scripts/harness_strict.py."""
+    verdict = compare(results, best_results, holdout)
+    if opts.strict:
+        harness_strict.judge(STAGES, best, candidate, results, best_results, verdict)
+    return verdict
+
+
+def unused_note(opts, best, candidate, results, best_results, holdout):
+    """For the next engineer: whether the edit did anything, as far as the
+    runs it may see show."""
+    seen = visible(results, holdout)
+    problem = opts.strict and seen and harness_strict.unused(STAGES, best, candidate, seen, visible(best_results, holdout))
+    return {"unused": problem} if problem else {}
 
 
 def pick_holdout(tasks, share):
@@ -272,6 +290,8 @@ def round_verdict(entry, results, best, holdout):
     line += f" ({passes}/{len(seen)} passed)"
     if seen:
         line += f": on the tasks you can see, {compare(seen, seen_best, ())['reason']}"
+    if entry.get("unused"):
+        line += f"; {entry['unused']}"
     return line
 
 
@@ -544,6 +564,29 @@ def validate(candidate, tasks, sandbox):
     return None
 
 
+def limit_problem(opts, base, candidate):
+    """Why an edit of `base` is larger than --max-diff-bytes, or None."""
+    if not opts.max_diff_bytes:
+        return None
+    size = len(harness_evodag.code_diff(base, candidate).encode())
+    return f"the diff has {size} bytes, more than --max-diff-bytes {opts.max_diff_bytes}" if size > opts.max_diff_bytes else None
+
+
+def limit_note(opts):
+    """What a session that edits a harness is told about it."""
+    return f"\nKeep the edit small: a diff of more than {opts.max_diff_bytes} bytes is rejected.\n" if opts.max_diff_bytes else ""
+
+
+def cap_tokens(opts, results):
+    """A run over --max-task-tokens counts as failed, with any harness."""
+    for run in results if opts.max_task_tokens else ():
+        used = (run.get("input_tokens") or 0) + (run.get("output_tokens") or 0)
+        if used > opts.max_task_tokens and not run.get("over_tokens"):
+            run.update(passed=False, over_tokens=True,
+                       check_output=f"The run used {used} tokens; the limit is {opts.max_task_tokens}.\n{run.get('check_output') or ''}")
+    return results
+
+
 def suite_args(opts, harness, out, repeat):
     return SimpleNamespace(
         ene=opts.ene, model=opts.model, repeat=repeat, timeout=opts.timeout,
@@ -552,9 +595,23 @@ def suite_args(opts, harness, out, repeat):
     )
 
 
-def evaluate(opts, tasks, harness, out_file):
+def evaluate(opts, tasks, harness, out_file, against=None):
+    """The suite with one harness. With --strict and `against`, the runs of
+    the harness to beat, only one repeat of a candidate that loses too much."""
     run_args = suite_args(opts, harness, out_file.parent, opts.repeat)
-    results = EVALS.run_suite(run_args, tasks)
+    if against and opts.strict and opts.repeat > 1:
+        results = cap_tokens(opts, EVALS.run_suite(suite_args(opts, harness, out_file.parent, 1), tasks))
+        whole = len(results) == len(tasks) and not any(map(EVALS.is_invalid, results))
+        if whole and harness_strict.lost_early(results, against, saved=True):
+            EVALS.write_results(run_args, results, EVALS.summarize(results), path=out_file)
+            return results
+        if whole:
+            rest = EVALS.run_suite(suite_args(opts, harness, out_file.parent, opts.repeat - 1), tasks)
+            for run in rest:
+                run["attempt"] += 1
+            results += cap_tokens(opts, rest)
+    else:
+        results = cap_tokens(opts, EVALS.run_suite(run_args, tasks))
     EVALS.write_results(run_args, results, EVALS.summarize(results), path=out_file)
     # Scores compare whole suites: with runs missing, a candidate would win
     # or lose by the provider's luck.
@@ -574,16 +631,22 @@ def evaluate_pair(opts, tasks, best, candidate, round_dir):
 def evaluate_sides(opts, tasks, sides):
     """Every task and attempt with each harness of {name: (harness, results
     file)}, one right after the other and each in every place equally often, so
-    a slow hour or a provider's bad patch falls on all. Returns {name: results}."""
+    a slow hour or a provider's bad patch falls on all. With --strict, one that
+    loses too much against "best" in the first repeat is not run again. Returns
+    {name: results}."""
     names = list(sides)
     found = {name: [] for name in names}
     jobs = [(task, attempt) for attempt in range(1, opts.repeat + 1) for task in tasks]
     for number, (task, attempt) in enumerate(jobs):
+        if opts.strict and number == len(tasks) and "best" in names:
+            names = [name for name in names if name == "best" or not harness_strict.lost_early(found[name], found["best"])]
+            if names == ["best"]:
+                break
         first = number % len(names)
         for name in names[first:] + names[:first]:
             harness, out_file = sides[name]
             print(f"({name})", end=" ", flush=True)
-            run = EVALS.run_suite(suite_args(opts, harness, out_file.parent, repeat=1), [task])
+            run = cap_tokens(opts, EVALS.run_suite(suite_args(opts, harness, out_file.parent, repeat=1), [task]))
             for result in run:
                 result["attempt"] = attempt
             found[name].extend(run)
@@ -629,6 +692,8 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
                 SimpleNamespace(**globals()), opts, tasks, every_task, holdout, best_dir, round_dir, prepare, result, room)
             if chosen:
                 best_dir = result["best_dir"] = chosen
+            # A best harness whose candidates all fell out early ran only once.
+            twin = twin if twin and len(twin) >= len(tasks) * opts.repeat else None
             best_results = results or twin or best_results
             best_score = score(best_results, holdout)
             finish_round(number, entry, started, round_dir, rounds, result, best_score)
@@ -638,12 +703,12 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
         workspace = round_dir / "engineer"
         candidate = prepare_engineer(workspace, best_dir, tasks, best_results, holdout, rounds, out)
         entry = {"round": number}
-        ok, problem = run_engineer(opts, workspace)
+        ok, problem = run_engineer(opts, workspace, ENGINEER_PROMPT + limit_note(opts))
         if ok:
             if problem:
                 entry["note"] = problem
                 print(f"round {number}: {problem}", flush=True)
-            problem = validate(candidate, every_task, opts.sandbox)
+            problem = limit_problem(opts, best_dir, candidate) or validate(candidate, every_task, opts.sandbox)
         if problem:
             entry.update(verdict="rejected", reason=problem)
             print(f"round {number}: rejected: {problem}", flush=True)
@@ -651,12 +716,15 @@ def search_rounds(opts, tasks, every_task, holdout, best_dir, out, result, known
             frozen = round_dir / "candidate"
             shutil.copytree(candidate, frozen)
             print(f"== round {number}: running the suite with the candidate and the best harness", flush=True)
-            results, best_results = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
-            result["task_runs"] += len(results) + len(best_results)
-            best_score = score(best_results, holdout)
+            results, twin = evaluate_pair(opts, tasks, best_dir, frozen, round_dir)
+            result["task_runs"] += len(results) + len(twin)
             candidate_score = score(results, holdout)
-            entry["score"], entry["best_score"] = candidate_score, best_score
-            entry["comparison"] = verdict = compare(results, best_results, holdout)
+            entry["score"], entry["best_score"] = candidate_score, score(twin, holdout)
+            entry["comparison"] = verdict = judge(opts, best_dir, frozen, results, twin, holdout)
+            entry.update(unused_note(opts, best_dir, frozen, results, twin, holdout))
+            # A candidate stopped early leaves one repeat of the best harness.
+            best_results = twin if len(twin) >= len(tasks) * opts.repeat else best_results
+            best_score = score(best_results, holdout)
             entry["reason"] = verdict["reason"]
             if verdict["accepted"]:
                 entry["verdict"] = "accepted"
@@ -688,6 +756,11 @@ def main(argv=None):
                         help="most task runs to spend before the final check (not with harnessflow)")
     parser.add_argument("--candidates", type=int, default=1,
                         help="--method rounds: candidates a round, each for another failure; the accepted ones are merged")
+    parser.add_argument("--strict", action="store_true",
+                        help="stricter and cheaper choices: a changed hook or skill must have been used, one repeat "
+                             "first, gains on two tasks (scripts/harness_strict.py)")
+    parser.add_argument("--max-task-tokens", type=int, help="a task run that used more tokens counts as failed")
+    parser.add_argument("--max-diff-bytes", type=int, help="reject an edit whose diff is larger")
     parser.add_argument("--jobs", type=int, default=1, help="task runs at a time (not in the side-by-side runs)")
     parser.add_argument("--seed", type=int, default=42, help="for the batches or the choice of parents")
     saddler = parser.add_argument_group("--method autosaddler and activesaddler (their dev tasks are the holdout)")
@@ -766,6 +839,9 @@ def main(argv=None):
     if min(opts.batch_size, opts.active_batch_size, opts.repeat, opts.shortlist, opts.jobs) < 1 or not 0 <= opts.explore <= 1:
         print("--batch-size, --active-batch-size, --repeat, --shortlist and --jobs start at 1; --explore is between 0 and 1", file=sys.stderr)
         return 2
+    if min(limit for limit in (opts.max_task_tokens, opts.max_diff_bytes, 1) if limit is not None) < 1:
+        print("--max-task-tokens and --max-diff-bytes start at 1", file=sys.stderr)
+        return 2
     if opts.self_consistency and (opts.method not in SADDLERS or opts.repeat < 2):
         print("--self-consistency compares repeated runs: it needs --method autosaddler or activesaddler and --repeat 2 or more", file=sys.stderr)
         return 2
@@ -794,6 +870,7 @@ def main(argv=None):
             result for result in json.loads(Path(opts.baseline).read_text(encoding="utf-8"))["results"]
             if result["task"] in {task["name"] for task in tasks}
         ]
+        cap_tokens(opts, known)
         missing = {task["name"] for task in tasks} - {result["task"] for result in known}
         if missing:
             print(f"--baseline has no runs of: {', '.join(sorted(missing))}", file=sys.stderr)
@@ -824,6 +901,7 @@ def main(argv=None):
     report = {
         "created": stamp, "method": opts.method, "stopped": stopped, "model": opts.model, "engineer_model": opts.engineer_model,
         "repeat": opts.repeat, "holdout": sorted(holdout), "final": sorted(final), "sandbox": opts.sandbox,
+        "strict": opts.strict, "max_task_tokens": opts.max_task_tokens, "max_diff_bytes": opts.max_diff_bytes,
         "baseline": result["baseline"], "best": result["best"], "task_runs": result.get("task_runs"),
         **({"ended": result["ended"]} if "ended" in result else {}),
         "best_harness": str(out / "best") if (out / "best").is_dir() else (str(best_dir) if best_dir else None),

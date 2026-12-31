@@ -96,7 +96,7 @@ def read_files(folder):
 
 def code_diff(old, new):
     """The unified diff between two harness directories."""
-    before, after = read_files(old), read_files(new)
+    before, after = read_files(old) if old else {}, read_files(new)
     lines = []
     for name in sorted(before.keys() | after.keys()):
         lines += difflib.unified_diff(

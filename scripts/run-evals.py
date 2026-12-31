@@ -373,6 +373,15 @@ def sandbox_command(command, work, readable, writable, hidden=()):
     return prefix + command
 
 
+def acts(answer):
+    """Whether a hook's answer makes a difference to the turn."""
+    if not isinstance(answer, dict):
+        return False
+    if answer.get("decision") in ("deny", "rewrite", "hold"):
+        return True
+    return any(isinstance(answer.get(key), str) and answer[key].strip() for key in ("context", "hint", "note"))
+
+
 def run_ene(args, task, work):
     command = [args.ene, "--permission-mode", task.get("permission_mode", "workspace-write")]
     if args.model:
@@ -437,7 +446,7 @@ def run_ene(args, task, work):
     seconds = round(time.monotonic() - started, 1)
     report = ene_report(stdout)
     usage = report.get("usage") or {}
-    hook_calls = {}
+    hook_calls, hook_answers, skills_loaded = {}, {}, {}
     if harness_log.is_file() and not args.harness:
         harness_log.unlink()
     if harness_log.is_file():
@@ -448,9 +457,18 @@ def run_ene(args, task, work):
                 continue
             key = entry.get("stage", "?") + (" (error)" if entry.get("error") else "")
             hook_calls[key] = hook_calls.get(key, 0) + 1
+            if entry.get("stage") == "skill":
+                name = str((entry.get("input") or {}).get("skill"))
+                skills_loaded[name] = skills_loaded.get(name, 0) + 1
+            elif acts(entry.get("answer")):
+                hook_answers[key] = hook_answers.get(key, 0) + 1
         harness_log.unlink()
     result = {
         "harness_calls": hook_calls,
+        # The calls whose answer changed something, and the harness's skills
+        # the model loaded.
+        "harness_answers": hook_answers,
+        "harness_skills": skills_loaded,
         "ene_exit": returncode,
         "seconds": seconds,
         "iterations": report.get("iterations"),
