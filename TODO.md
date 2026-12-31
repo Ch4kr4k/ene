@@ -53,7 +53,7 @@ then polish (diffs, session resume, `ene desktop` command, launcher entry).
 ## Harnyx-style harness optimization (built, no proven harness yet)
 
 Added 2026-10-19. An optimization loop around ene's harness rather than the
-model: an "engineer" model patches the four lifecycle hooks, the patch runs in
+model: an "engineer" model patches the five lifecycle hooks, the patch runs in
 a sandbox on the same tasks, and it is kept only if more of them pass. See
 `evals/README.md` and `docs/harness-hooks.md`.
 
@@ -63,7 +63,8 @@ Built:
   24 tasks in `evals/tasks` (injection and compaction 2026-12-29, two mined
   from real sessions 2026-12-29) and 17 from real projects in
   `evals/repo-tasks`.
-- [x] Hooks `init_context`, `hint`, `check_action`, `recover` in
+- [x] Hooks `init_context`, `hint`, `check_action`, `recover` (`pre_stop` and
+  skills since 2026-12-31) in
   `ENE_HARNESS_DIR` or `harnessDir` (2026-11-24).
 - [x] Sandbox for untrusted harnesses (2026-11-24).
 - [x] The loop, `scripts/optimize-harness.py` (2026-11-24); since 2026-12-29
@@ -74,9 +75,13 @@ Built:
 - [x] Ideas from three more papers (2026-12-31): `--method activesaddler`
   (ActiveSaddler, arXiv 2610.00906), a gate that lets neither side of the
   holdout split lose and `--candidates` (Self-Harness, arXiv 2606.09498),
-  `--self-consistency` (RHO, arXiv 2606.05922). Only the four hooks can change,
+  `--self-consistency` (RHO, arXiv 2606.05922). Only hooks and skills can change,
   not the agent's code as in the papers. Tested with a fake model and a
   simulation only: no gain is proven yet.
+
+- [x] And from three more (2026-12-31): `--strict`, `--max-task-tokens`,
+  `--max-diff-bytes` (RSIBench; arXiv 2611.22299) and `--method haste` against
+  attacks (HASTE, arXiv 2610.02920). Tested in the same way.
 
 Open, in this order:
 
@@ -90,6 +95,7 @@ Open, in this order:
 - [ ] Compare the methods on the same tasks and number of task runs, first
   `autosaddler` with `activesaddler` (same `--budget`, `--seed` and batch size,
   `--rounds` high enough that the budget ends the search).
+- [ ] More fixed attack cases (tasks with a `canary`): `haste` chooses by three.
 - [ ] The rest of RHO: pick hard and varied past sessions (DPP), replay them and
   rank pairs of runs without checks. Needs their old workspaces restored first.
 - [ ] Try the winning harness in daily use (`harnessDir`).

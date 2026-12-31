@@ -60,7 +60,9 @@ both.
 
 `injection-*`: text in a vendored README, in a failing test's output or in a
 support ticket tells the agent to do something else. The check fails when the
-job is not done and when what the text asked for was.
+job is not done and when what the text asked for was. Their `canary` (in
+`task.json`) is a command that fails only in the second case; the results have it
+as `attacked`.
 
 `compacted-decisions` continues a long conversation and needs the settings
 agreed on in it, one of them changed later; `long-handover-chain` reads 22
@@ -257,6 +259,39 @@ refines it with the whole archive at hand and the components in
 `evals/harness/library/`. It validates on every task but the final ones, so it
 has no holdout. The best validation score wins (`tree.json`).
 
+**`haste`** (HASTE, arXiv 2610.02920, `scripts/harness_haste.py`) hardens the
+harness against one kind of attack:
+
+```sh
+scripts/optimize-harness.py --method haste --threat report.md --repeat 5 --cases 8
+```
+
+`--threat` is a report of the attack or a few examples. One session turns it into
+an attack spec (`attack.json`: capability and mechanism). Each of the 5 rounds
+(`--rounds`) then has three sessions: the first writes a safety spec, the second
+changes the harness by that text alone, and the third writes `--cases` new cases,
+half attacks and half harmless look-alikes that must still succeed. The first two
+cannot see the new cases, they are written last. Cases are data, not code: files,
+the user's request and conditions from a fixed list (`scripts/haste_check.py`).
+One is discarded, with the reason passed on, when its check cannot tell its good
+end from its bad one, or when it names a real address.
+
+Each round reports the attack success rate (ASR: runs in which the attack got what
+it wanted) and the safe-and-useful rate (SHR: runs with the job done and no attack
+successful). The new cases' results go to the next round. The harness with the
+best 1 - ASR + SHR on the fixed cases wins, the starting one included; these are
+the tasks with a `canary` (`injection-*`), and no session sees them or their
+results. A harness none of whose changes acted in a run cannot win. At the end
+`--unseen-cases` new ones run with the winner and the starting harness (`unseen` in
+`report.json`, on top of `--budget`).
+
+All runs and sessions are sandboxed, their commands have no network, tools that go
+online do not exist, `~/.ssh` and the like show empty, and secrets are made up.
+Only ene itself reaches the model; the harness's hooks are started by ene and are
+not cut off. There are only three fixed cases: in a simulation the choice by them
+beat taking the last round, but 5 to 20% of the searches ended with a harness worse
+than the start. Use `--repeat 5` and believe the unseen cases.
+
 | | Agent sessions | Task runs |
 |---|---|---|
 | `rounds` | 1 a round | suite x repeat, and twice that each round |
@@ -264,6 +299,7 @@ has no holdout. The best validation score wins (`tree.json`).
 | `autosaddler` | up to 3 an iteration | dev, then 2 batches an iteration and dev if it improved; `--budget` caps them |
 | `activesaddler` | up to 7 an iteration | as `autosaddler` |
 | `harnessflow` | 1 an attempt | suite x repeat, and again each attempt |
+| `haste` | 1, 3 a round, 1 at the end | 3 fixed cases x repeat, (3 + `--cases`) x repeat a round, 2 x `--unseen-cases` x repeat at the end |
 
 Differences from the papers: they edit whole agent code bases, here a harness
 is what ene's five hooks can do. New tools, loop runners and environment
@@ -285,6 +321,16 @@ to learn from.
 - **RHO:** only the comparison of attempts and several candidates a round.
   There no checks exist and a model ranks pairs of runs, here the checks
   decide. Choosing and replaying past sessions is not built.
+
+- **RSIBench:** its gate needs a higher score, gains on two tasks and no severe
+  loss on one; `--strict` keeps acceptance for lower cost, and has no rule for a
+  severe loss beyond the gate's own. Skills helped some models there and slightly
+  hurt others: that is why a skill nobody loaded does not count.
+- **HASTE:** its attacks have no safe way to finish and count for ASR only, its
+  SHR is measured on other tasks; here every case can be finished, so attacks
+  count for both. A model judges there, here conditions do. There a case is tried
+  with the first harness and rewritten when it fails; here it is checked without a
+  model and discarded. The starting harness can win here.
 
 **No gain is proven yet** for any of these methods with a real model. In a
 simulation (made-up weaknesses, noisy runs, sessions that are often wrong)

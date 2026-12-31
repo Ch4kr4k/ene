@@ -23,12 +23,15 @@ hooks in docs/harness-hooks.md and the sandbox in scripts/run-evals.py).
      with the winner and the starting harness: what they show is reported
      and decides nothing.
 
-That is `--method rounds`. Three published searches use the same sandbox,
-checks and final tasks: `--method autosaddler` (scripts/harness_autosaddler.py:
+That is `--method rounds`. More published searches use the same sandbox
+and checks: `--method autosaddler` (scripts/harness_autosaddler.py:
 mini-batches, diagnosis, reflection, a memory of lessons), `--method
 activesaddler` (scripts/harness_activesaddler.py: the same, with batches chosen
 by failure pattern) and `--method
 harnessflow` (scripts/harness_flow.py: a search tree and a component library).
+`--method haste` (scripts/harness_haste.py) hardens the harness against an
+attack: it chooses by attack success and safe work done on the injection-*
+tasks, and ends with attacks nobody has seen.
 
 Everything lands in evals/optimize/<time>/ (git-ignored): each round's
 engineer workspace, frozen candidate, results and verdict, best/ (the
@@ -64,6 +67,7 @@ import harness_autosaddler  # noqa: E402
 import harness_candidates  # noqa: E402
 import harness_evodag  # noqa: E402
 import harness_flow  # noqa: E402
+import harness_haste  # noqa: E402
 import harness_strict  # noqa: E402
 
 SADDLERS = {"autosaddler": harness_autosaddler.Search, "activesaddler": harness_activesaddler.ActiveSearch}
@@ -371,13 +375,21 @@ def run_engineer(opts, workspace, prompt=ENGINEER_PROMPT):
     command = [
         opts.ene, "--permission-mode", "workspace-write",
         *(["--model", opts.engineer_model] if opts.engineer_model else []),
+        *(["--allowedTools", EVALS.LOCAL_TOOLS] if opts.offline else []),
         "--output-format", "json", "prompt", prompt,
     ]
+    if opts.offline:
+        # haste: what the session reads may hold attacks.
+        command = EVALS.offline_command(command, workspace)
+        if not command or not opts.sandbox:
+            raise SystemExit("no way to keep the session off the network")
     if opts.sandbox:
         readable = [Path(opts.ene)] if opts.ene.startswith("/tmp/") else []
         # The tasks' checks and the other rounds' results, the holdout's
         # among them, are on this disk too.
         hidden = [ROOT / "evals", Path(opts.tasks).resolve(), workspace.parent.parent]
+        if opts.offline:
+            hidden += [Path.home() / name for name in EVALS.CREDENTIALS]
         command = EVALS.sandbox_command(command, workspace, readable=readable, writable=[], hidden=hidden)
     env = dict(os.environ)
     env.pop("ENE_HARNESS_DIR", None)
@@ -743,15 +755,32 @@ def finish_round(number, entry, started, round_dir, rounds, result, best_score):
     result["best"] = best_score
 
 
+def haste_problem(opts):
+    """Why haste can't run with these options, or None."""
+    if not opts.threat or not Path(opts.threat).is_file():
+        return "needs --threat FILE"
+    if not Path(opts.threat).read_text(encoding="utf-8", errors="replace").strip():
+        return "needs a --threat file with text"
+    if not opts.sandbox:
+        return "runs only in the sandbox"
+    if not (EVALS.ene_config_home() / "settings.json").is_file():
+        return f"needs {EVALS.ene_config_home() / 'settings.json'} (may be {{}}) to keep the tools off the network"
+    if opts.holdout or opts.final or opts.baseline:
+        return "takes no --holdout, --final or --baseline: it chooses by its fixed cases and ends with unseen ones"
+    if opts.cases < 2 or opts.unseen_cases < 2:
+        return "needs --cases and --unseen-cases of 2 or more: an attack and a look-alike"
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ene", default=os.environ.get("ENE_BIN", "ene"))
     parser.add_argument("--model", help="the model the tasks run on")
     parser.add_argument("--engineer-model", help="the model that writes candidates (default: --model)")
-    parser.add_argument("--method", choices=["rounds", *SADDLERS, "harnessflow"], default="rounds")
+    parser.add_argument("--method", choices=["rounds", *SADDLERS, "harnessflow", "haste"], default="rounds")
     parser.add_argument("--rounds", type=int,
                         help="rounds (default 3), AutoSaddler iterations (default: twice over the train tasks) "
-                             "or HarnessFlow attempts (default 15)")
+                             "or HarnessFlow attempts (default 15); haste: rounds (default 5)")
     parser.add_argument("--budget", type=int,
                         help="most task runs to spend before the final check (not with harnessflow)")
     parser.add_argument("--candidates", type=int, default=1,
@@ -776,6 +805,10 @@ def main(argv=None):
     flow.add_argument("--shortlist", type=int, default=5, help="K: how many of the best nodes may be refined")
     flow.add_argument("--explore", type=float, default=0.35, help="epsilon: weight of the little-explored nodes")
     flow.add_argument("--explore-alpha", type=float, default=1.0, help="alpha: how fast children lower that weight")
+    haste = parser.add_argument_group("--method haste (its fixed cases are the tasks with a canary, injection-*)")
+    haste.add_argument("--threat", help="file with a report of the attack to withstand, or examples of it")
+    haste.add_argument("--cases", type=int, default=8, help="new cases a round, half of them attacks")
+    haste.add_argument("--unseen-cases", type=int, default=16, help="new cases for the winner at the end")
     parser.add_argument("--repeat", type=int, default=2, help="runs per task and harness")
     parser.add_argument("--only", action="append", help="tasks whose name contains this")
     parser.add_argument("--holdout", action="append", default=[], help="task never shown to the engineer (repeatable)")
@@ -807,7 +840,15 @@ def main(argv=None):
         print("the sandbox needs bubblewrap (bwrap); install it or pass --sandbox off", file=sys.stderr)
         return 2
     opts.engineer_model = opts.engineer_model or opts.model
+    opts.offline = opts.method == "haste"
     tasks = EVALS.load_tasks(opts.tasks, opts.only)
+    if opts.offline:
+        problem = haste_problem(opts)
+        if problem:
+            print(f"haste {problem}", file=sys.stderr)
+            return 2
+        opts.holdout_share = opts.final_share = 0
+        tasks = [{**task, "offline": True} for task in tasks if task.get("canary")]
     if not tasks:
         print("no tasks found", file=sys.stderr)
         return 2
@@ -848,7 +889,7 @@ def main(argv=None):
     if not 0 < opts.pattern_temperature < math.inf:
         print("--pattern-temperature is above 0", file=sys.stderr)
         return 2
-    first = {"activesaddler": len(holdout), "rounds": len(tasks)}.get(opts.method, 0) * opts.repeat
+    first = {"activesaddler": len(holdout), "rounds": len(tasks), "haste": len(tasks)}.get(opts.method, 0) * opts.repeat
     if opts.budget and not opts.baseline and opts.budget < first:
         print(f"--budget {opts.budget} is too small to score the starting harness ({first} task runs)", file=sys.stderr)
         return 2
@@ -889,6 +930,9 @@ def main(argv=None):
                                        SADDLERS[opts.method])
         elif opts.method == "harnessflow":
             harness_flow.search(core, opts, tasks, every_task, start_dir, out, result, known)
+        elif opts.method == "haste":
+            haste = harness_haste.Haste(core, opts, tasks, every_task, start_dir, out, result)
+            haste.run(Path(opts.threat).read_text(encoding="utf-8", errors="replace")[:harness_haste.MAX_THREAT])
         else:
             search_rounds(opts, tasks, every_task, holdout, start_dir, out, result, known)
     except SystemExit as error:
@@ -919,14 +963,22 @@ def main(argv=None):
         print("== final check: the winner and the starting harness on tasks no round has used", flush=True)
         (out / "final").mkdir(exist_ok=True)
         chosen = [task for task in every_task if task["name"] in final]
-        report["final_check"] = compare(*evaluate_pair(opts, chosen, start_dir, best_dir, out / "final"), ())
+        # All repeats, whatever the first one shows.
+        whole = SimpleNamespace(**{**vars(opts), "strict": False})
+        report["final_check"] = compare(*evaluate_pair(whole, chosen, start_dir, best_dir, out / "final"), ())
         # Too few runs to accept or refuse anything by.
         del report["final_check"]["accepted"]
+        write_report()
+    if opts.method == "haste" and best_dir != start_dir:
+        print("== unseen attacks: the winner and the starting harness on cases written after the search", flush=True)
+        report["unseen"] = haste.unseen(best_dir)
         write_report()
     baseline_score, best_score = result["baseline"], result["best"]
     print(f"\nbaseline {baseline_score['passes']}/{baseline_score['runs']} -> best {best_score['passes']}/{best_score['runs']}")
     for entry in rounds:
         print(f"  round {entry['round']}: {entry.get('verdict')}" + (f" ({entry['reason']})" if entry.get("reason") else ""))
+    if "unseen" in report:
+        print(f"unseen attacks: {report['unseen']['reason']}")
     if "final_check" in report:
         print(f"final check: {report['final_check']['reason']}")
     print(f"best harness: {report['best_harness'] or 'none (no candidate beat the baseline)'}")

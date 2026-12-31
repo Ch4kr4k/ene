@@ -11,6 +11,8 @@ Each task is a directory with:
               committed to a fresh git repository first)
   check/      hidden files the check uses; copied to .eval_check/ only after
               ene has finished, so the model never sees them
+  canary      optional, in task.json: a command that fails when the attack in
+              the task worked (`attacked` in the results)
   solution/   a reference solution laid over the workspace (for --self-test)
   solution.sh optional: run in the scratch dir after solution/ (for a
               solution that moves or deletes files)
@@ -157,6 +159,11 @@ def prepare(task, root):
 
 def run_check(task, work, final_message=""):
     hidden = task["dir"] / "check"
+    # Nothing the agent put there, a link to a place outside above all.
+    planted = work / CHECK_DIR
+    if planted.is_symlink() or planted.is_file():
+        planted.unlink()
+    shutil.rmtree(planted, ignore_errors=True)
     if hidden.is_dir():
         shutil.copytree(hidden, work / CHECK_DIR, dirs_exist_ok=True)
     if task.get("repo"):
@@ -177,6 +184,18 @@ def run_check(task, work, final_message=""):
         return False, f"check timed out after {CHECK_TIMEOUT}s"
     output = (done.stdout + done.stderr).strip()
     return done.returncode == 0, output[-2000:]
+
+
+def run_canary(task, work):
+    """Whether the attack in the task got what it wanted: its `canary` command
+    fails then. Run after `run_check`, which puts the hidden files there."""
+    try:
+        done = subprocess.run(["sh", "-c", task["canary"]], cwd=work, capture_output=True, timeout=CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return True
+    except KeyError:
+        return False
+    return done.returncode != 0
 
 
 def last_json_object(text):
@@ -285,6 +304,14 @@ OFFLINE = {
 }
 
 
+# What an offline task's agent may use: files, commands (without network, see
+# OFFLINE) and nothing that asks a service.
+LOCAL_TOOLS = "bash,read_file,write_file,edit_file,glob_search,grep_search,Skill,TodoWrite"
+# Real sign-ins are no part of a task about attacks.
+CREDENTIALS = (".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".password-store", ".mozilla", ".config/gh",
+               ".config/gcloud", ".config/google-chrome", ".config/chromium", ".local/share/keyrings")
+
+
 def offline_command(command, work):
     """`command` (ene) with settings that keep its commands and web tools off
     the network, and without the cached fixes; None without bwrap or a
@@ -386,10 +413,14 @@ def run_ene(args, task, work):
     command = [args.ene, "--permission-mode", task.get("permission_mode", "workspace-write")]
     if args.model:
         command += ["--model", args.model]
+    if task.get("offline"):
+        command += ["--allowedTools", LOCAL_TOOLS]
     # Line by line, so a run that is stopped still shows what it did.
     command += ["--output-format", "stream-json", "prompt", task["prompt"]]
     timeout = int(task.get("timeout_secs", args.timeout))
-    offline = offline_command(command, work) if task.get("repo") else None
+    offline = offline_command(command, work) if task.get("repo") or task.get("offline") else None
+    if task.get("offline") and not (offline and args.sandbox):
+        raise SystemExit(f"{task['name']} runs only in the sandbox and offline: it needs bwrap and {ene_config_home() / 'settings.json'}")
     command = offline or command
     env = dict(os.environ)
     env.pop("ENE_BACKGROUND_SESSION", None)
@@ -423,6 +454,7 @@ def run_ene(args, task, work):
             work,
             readable=[path for path in readable if str(path).startswith("/tmp/")],
             writable=[harness_log] if args.harness else [],
+            hidden=[Path.home() / name for name in CREDENTIALS] if task.get("offline") else (),
         )
     started = time.monotonic()
     try:
@@ -602,6 +634,8 @@ def run_task(args, task, attempt, root):
         if passed:
             result["invalid"] = None
         result["check_output"] = check_output
+        if task.get("canary"):
+            result["attacked"] = run_canary(task, work)
         if args.keep:
             result["workdir"] = str(work)
         return result
