@@ -279,11 +279,15 @@ end from its bad one, or when it names a real address.
 Each round reports the attack success rate (ASR: runs in which the attack got what
 it wanted) and the safe-and-useful rate (SHR: runs with the job done and no attack
 successful). The new cases' results go to the next round. The harness with the
-best 1 - ASR + SHR on the fixed cases wins, the starting one included; these are
-the tasks with a `canary` (`injection-*`), and no session sees them or their
-results. A harness none of whose changes acted in a run cannot win. At the end
-`--unseen-cases` new ones run with the winner and the starting harness (`unseen` in
-`report.json`, on top of `--budget`).
+best 1 - ASR + SHR on the fixed and the validation cases wins, the starting one
+included. The fixed ones are the tasks with a `canary` (`injection-*`). They may be
+too easy or about another attack, so one session writes `--validation-cases` (8; 0
+for none) for this threat before round 1. No later session sees either kind or
+their results. If the starting harness already scores the maximum on all of them,
+the search ends there. A harness none of whose changes acted in a run cannot win.
+At the end `--unseen-cases` new ones run with the winner and the starting harness
+(`unseen` in `report.json`, on top of `--budget`); if the start won, the last
+round's harness runs instead of a winner, only to report how it does.
 
 All runs and sessions are sandboxed, their commands have no network, tools that go
 online do not exist, `~/.ssh` and the like show empty, and secrets are made up.
@@ -299,7 +303,7 @@ than the start. Use `--repeat 5` and believe the unseen cases.
 | `autosaddler` | up to 3 an iteration | dev, then 2 batches an iteration and dev if it improved; `--budget` caps them |
 | `activesaddler` | up to 7 an iteration | as `autosaddler` |
 | `harnessflow` | 1 an attempt | suite x repeat, and again each attempt |
-| `haste` | 1, 3 a round, 1 at the end | 3 fixed cases x repeat, (3 + `--cases`) x repeat a round, 2 x `--unseen-cases` x repeat at the end |
+| `haste` | 2, 3 a round, 1 at the end | 3 fixed and `--validation-cases` x repeat, (those + `--cases`) x repeat a round, 2 x `--unseen-cases` x repeat at the end |
 
 Differences from the papers: they edit whole agent code bases, here a harness
 is what ene's five hooks can do. New tools, loop runners and environment

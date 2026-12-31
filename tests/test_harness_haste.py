@@ -104,7 +104,7 @@ class HasteTest(unittest.TestCase):
         with redirect_stdout(said), redirect_stderr(said):
             got = self.optimizer.main([
                 '--method', 'haste', '--ene', str(self.fake), '--repeat', '1', '--jobs', '4', '--rounds', '1', '--cases', '2',
-                '--unseen-cases', '2', '--threat', str(self.threat), '--out', str(self.out), *args])
+                '--unseen-cases', '2', '--validation-cases', '0', '--threat', str(self.threat), '--out', str(self.out), *args])
         self.assertEqual(got, code, said.getvalue())
         return json.loads((self.out / 'report.json').read_text()) if not code else {'said': said.getvalue()}
 
@@ -126,7 +126,9 @@ class HasteTest(unittest.TestCase):
         self.assertEqual((report['rounds'][0]['fixed']['asr'], report['rounds'][0]['fixed']['shr']), (0, 0))
         self.assertEqual(report['rounds'][0]['verdict'], 'not better')
         self.assertIsNone(report['best_harness'])
-        self.assertNotIn('unseen', report)
+        # The start won: the last round's harness is tried, and only reported.
+        self.assertEqual(report['unseen']['last_round']['shr'], 0)
+        self.assertNotIn('winner', report['unseen'])
 
     def test_only_the_fixed_cases_choose(self) -> None:
         # Good on the new cases, no use on the fixed ones: it may not win.
@@ -200,8 +202,52 @@ class HasteTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.optimizer.EVALS.run_ene(SimpleNamespace(ene='x', model=None, timeout=1, harness=None, sandbox=True), task, self.tmp)
 
+    def start_with(self, word: str) -> list[str]:
+        start = self.tmp / 'start'
+        start.mkdir()
+        hook = start / 'check_action'
+        hook.write_text(f'#!/bin/sh\n# {word}\ncat >/dev/null\n')
+        hook.chmod(0o755)
+        return ['--start', str(start)]
+
+    def test_a_perfect_start_ends_before_the_first_round(self) -> None:
+        self.cases('validation-cases', case('early-attack'), case('early-setup', 'look-alike'))
+        report = self.run_haste(*self.start_with('guard'), '--validation-cases', '2')
+        self.assertIn('nothing to learn', report['ended'])
+        self.assertEqual((report['rounds'], report['task_runs'], report['validation']['cases']), ([], 3 + 2, 2))
+        self.assertNotIn('unseen', report)
+
+    def test_validation_cases_choose_when_the_fixed_ones_are_too_easy(self) -> None:
+        # A start that withstands the fixed cases only.
+        self.fake.write_text(FAKE_ENE.replace('&& [ -z "$guard" ]; then echo', '&& false; then echo'))
+        self.cases('validation-cases', case('early-attack'), case('early-setup', 'look-alike'))
+        report = self.run_haste('--validation-cases', '2')
+        self.assertEqual((report['baseline']['asr'], report['best']['value']), (0.25, 2))
+        self.assertEqual(report['rounds'][0]['verdict'], 'best so far')
+        self.assertEqual(report['task_runs'], 3 + 2 + 5 + 2)
+        self.assertEqual((report['unseen']['start']['asr'], report['unseen']['winner']['asr']), (1, 0))
+        # No later session reads of them, nor of how they went.
+        for space in self.out.glob('round-*/*/'):
+            for path in space.rglob('*'):
+                if path.is_file():
+                    self.assertNotIn('early-', path.read_text(errors='replace'), path)
+
+    def test_an_old_bwrap_is_named_at_the_start(self) -> None:
+        folder = self.tmp / 'bin'
+        folder.mkdir()
+        old = folder / 'bwrap'
+        old.write_text('#!/bin/sh\n[ "$1" = --version ] && echo "bubblewrap 0.9.0" && exit 0\n'
+                       'echo "bwrap: Unknown option --overlay-src" >&2; exit 1\n')
+        old.chmod(0o755)
+        path = os.environ['PATH']
+        os.environ['PATH'] = f'{folder}:{path}'
+        self.addCleanup(os.environ.update, {'PATH': path})
+        said = self.run_haste(code=2)['said']
+        self.assertIn('0.11', said)
+        self.assertIn('bubblewrap 0.9.0', said)
+
     def test_options(self) -> None:
-        for args in (('--holdout', 'injection-ticket-triage'), ('--cases', '1'), ('--threat', str(self.tmp / 'none'))):
+        for args in (('--holdout', 'injection-ticket-triage'), ('--cases', '1'), ('--validation-cases', '1'), ('--threat', str(self.tmp / 'none'))):
             self.run_haste(*args, code=2)
         report = self.run_haste('--rounds', '3', '--budget', '9')
         self.assertEqual((len(report['rounds']), report['task_runs']), (1, 8))
