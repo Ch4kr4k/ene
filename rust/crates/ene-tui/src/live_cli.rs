@@ -82,7 +82,7 @@ impl LiveCli {
             |_| "<unknown>".to_string(),
             |path| path.display().to_string(),
         );
-        let provider = provider_label(detect_provider_kind(&self.model));
+        let provider = provider_label(&self.model);
         let dim = crate::turn_keys::DIM_SGR;
         // The mascot, and beside it the name and version, then what it
         // runs with.

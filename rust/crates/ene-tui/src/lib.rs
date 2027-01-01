@@ -1829,8 +1829,16 @@ fn print_model_validation_warning_status(
     Ok(())
 }
 
-fn provider_label(kind: ProviderKind) -> &'static str {
-    match kind {
+/// Who serves `model`. Most providers speak `OpenAI`'s API, so the kind of
+/// API alone would call them all "openai".
+fn provider_label(model: &str) -> &'static str {
+    if model.starts_with("local/") || model.starts_with("ollama/") {
+        return "local server";
+    }
+    if let Some(provider) = api::hosted_openai_provider_for_model(model) {
+        return provider.config.provider_name;
+    }
+    match detect_provider_kind(model) {
         ProviderKind::Anthropic => "anthropic",
         ProviderKind::Xai => "xai",
         ProviderKind::OpenAi => "openai",
@@ -1838,7 +1846,7 @@ fn provider_label(kind: ProviderKind) -> &'static str {
 }
 
 fn format_connected_line(model: &str) -> String {
-    let provider = provider_label(detect_provider_kind(model));
+    let provider = provider_label(model);
     format!("Connected: {model} via {provider}")
 }
 

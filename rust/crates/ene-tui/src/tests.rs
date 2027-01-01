@@ -1573,6 +1573,18 @@ fn format_connected_line_renders_anthropic_provider_for_claude_model() {
 }
 
 #[test]
+fn the_provider_is_named_not_the_api_it_speaks() {
+    for (model, provider) in [
+        ("chatgpt/gpt-6-sol", "ChatGPT"),
+        ("opencode/glm-5.3", "OpenCode"),
+        ("local/qwen4", "local server"),
+        ("anthropic/claude-opus-5-6", "anthropic"),
+    ] {
+        assert_eq!(crate::provider_label(model), provider);
+    }
+}
+
+#[test]
 fn format_connected_line_renders_xai_provider_for_grok_model() {
     let model = "grok-3";
 

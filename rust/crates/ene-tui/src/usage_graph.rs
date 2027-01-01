@@ -68,20 +68,27 @@ impl Part {
     }
 }
 
-/// The graphs for a session whose model calls used `calls`.
-pub(crate) fn report(calls: &[TokenUsage]) -> String {
+/// The graphs for a session on the model `active` whose calls used `calls`.
+pub(crate) fn report(active: &str, calls: &[TokenUsage]) -> String {
     let color = output_cols().is_some() && current_theme() != ThemeName::None;
     let width = output_cols().unwrap_or(DEFAULT_WIDTH);
-    graphs(calls, &recent_calls(), width, color)
+    graphs(active, calls, &recent_calls(), width, color)
 }
 
-/// The graphs of `calls`, and of `history` over the last two weeks.
-pub(crate) fn graphs(calls: &[TokenUsage], history: &[Call], width: usize, color: bool) -> String {
+/// The graphs of `calls`, and of `history` over the last two weeks, where the
+/// model `active` comes first.
+pub(crate) fn graphs(
+    active: &str,
+    calls: &[TokenUsage],
+    history: &[Call],
+    width: usize,
+    color: bool,
+) -> String {
     let width = width.min(MAX_WIDTH);
     let today = Local::now().date_naive();
     [
         call_graph(calls, width, color),
-        history_graphs(history, Price::of, today, width, color),
+        history_graphs(active, history, Price::of, today, width, color),
     ]
     .into_iter()
     .flatten()
@@ -207,6 +214,7 @@ pub(crate) fn day_of(ms: i64) -> Option<NaiveDate> {
 }
 
 fn history_graphs(
+    active: &str,
     calls: &[Call],
     price_of: impl Fn(&str) -> Price,
     today: NaiveDate,
@@ -246,7 +254,14 @@ fn history_graphs(
     if models.is_empty() {
         return None;
     }
-    models.sort_by_key(|(_, used, _)| std::cmp::Reverse(used.total()));
+    // The model in use is listed even before its first call, so the others
+    // are not taken for it.
+    let active = model_name(active);
+    if !models.iter().any(|(model, ..)| *model == active) {
+        models.push((active.clone(), Tokens::default(), String::new()));
+    }
+    models.sort_by_key(|(model, used, _)| (*model != active, std::cmp::Reverse(used.total())));
+    models[0].0 = format!("{active} (in use)");
     if models.len() > MODELS {
         let mut rest = Tokens::default();
         let others = models.split_off(MODELS - 1);
@@ -264,7 +279,7 @@ fn history_graphs(
         })
         .collect::<Vec<_>>();
     Some(format!(
-        "Tokens per day, all projects (without cached input)   {}  {}\n{}\n\nTokens per model, the same {DAYS} days\n{}",
+        "Tokens per day, all projects (without cached input)   {}  {}\n{}\n\nTokens per model, all projects, the same {DAYS} days\n{}",
         Part::Input.legend("input", color),
         Part::Output.legend("output", color),
         bars(&days, width, color),
@@ -540,20 +555,33 @@ mod tests {
             }),
             _ => Price::Plan(cost::OPENCODE_GO, None),
         };
-        let graph = history_graphs(&calls, price_of, date(10), 45, false).unwrap();
+        let graph = history_graphs("chatgpt/new", &calls, price_of, date(10), 60, false).unwrap();
         let line = |start: &str| {
             let mut lines = graph.lines();
             lines.find(|line| line.trim().starts_with(start)).unwrap()
         };
-        assert_eq!(line("Wed 09 Dec"), "  Wed 09 Dec █████▒▒▒▒ 1k");
+        assert_eq!(line("Wed 09 Dec"), "  Wed 09 Dec ████████▒▒▒▒▒▒▒▒ 1k");
         assert_eq!(
             line("Thu 10 Dec"),
-            "  Thu 10 Dec █████████████████ 2k · $0.50"
+            "  Thu 10 Dec ████████████████████████████████ 2k · $0.50"
         );
         assert_eq!(line("Tue 08 Dec"), "  Tue 08 Dec ·");
         assert!(line("opencode/one").ends_with(" 2.5k · Go plan"));
         assert!(line("paid/two").ends_with(" 500 · $0.50"));
-        assert_eq!(history_graphs(&[], price_of, date(10), 45, false), None);
+        // The model in use comes first, also before it was called.
+        let first = |graph: &str| graph.lines().nth(17).unwrap().trim().to_string();
+        assert_eq!(first(&graph), "chatgpt/new (in use) ·");
+        let graph =
+            history_graphs("opencode-go/one", &calls, price_of, date(10), 60, false).unwrap();
+        assert!(
+            first(&graph).starts_with("opencode/one (in use) █"),
+            "{graph}"
+        );
+        assert_eq!(graph.matches("in use").count(), 1);
+        assert_eq!(
+            history_graphs("a/b", &[], price_of, date(10), 45, false),
+            None
+        );
     }
 
     #[test]

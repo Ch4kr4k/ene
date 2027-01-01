@@ -262,10 +262,11 @@ impl SessionView {
         let total = tracker.cumulative_usage();
         let last = tracker.current_turn_usage();
         let running = self.running_call();
-        let graphs = crate::usage_graph::report(&self.calls());
+        let graphs = crate::usage_graph::report(&self.model, &self.calls());
         // A reply may be streaming: its words wait until all of this is out.
         let _whole = io::stdout().lock();
         println!("Usage");
+        println!("  Provider         {}", provider_label(&self.model));
         println!("  Model            {}", self.model);
         println!("  Turns            {}", tracker.turns());
         println!("  Input tokens     {}", total.input_tokens);

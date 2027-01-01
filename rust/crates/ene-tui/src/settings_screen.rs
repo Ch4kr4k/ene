@@ -607,6 +607,7 @@ impl Screen {
                 match history {
                     Some(history) => lines.extend(
                         crate::usage_graph::graphs(
+                            &figures.model,
                             &figures.calls,
                             &history.calls,
                             width,
@@ -643,7 +644,12 @@ fn usage_lines(figures: &Figures, color: bool) -> Vec<String> {
     let short = crate::usage_graph::tokens;
     let bold = |text: &str| paint(color, BOLD, text);
     let context = figures.breakdown.iter().map(|part| part.1).sum::<usize>();
-    let mut lines = vec![bold("Context window")];
+    let mut lines = vec![
+        field(color, "Provider:", crate::provider_label(&figures.model)),
+        field(color, "Model:", &figures.model),
+        String::new(),
+        bold("Context window"),
+    ];
     let compact = format!("compacted at {}", short(figures.compact_at.into()));
     match figures.window.map(|window| window as usize) {
         Some(window) if window > 0 => {
@@ -695,7 +701,6 @@ fn usage_lines(figures: &Figures, color: bool) -> Vec<String> {
     lines.extend([
         String::new(),
         bold("Session"),
-        field(color, "Model:", &figures.model),
         field(
             color,
             "Estimated cost:",
@@ -1215,7 +1220,7 @@ impl SessionView {
                 lines.push(field("Git:", format!("{branch} · {state}")));
             }
         }
-        let provider = crate::provider_label(crate::detect_provider_kind(&self.model));
+        let provider = crate::provider_label(&self.model);
         let effort = self.reasoning_effort.as_deref().unwrap_or("default");
         lines.extend([
             String::new(),
@@ -1321,6 +1326,24 @@ impl SessionView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_starts_with_the_provider_in_use() {
+        let figures = Figures {
+            model: "chatgpt/gpt-6-sol".to_string(),
+            window: Some(1000),
+            compact_at: 800,
+            breakdown: Vec::new(),
+            total: runtime::TokenUsage::default(),
+            last: runtime::TokenUsage::default(),
+            turns: 0,
+            messages: 0,
+            calls: Vec::new(),
+        };
+        let lines = usage_lines(&figures, false);
+        assert_eq!(lines[0], "Provider:           ChatGPT");
+        assert_eq!(lines[1], "Model:              chatgpt/gpt-6-sol");
+    }
 
     fn screen(tab: Tab) -> Screen {
         let mut screen = Screen::new(tab);
