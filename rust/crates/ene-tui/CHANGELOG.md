@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 1 January 2027
+
+**New**
+
+- Use your ChatGPT Plus or Pro plan in ene: `/login`, **ChatGPT**, and approve it in the browser. No API key; its models are `chatgpt/<model>`, and `/model`, `/usage` and `/logout` know the plan. Setup and limits are in `PROVIDERS.md`.
+
 ### 30 December 2026
 
 **New**

@@ -5,6 +5,8 @@ use super::*;
 pub struct MessageStream {
     pub(super) request_id: Option<String>,
     pub(super) response: reqwest::Response,
+    /// The reply comes from the user's `ChatGPT` plan.
+    pub(super) chatgpt_plan: bool,
     pub(super) parser: OpenAiSseParser,
     pub(super) pending: VecDeque<StreamEvent>,
     pub(super) done: bool,
@@ -18,6 +20,16 @@ impl MessageStream {
     }
 
     pub async fn next_event(&mut self) -> Result<Option<StreamEvent>, ApiError> {
+        self.read_event().await.map_err(|error| {
+            if self.chatgpt_plan {
+                super::super::chatgpt::explain(error)
+            } else {
+                error
+            }
+        })
+    }
+
+    async fn read_event(&mut self) -> Result<Option<StreamEvent>, ApiError> {
         loop {
             if let Some(event) = self.pending.pop_front() {
                 return Ok(Some(event));
@@ -38,6 +50,10 @@ impl MessageStream {
                     }
                 }
                 None => {
+                    let complete = |reader: &responses::Reader| reader.complete;
+                    if self.chatgpt_plan && !self.parser.responses.as_ref().is_some_and(complete) {
+                        return Err(ApiError::InvalidSseFrame(responses::CUT_SHORT));
+                    }
                     self.done = true;
                 }
             }

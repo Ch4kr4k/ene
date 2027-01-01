@@ -31,6 +31,7 @@ pub use prompt_cache::{
     PromptCacheStats,
 };
 pub use providers::anthropic::{AnthropicClient, AnthropicClient as ApiClient, AuthSource};
+pub use providers::chatgpt;
 pub use providers::claude::EFFORT_LEVELS;
 pub use providers::hosted::{
     all_hosted_providers, hosted_accepts_images, hosted_context_window, hosted_max_output_tokens,

@@ -216,8 +216,10 @@ pub(crate) fn model_picker_options(
         if let Some(window) = known_context_window(model) {
             notes.push(format!("{}k context", window / 1000));
         }
-        // The catalog's price is what the balance would pay.
-        if notes.iter().any(|note| note == setup_wizard::OPENCODE_GO) {
+        // The catalog's price is what the balance or an API key would pay.
+        if api::chatgpt::is_model(model)
+            || notes.iter().any(|note| note == setup_wizard::OPENCODE_GO)
+        {
             continue;
         }
         match api::hosted_model_cost(model) {

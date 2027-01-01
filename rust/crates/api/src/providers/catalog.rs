@@ -65,6 +65,15 @@ struct Catalog {
     providers: Vec<CatalogProvider>,
 }
 
+/// The catalog's name for `provider`: a `ChatGPT` plan serves `OpenAI`'s models.
+fn listed_as(provider: &str) -> &str {
+    if provider == super::chatgpt::PROVIDER {
+        "openai"
+    } else {
+        provider
+    }
+}
+
 /// The limits of `model_id` (as the provider names it, e.g.
 /// `deepseek-ai/deepseek-v4.1-flash`) at `provider` (e.g. `nvidia`).
 ///
@@ -79,7 +88,7 @@ pub fn catalog_limit(provider: &str, model_id: &str) -> Option<CatalogLimit> {
     let catalog = table()?;
     if let Some(limit) = catalog
         .limits
-        .get(provider)
+        .get(listed_as(provider))
         .and_then(|models| models.get(model_id))
     {
         return Some(*limit);
@@ -120,7 +129,7 @@ pub fn lists_model(provider: &str, model_id: &str) -> Option<bool> {
 #[must_use]
 pub fn price(provider: &str, model_id: &str) -> Option<runtime::ModelPricing> {
     let catalog = table()?;
-    let limit = catalog.limits.get(provider)?.get(model_id)?;
+    let limit = catalog.limits.get(listed_as(provider))?.get(model_id)?;
     let (input, output) = limit.cost?;
     let (cache_read, cache_write) = limit.cache_cost;
     Some(runtime::ModelPricing {

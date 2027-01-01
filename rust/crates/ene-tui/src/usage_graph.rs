@@ -15,7 +15,7 @@ use chrono::{Days, Local, NaiveDate, TimeZone};
 use runtime::TokenUsage;
 use serde_json::Value;
 
-use crate::cost::Price;
+use crate::cost::{self, Price};
 use crate::render::{current_theme, output_cols, ThemeName};
 use crate::usage_log::{self, Call};
 
@@ -235,7 +235,8 @@ fn history_graphs(
         .map(|(model, (price, used))| {
             let cost = match price {
                 Price::Local => "local".to_string(),
-                Price::Plan(_) => "Go plan".to_string(),
+                Price::Plan(cost::OPENCODE_GO, _) => "Go plan".to_string(),
+                Price::Plan(plan, _) => format!("{plan} plan"),
                 Price::Tokens(_) => dollars(used.dollars),
                 Price::Unknown => "price unknown".to_string(),
             };
@@ -537,7 +538,7 @@ mod tests {
                 cache_creation_cost_per_million: 0.0,
                 cache_read_cost_per_million: 0.0,
             }),
-            _ => Price::Plan(None),
+            _ => Price::Plan(cost::OPENCODE_GO, None),
         };
         let graph = history_graphs(&calls, price_of, date(10), 45, false).unwrap();
         let line = |start: &str| {

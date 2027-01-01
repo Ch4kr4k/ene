@@ -142,6 +142,11 @@ struct Route<'a> {
 }
 
 impl OpenAiCompatClient {
+    /// Whether requests go through the user's `ChatGPT` plan.
+    fn on_chatgpt_plan(&self) -> bool {
+        self.config.api_key_env == super::chatgpt::SIGN_IN_ONLY
+    }
+
     const fn config(&self) -> OpenAiCompatConfig {
         self.config
     }
@@ -168,6 +173,16 @@ impl OpenAiCompatClient {
 
     pub fn from_env(config: OpenAiCompatConfig) -> Result<Self, ApiError> {
         let base_url = read_base_url(config);
+        if config.api_key_env == super::chatgpt::SIGN_IN_ONLY {
+            if !super::chatgpt::account_serves(&base_url) {
+                return Err(ApiError::missing_credentials_with_hint(
+                    config.provider_name,
+                    config.credential_env_vars(),
+                    "Run /login in ene and pick ChatGPT to sign in with your browser.",
+                ));
+            }
+            return Ok(Self::new("", config).with_base_url(base_url));
+        }
         let mut opencode_account = false;
         let api_key = match read_env_non_empty(config.api_key_env)? {
             Some(api_key) => api_key,
@@ -306,7 +321,13 @@ impl OpenAiCompatClient {
         let response = self.send_with_retry(&request, &route).await?;
         let request_id = request_id_from_headers(response.headers());
         let mut body = response.text().await.map_err(ApiError::from)?;
-        if route.responses {
+        if self.on_chatgpt_plan() {
+            // It only streams.
+            body = match responses::collected(&body) {
+                Some(response) => responses::completion(&response).to_string(),
+                None => return Err(ApiError::InvalidSseFrame(responses::CUT_SHORT)),
+            };
+        } else if route.responses {
             if let Ok(raw) = serde_json::from_str::<Value>(&body) {
                 body = responses::completion(&raw).to_string();
             }
@@ -322,7 +343,7 @@ impl OpenAiCompatClient {
                     .get("code")
                     .and_then(serde_json::Value::as_u64)
                     .map(|c| c as u16);
-                return Err(ApiError::Api {
+                let error = ApiError::Api {
                     status: reqwest::StatusCode::from_u16(code.unwrap_or(400))
                         .unwrap_or(reqwest::StatusCode::BAD_REQUEST),
                     error_type: err_obj
@@ -338,7 +359,8 @@ impl OpenAiCompatClient {
                             .unwrap_or(reqwest::StatusCode::BAD_REQUEST),
                     ),
                     retry_after: None,
-                });
+                };
+                return Err(self.explained(error));
             }
         }
         let payload = serde_json::from_str::<ChatCompletionResponse>(&body).map_err(|error| {
@@ -371,6 +393,7 @@ impl OpenAiCompatClient {
         Ok(MessageStream {
             request_id: request_id_from_headers(response.headers()),
             response,
+            chatgpt_plan: self.on_chatgpt_plan(),
             parser: OpenAiSseParser::with_context(
                 self.config.provider_name,
                 original_model.clone(),
@@ -425,7 +448,7 @@ impl OpenAiCompatClient {
     async fn route(&self, model: &str) -> Route<'_> {
         let mut route = Route {
             base_url: &self.base_url,
-            responses: false,
+            responses: self.on_chatgpt_plan(),
         };
         if self.config.api_key_env == super::opencode::API_KEY_ENV {
             let id = wire_model_for_base_url(model, self.config, &self.base_url);
@@ -442,6 +465,14 @@ impl OpenAiCompatClient {
         route
     }
 
+    fn explained(&self, error: ApiError) -> ApiError {
+        if self.on_chatgpt_plan() {
+            super::chatgpt::explain(error)
+        } else {
+            error
+        }
+    }
+
     async fn send_with_retry(
         &self,
         request: &MessageRequest,
@@ -452,7 +483,10 @@ impl OpenAiCompatClient {
         let last_error = loop {
             attempts += 1;
             let retryable_error = match self.send_raw_request(request, route).await {
-                Ok(response) => match expect_success(response).await {
+                Ok(response) => match expect_success(response)
+                    .await
+                    .map_err(|error| self.explained(error))
+                {
                     Ok(response) => return Ok(response),
                     Err(error) if error.is_retryable() && attempts <= self.max_retries + 1 => error,
                     Err(error) => return Err(error),
@@ -503,11 +537,17 @@ impl OpenAiCompatClient {
                 build_request_body(request, self.config(), route.base_url, false),
             )
         };
-        let mut post = self
+        let post = self
             .http
             .post(endpoint)
-            .header("content-type", "application/json")
-            .json(&body);
+            .header("content-type", "application/json");
+        let mut post = if self.on_chatgpt_plan() {
+            let session = self.session_id.as_deref();
+            let body = super::chatgpt::fit_body(body, session);
+            super::chatgpt::with_body(post, &body, session)?
+        } else {
+            post.json(&body)
+        };
         for (header_name, header_value) in crate::custom_headers::helper_headers() {
             post = post.header(header_name, header_value);
         }
@@ -518,6 +558,9 @@ impl OpenAiCompatClient {
         };
         if self.opencode_account {
             return super::opencode::send_with_account(post).await;
+        }
+        if self.on_chatgpt_plan() {
+            return super::chatgpt::send_with_account(post).await;
         }
         crate::http_client::send(post.bearer_auth(&self.api_key))
             .await

@@ -48,6 +48,21 @@ const OPENAI_MAX_REQUEST_BODY_BYTES: usize = 104_857_600;
 
 pub const HOSTED_OPENAI_PROVIDERS: &[HostedOpenAiProvider] = &[
     HostedOpenAiProvider {
+        id: super::chatgpt::PROVIDER,
+        label: "ChatGPT (your Plus or Pro plan)",
+        bare_model_prefixes: &[],
+        config: OpenAiCompatConfig {
+            provider_name: super::chatgpt::PROVIDER_NAME,
+            api_key_env: super::chatgpt::SIGN_IN_ONLY,
+            base_url_env: "CHATGPT_BASE_URL",
+            default_base_url: super::chatgpt::API_URL,
+            max_request_body_bytes: OPENAI_MAX_REQUEST_BODY_BYTES,
+        },
+        credential_env_vars: &[],
+        default_max_output_tokens: 32_768,
+        base_url_note: None,
+    },
+    HostedOpenAiProvider {
         id: "opencode",
         label: "OpenCode",
         bare_model_prefixes: &[],
@@ -444,10 +459,20 @@ pub async fn list_models(
 pub fn hosted_context_window(model: &str) -> Option<u32> {
     let provider = hosted_openai_provider_for_model(model)?;
     let wire_id = strip_hosted_prefix(model).unwrap_or(model);
+    if provider.id == super::chatgpt::PROVIDER {
+        if let Some(window) = super::chatgpt::context_window(wire_id) {
+            return Some(window);
+        }
+    }
     super::catalog::catalog_limit(provider.id, wire_id)
         .map(|limit| limit.context)
         .filter(|context| *context > 0)
-        .or_else(|| hosted_windows(provider)?.get(wire_id).copied())
+        .or_else(|| {
+            if provider.id == super::chatgpt::PROVIDER {
+                return None;
+            }
+            hosted_windows(provider)?.get(wire_id).copied()
+        })
 }
 
 /// Whether a hosted model takes images, per the models.dev catalog; `None`

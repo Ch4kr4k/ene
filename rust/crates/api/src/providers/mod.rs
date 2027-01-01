@@ -10,6 +10,7 @@ use crate::types::{InputContentBlock, MessageRequest, MessageResponse};
 
 pub mod anthropic;
 pub mod catalog;
+pub mod chatgpt;
 pub mod claude;
 pub mod hosted;
 pub mod local_window;
@@ -433,6 +434,10 @@ pub fn max_tokens_for_model_with_override(model: &str, plugin_override: Option<u
 #[must_use]
 pub fn model_token_limit(model: &str) -> Option<ModelTokenLimit> {
     let canonical = resolve_model_alias(model);
+    // The plan has smaller windows than the API: `chatgpt::context_window`.
+    if chatgpt::is_model(&canonical) {
+        return None;
+    }
     let base_model = canonical.rsplit('/').next().unwrap_or(canonical.as_str());
     match base_model {
         // Current Claude models: 1M-token context, 128K output.

@@ -658,7 +658,7 @@ async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, St
 }
 
 /// The target of the HTTP request on `stream`.
-async fn read_target(stream: &mut TcpStream) -> Option<String> {
+pub async fn read_target(stream: &mut TcpStream) -> Option<String> {
     let mut head = Vec::new();
     let mut buffer = [0_u8; 1024];
     while !head.windows(4).any(|part| part == b"\r\n\r\n") {
@@ -673,7 +673,8 @@ async fn read_target(stream: &mut TcpStream) -> Option<String> {
     (words.next()? == "GET").then(|| words.next().map(str::to_string))?
 }
 
-async fn respond(stream: &mut TcpStream, status: &str, message: &str) {
+/// Answers it with a page that says `message`.
+pub async fn respond(stream: &mut TcpStream, status: &str, message: &str) {
     let page = format!(
         "<!doctype html><meta charset=utf-8><title>ene</title><p style=\"font:16px sans-serif;margin:3em\">{message}</p>"
     );

@@ -1,6 +1,6 @@
 # Switching Model Providers
 
-How to point `ene` at Claude (Anthropic), OpenAI, Z.ai, OpenRouter,
+How to point `ene` at Claude (Anthropic), OpenAI, your ChatGPT plan, Z.ai, OpenRouter,
 DeepSeek, Gemini, Groq, Mistral, xAI, DashScope or any other OpenAI-compatible service, and how to switch back to your local
 Ollama models. For everything else about using `ene`, see
 [`MANUAL.md`](./MANUAL.md).
@@ -17,6 +17,7 @@ For every request, `ene` picks a provider in this order:
    |---|---|---|
    | `claude`, or alias `opus` / `sonnet` / `haiku` | Anthropic | `ANTHROPIC_API_KEY` |
    | `gpt-` or `openai/` | OpenAI (or the gateway in `OPENAI_BASE_URL`) | `OPENAI_API_KEY` |
+   | `chatgpt/` | Your ChatGPT Plus or Pro plan | none: `/login` in the browser |
    | `local/` | Any OpenAI-compatible server in `OPENAI_BASE_URL` (prefix removed before sending) | `OPENAI_API_KEY` |
    | `dashscope/` | Alibaba DashScope | `DASHSCOPE_API_KEY` |
    | `xai/` | xAI | `XAI_API_KEY` |
@@ -83,7 +84,8 @@ Which variable to use:
 | xAI key | `XAI_API_KEY` |
 | DashScope key | `DASHSCOPE_API_KEY` |
 
-A Claude.ai subscription login does **not** work; you need an API key.
+A Claude.ai subscription login does **not** work; you need an API key. A
+ChatGPT Plus or Pro plan does: see [ChatGPT Plus and Pro](#chatgpt-plus-and-pro).
 
 ## 3. Provider recipes
 
@@ -130,6 +132,36 @@ env -u OLLAMA_HOST -u OPENAI_BASE_URL ~/.local/lib/ene/ene --model gpt-4.1
 
 Use any OpenAI model name that starts with `gpt-` (e.g. `gpt-4.1-mini`,
 `gpt-5.4`), or `openai/<name>` for others.
+
+### ChatGPT Plus and Pro
+
+Use the plan you pay for instead of an API key. Type `/login`, pick
+**ChatGPT**, then **Continue with ChatGPT**. ene opens OpenAI's page; sign in
+there, allow ene to use your plan, and choose one of the models your plan
+offers (`chatgpt/<model>`).
+
+- This is OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
+  for open-source apps, a preview that OpenAI may change. It is separate from
+  the Codex CLI's sign-in. OpenAI decides which accounts, workspaces and
+  regions may use it.
+- Requests count against your plan, together with Codex and your other apps.
+  See the usage, and limit what ene may use, at
+  <https://chatgpt.com/settings/usage>. ene reports a limit that is reached at
+  once and never moves on to an API key by itself; `providerFallbacks` of
+  yours does take over.
+- `chatgpt/…` always means the plan. `gpt-…` and `openai/…` still use
+  `OPENAI_API_KEY`, so both work side by side.
+- Several accounts can be signed in: `/login` switches between them. `/logout`
+  ends the session at OpenAI too. The tokens are in `~/.ene/credentials.json`
+  (mode 0600) and renew themselves.
+- Without a browser (SSH), open the printed link on any device. It ends at an
+  address on `127.0.0.1` that does not load there: paste that address into ene.
+- The context window is the plan's, which is smaller than the API's. The plan
+  takes no reply limit, so ene's output budget is not sent.
+
+```bash
+env -u OLLAMA_HOST ~/.local/lib/ene/ene --model chatgpt/gpt-6-sol
+```
 
 ### OpenCode
 

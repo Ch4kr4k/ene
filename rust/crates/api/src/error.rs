@@ -297,6 +297,14 @@ impl Display for ApiError {
                 env_vars,
                 hint,
             } => {
+                // A provider without a key, only a sign-in.
+                if env_vars.is_empty() {
+                    write!(f, "not signed in to {provider}")?;
+                    if let Some(hint) = hint {
+                        write!(f, "\n{hint}")?;
+                    }
+                    return Ok(());
+                }
                 write!(
                     f,
                     "missing {provider} credentials; export {} before calling the {provider} API",

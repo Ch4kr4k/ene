@@ -443,6 +443,13 @@ go through `AnthropicClient` instead (`OpenAiCompatClient::claude_client`), at
 OpenCode's copy of the Messages API: its chat completions neither cache nor hand
 back signed thinking.
 
+`chatgpt/` models go to OpenAI's public Responses API with the token of a
+ChatGPT sign-in (`api/src/providers/chatgpt.rs`), through the same translation.
+`chatgpt::fit_body` then makes it what the plan accepts: always streamed, the
+system prompt as `instructions`, tools in an `additional_tools` item, no
+sampling or output limits; large bodies are zstd-compressed.
+`chatgpt::explain` turns its errors into what the user can do.
+
 What each Claude model takes in a request is in `api/src/providers/claude.rs`
 (`traits`, `fit_body`): adaptive thinking, effort levels, no sampling parameters
 or forced tools. Claude signs its thinking for everything before it (system
@@ -818,7 +825,7 @@ file-panel slot; `voice.rs` is `/voice`, with recognition in `tools::media`.
 |---|---|
 | User config home | `$ENE_CONFIG_HOME`, else `~/.ene/` |
 | User settings (theme, provider, …) | `~/.ene/settings.json` (mode 0600); written in one step (`runtime::write_atomically`), and never when what is there cannot be read (`settings_to_change`) |
-| Account sign-ins (OpenCode) | `~/.ene/credentials.json` (mode 0600). `api/src/providers/opencode.rs` runs the OAuth device flow and reads the token per request; refresh tokens work once, so refreshes hold `credentials.lock` across ene processes |
+| Account sign-ins (OpenCode, ChatGPT) | `~/.ene/credentials.json` (mode 0600). `api/src/providers/opencode.rs` runs the OAuth device flow and reads the token per request; refresh tokens work once, so refreshes hold `credentials.lock` across ene processes. `chatgpt.rs` keeps every registered ChatGPT account there and a random id of this machine; its sign-in is OAuth with PKCE and a loopback callback, its lock `chatgpt.lock` |
 | Prompt history | `~/.ene/history.jsonl` |
 | Usage log | `~/.ene/usage.jsonl` (mode 0600): every model call's tokens, written by `usage_log.rs` through `api::set_usage_hook`, which `ProviderClient` calls when a reply ends or is cut short |
 | Auto memory | `~/.ene/projects/<project path, non-alphanumerics → ->/memory/` (`$ENE_CONFIG_HOME/projects/…` when set), Claude Code's format but ene's own folder (`MEMORY.md` index + one file per memory) |

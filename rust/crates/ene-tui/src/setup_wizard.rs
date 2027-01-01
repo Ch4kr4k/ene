@@ -1,6 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use runtime::{save_user_provider_settings, ConfigLoader, RuntimeProviderConfig};
@@ -44,8 +45,9 @@ fn text(prompt: &str, hidden: bool) -> Result<String, Box<dyn std::error::Error>
 /// How `/login` signs in to the chosen provider.
 enum SignIn {
     ApiKey,
-    /// The saved `OpenCode` account; no key is stored in the settings.
-    OpencodeAccount,
+    /// The saved `OpenCode` or `ChatGPT` account; no key is stored in the
+    /// settings.
+    Account,
 }
 
 /// One provider `/login` can set up.
@@ -69,6 +71,11 @@ impl ProviderChoice {
     /// Offers the account sign-in too.
     fn is_opencode(&self) -> bool {
         self.key_env == api::opencode::API_KEY_ENV
+    }
+
+    /// Has the account sign-in only.
+    fn is_chatgpt(&self) -> bool {
+        self.kind == api::chatgpt::PROVIDER
     }
 }
 
@@ -209,6 +216,8 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
     let same_provider = current.kind() == Some(choice.kind);
     let sign_in = if choice.is_opencode() {
         opencode_sign_in()?
+    } else if choice.is_chatgpt() {
+        chatgpt_sign_in()?
     } else {
         SignIn::ApiKey
     };
@@ -217,8 +226,8 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
             prompt_api_key(choice, &current, same_provider)?,
             prompt_base_url(choice, &current, same_provider)?,
         ),
-        // The account's token only goes to the Console's own address.
-        SignIn::OpencodeAccount => (String::new(), None),
+        // The account's token only goes to its provider's own address.
+        SignIn::Account => (String::new(), None),
     };
     let models = fetch_models(choice, &sign_in, &api_key, base_url.as_deref());
     // The model in use counts as current when it belongs to this provider.
@@ -241,7 +250,7 @@ fn run_steps() -> Result<Option<String>, Box<dyn std::error::Error>> {
 
     println!();
     println!("  \x1b[32mProvider saved to ~/.ene/settings.json\x1b[0m");
-    if matches!(sign_in, SignIn::OpencodeAccount) && env_is_set(choice.key_env) {
+    if choice.is_opencode() && matches!(sign_in, SignIn::Account) && env_is_set(choice.key_env) {
         println!(
             "  \x1b[33m{0} is set in your environment and is used instead of the account; unset {0} to use the account.\x1b[0m",
             choice.key_env
@@ -294,7 +303,7 @@ fn opencode_sign_in() -> Result<SignIn, Box<dyn std::error::Error>> {
             );
             let another = ("Sign in again or switch account".to_string(), account.1);
             match choose(question, &[stay, another, key], 0, false)? {
-                Pick::Index(0) => return Ok(SignIn::OpencodeAccount),
+                Pick::Index(0) => return Ok(SignIn::Account),
                 Pick::Index(index) => index - 1,
                 _ => return Err(Box::new(Cancelled)),
             }
@@ -310,7 +319,7 @@ fn opencode_sign_in() -> Result<SignIn, Box<dyn std::error::Error>> {
     let session = opencode_device_login()?;
     api::opencode::save_session(&session)?;
     println!("  \x1b[32m✓ Signed in as {}\x1b[0m", session.label());
-    Ok(SignIn::OpencodeAccount)
+    Ok(SignIn::Account)
 }
 
 /// Opens the sign-in page and waits until it is approved there.
@@ -336,12 +345,28 @@ fn opencode_device_login() -> Result<api::opencode::Session, Box<dyn std::error:
         ""
     };
 
-    let deadline = Instant::now() + login.expires_in;
     // Dropped on return, which stops the polling.
     let (_waiting, stop) = mpsc::channel();
     let polls = poll_in_background(login.clone(), stop);
+    match wait_for_browser(&polls, login.expires_in, reopen, &login.url)? {
+        Ok(session) => Ok(*session),
+        Err(error) => {
+            Err(format!("OpenCode sign-in failed: {error}. Run /login to try again.").into())
+        }
+    }
+}
+
+/// Shows that the browser is waited for until `result` has an answer, at most
+/// for `time`. Enter opens `url` again.
+fn wait_for_browser<T>(
+    result: &mpsc::Receiver<Result<T, String>>,
+    time: Duration,
+    reopen: &str,
+    url: &str,
+) -> Result<Result<T, String>, Box<dyn std::error::Error>> {
+    let deadline = Instant::now() + time;
     let mut frame = 0_usize;
-    let outcome = ask::wait_for(
+    ask::wait_for(
         || {
             frame += 1;
             let left = deadline.saturating_duration_since(Instant::now()).as_secs();
@@ -352,23 +377,147 @@ fn opencode_device_login() -> Result<api::opencode::Session, Box<dyn std::error:
                 left % 60
             )
         },
-        || match polls.try_recv() {
+        || match result.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) if Instant::now() < deadline => None,
-            Err(mpsc::TryRecvError::Empty) => Some(Err("the code expired".to_string())),
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("polling stopped".to_string())),
+            Err(mpsc::TryRecvError::Empty) => Some(Err("the time ran out".to_string())),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("waiting stopped".to_string())),
         },
         || {
-            open_in_browser(&login.url);
+            open_in_browser(url);
         },
-    )?;
-    match outcome {
-        Some(Ok(session)) => Ok(*session),
-        Some(Err(error)) => {
-            Err(format!("OpenCode sign-in failed: {error}. Run /login to try again.").into())
+    )?
+    .ok_or_else(|| Box::new(Cancelled) as Box<dyn std::error::Error>)
+}
+
+/// Picks the `ChatGPT` account to use, and signs in to it in the browser
+/// unless it is signed in.
+fn chatgpt_sign_in() -> Result<SignIn, Box<dyn std::error::Error>> {
+    let active = api::chatgpt::active_account();
+    let active_id = active.as_ref().map(api::chatgpt::Account::id);
+    let mut accounts = api::chatgpt::accounts();
+    accounts.sort_by_key(|account| (Some(account.id()) != active_id, !account.signed_in()));
+    let options = chatgpt_options(&accounts, active_id);
+    let question = "Use your ChatGPT plan (Plus or Pro) in ene";
+    let Pick::Index(picked) = choose(question, &options, 0, false)? else {
+        return Err(Box::new(Cancelled));
+    };
+    // After the accounts comes signing in to the first one again, if it is
+    // signed in, and then a new one.
+    let account = match accounts.get(picked) {
+        Some(account) if account.signed_in() => {
+            api::chatgpt::use_account(account.id())?;
+            return Ok(SignIn::Account);
         }
-        None => Err(Box::new(Cancelled)),
+        Some(account) => Some(account.clone()),
+        None if picked + 1 < options.len() => accounts.first().cloned(),
+        None => None,
+    };
+    let first_time = accounts.is_empty();
+    let account = chatgpt_browser_login(account)?;
+    let label = account.label().to_string();
+    let signed_in = account.signed_in();
+    api::chatgpt::save_account(account)?;
+    if !signed_in {
+        return Err(format!(
+            "you signed in as {label}, but did not let ene use your ChatGPT plan. Run /login again and allow it, or pick a provider with an API key"
+        )
+        .into());
     }
+    println!("  \x1b[32m✓ Signed in as {label}\x1b[0m");
+    if first_time {
+        println!("  You're using your ChatGPT plan: requests to chatgpt/ models count against it.");
+    }
+    println!("  Manage usage: {}", api::chatgpt::USAGE_URL);
+    Ok(SignIn::Account)
+}
+
+/// The rows of [`chatgpt_sign_in`]: every account, then signing in to the
+/// first again when it is signed in, then a new one.
+fn chatgpt_options(
+    accounts: &[api::chatgpt::Account],
+    active: Option<&str>,
+) -> Vec<(String, Option<String>)> {
+    let mut options = accounts
+        .iter()
+        .map(|account| {
+            let label = account.label();
+            let (row, mut note) = if Some(account.id()) == active {
+                (
+                    format!("Continue as {label}"),
+                    "already signed in".to_string(),
+                )
+            } else if account.signed_in() {
+                (format!("Switch to {label}"), "signed in".to_string())
+            } else {
+                (
+                    format!("Sign in again as {label}"),
+                    "opens your browser".to_string(),
+                )
+            };
+            // One account can have several workspaces.
+            if accounts
+                .iter()
+                .filter(|other| other.label() == label)
+                .count()
+                > 1
+            {
+                let id = account.id();
+                let end = id.char_indices().rev().nth(5).map_or(0, |(at, _)| at);
+                note = format!("{note} · registration …{}", &id[end..]);
+            }
+            (row, Some(note))
+        })
+        .collect::<Vec<_>>();
+    let browser = Some("opens your browser".to_string());
+    if let Some(first) = accounts.first().filter(|account| account.signed_in()) {
+        options.push((
+            format!("Sign in again as {}", first.label()),
+            browser.clone(),
+        ));
+    }
+    let new = if accounts.is_empty() {
+        "Continue with ChatGPT"
+    } else {
+        "Use another ChatGPT account"
+    };
+    options.push((new.to_string(), browser));
+    options
+}
+
+/// Opens the sign-in page and waits until the browser comes back from it.
+fn chatgpt_browser_login(
+    account: Option<api::chatgpt::Account>,
+) -> Result<api::chatgpt::Account, Box<dyn std::error::Error>> {
+    let login = api::chatgpt::start_login(account)
+        .map_err(|error| format!("could not start the ChatGPT sign-in: {error}"))?;
+    let (url, port) = (login.url.clone(), login.port);
+    println!("  Sign in and let ene use your plan in your browser:");
+    println!();
+    println!("    \x1b[4m{url}\x1b[0m");
+    println!();
+    let (reopen, pasted) = if open_in_browser(&url) {
+        ("Enter opens the page again · ", None)
+    } else {
+        println!("  No browser could be opened here. Open the link on any device; it ends at an");
+        println!("  address on 127.0.0.1 that may not load there. Copy that address and paste it.");
+        println!(
+            "  (Or forward the port first: ssh -L {port}:127.0.0.1:{port} …, and press Enter.)"
+        );
+        let address = text("Address (Enter waits for the browser):", false)?;
+        ("", Some(address).filter(|address| !address.is_empty()))
+    };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&cancelled);
+    let (send, result) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = send.send(block_on(api::chatgpt::finish_login(login, pasted, &stop)));
+    });
+    let outcome = wait_for_browser(&result, api::chatgpt::SIGN_IN_TIMEOUT, reopen, &url);
+    cancelled.store(true, Ordering::Relaxed);
+    outcome?.map_err(|error| {
+        format!("ChatGPT sign-in failed: {error}. Run /login to try again.").into()
+    })
 }
 
 type PollResult = Result<Box<api::opencode::Session>, String>;
@@ -438,44 +587,70 @@ fn open_in_browser(url: &str) -> bool {
     true
 }
 
-/// `/logout`: forgets the saved provider and key, the `OpenCode` account, or
-/// both. Asks which when both are there.
+/// Something `/logout` can forget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignedIn {
+    Opencode,
+    Chatgpt,
+    Settings,
+}
+
+/// `/logout`: forgets the saved provider and key, an account sign-in, or
+/// all of them. Asks which when there are several.
 pub fn run_logout() -> Result<(), Box<dyn std::error::Error>> {
     let (saved, _) = load_current();
-    // An account sign-in saves its provider without a key.
-    let other_provider = saved.kind().is_some_and(|kind| {
-        !kind.starts_with("opencode") || saved.api_key().is_some_and(|key| !key.is_empty())
-    });
-    let (mut settings, mut account) = (true, false);
+    let mut found = Vec::new();
     if let Some(session) = api::opencode::saved_session() {
-        account = true;
-        if other_provider && io::stdin().is_terminal() {
-            let options = [
-                (format!("OpenCode account {}", session.label()), None),
-                (
-                    format!(
-                        "Saved {} provider, key and model",
-                        saved.kind().unwrap_or("provider")
-                    ),
-                    None,
-                ),
-                ("Both".to_string(), None),
-            ];
-            match choose("What do you want to sign out of?", &options, 0, false) {
-                Ok(Pick::Index(0)) => settings = false,
-                Ok(Pick::Index(1)) => account = false,
-                Ok(Pick::Index(_)) => {}
-                _ => {
-                    println!("  Nothing was changed.");
-                    return Ok(());
-                }
+        let label = format!("OpenCode account {}", session.label());
+        found.push((SignedIn::Opencode, label));
+    }
+    if let Some(account) = api::chatgpt::active_account() {
+        let label = format!("ChatGPT account {}", account.label());
+        found.push((SignedIn::Chatgpt, label));
+    }
+    // An account sign-in saves its provider without a key.
+    let account_kind = saved.kind().and_then(|kind| match kind {
+        api::chatgpt::PROVIDER => Some(SignedIn::Chatgpt),
+        kind if kind.starts_with("opencode") && saved.api_key().is_none_or(str::is_empty) => {
+            Some(SignedIn::Opencode)
+        }
+        _ => None,
+    });
+    if let Some(kind) = saved.kind().filter(|_| account_kind.is_none()) {
+        let label = format!("Saved {kind} provider, key and model");
+        found.push((SignedIn::Settings, label));
+    }
+    let nothing = found.is_empty();
+    let mut picked = found.iter().map(|(what, _)| *what).collect::<Vec<_>>();
+    if found.len() > 1 && io::stdin().is_terminal() {
+        let mut options = found
+            .into_iter()
+            .map(|(_, label)| (label, None))
+            .collect::<Vec<_>>();
+        options.push(("All of these".to_string(), None));
+        match choose("What do you want to sign out of?", &options, 0, false) {
+            Ok(Pick::Index(index)) if index < picked.len() => picked = vec![picked[index]],
+            Ok(Pick::Index(_)) => {}
+            _ => {
+                println!("  Nothing was changed.");
+                return Ok(());
             }
         }
     }
-    if account && api::opencode::sign_out()? {
+    if picked.contains(&SignedIn::Opencode) && api::opencode::sign_out()? {
         println!("Signed out of the OpenCode account on this machine.");
     }
-    if settings && (saved.kind().is_some() || !account) {
+    if picked.contains(&SignedIn::Chatgpt) {
+        match block_on(async { api::chatgpt::sign_out().await.map_err(|error| error.to_string()) })? {
+            api::chatgpt::SignedOut::NotSignedIn => {}
+            api::chatgpt::SignedOut::Done => println!("Signed out of the ChatGPT account."),
+            api::chatgpt::SignedOut::HereOnly => println!(
+                "Signed out of the ChatGPT account on this machine. OpenAI did not confirm it: to be sure, disconnect ene in ChatGPT's settings."
+            ),
+        }
+    }
+    let provider_gone = account_kind.is_some_and(|kind| picked.contains(&kind));
+    if nothing || provider_gone || picked.contains(&SignedIn::Settings) {
         runtime::clear_user_provider_settings()?;
         println!("Removed the saved provider, key and model from ~/.ene/settings.json.");
     }
@@ -538,6 +713,9 @@ fn prompt_provider<'a>(
         .iter()
         .map(|choice| {
             let mut note = choice.key_env.to_string();
+            if choice.is_chatgpt() {
+                note = "browser sign-in, no API key".to_string();
+            }
             if choice.is_opencode() {
                 note.insert_str(0, "browser sign-in or ");
             }
@@ -651,7 +829,12 @@ fn fetch_models(
     api_key: &str,
     base_url: Option<&str>,
 ) -> Vec<String> {
-    let account = matches!(sign_in, SignIn::OpencodeAccount);
+    let account = matches!(sign_in, SignIn::Account);
+    if choice.is_chatgpt() {
+        print!("  Fetching your plan's models …");
+        let _ = io::stdout().flush();
+        return report_models(choice, chatgpt_models());
+    }
     let key = if api_key.is_empty() {
         std::env::var(choice.key_env).unwrap_or_default()
     } else {
@@ -673,6 +856,11 @@ fn fetch_models(
     let _ = io::stdout().flush();
     let result = block_on(api::list_models(&url, &key, choice.kind == "anthropic"));
     report_models(choice, result)
+}
+
+fn chatgpt_models() -> Result<Vec<String>, String> {
+    let models = block_on(api::chatgpt::plan_models())?;
+    Ok(models.into_iter().map(|model| model.id).collect())
 }
 
 fn report_models(choice: &ProviderChoice, result: Result<Vec<String>, String>) -> Vec<String> {
@@ -698,17 +886,29 @@ fn report_models(choice: &ProviderChoice, result: Result<Vec<String>, String>) -
 
 /// The label of `OpenCode`'s models that its Go subscription includes.
 pub(crate) const OPENCODE_GO: &str = "OpenCode · Go plan";
+/// The label of the models that the user's `ChatGPT` plan pays for.
+pub(crate) const CHATGPT_PLAN: &str = "using your ChatGPT plan";
 
 /// The models of every provider ene can reach now, for the `/model`
 /// picker: each provider whose key is set (all of `/login`'s list), `OpenCode`
-/// with a signed-in account, and the local server when it answers. Fetched in
+/// and `ChatGPT` with a signed-in account, and the local server when it answers. Fetched in
 /// parallel; a provider whose list cannot be fetched is left out. Pairs of
 /// (provider label, model names routed to it).
 pub fn available_models() -> Vec<(&'static str, Vec<String>)> {
     let signed_in = api::opencode::saved_session().is_some();
+    let on_chatgpt = api::chatgpt::active_account().is_some();
     let jobs = provider_choices()
         .into_iter()
         .filter_map(|choice| {
+            if choice.is_chatgpt() {
+                return on_chatgpt.then(|| {
+                    std::thread::spawn(move || {
+                        let ids = chatgpt_models().ok()?;
+                        let names = ids.iter().map(|id| model_name_for(&choice, id));
+                        Some(vec![(CHATGPT_PLAN, names.collect())])
+                    })
+                });
+            }
             let key = std::env::var(choice.key_env).unwrap_or_default();
             let account = key.trim().is_empty() && choice.is_opencode() && signed_in;
             if key.trim().is_empty() && !choice.key_optional && !account {
@@ -925,6 +1125,7 @@ mod tests {
         for kind in [
             "anthropic",
             "openai",
+            "chatgpt",
             "opencode",
             "zai",
             "openrouter",
@@ -974,6 +1175,45 @@ mod tests {
         assert_eq!(
             model_name_for(&choice("opencode"), "kimi-k3"),
             "opencode/kimi-k3"
+        );
+    }
+
+    #[test]
+    fn chatgpt_is_a_sign_in_without_a_key() {
+        let chatgpt = choice("chatgpt");
+        assert!(chatgpt.is_chatgpt() && !chatgpt.is_opencode());
+        assert_eq!(model_name_for(&chatgpt, "gpt-6-sol"), "chatgpt/gpt-6-sol");
+        let account = |id: &str, tokens: bool| {
+            let tokens =
+                tokens.then(|| serde_json::json!({"access": "a", "refresh": "r", "expiresAt": 1}));
+            serde_json::from_value::<api::chatgpt::Account>(serde_json::json!({
+                "authUrl": "", "apiUrl": "", "clientId": id, "subject": "s",
+                "email": "me@example.com", "tokens": tokens,
+            }))
+            .unwrap()
+        };
+        let rows = |accounts: &[api::chatgpt::Account], active| {
+            super::chatgpt_options(accounts, active)
+                .into_iter()
+                .map(|(row, note)| format!("{row} ({})", note.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&[], None),
+            ["Continue with ChatGPT (opens your browser)"]
+        );
+        let two = [
+            account("oaiapp_111111", true),
+            account("oaiapp_222222", false),
+        ];
+        assert_eq!(
+            rows(&two, Some("oaiapp_111111")),
+            [
+                "Continue as me@example.com (already signed in · registration …111111)",
+                "Sign in again as me@example.com (opens your browser · registration …222222)",
+                "Sign in again as me@example.com (opens your browser)",
+                "Use another ChatGPT account (opens your browser)",
+            ]
         );
     }
 

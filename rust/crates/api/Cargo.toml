@@ -6,12 +6,17 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
+# Checks the signature of ID tokens (chatgpt.rs); rustls uses it already.
+ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 runtime = { path = "../runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 telemetry = { path = "../telemetry" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+# Large requests to the ChatGPT plan have to be compressed with it.
+zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

@@ -2,8 +2,8 @@
 //! request body becomes a Responses one, and the reply (streamed or not)
 //! becomes chat completions again, so `openai_compat` reads both.
 //!
-//! Used for the `OpenCode` models the catalog lists with it. `OpenCode`
-//! translates chat completions for most of them itself, but not well enough
+//! Used for `ChatGPT` plans, and for the `OpenCode` models the catalog lists
+//! with it. `OpenCode` translates chat completions for most of them itself, but not well enough
 //! for all: `SubQ` Savant refuses the tool results it passes on.
 
 use serde_json::{json, Map, Value};
@@ -44,8 +44,12 @@ pub(crate) fn signed_items(signature: &str, model: &str) -> Vec<Value> {
     }
 }
 
-/// The model's name without its provider.
+/// The model's name without its provider. Reasoning from a `ChatGPT` plan is
+/// encrypted for that account, so there the provider stays.
 fn bare(model: &str) -> &str {
+    if super::chatgpt::is_model(model) {
+        return model;
+    }
     model.split_once('/').map_or(model, |(_, id)| id)
 }
 
@@ -214,6 +218,50 @@ pub(crate) fn completion(response: &Value) -> Value {
     })
 }
 
+/// Said of a stream that stops before the reply is complete.
+pub(crate) const CUT_SHORT: &str = "the reply was cut off before it was complete";
+
+/// The data of a stream's `frame`.
+fn data(frame: &str) -> String {
+    frame
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The whole response in a finished stream's text, or `{"error": …}`. `None`
+/// when the stream was cut short.
+pub(crate) fn collected(stream: &str) -> Option<Value> {
+    let mut items = Vec::new();
+    let stream = stream.replace("\r\n", "\n");
+    for frame in stream.split("\n\n") {
+        let Ok(mut event) = serde_json::from_str::<Value>(&data(frame)) else {
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("response.output_item.done") => items.push(event["item"].take()),
+            Some("response.completed" | "response.incomplete") => {
+                let mut response = event["response"].take();
+                // Without storage the last event may leave the output out.
+                if response["output"].as_array().is_none_or(Vec::is_empty) {
+                    response["output"] = Value::Array(items);
+                }
+                return Some(response);
+            }
+            Some("response.failed") => return Some(event["response"].take()),
+            Some("error") => {
+                return Some(failure(&event).unwrap_or_else(
+                    || json!({"error": {"code": event["code"], "message": event["message"]}}),
+                ))
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Turns the frames of a Responses stream into chat-completions frames.
 #[derive(Debug, Default)]
 pub(crate) struct Reader {
@@ -222,19 +270,15 @@ pub(crate) struct Reader {
     calls: Vec<(String, bool)>,
     /// The reasoning item last heard from, to pass on what was not streamed.
     reasoned: Option<String>,
+    /// The response's last event has come.
+    pub(crate) complete: bool,
 }
 
 impl Reader {
     /// The chat-completions frame for `frame`; empty when it has nothing to
     /// say. Frames that are no Responses event (an error page) stay as is.
     pub(crate) fn frame(&mut self, frame: String) -> String {
-        let data = frame
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .map(str::trim_start)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let Ok(event) = serde_json::from_str::<Value>(&data) else {
+        let Ok(event) = serde_json::from_str::<Value>(&data(&frame)) else {
             return frame;
         };
         let Some(kind) = event["type"].as_str() else {
@@ -314,6 +358,7 @@ impl Reader {
                 }
             }
             "response.completed" | "response.incomplete" => {
+                self.complete = true;
                 let response = &event["response"];
                 Some(json!({
                     "choices": [{
@@ -343,7 +388,12 @@ impl Reader {
 fn failure(response: &Value) -> Option<Value> {
     let error = response.get("error").filter(|error| !error.is_null())?;
     let kind = error.get("type").or_else(|| error.get("code"));
-    Some(json!({"error": {"type": kind, "message": error["message"]}}))
+    let mut kept = json!({"type": kind, "message": error["message"]});
+    // The exact code, where the type only names a group of errors.
+    if error["code"].is_string() && Some(&error["code"]) != kind {
+        kept["code"] = error["code"].clone();
+    }
+    Some(json!({"error": kept}))
 }
 
 fn finish_reason(response: &Value, called: bool) -> &str {

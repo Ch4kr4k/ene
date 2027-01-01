@@ -3,12 +3,16 @@
 use runtime::{format_usd, ModelPricing, TokenUsage};
 use serde_json::{json, Value};
 
+/// The subscriptions whose models cost nothing extra.
+pub const OPENCODE_GO: &str = "OpenCode Go";
+pub const CHATGPT: &str = "ChatGPT";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Price {
     /// Runs on the user's own machine.
     Local,
-    /// Included in the OpenCode Go subscription; what it would cost otherwise.
-    Plan(Option<ModelPricing>),
+    /// Included in a subscription (its name); what it would cost otherwise.
+    Plan(&'static str, Option<ModelPricing>),
     Tokens(ModelPricing),
     Unknown,
 }
@@ -20,7 +24,10 @@ impl Price {
         }
         let price = api::model_price(model);
         if api::opencode::plan_pays(model) {
-            return Self::Plan(price);
+            return Self::Plan(OPENCODE_GO, price);
+        }
+        if api::chatgpt::is_model(model) {
+            return Self::Plan(CHATGPT, price);
         }
         price
             .or_else(|| runtime::pricing_for_model(model))
@@ -30,7 +37,7 @@ impl Price {
     /// Dollars to pay for `usage`; `None` when the price is not known.
     pub fn dollars(self, usage: TokenUsage) -> Option<f64> {
         match self {
-            Self::Local | Self::Plan(_) => Some(0.0),
+            Self::Local | Self::Plan(..) => Some(0.0),
             Self::Tokens(price) => Some(total(usage, price)),
             Self::Unknown => None,
         }
@@ -41,7 +48,7 @@ impl Price {
     pub fn list_dollars(self, usage: TokenUsage) -> Option<f64> {
         match self {
             Self::Local => Some(0.0),
-            Self::Plan(price) => price.map(|price| total(usage, price)),
+            Self::Plan(_, price) => price.map(|price| total(usage, price)),
             Self::Tokens(price) => Some(total(usage, price)),
             Self::Unknown => None,
         }
@@ -50,11 +57,11 @@ impl Price {
     pub fn describe(self, usage: TokenUsage) -> String {
         match self {
             Self::Local => "free (local model)".to_string(),
-            Self::Plan(Some(price)) if total(usage, price) > 0.0 => format!(
-                "included in your OpenCode Go plan ({} at the list price)",
+            Self::Plan(plan, Some(price)) if total(usage, price) > 0.0 => format!(
+                "included in your {plan} plan ({} at the list price)",
                 format_usd(total(usage, price))
             ),
-            Self::Plan(_) => "included in your OpenCode Go plan".to_string(),
+            Self::Plan(plan, _) => format!("included in your {plan} plan"),
             Self::Tokens(price) => format_usd(total(usage, price)),
             Self::Unknown => "unknown (no price known for this model)".to_string(),
         }
@@ -63,7 +70,7 @@ impl Price {
     const fn source(self) -> &'static str {
         match self {
             Self::Local => "local",
-            Self::Plan(_) => "plan",
+            Self::Plan(..) => "plan",
             Self::Tokens(_) => "list-price",
             Self::Unknown => "unknown",
         }
@@ -118,12 +125,22 @@ mod tests {
         assert_eq!(Price::of("local/qwen4"), Price::Local);
         assert_eq!(Price::Local.describe(USAGE), "free (local model)");
         assert_eq!(Price::Tokens(PRICE).describe(USAGE), "$5.1000");
-        assert_eq!(Price::Plan(Some(PRICE)).dollars(USAGE), Some(0.0));
-        let listed = Price::Plan(Some(PRICE)).list_dollars(USAGE).unwrap();
-        assert!((listed - 5.1).abs() < 1e-9);
-        assert_eq!(Price::Plan(None).list_dollars(USAGE), None);
         assert_eq!(
-            Price::Plan(Some(PRICE)).describe(USAGE),
+            Price::Plan(OPENCODE_GO, Some(PRICE)).dollars(USAGE),
+            Some(0.0)
+        );
+        let listed = Price::Plan(OPENCODE_GO, Some(PRICE))
+            .list_dollars(USAGE)
+            .unwrap();
+        assert!((listed - 5.1).abs() < 1e-9);
+        assert_eq!(Price::Plan(CHATGPT, None).list_dollars(USAGE), None);
+        let plan = Price::of("chatgpt/gpt-6-sol");
+        assert_eq!(plan.dollars(USAGE), Some(0.0));
+        assert!(plan
+            .describe(USAGE)
+            .starts_with("included in your ChatGPT plan"));
+        assert_eq!(
+            Price::Plan(OPENCODE_GO, Some(PRICE)).describe(USAGE),
             "included in your OpenCode Go plan ($5.1000 at the list price)"
         );
     }
