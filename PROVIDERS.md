@@ -156,6 +156,10 @@ offers (`chatgpt/<model>`).
   (mode 0600) and renew themselves.
 - Without a browser (SSH), open the printed link on any device. It ends at an
   address on `127.0.0.1` that does not load there: paste that address into ene.
+- OpenAI may answer a first sign-in with `invalid_grant`. ene then opens the
+  page once more with the registration it just got, as OpenAI's guide says. If
+  that is refused too, the error has OpenAI's request id, to give to OpenAI;
+  it often sends no other reason.
 - The context window is the plan's, which is smaller than the API's. The plan
   takes no reply limit, so ene's output budget is not sent.
 

@@ -10,6 +10,7 @@
 
 **Fixed**
 
+- A new ChatGPT sign-in that OpenAI gives no token for (`invalid_grant`) is done once more right away with the client it registered, as OpenAI's guide says, instead of registering another. Errors name the step (code exchange or token refresh), the HTTP status, OpenAI's reason and its request id.
 - A screenshot described by a local `visionModel` no longer ends the turn with "the model sent nothing for 60s, twice in a row". The description has its own time limit, is asked for once, and a local model gets a smaller copy, does not think first and answers briefly.
 
 ### 30 December 2026

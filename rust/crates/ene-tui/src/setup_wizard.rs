@@ -485,8 +485,25 @@ fn chatgpt_options(
     options
 }
 
-/// Opens the sign-in page and waits until the browser comes back from it.
+/// Signs in to `account`, or to a new one. A new sign-in that was registered
+/// but got no token is done once more: the second one never counts as
+/// unfinished, so this ends.
 fn chatgpt_browser_login(
+    account: Option<api::chatgpt::Account>,
+) -> Result<api::chatgpt::Account, Box<dyn std::error::Error>> {
+    let new = account.is_none();
+    let error = match chatgpt_browser_round(account) {
+        Err(error) if new && api::chatgpt::sign_in_unfinished() => error,
+        done => return done,
+    };
+    println!("  {error}");
+    println!("  ene is registered now, so it asks once more, as OpenAI advises.");
+    println!();
+    chatgpt_browser_round(None)
+}
+
+/// Opens the sign-in page and waits until the browser comes back from it.
+fn chatgpt_browser_round(
     account: Option<api::chatgpt::Account>,
 ) -> Result<api::chatgpt::Account, Box<dyn std::error::Error>> {
     let login = api::chatgpt::start_login(account)
@@ -515,9 +532,7 @@ fn chatgpt_browser_login(
     });
     let outcome = wait_for_browser(&result, api::chatgpt::SIGN_IN_TIMEOUT, reopen, &url);
     cancelled.store(true, Ordering::Relaxed);
-    outcome?.map_err(|error| {
-        format!("ChatGPT sign-in failed: {error}. Run /login to try again.").into()
-    })
+    outcome?.map_err(|error| format!("ChatGPT sign-in failed. {error}").into())
 }
 
 type PollResult = Result<Box<api::opencode::Session>, String>;

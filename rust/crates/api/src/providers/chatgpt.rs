@@ -56,8 +56,7 @@ const USER_AGENT: &str = concat!("ene/", env!("CARGO_PKG_VERSION"));
 const CREDENTIALS_ENTRY: &str = "chatgpt";
 const REFRESH_MARGIN_SECS: u64 = 120;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const SIGNED_OUT: &str =
-    "the ChatGPT sign-in has expired or was revoked; run /login to sign in again";
+const SIGNED_OUT: &str = "the ChatGPT sign-in has expired or was revoked";
 
 /// Whether `model` is one the `ChatGPT` plan serves.
 #[must_use]
@@ -128,6 +127,9 @@ struct Saved {
     /// The client id of the account in use.
     active: Option<String>,
     accounts: Vec<Account>,
+    /// A client `OpenAI` registered in a sign-in that then got no token. The
+    /// next new sign-in uses it, once: if that fails too, ene registers anew.
+    unfinished: Option<String>,
 }
 
 fn now() -> u64 {
@@ -265,11 +267,22 @@ pub struct Login {
     redirect: String,
     auth_url: String,
     api_url: String,
-    /// The account to sign in to again; `None` registers a new one.
+    /// The account to sign in to again; `None` for a new one.
     account: Option<Account>,
+    /// The client registered before, by `account` or by a sign-in that got no
+    /// token; `None` registers one.
+    client_id: Option<String>,
     state: String,
     nonce: String,
     verifier: String,
+}
+
+/// Whether the last new sign-in was registered but got no token. `OpenAI`'s
+/// guide has such a sign-in done once more with the client it registered,
+/// which [`start_login`] then does.
+#[must_use]
+pub fn sign_in_unfinished() -> bool {
+    load().unfinished.is_some()
 }
 
 /// Prepares a sign-in: to `account` again, or to one not registered yet.
@@ -288,26 +301,29 @@ fn start_at(account: Option<Account>, auth_url: &str, api_url: &str) -> Result<L
     let pkce = runtime::generate_pkce_pair().map_err(text)?;
     let state = runtime::generate_state().map_err(text)?;
     let nonce = runtime::generate_state().map_err(text)?;
+    let client_id = match &account {
+        Some(account) => Some(account.client_id.clone()),
+        None => change(|saved| saved.unfinished.take()).map_err(text)?,
+    };
     let mut url =
         reqwest::Url::parse(&format!("{auth_url}/api/accounts/authorize")).map_err(text)?;
     {
         let mut query = url.query_pairs_mut();
-        match &account {
-            Some(account) => {
-                query.append_pair("client_id", &account.client_id);
-                if let Some(email) = &account.email {
-                    query.append_pair("login_hint", email);
-                }
-                // Asks again for what was declined; else OpenAI would just
-                // sign in as before.
-                if account.plan_declined {
-                    query.append_pair("prompt", "consent");
-                }
+        if let Some(client_id) = &client_id {
+            query.append_pair("client_id", client_id);
+        } else {
+            query
+                .append_pair("client_id", REGISTER_CLIENT)
+                .append_pair("agent_name_hint", AGENT_NAME);
+        }
+        if let Some(account) = &account {
+            if let Some(email) = &account.email {
+                query.append_pair("login_hint", email);
             }
-            None => {
-                query
-                    .append_pair("client_id", REGISTER_CLIENT)
-                    .append_pair("agent_name_hint", AGENT_NAME);
+            // Asks again for what was declined; else OpenAI would just
+            // sign in as before.
+            if account.plan_declined {
+                query.append_pair("prompt", "consent");
             }
         }
         query
@@ -329,6 +345,7 @@ fn start_at(account: Option<Account>, auth_url: &str, api_url: &str) -> Result<L
         auth_url: auth_url.to_string(),
         api_url: api_url.to_string(),
         account,
+        client_id,
         state,
         nonce,
         verifier: pkce.verifier,
@@ -392,11 +409,11 @@ impl Login {
             return Some(Err("no code came back".to_string()));
         };
         let issued = get("client_id");
-        let client_id = match (&self.account, issued) {
-            (Some(account), Some(issued)) if *issued != account.client_id => {
+        let client_id = match (&self.client_id, issued) {
+            (Some(known), Some(issued)) if issued != known => {
                 return Some(Err("ChatGPT answered for another account".to_string()));
             }
-            (Some(account), _) => account.client_id.clone(),
+            (Some(known), _) => known.clone(),
             (None, Some(issued)) if issued != REGISTER_CLIENT => issued.clone(),
             (None, _) => {
                 return Some(Err(
@@ -453,12 +470,18 @@ impl Login {
             .await
             .map_err(text)?;
         let status = response.status();
+        let request_id = request_id(&response);
         let body: Value = response.json().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(match oauth_error(&body) {
-                Some(error) => format!("OpenAI gave no token ({error})"),
-                None => format!("OpenAI gave no token (HTTP {status})"),
-            });
+            let error = oauth_error(&body);
+            // The code is spent, but the registration is good for another try.
+            if self.client_id.is_none() && error.as_deref() != Some("invalid_client") {
+                change(|saved| saved.unfinished = Some(client_id)).map_err(text)?;
+            }
+            return Err(format!(
+                "OpenAI did not exchange the sign-in code for a token: {}",
+                refusal(status, &body, request_id.as_deref())
+            ));
         }
         let reply: TokenReply = serde_json::from_value(body)
             .map_err(|_| "OpenAI's token reply is incomplete".to_string())?;
@@ -488,7 +511,8 @@ impl Login {
             .unwrap_or_default()
             .split(' ')
             .any(|scope| scope == PLAN_SCOPE);
-        let tokens = match (plan, reply.refresh_token) {
+        let refresh = reply.refresh_token.filter(|token| !token.is_empty());
+        let tokens = match (plan, refresh) {
             (true, Some(refresh)) => Some(Tokens {
                 access: reply.access_token,
                 refresh,
@@ -538,6 +562,34 @@ fn shown(text: &str) -> String {
 fn oauth_error(body: &Value) -> Option<String> {
     let error = &body["error"];
     error.as_str().or_else(|| error["code"].as_str()).map(shown)
+}
+
+fn request_id(response: &reqwest::Response) -> Option<String> {
+    let id = response.headers().get("x-request-id")?.to_str().ok()?;
+    Some(shown(id)).filter(|id| !id.is_empty())
+}
+
+/// Why the token endpoint said no, with what `OpenAI`'s support needs to look
+/// it up. Nothing that was sent is in it.
+fn refusal(status: reqwest::StatusCode, body: &Value, request_id: Option<&str>) -> String {
+    let mut why = oauth_error(body).unwrap_or_else(|| "no reason given".to_string());
+    if let Some(description) = oauth_description(body) {
+        why = format!("{why}: {description}");
+    }
+    why = format!("{why} (HTTP {}", status.as_u16());
+    if let Some(id) = request_id {
+        why = format!("{why}, request {id}");
+    }
+    why + ")"
+}
+
+/// What the server says about that error, if anything.
+fn oauth_description(body: &Value) -> Option<String> {
+    body["error_description"]
+        .as_str()
+        .or_else(|| body["error"]["message"].as_str())
+        .map(|description| shown(description.trim().trim_end_matches('.')))
+        .filter(|description| !description.is_empty())
 }
 
 /// The subject and email in an ID token, once its signature, issuer,
@@ -721,7 +773,7 @@ async fn fresh_token(rejected: Option<String>) -> Result<String, ApiError> {
 }
 
 fn signed_out() -> ApiError {
-    ApiError::Auth(SIGNED_OUT.to_string())
+    ApiError::Auth(format!("{SIGNED_OUT}; run /login to sign in again"))
 }
 
 fn usable(account: &Account, rejected: Option<&str>) -> Option<String> {
@@ -741,7 +793,7 @@ fn refresh(client_id: &str, rejected: Option<&str>) -> Result<String, ApiError> 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let (status, body) = runtime.block_on(async {
+    let (status, request_id, body) = runtime.block_on(async {
         let response = http()?
             .post(format!("{}/api/accounts/oauth/token", account.auth_url))
             .form(&[
@@ -753,7 +805,9 @@ fn refresh(client_id: &str, rejected: Option<&str>) -> Result<String, ApiError> 
             .send()
             .await?;
         let status = response.status();
-        Ok::<_, reqwest::Error>((status, response.json::<Value>().await.unwrap_or_default()))
+        let request_id = request_id(&response);
+        let body = response.json::<Value>().await.unwrap_or_default();
+        Ok::<_, reqwest::Error>((status, request_id, body))
     })?;
     if !status.is_success() {
         let code = oauth_error(&body).unwrap_or_default();
@@ -767,13 +821,19 @@ fn refresh(client_id: &str, rejected: Option<&str>) -> Result<String, ApiError> 
                 | "refresh_token_reused"
         ) {
             drop_tokens(client_id)?;
-            return Err(signed_out());
+            return Err(ApiError::Auth(format!(
+                "{SIGNED_OUT}; run /login to sign in again. OpenAI did not refresh the token: {}",
+                refusal(status, &body, request_id.as_deref())
+            )));
         }
         return Err(ApiError::Api {
             status,
             error_type: Some("chatgpt_token_refresh".to_string()),
-            message: Some(format!("refreshing the ChatGPT sign-in failed {code}")),
-            request_id: None,
+            message: Some(format!(
+                "OpenAI did not refresh the ChatGPT token: {}",
+                refusal(status, &body, None)
+            )),
+            request_id,
             body: String::new(),
             retryable: status.is_server_error(),
             suggested_action: None,
@@ -784,7 +844,10 @@ fn refresh(client_id: &str, rejected: Option<&str>) -> Result<String, ApiError> 
         .map_err(|_| ApiError::Auth("OpenAI's token reply is incomplete".to_string()))?;
     let tokens = Tokens {
         access: reply.access_token,
-        refresh: reply.refresh_token.unwrap_or_else(|| old.refresh.clone()),
+        refresh: reply
+            .refresh_token
+            .filter(|token| !token.is_empty())
+            .unwrap_or_else(|| old.refresh.clone()),
         expires_at: now() + reply.expires_in,
     };
     let token = tokens.access.clone();

@@ -20,12 +20,22 @@ type Requests = Arc<Mutex<Vec<String>>>;
 
 /// Answers each request with the next `(status, body)`, and records them.
 async fn server(replies: Vec<(u16, String)>) -> (String, Requests) {
+    let count = replies.len();
+    let mut replies = replies.into_iter();
+    serve(count, move |_| replies.next().unwrap()).await
+}
+
+/// Answers `count` requests with what `reply` makes of them.
+async fn serve(
+    count: usize,
+    mut reply: impl FnMut(&str) -> (u16, String) + Send + 'static,
+) -> (String, Requests) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let seen = Requests::default();
     let requests = Arc::clone(&seen);
     tokio::spawn(async move {
-        for (status, body) in replies {
+        for _ in 0..count {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut all = Vec::new();
             let mut chunk = [0_u8; 4096];
@@ -48,12 +58,11 @@ async fn server(replies: Vec<(u16, String)>) -> (String, Requests) {
                     break;
                 }
             }
-            requests
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&all).to_string());
+            let request = String::from_utf8_lossy(&all).to_string();
+            let (status, body) = reply(&request);
+            requests.lock().unwrap().push(request);
             let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\nx-request-id: req-1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
             socket.write_all(reply.as_bytes()).await.unwrap();
@@ -209,6 +218,165 @@ fn a_pasted_address_signs_in_and_one_without_the_plan_is_not_used() {
 }
 
 #[test]
+fn a_sign_in_without_a_token_keeps_its_registration_for_one_more_try() {
+    let _home = Home::new("unfinished");
+    block_on(async {
+        let refused = json!({"error": "invalid_grant", "error_description": "Not eligible."});
+        let (auth, requests) =
+            server(vec![(400, refused.to_string()), (400, refused.to_string())]).await;
+        let fail = |login: Login, client: &str| {
+            let pasted = format!("{}?code=c&state={}{client}", login.redirect, login.state);
+            async move { finish_login(login, Some(pasted), &AtomicBool::new(false)).await }
+        };
+        let first = start_at(None, &auth, API_URL).unwrap();
+        let error = fail(first, "&client_id=oaiapp_test").await.err().unwrap();
+        assert_eq!(
+            error,
+            "OpenAI did not exchange the sign-in code for a token: \
+             invalid_grant: Not eligible (HTTP 400, request req-1)"
+        );
+        assert!(sign_in_unfinished());
+
+        // The same client, which the answer need not name again.
+        let second = start_at(None, &auth, API_URL).unwrap();
+        let asked = query(&second.url);
+        assert_eq!(asked["client_id"], "oaiapp_test");
+        assert!(!asked.contains_key("agent_name_hint"));
+        assert!(fail(second, "").await.is_err());
+        assert!(requests.lock().unwrap()[1].contains("client_id=oaiapp_test"));
+        assert!(!sign_in_unfinished(), "one more try, not a loop");
+
+        let third = start_at(None, &auth, API_URL).unwrap();
+        assert_eq!(query(&third.url)["client_id"], REGISTER_CLIENT);
+        assert!(accounts().is_empty());
+    });
+}
+
+/// Exchanges `code` with a server that checks the whole request against the
+/// address the browser was sent to, after `tamper` changed the sign-in.
+fn checked_exchange(name: &str, code: &str, tamper: fn(&mut Login)) -> Result<Account, String> {
+    let _home = Home::new(name);
+    block_on(async {
+        let asked = Arc::new(Mutex::new(BTreeMap::<String, String>::new()));
+        let authorized = Arc::clone(&asked);
+        let (auth, _) = serve(2, move |request| {
+            if request.starts_with("GET /.well-known/jwks.json") {
+                return (200, keys().to_string());
+            }
+            let (head, form) = request.split_once("\r\n\r\n").unwrap();
+            let head = head.to_ascii_lowercase();
+            let form = query(&format!("http://form/?{form}"));
+            let asked = authorized.lock().unwrap();
+            let good = head.starts_with("post /api/accounts/oauth/token")
+                && head.contains("content-type: application/x-www-form-urlencoded")
+                && !head.contains("authorization:")
+                && form.len() == 6
+                && form["grant_type"] == "authorization_code"
+                && form["client_id"] == "oaiapp_test"
+                && form["code"] == GOOD_CODE
+                && runtime::code_challenge_s256(&form["code_verifier"]) == asked["code_challenge"]
+                && form["redirect_uri"] == asked["redirect_uri"]
+                && form["resource"] == asked["resource"];
+            if good {
+                token_reply(SCOPES)
+            } else {
+                (400, json!({"error": "invalid_grant"}).to_string())
+            }
+        })
+        .await;
+        let mut login = start_at(None, &auth, API_URL).unwrap();
+        *asked.lock().unwrap() = query(&login.url);
+        login.nonce = "test-nonce".to_string();
+        let mut back = reqwest::Url::parse(&login.redirect).unwrap();
+        back.query_pairs_mut()
+            .append_pair("code", code)
+            .append_pair("scope", SCOPES)
+            .append_pair("state", &login.state)
+            .append_pair("client_id", "oaiapp_test");
+        tamper(&mut login);
+        finish_login(login, Some(back.to_string()), &AtomicBool::new(false)).await
+    })
+}
+
+/// Has every character that encoding could spoil.
+const GOOD_CODE: &str = "ac_good+/=.%2B code";
+
+#[test]
+fn the_exchange_matches_what_was_authorized() {
+    let signed_in = checked_exchange("exchange", GOOD_CODE, |_| {})
+        .map_err(|error| panic!("{error}"))
+        .unwrap();
+    assert!(signed_in.signed_in());
+}
+
+#[test]
+fn an_exchange_that_does_not_match_is_refused() {
+    let refused = |name: &str, code: &str, tamper: fn(&mut Login)| {
+        let error = checked_exchange(name, code, tamper).err().unwrap();
+        assert!(
+            error.contains("invalid_grant (HTTP 400, request req-1)"),
+            "{error}"
+        );
+        assert!(!error.contains(code), "{error}");
+    };
+    refused("verifier", GOOD_CODE, |login| {
+        login.verifier = runtime::generate_state().unwrap();
+    });
+    refused("redirect", GOOD_CODE, |login| {
+        login.redirect = "http://127.0.0.1:1/auth/callback".to_string();
+    });
+    refused("expired", "ac_expired", |_| {});
+}
+
+#[test]
+fn an_answer_with_another_state_is_never_exchanged() {
+    let _home = Home::new("state");
+    let login = start_at(None, "http://127.0.0.1:1", API_URL).unwrap();
+    let pasted = format!(
+        "{}?code=c&state=other&client_id=oaiapp_test",
+        login.redirect
+    );
+    let error = block_on(finish_login(login, Some(pasted), &AtomicBool::new(false)))
+        .err()
+        .unwrap();
+    assert_eq!(error, "that address is from another sign-in");
+}
+
+#[test]
+fn refreshes_at_the_same_time_use_the_refresh_token_once() {
+    let _home = Home::new("concurrent");
+    block_on(async {
+        // A second refresh would find nobody listening.
+        let (auth, requests) = server(vec![token_reply(SCOPES)]).await;
+        save_account(account(&auth, 1)).unwrap();
+        let tokens = tokio::join!(fresh_token(None), fresh_token(None), fresh_token(None));
+        for token in [tokens.0, tokens.1, tokens.2] {
+            assert_eq!(token.unwrap(), "new");
+        }
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn a_refresh_without_a_new_refresh_token_keeps_the_old_one() {
+    let _home = Home::new("empty");
+    block_on(async {
+        let reply = json!({"access_token": "new", "refresh_token": "", "expires_in": 3600});
+        let (auth, _) = server(vec![(200, reply.to_string())]).await;
+        save_account(account(&auth, 1)).unwrap();
+        assert_eq!(fresh_token(None).await.unwrap(), "new");
+        let tokens = active_account().unwrap().tokens.unwrap();
+        assert_eq!(tokens.refresh, "refresh-1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let file = std::fs::metadata(runtime::credentials_path().unwrap()).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        }
+    });
+}
+
+#[test]
 fn answers_that_do_not_fit_the_sign_in_are_refused() {
     let _home = Home::new("refused");
     let known = account("http://auth", u64::MAX);
@@ -291,7 +459,12 @@ fn tokens_are_refreshed_and_a_revoked_sign_in_is_forgotten() {
         })
         .unwrap();
         let error = send_with_account(get()).await.unwrap_err();
-        assert!(error.to_string().contains("/login"), "{error}");
+        let error = error.to_string();
+        assert!(error.contains("/login"), "{error}");
+        assert!(
+            error.contains("did not refresh the token: invalid_grant (HTTP 400, request req-1)"),
+            "{error}"
+        );
         assert!(requests.lock().unwrap()[2].contains("refresh_token=refresh-2"));
         assert!(active_account().is_none());
         assert_eq!(accounts()[0].client_id, "oaiapp_test");
