@@ -116,6 +116,32 @@ pub fn for_model(bytes: Vec<u8>) -> Result<(&'static str, Vec<u8>), String> {
     Ok(("image/jpeg", encode(&rgb, image::ImageFormat::Jpeg)?))
 }
 
+/// The image as a PNG of at most `pixels`, its shape kept; `None` when it is
+/// that small already or cannot be read.
+#[must_use]
+pub fn shrunk_to(bytes: &[u8], pixels: u32) -> Option<Vec<u8>> {
+    let (width, height) = image_size(bytes)?;
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let all = u64::from(width) * u64::from(height);
+    if all <= u64::from(pixels) {
+        return None;
+    }
+    let ratio = (f64::from(pixels) / f64::from(width) / f64::from(height)).sqrt();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let side = |side: u32| ((f64::from(side) * ratio) as u32).max(1);
+    // Small text stays readable with this filter.
+    let image = image::load_from_memory(bytes).ok()?.resize(
+        side(width),
+        side(height),
+        image::imageops::FilterType::Lanczos3,
+    );
+    let mut out = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
 /// The image in the file at `path`, as [`for_model`] makes it.
 pub fn read_for_model(path: &std::path::Path) -> Result<(&'static str, Vec<u8>), String> {
     let size = std::fs::metadata(path)
@@ -284,7 +310,8 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        attach_tool_images, base64, drop_old_tool_images, for_model, image_size, TOOL_IMAGE_MARKER,
+        attach_tool_images, base64, drop_old_tool_images, for_model, image_size, shrunk_to,
+        TOOL_IMAGE_MARKER,
     };
     use crate::session::{ContentBlock, ConversationMessage};
 
@@ -312,6 +339,14 @@ mod tests {
         let (kind, bytes) = for_model(large).unwrap();
         assert_eq!(kind, "image/jpeg");
         assert_eq!(image_size(&bytes), Some((2_000, 49)));
+    }
+
+    #[test]
+    fn an_image_is_shrunk_to_a_number_of_pixels() {
+        let screens = shrunk_to(&png(3_840, 1_080), 1 << 20).unwrap();
+        assert_eq!(image_size(&screens), Some((1_930, 543)));
+        assert!(shrunk_to(&png(800, 600), 1 << 20).is_none());
+        assert!(shrunk_to(b"no image", 1).is_none());
     }
 
     #[test]

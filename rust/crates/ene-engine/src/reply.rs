@@ -41,6 +41,16 @@ pub struct ReplyFlags {
     pub malformed_calls: Mutex<Vec<String>>,
     /// The fallback model asked instead, and since when.
     pub fallback: Mutex<Option<(String, tokio::time::Instant)>>,
+    /// Another model describing the request's images first. The one asked
+    /// for the reply has not been asked yet, so that time is not its own.
+    pub describing: Mutex<Option<Describing>>,
+}
+
+/// See [`ReplyFlags::describing`].
+#[derive(Debug, Clone, Copy)]
+pub enum Describing {
+    Now,
+    DoneAt(tokio::time::Instant),
 }
 
 impl ReplyFlags {

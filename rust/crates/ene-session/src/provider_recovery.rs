@@ -6,18 +6,34 @@
 //! - a model that takes no images (or refused one): each image becomes
 //!   text, what the `visionModel` setting's model says it shows, or a note.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use api::{ImageSource, InputContentBlock, InputMessage, MessageRequest, OutputContentBlock};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
 
 /// What `visionModel` said about each image (by a hash of its data), so an
 /// image that stays in the conversation is described once, not per request.
-static IMAGE_DESCRIPTIONS: Mutex<std::collections::BTreeMap<u64, String>> =
+/// `None`: it took long and failed.
+static IMAGE_DESCRIPTIONS: Mutex<std::collections::BTreeMap<u64, Option<String>>> =
     Mutex::new(std::collections::BTreeMap::new());
+
+/// How long a hosted model may take to describe an image.
+const HOSTED_DESCRIPTION_TIME: Duration = Duration::from_secs(120);
+/// The same for a local one, which may have to be loaded first and read the
+/// image on the CPU.
+const LOCAL_DESCRIPTION_TIME: Duration = Duration::from_secs(600);
+/// A description that failed after this long is not tried again.
+const SLOW_FAILURE: Duration = Duration::from_secs(30);
+/// What a local model gets of an image, about 1000 tokens. Read on the CPU,
+/// the time grows faster than the size: a 3840x1080 screenshot took a local
+/// Qwen4 over five minutes, at 1920x540 43 seconds.
+const LOCAL_IMAGE_PIXELS: u32 = 1 << 20;
 
 /// The engine provider's hook for 402s; see [`note_affordable_reply_budget`].
 pub fn affordable_budget() -> ene_engine::AffordableBudget {
@@ -136,8 +152,8 @@ pub fn is_vision_stall(error: &str) -> bool {
 
 /// Replaces the images in `messages` with text for `model`, which takes
 /// none: what `visionModel` says each shows, or a note that it was left
-/// out. Blocking (it may ask the vision model).
-pub fn images_as_text(model: &str, messages: &mut [InputMessage]) {
+/// out. Blocking (it may ask the vision model) until done or `stop` is set.
+pub fn images_as_text(model: &str, messages: &mut [InputMessage], stop: &AtomicBool) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -149,7 +165,7 @@ pub fn images_as_text(model: &str, messages: &mut [InputMessage]) {
             };
             let description = runtime
                 .as_ref()
-                .and_then(|runtime| describe_image(runtime, source));
+                .and_then(|runtime| describe_image(runtime, source, stop));
             *block = InputContentBlock::Text {
                 text: image_note(model, description.as_deref()),
             };
@@ -172,8 +188,15 @@ fn image_note(model: &str, description: Option<&str>) -> String {
 }
 
 /// What the `visionModel` setting's model says the image shows; `None`
-/// when no vision model is set or it fails.
-fn describe_image(runtime: &tokio::runtime::Runtime, source: &ImageSource) -> Option<String> {
+/// when no vision model is set, it fails or `stop` is set.
+fn describe_image(
+    runtime: &tokio::runtime::Runtime,
+    source: &ImageSource,
+    stop: &AtomicBool,
+) -> Option<String> {
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     source.data.hash(&mut hasher);
@@ -183,56 +206,116 @@ fn describe_image(runtime: &tokio::runtime::Runtime, source: &ImageSource) -> Op
         .ok()
         .and_then(|known| known.get(&key).cloned())
     {
-        return Some(known);
+        return known;
     }
     let vision_model = runtime::read_user_setting("visionModel")
         .map(|model| resolve_model_alias_with_config(model.trim()))
         .filter(|model| !model.is_empty())?;
     runtime::model_server::ensure_for_model(&vision_model);
     let client = ApiProviderClient::from_model_with_anthropic_auth(&vision_model, None).ok()?;
-    let request = MessageRequest {
-        model: vision_model.clone(),
-        max_tokens: max_tokens_for_model(&vision_model).min(2_000),
+    let request = description_request(&vision_model, source);
+    let limit = if vision_model.starts_with("local/") {
+        LOCAL_DESCRIPTION_TIME
+    } else {
+        HOSTED_DESCRIPTION_TIME
+    };
+    front().working(&format!("{vision_model} is describing an image"));
+    let started = Instant::now();
+    let answer = runtime.block_on(async {
+        tokio::select! {
+            answer = tokio::time::timeout(limit, client.send_message(&request)) => {
+                Some(answer.map_err(|_| format!("no answer in {} s", limit.as_secs())))
+            }
+            () = stopped(stop) => None,
+        }
+    });
+    front().working_done();
+    let text = match answer? {
+        Ok(Ok(response)) => description_in(response.content),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(error),
+    };
+    let text = text
+        .map_err(|error| {
+            front().log(&format!(
+                "{vision_model} could not describe an image: {error}"
+            ));
+        })
+        .ok();
+    // A quick failure may be over by the next request. A slow one would hold
+    // up each of them again.
+    if text.is_some() || started.elapsed() > SLOW_FAILURE {
+        if let Ok(mut known) = IMAGE_DESCRIPTIONS.lock() {
+            known.insert(key, text.clone());
+        }
+    }
+    text
+}
+
+/// Returns once `stop` is set.
+async fn stopped(stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn description_in(content: Vec<OutputContentBlock>) -> Result<String, String> {
+    let text = content
+        .into_iter()
+        .filter_map(|block| match block {
+            OutputContentBlock::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect::<String>();
+    match text.trim() {
+        "" => Err("the answer was empty".to_string()),
+        text => Ok(text.to_string()),
+    }
+}
+
+/// Asks `vision_model` what the image shows. A local one gets it smaller, does
+/// not think first and answers briefly: copying all the text of a screenshot
+/// took two minutes and the whole answer, before it got to the other windows.
+fn description_request(vision_model: &str, source: &ImageSource) -> MessageRequest {
+    let is_local = vision_model.starts_with("local/");
+    let smaller = is_local
+        .then(|| STANDARD.decode(&source.data).ok())
+        .flatten()
+        .and_then(|bytes| runtime::tool_images::shrunk_to(&bytes, LOCAL_IMAGE_PIXELS))
+        .map(|png| ImageSource::base64("image/png", STANDARD.encode(png)));
+    let mut request = MessageRequest {
+        model: vision_model.to_string(),
+        max_tokens: max_tokens_for_model(vision_model).min(if is_local { 1_000 } else { 2_000 }),
         messages: vec![InputMessage {
             role: "user".to_string(),
             content: vec![
                 InputContentBlock::Text {
-                    text: "Describe this image for an assistant that cannot see it: what it \
-                           shows, any text in it word for word, and the layout (what is where). \
-                           Be concrete and complete; no preamble."
-                        .to_string(),
+                    text: if is_local {
+                        "Describe this image for an assistant that cannot see it, in at most \
+                         300 words: first everything it shows and where, then the text that \
+                         matters most (titles, addresses, errors, the last lines of a \
+                         terminal), word for word. No long logs; no preamble."
+                    } else {
+                        "Describe this image for an assistant that cannot see it: what it \
+                         shows, any text in it word for word, and the layout (what is where). \
+                         Be concrete and complete; no preamble."
+                    }
+                    .to_string(),
                 },
                 InputContentBlock::Image {
-                    source: source.clone(),
+                    source: smaller.unwrap_or_else(|| source.clone()),
                 },
             ],
         }],
         stream: false,
         ..Default::default()
     };
-    let response = runtime
-        .block_on(async {
-            tokio::time::timeout(Duration::from_secs(120), client.send_message(&request)).await
-        })
-        .ok()?
-        .ok()?;
-    let text = response
-        .content
-        .into_iter()
-        .filter_map(|block| match block {
-            OutputContentBlock::Text { text } => Some(text),
-            _ => None,
-        })
-        .collect::<String>()
-        .trim()
-        .to_string();
-    if text.is_empty() {
-        return None;
+    if is_local {
+        request
+            .extra_body
+            .extend(local_thinking_extra_body(vision_model, true));
     }
-    if let Ok(mut known) = IMAGE_DESCRIPTIONS.lock() {
-        known.insert(key, text.clone());
-    }
-    Some(text)
+    request
 }
 
 #[cfg(test)]
@@ -297,6 +380,40 @@ mod tests {
         ));
         // An unrelated repeated failure is not a vision stall.
         assert!(!is_vision_stall("429 rate limited twice in a row"));
+    }
+
+    #[test]
+    fn a_local_model_describes_a_smaller_image_without_thinking() {
+        let png = {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgb8(2_000, 1_000)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            bytes
+        };
+        let source = ImageSource::base64("image/png", STANDARD.encode(png));
+        let sent = |model: &str| {
+            let request = description_request(model, &source);
+            let InputContentBlock::Image { source } = &request.messages[0].content[1] else {
+                panic!("no image");
+            };
+            let bytes = STANDARD.decode(&source.data).unwrap();
+            let image = image::load_from_memory(&bytes).unwrap();
+            ((image.width(), image.height()), request.extra_body)
+        };
+        let ((width, height), extra) = sent("local/qwen");
+        assert!(
+            width * height <= 1 << 20 && width > 1_400,
+            "{width}x{height}"
+        );
+        assert_eq!(extra["chat_template_kwargs"]["reasoning_effort"], "off");
+        assert_eq!(
+            sent("openai/gpt-6-sol"),
+            ((2_000, 1_000), Default::default())
+        );
     }
 
     #[test]

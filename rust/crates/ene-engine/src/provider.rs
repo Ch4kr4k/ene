@@ -70,8 +70,30 @@ pub struct ImageText {
 
 /// See [`ImageText::refused`].
 pub type ImageRefused = std::sync::Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
-/// See [`ImageText::convert`].
-pub type ImagesToText = std::sync::Arc<dyn Fn(&str, &mut [EneMessage]) + Send + Sync>;
+/// See [`ImageText::convert`]. The flag is set once the request was given up
+/// (Esc), and the work can stop.
+pub type ImagesToText =
+    std::sync::Arc<dyn Fn(&str, &mut [EneMessage], &std::sync::atomic::AtomicBool) + Send + Sync>;
+
+/// Sets its flag when dropped.
+struct SetOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Tells the stall watch of the reply being requested, if any, how far its
+/// images are.
+fn note_describing(state: crate::reply::Describing) {
+    let _ = crate::reply::REPLY_FLAGS.try_with(|flags| {
+        *flags
+            .describing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(state);
+    });
+}
 
 /// How a provider error reads to the user (recovery steps, request ids);
 /// `ApiError`'s own text otherwise.
@@ -176,12 +198,16 @@ impl EneModelProvider {
         let convert = std::sync::Arc::clone(&image_text.convert);
         let model = request.model.clone();
         let mut messages = std::mem::take(&mut request.messages);
-        request.messages = tokio::task::spawn_blocking(move || {
-            convert(&model, &mut messages);
+        let given_up = SetOnDrop(std::sync::Arc::default());
+        let stop = std::sync::Arc::clone(&given_up.0);
+        note_describing(crate::reply::Describing::Now);
+        let described = tokio::task::spawn_blocking(move || {
+            convert(&model, &mut messages, &stop);
             messages
         })
-        .await
-        .map_err(|error| {
+        .await;
+        note_describing(crate::reply::Describing::DoneAt(tokio::time::Instant::now()));
+        request.messages = described.map_err(|error| {
             ApiError::Io(std::io::Error::other(format!(
                 "describing images failed: {error}"
             )))
@@ -706,7 +732,8 @@ impl ModelProvider for EnePrompt {
 
 /// When the model being asked has to have sent something, and how long that
 /// gives it: `model_id` since `asked`, or the fallback asked instead since it
-/// was (a local model may need minutes to read its first prompt).
+/// was (a local model may need minutes to read its first prompt). Time that
+/// another model takes to describe the images first does not count.
 fn first_chunk_due(
     model_id: &str,
     asked: tokio::time::Instant,
@@ -719,6 +746,15 @@ fn first_chunk_due(
     let (model_id, asked) = fallback
         .as_ref()
         .map_or((model_id, asked), |(model, since)| (model.as_str(), *since));
+    let describing = *flags
+        .describing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let asked = match describing {
+        None => asked,
+        Some(crate::reply::Describing::Now) => tokio::time::Instant::now(),
+        Some(crate::reply::Describing::DoneAt(done)) => asked.max(done),
+    };
     crate::watch::stall_timeout(model_id).map(|waited| (asked + waited, waited))
 }
 
@@ -1451,6 +1487,64 @@ mod tests {
         let (local, waited) = first_chunk_due("opencode/kimi-k3", asked, &flags).unwrap();
         assert_eq!(local, since + waited);
         assert!(local > hosted);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn describing_images_does_not_use_up_the_models_time() {
+        use crate::reply::Describing;
+        use std::time::Duration;
+        let flags = crate::reply::ReplyFlags::default();
+        let asked = tokio::time::Instant::now();
+        let due = || first_chunk_due("opencode/glm-5.3", asked, &flags).unwrap();
+        let (_, waited) = due();
+        *flags.describing.lock().unwrap() = Some(Describing::Now);
+        tokio::time::advance(Duration::from_secs(400)).await;
+        let now = tokio::time::Instant::now();
+        assert_eq!(due().0, now + waited);
+        *flags.describing.lock().unwrap() = Some(Describing::DoneAt(now));
+        tokio::time::advance(Duration::from_secs(5)).await;
+        assert_eq!(due().0, now + waited);
+    }
+
+    #[tokio::test]
+    async fn giving_up_a_request_stops_describing_its_images() {
+        let (started, begun) = tokio::sync::oneshot::channel();
+        let (stopped, seen) = tokio::sync::oneshot::channel();
+        let ends = std::sync::Mutex::new(Some((started, stopped)));
+        let provider = EneModelProvider::new(
+            ProviderClient::from_model("local/x").unwrap(),
+            "opencode/glm-5.3",
+        )
+        .with_image_text(ImageText {
+            accepts: std::sync::Arc::new(|_| false),
+            refused: std::sync::Arc::new(|_, _| false),
+            convert: std::sync::Arc::new(move |_, _, stop| {
+                let (started, stopped) = ends.lock().unwrap().take().unwrap();
+                started.send(()).unwrap();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                stopped.send(()).unwrap();
+            }),
+        });
+        let mut request = MessageRequest {
+            messages: vec![EneMessage {
+                role: "user".to_string(),
+                content: vec![InputContentBlock::Image {
+                    source: EneImageSource::base64("image/png", "AA=="),
+                }],
+            }],
+            ..Default::default()
+        };
+        {
+            let preparing = provider.prepare_images(&mut request, false);
+            tokio::pin!(preparing);
+            tokio::select! {
+                _ = &mut preparing => panic!("still describing"),
+                begun = begun => begun.unwrap(),
+            }
+        }
+        seen.await.unwrap();
     }
 
     #[test]

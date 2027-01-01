@@ -8,6 +8,7 @@ description = "One ene chat without a terminal, shared by the REPL, the web app 
 
 [dependencies]
 api = { path = "../api" }
+base64 = "0.22"
 commands = { path = "../commands" }
 ene-engine = { path = "../ene-engine" }
 log = "0.4"
@@ -19,6 +20,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 tools = { path = "../tools" }
 serde_json.workspace = true
 jsonschema = { version = "0.67.0", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

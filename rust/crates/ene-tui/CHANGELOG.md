@@ -8,6 +8,10 @@
 
 - Use your ChatGPT Plus or Pro plan in ene: `/login`, **ChatGPT**, and approve it in the browser. No API key; its models are `chatgpt/<model>`, and `/model`, `/usage` and `/logout` know the plan. Setup and limits are in `PROVIDERS.md`.
 
+**Fixed**
+
+- A screenshot described by a local `visionModel` no longer ends the turn with "the model sent nothing for 60s, twice in a row". The description has its own time limit, is asked for once, and a local model gets a smaller copy, does not think first and answers briefly.
+
 ### 30 December 2026
 
 **New**

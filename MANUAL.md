@@ -2317,7 +2317,12 @@ learn across sessions:
   Attach) or `"openrouter/nvidia/nemotron-3.5-super-vl:free"`. When the model in use
   takes no images (screenshots from `Browser`, `vision_analyze`),
   ene sends it this model's description of each image (once per image),
-  or a note that the image was left out when this is unset. Images go to this model's
+  or a note that the image was left out when this is unset. A local model gets
+  the image scaled down to about one megapixel, is asked for a short
+  description, and has up to 10 minutes for it
+  (a hosted one 2); the model in use does not time out meanwhile, and Esc stops it.
+  Small text in a large screenshot may be misread: a hosted model reads it in
+  full. Images go to this model's
   provider, so pick one you are happy to send screenshots to.
 - **`auxiliaryModel`**: the model for side tasks (compaction summaries,
   `/btw`, `/recap`, learning), so they do not spend the main model's quota and
