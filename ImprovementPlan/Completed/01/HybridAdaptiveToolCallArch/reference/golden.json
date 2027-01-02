@@ -1,0 +1,302 @@
+[
+  {
+    "features": {
+      "context_utilization": 0.394,
+      "files_touched": 0,
+      "independent_subtasks": 0,
+      "tool_calls": 0,
+      "repeated_calls": 0,
+      "compilation_failures": 0,
+      "error_recurrence": 0.0,
+      "tokens_consumed": 3737,
+      "remaining_quota": 0.43057,
+      "active_workers": 0,
+      "dependency_depth": 1,
+      "execution_seconds": 0,
+      "progress_rate": 0.0,
+      "compactions": 0,
+      "verification_failures": 0,
+      "estimated_complexity": 0.25167
+    },
+    "x": [
+      0.39399999380111694,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.02851104736328125,
+      0.43057000637054443,
+      0.0,
+      0.10000000149011612,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.2516700029373169
+    ],
+    "logits": [
+      34.01410675048828,
+      -11.63120174407959,
+      -42.39533233642578
+    ],
+    "softmax": [
+      1.0,
+      1.501391619155419e-20,
+      6.543381957012571e-34
+    ],
+    "predicted": "direct",
+    "teacher": "direct"
+  },
+  {
+    "features": {
+      "context_utilization": 0.37428,
+      "files_touched": 0,
+      "independent_subtasks": 0,
+      "tool_calls": 0,
+      "repeated_calls": 0,
+      "compilation_failures": 0,
+      "error_recurrence": 0.0,
+      "tokens_consumed": 2953,
+      "remaining_quota": null,
+      "active_workers": 0,
+      "dependency_depth": 0,
+      "execution_seconds": 0,
+      "progress_rate": 0.0,
+      "compactions": 0,
+      "verification_failures": 0,
+      "estimated_complexity": 0.25167
+    },
+    "x": [
+      0.37428000569343567,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.02252960205078125,
+      -1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.2516700029373169
+    ],
+    "logits": [
+      21.427114486694336,
+      -6.923667907714844,
+      -29.85957908630371
+    ],
+    "softmax": [
+      1.0,
+      4.868684665496059e-13,
+      5.326868459482646e-23
+    ],
+    "predicted": "direct",
+    "teacher": "direct"
+  },
+  {
+    "features": {
+      "context_utilization": 0.95031,
+      "files_touched": 25,
+      "independent_subtasks": 1,
+      "tool_calls": 29,
+      "repeated_calls": 0,
+      "compilation_failures": 2,
+      "error_recurrence": 0.66667,
+      "tokens_consumed": 59824,
+      "remaining_quota": 0.74055,
+      "active_workers": 0,
+      "dependency_depth": 0,
+      "execution_seconds": 734,
+      "progress_rate": 0.625,
+      "compactions": 1,
+      "verification_failures": 3,
+      "estimated_complexity": 0.63333
+    },
+    "x": [
+      0.9503099918365479,
+      0.390625,
+      0.125,
+      0.2265625,
+      0.0,
+      0.25,
+      0.666670024394989,
+      0.4564208984375,
+      0.7405499815940857,
+      0.0,
+      0.0,
+      0.2038888931274414,
+      0.625,
+      0.25,
+      0.375,
+      0.6333299875259399
+    ],
+    "logits": [
+      -2.065011501312256,
+      14.138338088989258,
+      -17.017986297607422
+    ],
+    "softmax": [
+      9.182785731809417e-08,
+      0.9999998807907104,
+      2.944287202282306e-14
+    ],
+    "predicted": "coordinated",
+    "teacher": "coordinated"
+  },
+  {
+    "features": {
+      "context_utilization": 0.64549,
+      "files_touched": 18,
+      "independent_subtasks": 2,
+      "tool_calls": 28,
+      "repeated_calls": 1,
+      "compilation_failures": 0,
+      "error_recurrence": 0.33333,
+      "tokens_consumed": 58859,
+      "remaining_quota": null,
+      "active_workers": 0,
+      "dependency_depth": 0,
+      "execution_seconds": 609,
+      "progress_rate": 0.75,
+      "compactions": 1,
+      "verification_failures": 2,
+      "estimated_complexity": 0.67833
+    },
+    "x": [
+      0.6454899907112122,
+      0.28125,
+      0.25,
+      0.21875,
+      0.0625,
+      0.0,
+      0.3333300054073334,
+      0.44905853271484375,
+      -1.0,
+      0.0,
+      0.0,
+      0.1691666692495346,
+      0.75,
+      0.25,
+      0.25,
+      0.6783300042152405
+    ],
+    "logits": [
+      -0.8361707329750061,
+      2.0739591121673584,
+      -7.464967250823975
+    ],
+    "softmax": [
+      0.051651548594236374,
+      0.9482802152633667,
+      6.827060133218765e-05
+    ],
+    "predicted": "coordinated",
+    "teacher": "coordinated"
+  },
+  {
+    "features": {
+      "context_utilization": 0.49827,
+      "files_touched": 0,
+      "independent_subtasks": 4,
+      "tool_calls": 0,
+      "repeated_calls": 0,
+      "compilation_failures": 0,
+      "error_recurrence": 0.0,
+      "tokens_consumed": 1527,
+      "remaining_quota": 0.90249,
+      "active_workers": 0,
+      "dependency_depth": 0,
+      "execution_seconds": 0,
+      "progress_rate": 0.0,
+      "compactions": 0,
+      "verification_failures": 0,
+      "estimated_complexity": 0.63333
+    },
+    "x": [
+      0.4982700049877167,
+      0.0,
+      0.5,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.01165008544921875,
+      0.9024900197982788,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.6333299875259399
+    ],
+    "logits": [
+      -2.133033037185669,
+      -10.061572074890137,
+      10.08224105834961
+    ],
+    "softmax": [
+      4.954179985361407e-06,
+      1.7850505518168802e-09,
+      0.9999949932098389
+    ],
+    "predicted": "orchestrated",
+    "teacher": "orchestrated"
+  },
+  {
+    "features": {
+      "context_utilization": 0.15269,
+      "files_touched": 0,
+      "independent_subtasks": 4,
+      "tool_calls": 0,
+      "repeated_calls": 0,
+      "compilation_failures": 0,
+      "error_recurrence": 0.0,
+      "tokens_consumed": 4715,
+      "remaining_quota": null,
+      "active_workers": 0,
+      "dependency_depth": 1,
+      "execution_seconds": 0,
+      "progress_rate": 0.0,
+      "compactions": 0,
+      "verification_failures": 0,
+      "estimated_complexity": 0.67833
+    },
+    "x": [
+      0.15268999338150024,
+      0.0,
+      0.5,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.03597259521484375,
+      -1.0,
+      0.0,
+      0.10000000149011612,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.6783300042152405
+    ],
+    "logits": [
+      -2.24253249168396,
+      -9.410903930664062,
+      4.921446323394775
+    ],
+    "softmax": [
+      0.0007733700913377106,
+      5.959410600553383e-07,
+      0.9992259740829468
+    ],
+    "predicted": "orchestrated",
+    "teacher": "orchestrated"
+  }
+]

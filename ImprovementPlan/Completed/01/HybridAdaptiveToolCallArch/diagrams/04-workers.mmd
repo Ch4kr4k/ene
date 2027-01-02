@@ -1,0 +1,11 @@
+flowchart TD
+    A["Primary proposes work units"] --> B{"Valid acyclic dependencies?"}
+    B -->|No| C["Repair plan in primary"]
+    B -->|Yes| D["Find ready units and ownership"]
+    D --> E{"Reserve quota and worker slot?"}
+    E -->|No| F["Continue direct or wait"]
+    E -->|Yes| G["Isolated bounded child"]
+    G --> H{"Same scope and base revision?"}
+    H -->|No| I["Quarantine stale result"]
+    H -->|Yes| J["Review evidence and integrate serially"]
+    J --> K["Verify integrated tree"]

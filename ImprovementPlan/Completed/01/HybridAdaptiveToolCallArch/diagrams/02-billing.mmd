@@ -1,0 +1,11 @@
+flowchart TD
+    A["Managed OpenCode operation"] --> B{"Fresh identity scoped evidence?"}
+    B -->|No| C["Refresh once and validate"]
+    B -->|Yes| D{"Eligibility"}
+    C --> D
+    D -->|Go| E["Use plan"]
+    D -->|Balance only| F{"Matching spend grant?"}
+    D -->|Unknown or disabled| G["Block with reason"]
+    F -->|No| G
+    F -->|Yes| H["Reserve grant and dispatch"]
+    E -->|Quota reached| I["Pause and offer manual switch"]

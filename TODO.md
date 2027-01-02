@@ -204,3 +204,30 @@ changelog). 14 of the 15 eval tasks passed.
 
 By design: in `workspace-write` with nobody to approve, sub-agents are
 refused. A large image takes the local model about 2.5 minutes.
+
+## Left from improvement plan 01 (2027-01-02)
+
+Modes (`/mode`, `execution`) and the observed network are built and tested with
+scripted replies only. Details: `ImprovementPlan/Completed/01/HybridAdaptiveToolCallArch/IMPLEMENTATION_PROGRESS.md`.
+
+Not tested:
+
+- [ ] `/mode` with a real model: does it write task lists with `id`, `after` and
+  `paths`, and does `auto` open helpers at sensible moments?
+- [ ] The comparison the plan asks for before any default changes: alone, one helper
+  and several on the same real tasks (D2), and auto against alone (D3). Costs real
+  requests, so ask first.
+- [ ] The limits (200,000 tokens, 16 calls, 180 s) on real helpers; they are estimates.
+- [ ] `/mode` on a real screen and in the web app.
+- [ ] HawkScan (no `HAWK_API_KEY`).
+
+Not built:
+
+- [ ] What is left of an OpenCode Go or ChatGPT plan as `remaining_quota`; it is
+  unknown to the rules unless `--max-budget-usd` is set.
+- [ ] Stopping a reply already on its way at the token limit: it can go past it.
+  A provider that reports no usage is not limited by tokens at all.
+- [ ] A revision number on messages to a helper, to tell a report written before the
+  message from one written after it.
+- [ ] Records of how each decision turned out, needed before a network is trained on
+  more than the rules. The present one imitates them and stays unused.

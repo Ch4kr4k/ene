@@ -1,0 +1,16 @@
+flowchart TD
+    A["User input or steering"] --> B["Primary infinity loop"]
+    B --> C["Read committed observation"]
+    C --> D["Rules or shadow MLP"]
+    D --> E["Policy and resource checks"]
+    E --> F["Build authorized tool set"]
+    F --> G["One active provider"]
+    G --> H{"Primary response"}
+    H -->|Tools| I["Execute and journal results"]
+    H -->|Helper request| J["Validate and schedule bounded work"]
+    J --> I
+    I --> B
+    H -->|Candidate answer| K["Verify current revision"]
+    K -->|Repair| B
+    K -->|Ready| L["Report result and await input"]
+    L --> A

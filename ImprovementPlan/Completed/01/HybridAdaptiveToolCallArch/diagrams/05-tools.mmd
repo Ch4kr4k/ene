@@ -1,0 +1,11 @@
+flowchart TD
+    A["Registered tools and current role"] --> B["Filter by scope and permission"]
+    B --> C["Keep stable core and discovery"]
+    C --> D["Rank relevant optional schemas"]
+    D --> E["Fit schema budget and provider format"]
+    E --> F["Freeze catalog for current request"]
+    F --> G{"Requested tool available?"}
+    G -->|No| H["Discover and activate next boundary"]
+    H --> B
+    G -->|Yes| I["Recheck permission and arguments"]
+    I --> J["Execute and pair result"]

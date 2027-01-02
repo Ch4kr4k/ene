@@ -1,0 +1,13 @@
+flowchart TD
+    A["Committed numeric events"] --> B["Extract 16 features"]
+    B --> C{"Valid snapshot?"}
+    C -->|No| D["Conservative direct default"]
+    C -->|Yes| E["Clip and normalize"]
+    E --> F["Rust MLP"]
+    E --> G["Deterministic teacher"]
+    F --> H["Record shadow comparison"]
+    G --> H
+    G --> I["Initial auto recommendation"]
+    F -.->|After promotion| I
+    I --> J["Permissions and feasibility"]
+    D --> J

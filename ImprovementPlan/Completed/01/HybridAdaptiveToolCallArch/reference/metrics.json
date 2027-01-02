@@ -1,0 +1,31 @@
+{
+  "scope": "synthetic teacher imitation only",
+  "numpy": "2.3.5",
+  "best_epoch": 88,
+  "validation_loss": 0.03694021701812744,
+  "classes": [
+    "direct",
+    "coordinated",
+    "orchestrated"
+  ],
+  "confusion_true_rows": [
+    [
+      807,
+      2,
+      2
+    ],
+    [
+      4,
+      406,
+      0
+    ],
+    [
+      2,
+      7,
+      570
+    ]
+  ],
+  "agreement": 0.9905555555555555,
+  "direct_baseline": 0.45055555555555554,
+  "macro_f1": 0.9895092939123616
+}

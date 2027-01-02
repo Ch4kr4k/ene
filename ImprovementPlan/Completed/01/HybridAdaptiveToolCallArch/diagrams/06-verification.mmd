@@ -1,0 +1,9 @@
+flowchart TD
+    A["Candidate result"] --> B["Reconcile pending operations"]
+    B --> C["Select checks for changed scope"]
+    C --> D{"Verification result"}
+    D -->|Passed or inapplicable| E["Report evidence"]
+    D -->|Repairable| F{"Prior failure repeated?"}
+    F -->|No| G["Return feedback to primary"]
+    F -->|Yes| H["Revise approach or stop action"]
+    D -->|Blocked| I["Explain unverified scope"]
