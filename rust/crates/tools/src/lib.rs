@@ -641,7 +641,7 @@ fn execute_tool_with_enforcer(
         .or_else(|| rename_symbol::execute(enforcer, name, input))
         .or_else(|| mcp_tools::execute(name, input))
         .or_else(|| git_tools::execute(name, input))
-        .or_else(|| local_tools::execute(name, input))
+        .or_else(|| local_tools::execute(enforcer, name, input))
         .or_else(|| pty_tool::execute(name, input))
         .or_else(|| code_search::execute(name, input))
         .or_else(|| dev_tools::execute(name, input))

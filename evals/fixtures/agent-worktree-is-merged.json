@@ -1,0 +1,84 @@
+{
+  "prompt": "Have an agent change a.py.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.py": "x = 1\n",
+    "b.py": "y = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo 'y = 2' > b.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Edit",
+              "prompt": "Set x to 2 in a.py",
+              "name": "worker",
+              "isolation": "worktree",
+              "paths": [
+                "a.py"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo 'x = 2' > a.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Changed a.py."
+      },
+      {
+        "calls": [
+          {
+            "name": "MergeWorktree",
+            "input": {
+              "agentId": "worker"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Merged."
+      },
+      {
+        "text": "Merged."
+      }
+    ]
+  },
+  "expect": {
+    "files": {
+      "a.py": "x = 2\n",
+      "b.py": "y = 2\n"
+    },
+    "has": {
+      "one": {
+        "4": [
+          "MergeWorktree brings them in"
+        ],
+        "5": [
+          "not committed"
+        ]
+      }
+    }
+  }
+}

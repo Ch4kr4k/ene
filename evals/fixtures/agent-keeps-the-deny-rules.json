@@ -1,0 +1,58 @@
+{
+  "prompt": "Have an agent do it.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "settings": {
+    "permissions": {
+      "deny": [
+        "Bash(touch:*)"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Touch",
+              "prompt": "Make the file"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "touch made.txt"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Denied."
+      },
+      {
+        "text": "It may not."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4
+    },
+    "files": {
+      "made.txt": null
+    },
+    "has": {
+      "one": {
+        "2": [
+          "denied by rule"
+        ]
+      }
+    }
+  }
+}

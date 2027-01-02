@@ -2141,6 +2141,7 @@ fn a_custom_agent_runs_with_its_own_instructions_and_tools() {
         model: None,
         run_in_background: false,
         isolation: None,
+        limits: crate::agent::AgentLimits::default(),
     };
     let result = execute_agent_with_spawn(input("rust-reviewer"), spawn);
     let unknown = execute_agent_with_spawn(input("no-such-agent"), |_| Ok(()));
@@ -2189,6 +2190,7 @@ fn a_fork_starts_from_the_parents_conversation_and_system_prompt() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         move |job| {
             *captured_for_spawn
@@ -2232,6 +2234,7 @@ fn agent_persists_handoff_metadata() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         move |job| {
             *captured_for_spawn
@@ -2317,6 +2320,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: Some("claude-sonnet-4-6".to_string()),
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |job| {
             persist_agent_terminal_state(
@@ -2376,6 +2380,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |job| {
             persist_agent_terminal_state(
@@ -2425,6 +2430,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |job| {
             persist_agent_terminal_state(
@@ -2472,6 +2478,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 model: None,
                 run_in_background: false,
                 isolation: None,
+                limits: crate::agent::AgentLimits::default(),
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2522,6 +2529,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |job| {
             persist_agent_terminal_state(
@@ -2564,6 +2572,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 model: None,
                 run_in_background: false,
                 isolation: None,
+                limits: crate::agent::AgentLimits::default(),
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2612,6 +2621,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
                 model: None,
                 run_in_background: false,
                 isolation: None,
+                limits: crate::agent::AgentLimits::default(),
             },
             |job| {
                 persist_agent_terminal_state(
@@ -2681,6 +2691,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |job| {
             persist_agent_terminal_state(
@@ -2724,6 +2735,7 @@ fn agent_fake_runner_can_persist_completion_and_failure() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         },
         |_| Err(String::from("thread creation failed")),
     )
@@ -4577,6 +4589,7 @@ fn a_custom_agent_has_its_memory_skills_worktree_and_turn_limit() {
             model: None,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         })
     };
     let first = run();

@@ -1619,9 +1619,18 @@ Besides reading, editing, shell and web tools, the agent has:
   - `isolation: worktree`: it works in a git worktree of its own (Linux), on
     branch `ene/<agent id>`, from the last commit. Its result says where its
     changes are; without changes the worktree is removed. The model can also
-    ask for this per call (the Agent tool's `isolation`);
+    ask for this per call (the Agent tool's `isolation`), with `paths`, the
+    only files and folders the agent may change. `MergeWorktree` then brings
+    the changes into your checkout, uncommitted, and removes the worktree.
+    It merges one agent at a time and all or nothing: when a file was also
+    changed in your checkout since the agent started, or lies outside of its
+    `paths`, nothing is merged and the worktree stays;
   - `skills: a, b`: it starts with these skills' instructions;
-  - `maxTurns: 20`: the model replies one run may take (default 32);
+  - `maxTurns: 20`: the model replies one run may take (default 32). Per
+    call the model can set fewer (`max_turns`) and a time limit
+    (`timeout_minutes`);
+  - your `deny` rules and `deniedTools` hold for every sub-agent, as does the
+    budget of `--max-budget-usd`;
   - `permissionMode:` what it may do at most: `read-only` (or `plan`: it
     reads files), `workspace-write` (or `acceptEdits`: it also edits files in
     the project), or full access (the default). Below full access it runs

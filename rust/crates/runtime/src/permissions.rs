@@ -210,6 +210,18 @@ impl PermissionPolicy {
         self
     }
 
+    /// Only the rules that deny, for runs in which nobody can be asked.
+    #[must_use]
+    pub fn with_denials(self, config: &RuntimePermissionRuleConfig) -> Self {
+        let all = Self::new(self.active_mode).with_permission_rules(config);
+        Self {
+            deny_rules: all.deny_rules,
+            hard_deny_rules: all.hard_deny_rules,
+            denied_tools: all.denied_tools,
+            ..self
+        }
+    }
+
     #[must_use]
     pub fn active_mode(&self) -> PermissionMode {
         self.active_mode

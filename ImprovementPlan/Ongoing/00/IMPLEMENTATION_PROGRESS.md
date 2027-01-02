@@ -14,7 +14,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | T01 | Done: was present but for denied tools; `PermissionPolicy::refuses_every_call` |
 | M01 | Done: was largely present; `runtime/src/{memory,memory_provenance,redact}.rs` |
 | O01 | Done: `runtime/src/event_log.rs`, `ene-session/src/inspect.rs`, `/inspect` |
-| W01 | Partial before: `agent_limiter.rs`, worktrees, `branch_lock.rs`, `tools/src/agent.rs` |
+| W01 | Done: `tools/src/agent.rs`, `tools/src/local_tools.rs` (`MergeWorktree`) |
 | H01 | Missing |
 
 ## B01 · Prevent ambiguous OpenCode billing
@@ -289,3 +289,32 @@ Not tried on a real screen.
 **Release.** `"eventLog": false` or `ENE_EVENT_LOG=0` turns it off. At most 1 MB for a
 session and 100 sessions; deleted with the session. Rollback: revert, delete
 `~/.ene/events`.
+
+## W01 · Workers
+
+**Present before.** Sub-agents in worktrees of their own, a limit on how many run at
+once, a cap on model replies, stop and resume, one budget shared with the parent
+(`--max-budget-usd`), approval before the OpenCode balance is used, permission modes.
+
+**Missing, now built.** `MergeWorktree`; `paths`, `timeout_minutes` and `max_turns` for
+one agent. A merge counts as an edit, so the reminder to run the checks follows it.
+
+**Found on the way.** The user's `deny` rules and `deniedTools` did not hold for
+sub-agents: their permissions were built without any rules. Fixed. `ask` rules still do
+not apply to them, as nobody is there to answer.
+
+**Decisions.** `paths` is enforced at the merge, not at each edit: a shell command could
+get around a check of the file tools. Overlaps are found by comparing files with the
+commit the agent started at, which also covers edits by the user and earlier merges,
+so `branch_lock.rs` (declared modules) is not used. Overlapping edits are refused, not
+merged line by line. No token limit for one agent, only replies, time and the shared
+budget. Merging works for agents of the running session.
+
+**Verification.** Two agents with separate files merge beside the user's uncommitted
+edit, which stays; an overlap, a moved checkout, a stray file and a file that may not be
+edited are each refused with nothing written. Fixtures: `agent-worktree-is-merged`,
+`agent-that-stalls-is-stopped` (1.2 s limit), `agent-keeps-the-deny-rules`.
+2380 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 29 of 29 fixtures.
+
+**Release.** Nothing changes unless an agent is given these options, except the deny
+rules. Rollback: revert.

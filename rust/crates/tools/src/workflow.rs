@@ -483,6 +483,7 @@ impl Active {
             model: call.model,
             run_in_background: false,
             isolation: None,
+            limits: crate::agent::AgentLimits::default(),
         };
         let reply = super::execute_agent_foreground_with(input, |id| {
             self.update(row, |agent| {

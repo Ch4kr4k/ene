@@ -66,6 +66,19 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             required_permission: PermissionMode::WorkspaceWrite,
         },
         ToolSpec {
+            name: "MergeWorktree",
+            description: "Bring the changes of a finished sub-agent that worked with isolation \"worktree\" into this checkout, uncommitted, and remove its worktree. All or nothing: refused when the agent changed files outside of its paths, when a file it changed was changed here since it started, or when a change does not fit; the worktree then stays as it is. Merge agents one after the other, then run the project's checks on the result.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "agentId": { "type": "string", "description": "The agent's id or name." }
+                },
+                "required": ["agentId"],
+                "additionalProperties": false
+            }),
+            required_permission: PermissionMode::WorkspaceWrite,
+        },
+        ToolSpec {
             name: "ScheduleWakeup",
             description: "Pick when the next iteration of a self-paced /loop runs: delaySeconds from now (60-3600), with the same /loop prompt. Call it at the end of each iteration; call it with stop: true to end the loop. Match the delay to what you wait for (a CI run: one check when it should be done, not many short polls).",
             input_schema: json!({
@@ -206,12 +219,17 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 }
 
 /// Runs a local tool; `None` when `name` is not one.
-pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
+pub(crate) fn execute(
+    enforcer: Option<&runtime::permission_enforcer::PermissionEnforcer>,
+    name: &str,
+    input: &Value,
+) -> Option<Result<String, String>> {
     let parse = |input: &Value| input.clone();
     Some(match name {
         "Monitor" => from(parse(input)).and_then(monitor),
         "EnterWorktree" => from(parse(input)).and_then(worktree::enter),
         "ExitWorktree" => from(parse(input)).and_then(worktree::exit),
+        "MergeWorktree" => from(parse(input)).and_then(|input| worktree::merge(enforcer, input)),
         "ScheduleWakeup" => from(parse(input)).and_then(schedule_wakeup),
         "ListAgents" => list_agents(),
         "SendMessage" => from(parse(input)).and_then(agents::send),
@@ -523,6 +541,8 @@ pub(crate) mod worktree {
         branch: String,
         base: String,
         repo: PathBuf,
+        /// The only files and folders it may bring changes to; all when empty.
+        paths: Vec<String>,
     }
 
     impl std::fmt::Debug for Created {
@@ -548,19 +568,183 @@ pub(crate) mod worktree {
             branch,
             base,
             repo: repo.to_path_buf(),
+            paths: Vec::new(),
         })
     }
 
-    /// A worktree for a sub-agent to work in.
-    pub(crate) fn for_agent(id: &str) -> Result<Created, String> {
+    /// A worktree for a sub-agent to work in, limited to `paths`.
+    pub(crate) fn for_agent(id: &str, paths: &[String]) -> Result<Created, String> {
         let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-        create(&top_level(&cwd)?, id)
+        let repo = top_level(&cwd)?;
+        let paths = paths
+            .iter()
+            .map(|path| {
+                let path = Path::new(path.trim());
+                let path = path.strip_prefix(&repo).unwrap_or(path);
+                let path = path.strip_prefix(".").unwrap_or(path);
+                let inside = path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)));
+                if inside {
+                    Ok(path.display().to_string())
+                } else {
+                    Err(format!("{} is not in the repository", path.display()))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut created = create(&repo, id)?;
+        created.paths = paths;
+        Ok(created)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(crate) struct MergeInput {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+    }
+
+    /// Brings a finished agent's changes into the checkout it came from.
+    pub(crate) fn merge(
+        enforcer: Option<&runtime::permission_enforcer::PermissionEnforcer>,
+        input: MergeInput,
+    ) -> Result<String, String> {
+        // One at a time, so that each sees what the one before changed.
+        static MERGING: Mutex<()> = Mutex::new(());
+        let _one = MERGING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let worktree = super::agents::worktree_of(input.agent_id.trim())?;
+        let files = worktree.merge(|file| {
+            super::super::maybe_enforce_permission_check_with_mode(
+                enforcer,
+                "edit_file",
+                &json!({ "path": file.display().to_string() }),
+                runtime::PermissionMode::WorkspaceWrite,
+            )
+        })?;
+        to_pretty_json(json!({
+            "merged": !files.is_empty(),
+            "files": files,
+            "message": if files.is_empty() {
+                "The agent changed nothing."
+            } else {
+                "The changes are in this checkout, not committed. Run the project's checks on the result."
+            },
+        }))
+    }
+
+    /// The paths a `git … -z` command printed.
+    fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+        Ok(git(dir, args)?
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    impl Created {
+        pub(super) fn merge(
+            &self,
+            may_edit: impl Fn(&Path) -> Result<(), String>,
+        ) -> Result<Vec<String>, String> {
+            if !self.path.is_dir() {
+                return Ok(Vec::new());
+            }
+            let base = self.base.as_str();
+            git(&self.path, &["add", "-A"])?;
+            let diff = ["diff", "--cached", "--no-renames", "--no-ext-diff"];
+            let changed = names(
+                &self.path,
+                &[&diff[..], &["--name-only", "-z", base]].concat(),
+            )?;
+            let listed = |files: &[&String]| {
+                files
+                    .iter()
+                    .map(|file| file.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let stays = format!(
+                "Nothing was merged; its changes stay in {} on branch {}.",
+                self.path.display(),
+                self.branch
+            );
+            let outside = changed
+                .iter()
+                .filter(|file| {
+                    !self.paths.is_empty()
+                        && !self
+                            .paths
+                            .iter()
+                            .any(|path| Path::new(file).starts_with(path))
+                })
+                .collect::<Vec<_>>();
+            if !outside.is_empty() {
+                return Err(format!(
+                    "the agent changed files outside of its paths ({}): {}. {stays}",
+                    self.paths.join(", "),
+                    listed(&outside)
+                ));
+            }
+            // Committed, staged, edited or new here since the agent started.
+            let mut here = names(
+                &self.repo,
+                &["diff", "--no-renames", "--name-only", "-z", base],
+            )?;
+            here.extend(names(
+                &self.repo,
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+            )?);
+            let overlap = changed
+                .iter()
+                .filter(|file| here.contains(file))
+                .collect::<Vec<_>>();
+            if !overlap.is_empty() {
+                return Err(format!(
+                    "these files were changed here too since the agent started at {}: {}. {stays} Compare both (git diff {} in the worktree) and make the edits yourself, or have the agent start again.",
+                    &base[..base.len().min(10)],
+                    listed(&overlap),
+                    &base[..base.len().min(10)]
+                ));
+            }
+            for file in &changed {
+                may_edit(&self.repo.join(file))
+                    .map_err(|reason| format!("{file} may not be edited: {reason}. {stays}"))?;
+            }
+            if !changed.is_empty() {
+                let patch = self.path.with_extension("patch");
+                let to = patch.display().to_string();
+                let output = format!("--output={to}");
+                // Applies every file or none.
+                let applied = git(
+                    &self.path,
+                    &[&diff[..], &["--binary", &output, base]].concat(),
+                )
+                .and_then(|_| git(&self.repo, &["apply", "--whitespace=nowarn", &to]));
+                let _ = std::fs::remove_file(&patch);
+                applied.map_err(|error| format!("{error}. {stays}"))?;
+            }
+            let path = self.path.display().to_string();
+            if git(&self.repo, &["worktree", "remove", "--force", &path]).is_ok() {
+                let _ = git(&self.repo, &["branch", "-D", &self.branch]);
+            }
+            Ok(changed)
+        }
     }
 
     impl Created {
         pub(crate) fn note(&self) -> String {
+            let limit = if self.paths.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Change only these, or your work cannot be merged: {}.",
+                    self.paths.join(", ")
+                )
+            };
             format!(
-                "# Your worktree\nYou work in a git worktree of your own: {} (branch {}), a checkout of the last commit of {}. It is your current directory. Change files only there, never in the original, and use paths inside it even when the task names files of the original. Changes that were not committed in the original are not in it.",
+                "# Your worktree\nYou work in a git worktree of your own: {} (branch {}), a checkout of the last commit of {}. It is your current directory. Change files only there, never in the original, and use paths inside it even when the task names files of the original. Changes that were not committed in the original are not in it.{limit}",
                 self.path.display(),
                 self.branch,
                 self.repo.display()
@@ -599,7 +783,7 @@ pub(crate) mod worktree {
                 }
             }
             Some(format!(
-                "[The changes are in the worktree {} on branch {}{}; they are not in the main checkout yet.]",
+                "[The changes are in the worktree {} on branch {}{}; they are not in the main checkout yet. MergeWorktree brings them in.]",
                 self.path.display(),
                 self.branch,
                 if status.trim().is_empty() {
@@ -988,6 +1172,27 @@ pub(crate) mod agents {
         }
         record.stop.abort();
         Ok(())
+    }
+
+    /// The worktree agent `id` (or the newest of that name) worked in.
+    pub(crate) fn worktree_of(id: &str) -> Result<super::worktree::Created, String> {
+        let agents = agents();
+        let record = agents
+            .iter()
+            .rev()
+            .find(|(key, record)| key.as_str() == id || record.job.manifest.name == id)
+            .map(|(_, record)| record)
+            .ok_or_else(|| {
+                format!("no sub-agent `{id}` in this session; merge the branch of an earlier one (ene/<agent id>) with git")
+            })?;
+        if record.status == "running" {
+            return Err(format!("sub-agent `{id}` is still running"));
+        }
+        record
+            .job
+            .worktree
+            .clone()
+            .ok_or_else(|| format!("sub-agent `{id}` had no worktree of its own"))
     }
 
     /// A run of a sub-agent ended: keeps its conversation for SendMessage
@@ -1404,7 +1609,78 @@ fn wait_for_mcp_servers(input: WaitInput) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{execute, take_end_conversation};
+    use super::take_end_conversation;
+
+    fn execute(name: &str, input: &serde_json::Value) -> Option<Result<String, String>> {
+        super::execute(None, name, input)
+    }
+
+    #[test]
+    fn agents_are_merged_one_by_one_and_only_where_nothing_else_changed() {
+        let _guard = crate::test_env_guard();
+        let previous = std::env::current_dir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            super::git(&repo, &all).unwrap()
+        };
+        git(&["init", "-q"]);
+        for file in ["a.txt", "b.txt", "mine.txt"] {
+            std::fs::write(repo.join(file), "old\n").unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "start"]);
+        std::env::set_current_dir(&repo).unwrap();
+        let agent = |id: &str, paths: &[&str], files: &[&str]| {
+            let paths = paths.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let made = super::worktree::for_agent(id, &paths).unwrap();
+            for file in files {
+                let path = repo.join(".ene/worktrees").join(id).join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, format!("{id}\n")).unwrap();
+            }
+            made
+        };
+        let read = |file: &str| std::fs::read_to_string(repo.join(file)).unwrap_or_default();
+        let any = |_: &std::path::Path| Ok(());
+        let one = agent("one", &["a.txt", "./new"], &["a.txt", "new/x.bin"]);
+        let two = agent("two", &[], &["b.txt"]);
+        let same = agent("same", &[], &["a.txt", "c.txt"]);
+        let stray = agent("stray", &["new"], &["new.txt"]);
+        let denied = agent("denied", &[], &["d.txt"]);
+        // The user's own work, staged or not, is left as it is.
+        std::fs::write(repo.join("mine.txt"), "my edit\n").unwrap();
+        assert_eq!(one.merge(any).unwrap(), ["a.txt", "new/x.bin"]);
+        assert_eq!(two.merge(any).unwrap(), ["b.txt"]);
+        assert_eq!(
+            (read("a.txt"), read("b.txt")),
+            ("one\n".into(), "two\n".into())
+        );
+        assert_eq!(read("mine.txt"), "my edit\n");
+        assert!(!repo.join(".ene/worktrees/one").exists());
+        // Changed here meanwhile (by the first agent): nothing of it comes.
+        let overlap = same.merge(any).unwrap_err();
+        assert!(
+            overlap.contains("changed here too") && overlap.contains("a.txt"),
+            "{overlap}"
+        );
+        assert!(!repo.join("c.txt").exists() && repo.join(".ene/worktrees/same/c.txt").exists());
+        // Also once the checkout has moved on to another commit.
+        git(&["add", "-A", "--", "a.txt"]);
+        git(&["commit", "-qm", "next"]);
+        assert!(same.merge(any).unwrap_err().contains("a.txt"));
+        let outside = stray.merge(any).unwrap_err();
+        assert!(
+            outside.contains("outside of its paths (new): new.txt"),
+            "{outside}"
+        );
+        let refused = denied.merge(|_| Err("a rule".to_string())).unwrap_err();
+        assert!(refused.contains("d.txt may not be edited") && !repo.join("d.txt").exists());
+        assert!(super::worktree::for_agent("x", &["../y".to_string()]).is_err());
+        std::env::set_current_dir(previous).unwrap();
+    }
     use serde_json::json;
 
     #[test]
@@ -1466,7 +1742,7 @@ mod tests {
         assert!(execute("NoSuchTool", &json!({})).is_none());
         // These change the repository: bad input must not create a worktree
         // (it did, once per test run, in this repository).
-        for name in ["EnterWorktree", "ExitWorktree"] {
+        for name in ["EnterWorktree", "ExitWorktree", "MergeWorktree"] {
             assert!(
                 execute(name, &json!({"__bad": 1})).unwrap().is_err(),
                 "{name}"

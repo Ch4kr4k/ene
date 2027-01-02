@@ -16,7 +16,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "name": { "type": "string" },
                 "model": { "type": "string", "description": "Model for the sub-agent; defaults to the current session's model" },
                 "run_in_background": { "type": "boolean", "description": "Return immediately; the result arrives as a notice when the agent finishes" },
-                "isolation": { "type": "string", "enum": ["worktree"], "description": "worktree: the agent works in its own git worktree (a checkout of the last commit, on its own branch), so agents that edit files at the same time do not touch each other's or yours. Its result names the branch with its changes; without changes the worktree is removed" }
+                "isolation": { "type": "string", "enum": ["worktree"], "description": "worktree: the agent works in its own git worktree (a checkout of the last commit, on its own branch), so agents that edit files at the same time do not touch each other's or yours. Its result names the branch with its changes; without changes the worktree is removed. MergeWorktree brings the changes into your checkout" },
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "With isolation worktree: the only files and folders (relative to the repository) the agent may change; MergeWorktree refuses others. Give agents that run at the same time separate ones" },
+                "timeout_minutes": { "type": "number", "exclusiveMinimum": 0, "description": "Stop the agent after this long" },
+                "max_turns": { "type": "integer", "minimum": 1, "description": "Most model replies it may take" }
             },
             "required": ["description", "prompt"],
             "additionalProperties": false
@@ -46,6 +49,18 @@ pub(crate) struct AgentInput {
     /// `worktree`: work in a git worktree of its own.
     #[serde(default)]
     pub(crate) isolation: Option<String>,
+    #[serde(flatten)]
+    pub(crate) limits: AgentLimits,
+}
+
+/// What bounds a sub-agent's work, each optional.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct AgentLimits {
+    /// The only files and folders its worktree may bring changes to.
+    #[serde(default)]
+    pub(crate) paths: Vec<String>,
+    pub(crate) timeout_minutes: Option<f64>,
+    pub(crate) max_turns: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +109,8 @@ pub(crate) struct AgentJob {
     pub(crate) permission_mode: PermissionMode,
     /// Reasoning effort, when it has its own.
     pub(crate) effort: Option<String>,
+    /// How long one run may take.
+    pub(crate) time_limit: Option<std::time::Duration>,
 }
 
 /// The main conversation as of the start of the current turn, with its
@@ -282,13 +299,26 @@ where
         .map(agent_effort)
         .transpose()?
         .flatten();
+    let limits = input.limits;
+    let time_limit = limits
+        .timeout_minutes
+        .map(|minutes| {
+            std::time::Duration::try_from_secs_f64(minutes * 60.0)
+                .ok()
+                .filter(|limit| !limit.is_zero())
+                .ok_or("timeout_minutes must be more than 0")
+        })
+        .transpose()?;
     let worktree = match input.isolation.as_deref() {
         Some("worktree") => true,
         Some(other) => return Err(format!("unknown isolation `{other}`: use worktree")),
         None => custom.as_ref().is_some_and(|agent| agent.worktree),
     }
-    .then(|| local_tools::worktree::for_agent(&agent_id))
+    .then(|| local_tools::worktree::for_agent(&agent_id, &limits.paths))
     .transpose()?;
+    if worktree.is_none() && !limits.paths.is_empty() {
+        return Err("paths needs isolation: \"worktree\"".to_string());
+    }
     let created_at = iso8601_now();
     let fork_seed = (normalized_subagent_type == "fork")
         .then(|| {
@@ -338,6 +368,9 @@ where
         .as_ref()
         .and_then(|agent| agent.max_turns)
         .unwrap_or(DEFAULT_AGENT_MAX_ITERATIONS);
+    let max_iterations = limits
+        .max_turns
+        .map_or(max_iterations, |turns| turns.clamp(1, max_iterations));
 
     let output_contents = format!(
         "# Agent Task
@@ -391,6 +424,7 @@ where
         worktree,
         permission_mode,
         effort,
+        time_limit,
     };
     if let Err(error) = spawn_fn(job) {
         let error = format!("failed to spawn sub-agent: {error}");
@@ -724,6 +758,9 @@ fn run_agent_rounds(
             session,
         );
     };
+    let clock = job
+        .time_limit
+        .map(|limit| StopClock::start(&job.manifest.agent_id, limit));
     let hooks = subagent_stop_hooks();
     let mut session = session;
     let mut prompt = prompt;
@@ -737,6 +774,18 @@ fn run_agent_rounds(
             }
             _ => None,
         };
+        let late = job
+            .time_limit
+            .filter(|_| abort.is_aborted() && clock.as_ref().is_some_and(StopClock::rang));
+        if let Some(limit) = late {
+            return (
+                Err(format!(
+                    "stopped: its time limit of {} s was up",
+                    limit.as_secs()
+                )),
+                talk,
+            );
+        }
         let Some(objection) = objection else {
             return (result, talk);
         };
@@ -744,6 +793,32 @@ fn run_agent_rounds(
         prompt = objection;
     }
     unreachable!("the last round has no objection")
+}
+
+/// Stops an agent when its time is up, unless dropped before.
+struct StopClock {
+    /// Closed when the run is over.
+    _done: std::sync::mpsc::Sender<()>,
+    rang: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl StopClock {
+    fn start(agent: &str, limit: std::time::Duration) -> Self {
+        let (done, over) = std::sync::mpsc::channel::<()>();
+        let rang = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (agent, ring) = (agent.to_string(), rang.clone());
+        std::thread::spawn(move || {
+            if over.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                ring.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = stop_agent(&agent);
+            }
+        });
+        Self { _done: done, rang }
+    }
+
+    fn rang(&self) -> bool {
+        self.rang.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// The configured hooks, when there are any for `SubagentStop`.
@@ -1020,11 +1095,19 @@ pub(crate) fn custom_agent_tools(tools: &[String]) -> BTreeSet<String> {
 }
 
 pub(crate) fn agent_permission_policy(mode: PermissionMode) -> PermissionPolicy {
-    mvp_tool_specs()
+    let policy = mvp_tool_specs()
         .into_iter()
         .fold(PermissionPolicy::new(mode), |policy, spec| {
             policy.with_tool_requirement(spec.name, spec.required_permission)
-        })
+        });
+    // What the user denied stays denied in the work handed on.
+    let config = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| runtime::ConfigLoader::default_for(cwd).load().ok());
+    match config {
+        Some(config) => policy.with_denials(config.permission_rules()),
+        None => policy,
+    }
 }
 
 pub(crate) fn write_agent_manifest(manifest: &AgentOutput) -> Result<(), String> {

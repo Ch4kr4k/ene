@@ -142,6 +142,7 @@ pub(crate) fn run_skill(input: SkillInput) -> Result<String, String> {
         model: None,
         run_in_background: true,
         isolation: None,
+        limits: crate::agent::AgentLimits::default(),
     })?)
 }
 

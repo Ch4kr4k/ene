@@ -381,22 +381,32 @@ impl VerifyGuard {
             if !only_reads {
                 self.edited.clear();
             }
-        } else if EDIT_TOOLS.contains(&tool) {
-            for path in edited_paths(input) {
-                if is_code_path(&path) {
-                    self.edited_any = true;
-                    if !self.edited.contains(&path) {
-                        self.edited.push(path);
-                    }
+        } else {
+            for path in Self::code_edited(tool, input) {
+                self.edited_any = true;
+                if !self.edited.contains(&path) {
+                    self.edited.push(path);
                 }
             }
         }
     }
 
+    fn code_edited(tool: &str, input: &str) -> Vec<String> {
+        if tool == "MergeWorktree" {
+            return vec!["the files merged from a sub-agent".to_string()];
+        }
+        if !EDIT_TOOLS.contains(&tool) {
+            return Vec::new();
+        }
+        let mut paths = edited_paths(input);
+        paths.retain(|path| is_code_path(path));
+        paths
+    }
+
     /// Whether this call changes code.
     #[must_use]
     pub fn edits_code(tool: &str, input: &str) -> bool {
-        EDIT_TOOLS.contains(&tool) && edited_paths(input).iter().any(|path| is_code_path(path))
+        !Self::code_edited(tool, input).is_empty()
     }
 
     /// The reminder to send when the turn is about to end with code edited

@@ -1,0 +1,43 @@
+{
+  "prompt": "Have an agent look.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Look around",
+              "timeout_minutes": 0.02
+            }
+          }
+        ]
+      },
+      {
+        "wait": 20,
+        "text": "Too late."
+      },
+      {
+        "text": "It took too long."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3
+    },
+    "has": {
+      "one": {
+        "2": [
+          "its time limit of 1 s was up"
+        ]
+      }
+    },
+    "message": [
+      "It took too long."
+    ]
+  }
+}
