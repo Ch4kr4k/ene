@@ -586,7 +586,8 @@ pub(super) fn finish_prompt(failed: bool) {
 fn tool_kind(name: &str) -> &'static str {
     match name {
         "read_file" | "Read" | "NotebookRead" | "ReadDocument" => "read",
-        "write_file" | "Write" | "edit_file" | "Edit" | "MultiEdit" | "NotebookEdit" => "edit",
+        "write_file" | "Write" | "edit_file" | "Edit" | "MultiEdit" | "NotebookEdit"
+        | "RenameSymbol" => "edit",
         "bash" | "Bash" | "PowerShell" | "REPL" | "Pty" => "execute",
         "grep_search" | "Grep" | "glob_search" | "Glob" | "CodeSearch" | "ToolSearch" => "search",
         "WebFetch" | "WebSearch" | "Download" => "fetch",

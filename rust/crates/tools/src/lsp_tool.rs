@@ -23,12 +23,13 @@ use super::{from_value, to_pretty_json, ToolSpec};
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: "LSP",
-        description: "Code intelligence from a language server (rust-analyzer, pyright/pylsp, typescript-language-server, gopls, clangd, … whichever is installed; `lspServers` in settings adds others): jump to definitions and implementations, find references, hover for types and docs, list a file's or the workspace's symbols, walk call hierarchies, and get a file's errors and warnings. line and character are 1-based, as an editor shows them. The first request for a language starts its server, which may need a while to index.",
+        description: "Code intelligence from a language server (rust-analyzer, pyright/pylsp, typescript-language-server, gopls, clangd, … whichever is installed; `lspServers` in settings adds others): jump to definitions and implementations, find references, hover for types and docs, list a file's or the workspace's symbols, walk call and type hierarchies, and get a file's errors and warnings. Name the place by symbol (its definition in filePath is used, else its first mention) or by line and character, 1-based as an editor shows them. Without a server, a request by symbol is answered by text search and says so. The first request for a language starts its server, which may need a while to index.",
         input_schema: json!({
             "type": "object",
             "properties": {
-                "operation": { "type": "string", "enum": ["goToDefinition", "findReferences", "hover", "documentSymbol", "workspaceSymbol", "goToImplementation", "prepareCallHierarchy", "incomingCalls", "outgoingCalls", "diagnostics"] },
+                "operation": { "type": "string", "enum": ["goToDefinition", "findReferences", "hover", "documentSymbol", "workspaceSymbol", "goToImplementation", "prepareCallHierarchy", "incomingCalls", "outgoingCalls", "supertypes", "subtypes", "diagnostics"] },
                 "filePath": { "type": "string" },
+                "symbol": { "type": "string", "description": "A name in filePath, instead of line and character." },
                 "line": { "type": "integer", "minimum": 1 },
                 "character": { "type": "integer", "minimum": 1 },
                 "query": { "type": "string", "description": "For workspaceSymbol." }
@@ -43,14 +44,56 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String>> {
     Some(match name {
         "LSP" => from_value::<LspInput>(input)
-            .and_then(run)
+            .and_then(|input| {
+                let by_text = by_text(&input);
+                match run(input) {
+                    Err(error) if error.contains(NO_SERVER) => by_text(&error),
+                    result => result,
+                }
+            })
             .and_then(to_pretty_json),
         _ => return None,
     })
 }
 
+/// In the errors that say a server is missing or did not answer.
+const NO_SERVER: &str = "language server";
+
+/// The answer to `input` by text search, for when there is no server (the
+/// argument says why).
+fn by_text(input: &LspInput) -> impl FnOnce(&str) -> Result<Value, String> {
+    let kind = match input.operation.trim() {
+        "goToDefinition" | "definition" => Some("source"),
+        "workspaceSymbol" => Some("symbols"),
+        "findReferences" | "references" | "incomingCalls" => Some("callers"),
+        "outgoingCalls" => Some("callees"),
+        "documentSymbol" | "symbols" => Some("outline"),
+        _ => None,
+    };
+    let subject = match kind {
+        Some("outline") => input.file_path.clone(),
+        _ => input.symbol.clone().or_else(|| input.query.clone()),
+    };
+    let operation = input.operation.clone();
+    move |why| {
+        let (Some(kind), Some(subject)) = (kind, subject) else {
+            return Err(why.to_string());
+        };
+        let found =
+            super::code_search::execute("CodeSearch", &json!({"query": subject, "kind": kind}))
+                .expect("bug: CodeSearch is its own tool")?;
+        Ok(json!({
+            "operation": operation,
+            "method": format!("text search by name, not by meaning ({why})"),
+            "result": serde_json::from_str::<Value>(&found).unwrap_or(Value::String(found)),
+        }))
+    }
+}
+
 /// How long one request may take (an indexing server answers slowly).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a request about the whole project waits for it to be loaded.
+const SETTLE_WAIT: Duration = Duration::from_secs(90);
 /// How long to wait for a file's diagnostics after opening or changing it.
 const DIAGNOSTICS_WAIT: Duration = Duration::from_secs(8);
 
@@ -63,6 +106,7 @@ pub(crate) struct LspInput {
     operation: String,
     #[serde(alias = "path", alias = "file_path", rename = "filePath")]
     file_path: Option<String>,
+    symbol: Option<String>,
     /// 1-based, as editors show it.
     line: Option<u32>,
     /// 1-based.
@@ -218,6 +262,9 @@ struct Server {
     diagnostics: Arc<Diagnostics>,
     /// Open documents: URI → (version, text sent).
     open: Mutex<HashMap<String, (i64, String)>>,
+    /// rust-analyzer has loaded the project; before that its answers lack
+    /// most of it. Others do not say: `None`.
+    settled: Mutex<Option<bool>>,
     root: PathBuf,
     language: String,
 }
@@ -247,7 +294,7 @@ fn file_uri(path: &Path) -> String {
     uri
 }
 
-fn uri_path(uri: &str) -> String {
+pub(crate) fn uri_path(uri: &str) -> String {
     let raw = uri.strip_prefix("file://").unwrap_or(uri);
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -320,6 +367,7 @@ fn start_server(spec: &ServerSpec, root: &Path) -> Result<Arc<Server>, String> {
         pending: Arc::clone(&pending),
         diagnostics: Arc::clone(&diagnostics),
         open: Mutex::new(HashMap::new()),
+        settled: Mutex::new(spec.command.ends_with("rust-analyzer").then_some(false)),
         root: root.to_path_buf(),
         language: spec.language.clone(),
     });
@@ -346,9 +394,12 @@ fn start_server(spec: &ServerSpec, root: &Path) -> Result<Arc<Server>, String> {
                     "implementation": { "linkSupport": true },
                     "references": {},
                     "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
-                    "callHierarchy": {}
+                    "callHierarchy": {},
+                    "typeHierarchy": {},
+                    "rename": {}
                 },
-                "workspace": { "symbol": {}, "workspaceFolders": true, "configuration": true }
+                "experimental": { "serverStatusNotification": true },
+                "workspace": { "symbol": {}, "workspaceFolders": true, "configuration": true, "workspaceEdit": { "documentChanges": true } }
             },
             "clientInfo": { "name": "ene" }
         }),
@@ -418,6 +469,13 @@ fn read_messages(
                     let _ = server.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
                 }
             }
+            (None, Some("experimental/serverStatus")) => {
+                if let Some(server) = server.upgrade() {
+                    *server.settled.lock().unwrap_or_else(|e| e.into_inner()) = message
+                        .pointer("/params/quiescent")
+                        .and_then(Value::as_bool);
+                }
+            }
             (None, Some("textDocument/publishDiagnostics")) => {
                 let uri = message
                     .pointer("/params/uri")
@@ -481,6 +539,19 @@ impl Server {
             ));
         }
         Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Waits until the server knows the whole project. False when it does
+    /// not in time.
+    fn wait_until_settled(&self) -> bool {
+        let deadline = Instant::now() + SETTLE_WAIT;
+        while *self.settled.lock().unwrap_or_else(|e| e.into_inner()) == Some(false) {
+            if Instant::now() >= deadline || runtime::turn_aborted() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
     }
 
     /// Opens `path` in the server, or sends its new text when it changed.
@@ -566,29 +637,20 @@ fn server_alive(server: &Arc<Server>) -> bool {
 /// Runs the `LSP` tool.
 pub(crate) fn run(input: LspInput) -> Result<Value, String> {
     let operation = input.operation.trim().to_string();
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let path = input.file_path.as_deref().map(|file| {
-        let path = runtime::expand_home(file);
-        if path.is_absolute() {
-            path
-        } else {
-            cwd.join(path)
-        }
-    });
-    let path =
-        path.ok_or("filePath is required (workspaceSymbol uses it to pick the language server)")?;
-    let path = path
-        .canonicalize()
-        .map_err(|_| format!("no such file: {}", path.display()))?;
+    let path = input
+        .file_path
+        .as_deref()
+        .ok_or("filePath is required (workspaceSymbol uses it to pick the language server)")?;
+    let path = existing_file(path)?;
     let server = server_for_file(&path)?;
     let changed = server.sync(&path)?;
     let uri = file_uri(&path);
-    // 1-based positions in, 0-based to the server.
-    let position = || -> Result<Value, String> {
-        let line = input.line.ok_or("line is required for this operation")?;
-        let character = input.character.unwrap_or(1);
-        Ok(json!({ "line": line.saturating_sub(1), "character": character.saturating_sub(1) }))
-    };
+    let position = || position(&path, input.symbol.as_deref(), input.line, input.character);
+    let whole_project = !matches!(
+        operation.as_str(),
+        "documentSymbol" | "symbols" | "diagnostics" | "hover"
+    );
+    let settled = !whole_project || server.wait_until_settled();
     let text_position = || -> Result<Value, String> {
         Ok(json!({ "textDocument": { "uri": uri }, "position": position()? }))
     };
@@ -626,6 +688,15 @@ pub(crate) fn run(input: LspInput) -> Result<Value, String> {
                 .collect();
             call_items(&Value::Array(items))
         }
+        "supertypes" | "subtypes" => {
+            let hierarchy = server
+                .request("textDocument/prepareTypeHierarchy", text_position()?, REQUEST_TIMEOUT)
+                .map_err(|error| format!("{error} (this server may have no type hierarchy; goToImplementation finds the types that implement a trait or interface)"))?;
+            let Some(item) = hierarchy.as_array().and_then(|items| items.first()).cloned() else {
+                return Ok(json!({ "operation": operation, "result": "no type at that position" }));
+            };
+            call_items(&server.request(&format!("typeHierarchy/{operation}"), json!({ "item": item }), REQUEST_TIMEOUT)?)
+        }
         "diagnostics" => {
             let since = Instant::now();
             let deadline = since + DIAGNOSTICS_WAIT;
@@ -646,16 +717,84 @@ pub(crate) fn run(input: LspInput) -> Result<Value, String> {
         }
         other => {
             return Err(format!(
-                "unknown LSP operation `{other}`; use goToDefinition, findReferences, hover, documentSymbol, workspaceSymbol, goToImplementation, prepareCallHierarchy, incomingCalls, outgoingCalls or diagnostics"
+                "unknown LSP operation `{other}`; use goToDefinition, findReferences, hover, documentSymbol, workspaceSymbol, goToImplementation, prepareCallHierarchy, incomingCalls, outgoingCalls, supertypes, subtypes or diagnostics"
             ))
         }
     };
     Ok(json!({
         "operation": operation,
         "file": path.display().to_string(),
+        "method": if settled { "language server" } else { "language server, still loading the project: results may be missing" },
         "server": format!("{} ({})", server.language, server.root.display()),
         "result": result,
     }))
+}
+
+fn existing_file(file: &str) -> Result<PathBuf, String> {
+    // Relative to the current directory when it is not absolute.
+    let path = runtime::expand_home(file);
+    path.canonicalize()
+        .map_err(|_| format!("no such file: {}", path.display()))
+}
+
+/// The LSP position (0-based) of `symbol` in `path`, or of a 1-based place.
+fn position(
+    path: &Path,
+    symbol: Option<&str>,
+    line: Option<u32>,
+    character: Option<u32>,
+) -> Result<Value, String> {
+    if let (Some(symbol), None) = (symbol, character) {
+        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let (line, column) = super::code_search::place_of(path, &text, symbol, line)
+            .ok_or_else(|| format!("{symbol} is not in {}", path.display()))?;
+        return Ok(json!({ "line": line, "character": column }));
+    }
+    let line = line.ok_or("symbol, or line and character, is required for this operation")?;
+    Ok(json!({
+        "line": line.saturating_sub(1),
+        "character": character.unwrap_or(1).saturating_sub(1)
+    }))
+}
+
+/// What a server would change for a rename.
+pub(crate) struct Rename {
+    /// Its `WorkspaceEdit`.
+    pub(crate) edit: Value,
+    /// The project it knows.
+    pub(crate) root: PathBuf,
+    pub(crate) old_name: String,
+}
+
+pub(crate) fn rename(
+    file: &str,
+    symbol: Option<&str>,
+    line: Option<u32>,
+    character: Option<u32>,
+    new_name: &str,
+) -> Result<Rename, String> {
+    let path = existing_file(file)?;
+    let server = server_for_file(&path)?;
+    server.sync(&path)?;
+    if !server.wait_until_settled() {
+        return Err("not renamed: the language server is still loading the project and would miss places; try again".to_string());
+    }
+    let position = position(&path, symbol, line, character)?;
+    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let old_name = super::code_search::word_of(&text, &position).unwrap_or_default();
+    let edit = server.request(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": file_uri(&path) }, "position": position, "newName": new_name }),
+        REQUEST_TIMEOUT,
+    )?;
+    Ok(Rename {
+        edit,
+        root: server
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| server.root.clone()),
+        old_name,
+    })
 }
 
 /// `path:line:col` (1-based, relative to the cwd when inside it) and the
@@ -809,6 +948,7 @@ fn symbols(result: &Value, file: Option<&Path>) -> Value {
         }
         if out.len() > 500 {
             out.truncate(500);
+            out.push("… more symbols are not shown".to_string());
         }
     }
     let mut out = Vec::new();
@@ -906,6 +1046,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn without_a_server_a_symbol_is_looked_up_by_text_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.xyz");
+        std::fs::write(&file, "x").unwrap();
+        let ask = |operation: &str| {
+            super::execute(
+                "LSP",
+                &serde_json::json!({"operation": operation, "filePath": file, "symbol": "strip_ansi"}),
+            )
+            .unwrap()
+        };
+        let found = ask("incomingCalls").unwrap();
+        assert!(
+            found.contains("text search by name") && found.contains("respond"),
+            "{found}"
+        );
+        assert!(ask("hover")
+            .unwrap_err()
+            .contains("no language server known"));
+    }
+
     /// Runs only where clangd is installed.
     #[test]
     fn clangd_answers_symbols_definition_and_diagnostics() {
@@ -926,6 +1088,7 @@ mod tests {
             line,
             character,
             query: None,
+            symbol: None,
         };
         let symbols = run(input("documentSymbol", None, None)).unwrap();
         assert!(
@@ -936,6 +1099,13 @@ mod tests {
         assert!(
             definition["result"].to_string().contains("main.c:1:5"),
             "{definition}"
+        );
+        let mut named = input("incomingCalls", None, None);
+        named.symbol = Some("add".into());
+        let calls = run(named).unwrap();
+        assert!(
+            calls["result"].to_string().contains("function main"),
+            "{calls}"
         );
         // An edit is synced to the server before the next request.
         std::fs::write(

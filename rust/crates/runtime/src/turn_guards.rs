@@ -330,7 +330,8 @@ pub fn broad_search_note(target: &str) -> String {
 // ------------------------------------------------------- verify before finish
 
 /// Edit tools whose input names the file they change.
-pub(crate) const EDIT_TOOLS: [&str; 7] = [
+pub(crate) const EDIT_TOOLS: [&str; 8] = [
+    "RenameSymbol",
     "edit_file",
     "write_file",
     "Edit",
@@ -460,6 +461,10 @@ pub(crate) fn edited_paths(input: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
         return Vec::new();
     };
+    // The preview of a rename changes nothing.
+    if value.get("newName").is_some() && value.get("apply").is_none() {
+        return Vec::new();
+    }
     if let Some(patch) = value.get("patch").and_then(serde_json::Value::as_str) {
         return patch
             .lines()
@@ -471,7 +476,7 @@ pub(crate) fn edited_paths(input: &str) -> Vec<String> {
             .map(|path| path.trim().to_string())
             .collect();
     }
-    ["path", "file_path", "notebook_path"]
+    ["path", "file_path", "filePath", "notebook_path"]
         .iter()
         .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
         .map(str::to_string)

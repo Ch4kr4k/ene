@@ -948,6 +948,7 @@ const FILE_WRITING_TOOLS: &[&str] = &[
     "write_file",
     "edit_file",
     "notebook_edit",
+    "RenameSymbol",
     "write_docx",
     "write_pptx",
     "write_xlsx",
@@ -1318,6 +1319,7 @@ fn path_keys(tool: &str) -> Option<&'static [&'static str]> {
             Some(&["path", "file_path", "filePath", "filename"])
         }
         "write_docx" | "write_pptx" | "write_xlsx" => Some(&["path"]),
+        "renamesymbol" => Some(&["filePath", "path", "file_path"]),
         "notebook_edit" | "notebookedit" => Some(&["notebook_path"]),
         _ => None,
     }

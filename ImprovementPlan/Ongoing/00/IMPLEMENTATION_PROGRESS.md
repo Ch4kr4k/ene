@@ -10,7 +10,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | C01 | Done: `runtime/src/task_state.rs` |
 | V01 | Done: `runtime/src/checks.rs` |
 | L01 | Done, in `turn_guards.rs` and `ene-engine/src/guards.rs` |
-| S01 | Partial before: `tools/src/lsp_tool.rs`, `code_search.rs`. Missing: type hierarchy, rename, labelled text fallback |
+| S01 | Done: `tools/src/{lsp_tool,code_search,rename_symbol}.rs` |
 | T01 | Largely present: `api/src/deferred_tools.rs`, `tools/src/tool_search.rs`. To verify |
 | M01 | Largely present: `runtime/src/memory*.rs`, `learning*.rs`, session search. To verify |
 | O01 | Partial before: `/usage`, `/context`, `step_stats.rs`, `usage_log.rs`, `telemetry` |
@@ -173,3 +173,36 @@ record. 2366 Rust tests, 133 Python tests, 20 of 20 fixtures.
 
 **Release.** Sessions of older versions open as before; an older ene ignores
 `task_state`. Rollback: revert.
+
+## S01 · Symbols
+
+**Present before.** `LSP` (definitions, references, calls, symbols, diagnostics by
+position) and `CodeSearch` (text index of symbols, callers, callees).
+
+**Missing, now built.** `CodeSearch` kinds `source` (one definition, with its lines and
+the revision of its file), `outline` and `dependencies`. `LSP` by symbol name, super-
+and subtypes, a wait until rust-analyzer has loaded the project (before that it
+answered with parts), a mark when a list was cut, and a text search labelled as one
+when no server is there. `RenameSymbol`: preview, then apply by the preview's id.
+
+| Asked for | Where |
+|---|---|
+| find_symbol, find_references, get_callers, get_callees | `LSP`; `CodeSearch` by text |
+| get_type_hierarchy | `LSP` supertypes, subtypes (rust-analyzer has none: `goToImplementation`) |
+| get_file_outline, get_dependency_graph, read_function | `CodeSearch` outline, dependencies, source |
+| rename_symbol | `RenameSymbol` |
+
+**Decisions.** No Tree-sitter and no SQLite: the existing index answers outlines, and
+neither latency nor a wrong outline called for a new dependency. Outlines and
+dependencies go by text and say so; dependencies are of one file, not a whole graph.
+
+**Verification.** With rust-analyzer: two functions `go` in two modules, one renamed,
+its call in a third file follows, the other stays, and callers are right afterwards.
+With clangd: preview, leftovers, a changed file changes the id, a file outside of the
+folder is refused. Both skip where the server is missing, so CI does not run them.
+2371 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 20 of 20 fixtures.
+
+**Measurement** (characters / 4). One function against its whole file: 554 to 20706,
+1448 to 17907, 546 to 14504 tokens.
+
+**Release.** No setting. Rollback: revert.

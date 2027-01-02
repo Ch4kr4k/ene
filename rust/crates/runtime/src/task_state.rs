@@ -368,7 +368,7 @@ fn note_check(
     output: &str,
     is_error: bool,
 ) {
-    if EDIT_TOOLS.contains(&tool) && !is_error {
+    if crate::turn_guards::VerifyGuard::edits_code(tool, input) && !is_error {
         checks.edited();
         for known in &mut state.verification {
             known.stale = true;

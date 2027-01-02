@@ -2031,7 +2031,23 @@ being archived; `/learn off` turns the loop off (`"learningLoop": false`,
 
 `CodeSearch` answers structural questions about the code as well:
 `kind: "callers"` lists where a function is called from (with the function
-each call sits in) and `kind: "callees"` what a function calls.
+each call sits in) and `kind: "callees"` what a function calls. `"source"`
+returns just one definition with its line numbers, `"outline"` the symbols of
+a file, and `"dependencies"` what a file imports and which files import it.
+These go by name: two functions of the same name are not told apart.
+
+The `LSP` tool does tell them apart. It needs the language's server
+(rust-analyzer, clangd, gopls, pyright, …) and takes a symbol by name or by
+line and column; it also lists callers, callees, and super- and subtypes
+where the server knows them. Without a server the answer comes from a text
+search and says so.
+
+`RenameSymbol` renames a symbol in every file with the language server. It
+first shows all edits, and the places where the old name stays (comments,
+strings, other symbols), and writes only when called again with the id of that
+preview. If a file changed in between, a file lies outside of the project or
+may not be edited, nothing is written. `/undo` takes a rename back like any
+other edit.
 
 ## 12. Settings
 

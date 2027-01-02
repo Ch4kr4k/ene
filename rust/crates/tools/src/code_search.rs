@@ -31,13 +31,13 @@ const INDEX_VERSION: u32 = 1;
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: "CodeSearch",
-        description: "Search the codebase by what you are looking for (\"where are tool permissions checked\", \"session save\", \"parse_args\"), not just exact text. Combines an indexed symbol table (functions, structs/classes, traits/interfaces, modules, macros across Rust, Python, JS/TS, Go, C/C++, Java/Kotlin, Ruby, Lua, shell), ranked text search (ripgrep, scored by how many query terms meet in the same part of a file) and file paths. The index is cached per repository and updated incrementally. kind: \"auto\" (default, all three), \"symbols\", \"text\" or \"files\"; \"callers\" (where a function is called from, by enclosing function) and \"callees\" (the known functions a definition calls) take a symbol name as the query. Use grep_search for one exact pattern and read_file to open the results.",
+        description: "Search the codebase by what you are looking for (\"where are tool permissions checked\", \"session save\", \"parse_args\"), not just exact text. Combines an indexed symbol table (functions, structs/classes, traits/interfaces, modules, macros across Rust, Python, JS/TS, Go, C/C++, Java/Kotlin, Ruby, Lua, shell), ranked text search (ripgrep, scored by how many query terms meet in the same part of a file) and file paths. The index is cached per repository and updated incrementally. kind: \"auto\" (default, all three), \"symbols\", \"text\" or \"files\"; \"callers\" (where a function is called from, by enclosing function) and \"callees\" (the known functions a definition calls) take a symbol name as the query, and \"source\" returns just its definition with line numbers, far shorter than reading the file; \"outline\" (a file's symbols) and \"dependencies\" (what a file imports and which files import it) take a file path. These go by names and text, not by meaning: two symbols of one name are mixed up; LSP tells them apart. Use grep_search for one exact pattern and read_file to open the results.",
         input_schema: json!({
             "type": "object",
             "properties": {
                 "query": { "type": "string" },
                 "path": { "type": "string", "description": "Repository or directory to search (default: current directory)." },
-                "kind": { "type": "string", "enum": ["auto", "symbols", "text", "files", "callers", "callees"] },
+                "kind": { "type": "string", "enum": ["auto", "symbols", "text", "files", "callers", "callees", "source", "outline", "dependencies"] },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
                 "reindex": { "type": "boolean", "description": "Rebuild the symbol index from scratch." }
             },
@@ -96,6 +96,12 @@ fn search(input: &SearchInput) -> Result<String, String> {
         .map_err(|error| format!("cannot open the search path: {error}"))?;
     let kind = input.kind.as_deref().unwrap_or("auto");
     let limit = input.limit.unwrap_or(20);
+    if matches!(kind, "outline" | "dependencies") {
+        return about_file(&root, query, kind);
+    }
+    if kind == "source" {
+        return source(&root, query, input.reindex.unwrap_or(false));
+    }
     if matches!(kind, "callers" | "callees") {
         let files = list_files(&root);
         let (index, _) = load_index(&root, &files, input.reindex.unwrap_or(false));
@@ -105,7 +111,7 @@ fn search(input: &SearchInput) -> Result<String, String> {
             callees(&root, &index, query, limit)
         };
         return to_pretty_json(
-            json!({ "root": root.display().to_string(), "symbol": query, kind: found }),
+            json!({ "root": root.display().to_string(), "symbol": query, "method": BY_NAME, kind: found }),
         );
     }
     let terms = terms(query);
@@ -132,6 +138,264 @@ fn search(input: &SearchInput) -> Result<String, String> {
         out.insert("files".into(), json!(rank_paths(&files, &terms, limit)));
     }
     to_pretty_json(Value::Object(out))
+}
+
+/// Said with results that were found by name.
+const BY_NAME: &str = "text, by name only";
+/// Most lines of one definition.
+const MAX_SOURCE_LINES: usize = 400;
+/// Most definitions of one name that are shown whole.
+const MAX_SOURCES: usize = 5;
+
+/// The definitions of `name`, each with its lines and the revision of its
+/// file.
+fn source(root: &Path, name: &str, rebuild: bool) -> Result<String, String> {
+    let (index, _) = load_index(root, &list_files(root), rebuild);
+    let mut found = Vec::new();
+    let mut more = Vec::new();
+    for (file, entry) in &index.files {
+        for symbol in entry
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.name == name && symbol.kind != "impl")
+        {
+            if found.len() >= MAX_SOURCES {
+                more.push(format!("{file}:{}", symbol.line));
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+                continue;
+            };
+            let lines = text.lines().collect::<Vec<_>>();
+            let whole = definition_end(&lines, symbol.line);
+            let end = whole.min(symbol.line + MAX_SOURCE_LINES - 1);
+            found.push(json!({
+                "file": file,
+                "kind": symbol.kind,
+                "lines": format!("{}-{end}", symbol.line),
+                "truncated": end < whole,
+                "revision": fingerprint(&text),
+                "source": lines[symbol.line - 1..end]
+                    .iter()
+                    .enumerate()
+                    .map(|(at, line)| format!("{}\t{line}", symbol.line + at))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            }));
+        }
+    }
+    if found.is_empty() {
+        return Err(format!(
+            "no definition of {name} in {}; kind \"symbols\" finds similar names",
+            root.display()
+        ));
+    }
+    to_pretty_json(json!({
+        "symbol": name,
+        "method": BY_NAME,
+        "definitions": found,
+        "more_definitions": more,
+    }))
+}
+
+/// The last line (1-based) of the definition that starts on `line`, by its
+/// indentation: up to the closing line at its own depth, or to what comes
+/// next there.
+fn definition_end(lines: &[&str], line: usize) -> usize {
+    let indent = |text: &str| text.len() - text.trim_start().len();
+    let first = lines[line - 1];
+    if first.trim_end().ends_with([';', '}']) {
+        return line;
+    }
+    let own = indent(first);
+    let mut last = line;
+    for (at, text) in lines.iter().enumerate().skip(line) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if indent(text) > own {
+            last = at + 1;
+            continue;
+        }
+        let closes = trimmed.starts_with('}') || trimmed == "end" || trimmed == "fi";
+        if closes {
+            return at + 1;
+        }
+        // The rest of a signature: `) -> T {`, `where`, `{`.
+        if trimmed.starts_with([')', '{', ']']) || trimmed == "where" {
+            last = at + 1;
+            continue;
+        }
+        break;
+    }
+    last
+}
+
+/// The symbols of a file, or what it imports and what imports it.
+fn about_file(root: &Path, file: &str, kind: &str) -> Result<String, String> {
+    let path = root.join(file);
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let language = language(file).ok_or_else(|| format!("{file}: not a language this knows"))?;
+    if kind == "outline" {
+        let lines = text.lines().collect::<Vec<_>>();
+        let symbols = extract_symbols(&text, language)
+            .into_iter()
+            .map(|symbol| {
+                let end = definition_end(&lines, symbol.line);
+                let depth = lines[symbol.line - 1].len() - symbol_indent(lines[symbol.line - 1]);
+                format!(
+                    "{}{}-{end}  {}",
+                    " ".repeat(depth),
+                    symbol.line,
+                    symbol.text
+                )
+            })
+            .collect::<Vec<_>>();
+        return to_pretty_json(json!({
+            "file": file,
+            "method": BY_NAME,
+            "revision": fingerprint(&text),
+            "symbols": symbols,
+        }));
+    }
+    let real = path.canonicalize().unwrap_or(path);
+    let base = real.strip_prefix(root).unwrap_or(&real);
+    // `mod.rs`, `lib.rs`, `__init__.py` and `index.ts` go by their folder.
+    let stem = |path: &Path| {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::to_string)
+    };
+    let mut name = stem(base).unwrap_or_default();
+    if matches!(name.as_str(), "mod" | "lib" | "__init__" | "index") {
+        let folder = base.parent().filter(|dir| !dir.ends_with("src"));
+        let folder = folder.or_else(|| base.parent().and_then(Path::parent));
+        name = folder.and_then(stem).unwrap_or(name).replace('-', "_");
+    }
+    let imported_by = list_files(root)
+        .into_iter()
+        .filter(|other| root.join(other) != real && self::language(other) == Some(language))
+        .filter(|other| {
+            std::fs::read_to_string(root.join(other)).is_ok_and(|text| {
+                imports(&text, language)
+                    .iter()
+                    .any(|line| word_at(line, &name).is_some())
+            })
+        })
+        .collect::<Vec<_>>();
+    to_pretty_json(json!({
+        "file": file,
+        "method": BY_NAME,
+        "imports": imports(&text, language),
+        "imported_by": imported_by,
+    }))
+}
+
+fn symbol_indent(line: &str) -> usize {
+    line.trim_start().len()
+}
+
+/// The lines of `text` that bring in other files.
+fn imports(text: &str, language: Language) -> Vec<String> {
+    let mut in_block = false;
+    text.lines()
+        .map(str::trim)
+        .filter(|line| match language {
+            Language::Rust => {
+                let line = strip_modifiers(line, &["pub(crate) ", "pub(super) ", "pub "]);
+                line.starts_with("use ") || (line.starts_with("mod ") && line.ends_with(';'))
+            }
+            Language::Python => line.starts_with("import ") || line.starts_with("from "),
+            Language::Script => {
+                line.starts_with("import ")
+                    || line.contains(" from '")
+                    || line.contains(" from \"")
+                    || line.contains("require(")
+            }
+            Language::Go => {
+                if *line == "import (" {
+                    in_block = true;
+                } else if in_block && *line == ")" {
+                    in_block = false;
+                }
+                line.starts_with("import ") || (in_block && line.ends_with('"'))
+            }
+            Language::C => line.starts_with("#include"),
+            Language::Jvm => line.starts_with("import "),
+            Language::Ruby | Language::Lua => line.contains("require"),
+            Language::Shell => line.starts_with("source ") || line.starts_with(". "),
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Where `word` is in `line` as a whole word (byte offset).
+pub(crate) fn word_at(line: &str, word: &str) -> Option<usize> {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    if word.is_empty() {
+        return None;
+    }
+    line.match_indices(word).map(|(at, _)| at).find(|at| {
+        !line[..*at].chars().next_back().is_some_and(part)
+            && !line[at + word.len()..].chars().next().is_some_and(part)
+    })
+}
+
+/// The 0-based line and UTF-16 column of `symbol` in `text`: on the 1-based
+/// `line` if given, else at its definition, else where it is first named.
+pub(crate) fn place_of(
+    path: &Path,
+    text: &str,
+    symbol: &str,
+    line: Option<u32>,
+) -> Option<(usize, usize)> {
+    let lines = text.lines().collect::<Vec<_>>();
+    let column = |at: usize| {
+        let found = word_at(lines.get(at)?, symbol)?;
+        Some((at, lines[at][..found].encode_utf16().count()))
+    };
+    if let Some(line) = line {
+        return column(usize::try_from(line).ok()?.checked_sub(1)?);
+    }
+    language(&path.to_string_lossy())
+        .and_then(|language| {
+            extract_symbols(text, language)
+                .into_iter()
+                .filter(|found| found.name == symbol)
+                .find_map(|found| column(found.line - 1))
+        })
+        .or_else(|| (0..lines.len()).find_map(column))
+}
+
+/// The word at an LSP position in `text`.
+pub(crate) fn word_of(text: &str, position: &Value) -> Option<String> {
+    let line = text
+        .lines()
+        .nth(usize::try_from(position.get("line")?.as_u64()?).ok()?)?;
+    let units = usize::try_from(position.get("character")?.as_u64()?).ok()?;
+    let mut passed = 0;
+    let at = line
+        .char_indices()
+        .find(|(_, c)| {
+            let here = passed >= units;
+            passed += c.len_utf16();
+            here
+        })
+        .map_or(line.len(), |(at, _)| at);
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let start = line[..at]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| part(*c))
+        .last()
+        .map_or(at, |(start, _)| start);
+    let word = line[start..]
+        .chars()
+        .take_while(|c| part(*c))
+        .collect::<String>();
+    (!word.is_empty()).then_some(word)
 }
 
 /// Lowercase query terms, with `snake_case` and `camelCase` split too.
@@ -958,16 +1222,8 @@ fn symbol_end(lines: &[&str], symbols: &[Symbol], line: usize) -> usize {
 #[must_use]
 pub fn anchor_hash(root: &Path, path: &str, symbol: Option<&str>) -> Option<String> {
     let text = std::fs::read_to_string(root.join(path)).ok()?;
-    let fnv = |text: &str| {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in text.bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        format!("{:012x}", hash & 0xffff_ffff_ffff)
-    };
     let Some(symbol) = symbol else {
-        return Some(fnv(&text));
+        return Some(fingerprint(&text));
     };
     let symbols = extract_symbols(&text, language(path)?);
     let found = symbols.iter().find(|candidate| candidate.name == symbol)?;
@@ -977,7 +1233,17 @@ pub fn anchor_hash(root: &Path, path: &str, symbol: Option<&str>) -> Option<Stri
         .iter()
         .map(|line| line.trim_end())
         .collect();
-    Some(fnv(&body.join("\n")))
+    Some(fingerprint(&body.join("\n")))
+}
+
+/// A short hash (FNV-1a) that tells one version of a text from another.
+pub(crate) fn fingerprint(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{:012x}", hash & 0xffff_ffff_ffff)
 }
 
 fn rank_paths(files: &[String], terms: &[String], limit: usize) -> Vec<String> {
@@ -1061,6 +1327,66 @@ mod tests {
                 Language::Go
             ),
             ["function:Serve", "type:Server"]
+        );
+    }
+
+    #[test]
+    fn source_outline_and_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+        for (file, text) in [
+            ("src/a.rs", "pub fn go(\n    x: u8,\n) -> u8 {\n    x\n}\n\nfn other() {}\n"),
+            ("src/b.rs", "use crate::a::go;\n\nstruct S;\nimpl S {\n    fn go(&self) {\n        go(1);\n    }\n}\n"),
+            ("c.py", "def go(x):\n    if x:\n        return 1\n\nprint(go(1))\n"),
+        ] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let ask = |query: &str, kind: &str| {
+            let text = super::execute(
+                "CodeSearch",
+                &serde_json::json!({"query": query, "kind": kind, "path": root}),
+            )
+            .unwrap()
+            .unwrap();
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        // Both functions of that name, apart.
+        let source = ask("go", "source");
+        let lines = source["definitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| {
+                format!(
+                    "{} {}",
+                    found["file"].as_str().unwrap(),
+                    found["lines"].as_str().unwrap()
+                )
+            });
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            ["c.py 1-3", "src/a.rs 1-5", "src/b.rs 5-7"]
+        );
+        assert!(source["definitions"][1]["source"]
+            .as_str()
+            .unwrap()
+            .ends_with("5\t}"));
+        let outline = ask("src/b.rs", "outline");
+        assert!(
+            outline["symbols"].to_string().contains("    5-7  fn go"),
+            "{outline}"
+        );
+        let dependencies = ask("src/a.rs", "dependencies");
+        assert_eq!(dependencies["imported_by"], serde_json::json!(["src/b.rs"]));
+        assert_eq!(
+            super::place_of(
+                std::path::Path::new("c.py"),
+                "é go()\ndef go(): 1",
+                "go",
+                None
+            ),
+            Some((1, 4))
         );
     }
 

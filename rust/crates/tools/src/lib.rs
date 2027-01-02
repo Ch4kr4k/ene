@@ -49,6 +49,7 @@ mod mcp_tools;
 mod media;
 pub mod pdf_extract;
 mod pty_tool;
+mod rename_symbol;
 mod search_fallback;
 mod session_search;
 mod session_tools;
@@ -571,6 +572,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         ask_user::specs(),
         tasks::specs(),
         lsp_tool::specs(),
+        rename_symbol::specs(),
         mcp_tools::specs(),
         git_tools::specs(),
         local_tools::specs(),
@@ -636,6 +638,7 @@ fn execute_tool_with_enforcer(
         .or_else(|| ask_user::execute(name, input))
         .or_else(|| tasks::execute(name, input))
         .or_else(|| lsp_tool::execute(name, input))
+        .or_else(|| rename_symbol::execute(enforcer, name, input))
         .or_else(|| mcp_tools::execute(name, input))
         .or_else(|| git_tools::execute(name, input))
         .or_else(|| local_tools::execute(name, input))
