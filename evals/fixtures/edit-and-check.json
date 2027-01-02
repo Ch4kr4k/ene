@@ -1,0 +1,63 @@
+{
+  "prompt": "Set x to 2.",
+  "model": "one/m",
+  "files": {
+    "a.py": "x = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "python3 a.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done: x is 2."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4
+    },
+    "files": {
+      "a.py": "x = 2\n"
+    },
+    "calls": [
+      "read_file",
+      "edit_file",
+      "bash"
+    ],
+    "errors": 0,
+    "message": [
+      "x is 2"
+    ]
+  }
+}

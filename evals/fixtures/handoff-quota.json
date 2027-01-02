@@ -1,0 +1,63 @@
+{
+  "prompt": "Append to the log, then say done.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "thinking": "SECRET PLAN",
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo once >> log.txt"
+            }
+          }
+        ]
+      },
+      {
+        "repeat": 3,
+        "status": 429,
+        "error": "usage limit reached"
+      }
+    ],
+    "two": [
+      {
+        "text": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4,
+      "two": 1
+    },
+    "files": {
+      "log.txt": "once\n"
+    },
+    "has": {
+      "two": {
+        "0": [
+          "call_one_0_0",
+          "Append to the log"
+        ]
+      }
+    },
+    "lacks": {
+      "two": {
+        "0": [
+          "SECRET PLAN"
+        ]
+      }
+    },
+    "message": [
+      "Done."
+    ]
+  }
+}

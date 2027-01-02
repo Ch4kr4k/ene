@@ -276,6 +276,19 @@ def transcript(tool_uses, outputs):
     return calls
 
 
+def call_quality(report):
+    """How many calls failed, and how many repeated an earlier one exactly;
+    None when the report does not carry the calls."""
+    if "tool_uses" not in report:
+        return {"failed_calls": None, "repeated_calls": None}
+    uses = [json.dumps([use.get("name"), use.get("input")], sort_keys=True) for use in report["tool_uses"]]
+    answered = [call for call in report.get("transcript") or [] if call["output"] is not None]
+    return {
+        "failed_calls": sum(call["is_error"] for call in answered) if answered or not uses else None,
+        "repeated_calls": len(uses) - len(set(uses)),
+    }
+
+
 def compactions(report):
     """How often ene compacted the context, or None when it did not say (a
     run that was stopped, an ene from before it counted)."""
@@ -521,7 +534,9 @@ def run_ene(args, task, work):
         "seconds": seconds,
         "iterations": report.get("iterations"),
         "tool_calls": len(report.get("tool_uses") or []),
+        **call_quality(report),
         "compactions": compactions(report),
+        "cached_tokens": usage.get("cache_read_input_tokens"),
         "input_tokens": usage.get("input_tokens"),
         "output_tokens": usage.get("output_tokens"),
         "model": report.get("model"),
@@ -732,6 +747,8 @@ def summarize(results):
             # Nearly every task passes: time, tool calls and tokens are
             # what tells two runs apart.
             "median_tool_calls": median(run.get("tool_calls") for run in runs),
+            "median_failed_calls": median(run.get("failed_calls") for run in runs),
+            "median_repeated_calls": median(run.get("repeated_calls") for run in runs),
             "median_compactions": median(run.get("compactions") for run in runs),
             # Runs of a long task whose context never filled up: whatever
             # they scored, they did not test compaction.
@@ -765,7 +782,10 @@ COST_MARGIN = 1.5
 def cost_change(row, before):
     """`slower`, `more calls` and the like against `before`, or ""."""
     notes = []
-    for key, word in (("median_seconds", "slower"), ("median_tool_calls", "more calls")):
+    for key, word in (
+        ("median_seconds", "slower"), ("median_tool_calls", "more calls"),
+        ("median_failed_calls", "more failed calls"), ("median_repeated_calls", "more repeated calls"),
+    ):
         now, then = row.get(key), before.get(key)
         if now is not None and then and now > then * COST_MARGIN:
             notes.append(f"{word} ({then:g} -> {now:g})")

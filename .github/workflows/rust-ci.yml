@@ -120,6 +120,8 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Run workspace tests
         run: cargo test --workspace
+      - name: Run ene against scripted model replies
+        run: cargo build -p rusty-claude-cli && python3 ../scripts/run-fixtures.py
 
   clippy-workspace:
     name: cargo clippy --workspace -D warnings

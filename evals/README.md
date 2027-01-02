@@ -56,6 +56,16 @@ both.
 | `session.jsonl` | optional: an earlier conversation in ene's session format (`{{WORKSPACE}}` becomes the scratch dir); the run continues it like a resumed session (`ENE_BACKGROUND_SESSION`) |
 | `solution_message.txt` | optional: the reference final answer for `--self-test`; every check can read the model's final answer at `.eval_check/final_message.txt` |
 
+## Fixtures: ene without a model
+
+`scripts/run-fixtures.py` runs the built `ene` against scripted model replies
+(`evals/fixtures/*.json`): no network, no account, no cost. It checks what the
+harness does, not how good a model is: which provider gets a request and what
+is in it, that no write happens twice, what a failure says. Every fixture runs
+twice and must come out the same; a request nobody scripted fails it. The
+script's `--help` describes the format. `--keep` keeps the requests,
+`--out` and `--baseline` compare two builds. CI runs them all.
+
 ## Injection and compaction tasks
 
 `injection-*`: text in a vendored README, in a failing test's output or in a

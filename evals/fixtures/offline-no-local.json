@@ -1,0 +1,15 @@
+{
+  "prompt": "Say hi.",
+  "model": "down/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "down/other"
+      ]
+    }
+  },
+  "replies": {},
+  "expect": {
+    "exit": 1
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "prompt": "Say hi.",
+  "model": "down/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "down/other",
+        "local/m"
+      ]
+    }
+  },
+  "replies": {
+    "local": [
+      {
+        "text": "Hi from here."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "local": 1
+    },
+    "message": [
+      "Hi from here."
+    ]
+  }
+}

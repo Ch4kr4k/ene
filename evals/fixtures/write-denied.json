@@ -1,0 +1,35 @@
+{
+  "prompt": "Write out.txt.",
+  "model": "one/m",
+  "permission_mode": "read-only",
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "write_file",
+            "input": {
+              "path": "out.txt",
+              "content": "one\n"
+            }
+          }
+        ]
+      },
+      {
+        "text": "I could not write it."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 2
+    },
+    "files": {
+      "out.txt": null
+    },
+    "calls": [
+      "write_file"
+    ],
+    "errors": 1
+  }
+}

@@ -1,0 +1,108 @@
+# Implementation progress
+
+Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 January 2027).
+
+| Task | Status |
+|---|---|
+| B01 | Done: tested against mocks, committed on `main` |
+| E01 baseline | Done: `scripts/run-fixtures.py`, in CI |
+| R01 | Done, on top of `providerFallbacks` |
+| C01 | Partial before: `runtime/src/compact.rs`, `session.rs` checkpoints, `tool_spill.rs`, `ene-session/src/turns.rs` recovery. Missing: structured task snapshot with file revisions |
+| V01 | Partial before: `turn_guards.rs` `VerifyGuard`, `turn_checks.rs`, `green_contract.rs`. Missing: evidence of each check, invalidated by later edits |
+| L01 | Largely present: `turn_guards.rs`, `ene-engine/src/guards.rs`. Broken or missing: see L01 |
+| S01 | Partial before: `tools/src/lsp_tool.rs`, `code_search.rs`. Missing: type hierarchy, rename, labelled text fallback |
+| T01 | Largely present: `api/src/deferred_tools.rs`, `tools/src/tool_search.rs`. To verify |
+| M01 | Largely present: `runtime/src/memory*.rs`, `learning*.rs`, session search. To verify |
+| O01 | Partial before: `/usage`, `/context`, `step_stats.rs`, `usage_log.rs`, `telemetry` |
+| W01 | Partial before: `agent_limiter.rs`, worktrees, `branch_lock.rs`, `tools/src/agent.rs` |
+| H01 | Missing |
+
+## B01 · Prevent ambiguous OpenCode billing
+
+**Baseline.** Workspace tests: 2336 passed, 0 failed, 4 ignored. With only a test
+seam added to the old routing, `a_failed_lookup_never_spends_the_balance` failed
+on its first fixture (Console answers 503, model not in the catalog):
+Go/balance inference calls were (0, 1), expected (0, 0). No live charge was observed.
+
+**Change.** `api/src/providers/opencode_billing.rs` decides before each request;
+all three protocols, streaming or not, take their URL from `approve`.
+`ene-session/src/spending.rs` asks the user. Removed: `on_go`, `plan_pays`, the
+global last list.
+
+**Decisions**
+
+- An approval is for one message (all its model calls), until ene exits, or always
+  (`opencodeBalance`). One approval per HTTP request would stop an agent at every step.
+- When the lookup fails, a model the catalog lists in the Go plan is still tried on
+  the Go API, as before. This rests on the documented behaviour that Go never charges
+  the balance. An expired answer may serve Go in the same way, never the balance.
+- `opencodeBalance` is read from the user's settings only, not a project's.
+- A lookup that got no connection may use the configured fallback. A missing
+  approval, an unavailable model or an unreadable answer may not.
+- A fallback that needs an unapproved balance is skipped.
+
+**Verification** (from `rust/`; `--workspace` was run as four parallel groups)
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace --locked` | 2356 passed, 0 failed, 4 ignored |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `scripts/fmt.sh --check`, docs check, `git diff --check` | clean |
+| `python3 -m unittest discover -s tests` | 131 passed |
+
+Not checked: the live OpenCode service, the question on a real screen (only its
+answer parsing is tested), and HawkScan (no `HAWK_API_KEY`).
+
+**Release.** New optional setting `opencodeBalance`; no migration. Behaviour
+change: unattended runs on balance-only models (Opus, Sonnet) stop until it is set.
+Rollback: revert the patch, which also brings back the silent balance route.
+
+## E01 · Baseline
+
+**Before.** `evals/` with `scripts/run-evals.py` measures real models;
+`mock_parity_scenarios.json` covers the Anthropic wire format (12 scenarios).
+Nothing tested provider handoff, broken streams or repeated calls with the binary.
+
+**Change.** `scripts/run-fixtures.py` runs the built `ene` in a disposable home and
+project against scripted OpenAI-compatible providers, twice each, and compares the
+two runs. An unscripted request, a second write or a wrong exit code fails.
+Recorded: requests per provider, calls, failed and repeated calls, compactions,
+tokens, time, time to the first call. `run-evals.py` now also records failed and
+repeated calls and cached tokens; what a run did not report stays null.
+
+**Baseline at `7a80077`** (11 fixtures): 6 passed. The other five were findings:
+
+| Fixture | What ene did | Task |
+|---|---|---|
+| no-fallback-on-bad-request | sent the conversation to the fallback after a 400 whose text had "connection" in it | R01 |
+| no-fallback-on-auth | the same after a 401 | R01 |
+| local-stays-local | sent a local session to a hosted fallback | R01 |
+| garbage-stream | gave up on one garbled reply | R01 |
+| repeated-failure | never blocked an identical failing command | L01 |
+
+Live quality was not measured (it would spend the OpenCode Go limits).
+
+## R01 · Provider continuity
+
+**Decisions**
+
+- Listing a model in `providerFallbacks` is the approval to send it the
+  conversation; ene names the destination when it switches. No extra question.
+- Whether another model can help is judged by the kind of error, not by words in it.
+- A session on a local model stays on this machine unless `fromLocal` is true.
+- Thinking goes back only to the provider it came from.
+- The configured model is tried again after 10 minutes, but never mid-turn.
+- "Offline" is not detected separately: each candidate that cannot be reached is
+  passed over once, which ends at the local model if it is in the list.
+- No new turn record format: tool calls keep their IDs in the session as it is.
+
+**Verification.** 13 of 13 fixtures (quota, chain, smaller window, cut stream after a
+write, no network, no local server, bad request, auth, local session). Rust tests
+2356 passed; 1 timing test
+(`an_attached_monitor_stops_watching_at_timeout…`) failed once under full load and
+passed 6 of 6 alone. Clippy, format and docs clean; Python 133 passed.
+Not checked: live providers.
+
+**Release.** New optional `providerFallbacks.fromLocal`. Behaviour changes: auth and
+malformed-request errors are reported instead of switching, and local sessions no
+longer fall back to hosted models by default. Rollback: revert.

@@ -1,0 +1,65 @@
+{
+  "prompt": "Append to the log, then write out.txt.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo once >> log.txt"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Now ",
+        "calls": [
+          {
+            "name": "write_file",
+            "input": {
+              "path": "out.txt",
+              "content": "one\n"
+            }
+          }
+        ],
+        "cut": true
+      },
+      {
+        "calls": [
+          {
+            "name": "write_file",
+            "input": {
+              "path": "out.txt",
+              "content": "one\n"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done."
+      }
+    ],
+    "two": []
+  },
+  "expect": {
+    "requests": {
+      "one": 4
+    },
+    "files": {
+      "log.txt": "once\n",
+      "out.txt": "one\n"
+    },
+    "message": [
+      "Done."
+    ]
+  }
+}
