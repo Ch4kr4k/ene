@@ -88,5 +88,8 @@ pub fn delete_managed_session(path: &Path) -> Result<(), Box<dyn std::error::Err
     let _ = fs::remove_file(runtime::transcript_path(path));
     let _ = fs::remove_file(runtime::inflight_path(path));
     let _ = fs::remove_dir_all(runtime::images_path(path));
+    if let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) {
+        runtime::event_log::forget(id);
+    }
     Ok(())
 }

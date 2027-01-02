@@ -771,6 +771,13 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         resume_supported: true,
     },
     SlashCommandSpec {
+        name: "inspect",
+        aliases: &[],
+        summary: "What a session did: model and why, tokens, tool calls, retries, checks, files",
+        argument_hint: Some("[timeline|forget] [session id]"),
+        resume_supported: true,
+    },
+    SlashCommandSpec {
         name: "rename",
         aliases: &[],
         summary: "Rename the current session",

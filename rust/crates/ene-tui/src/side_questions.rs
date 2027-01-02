@@ -94,6 +94,9 @@ pub(crate) fn run_command_during_turn(line: &str) -> bool {
         SlashCommand::Usage { .. } => return in_turn(session_view::SessionView::usage),
         SlashCommand::Cost => return in_turn(session_view::SessionView::cost),
         SlashCommand::Stats => return in_turn(session_view::SessionView::stats),
+        SlashCommand::Inspect { args } => {
+            return in_turn(|view| view.inspect(args.as_deref()));
+        }
         SlashCommand::Status => return in_turn(session_view::SessionView::status),
         SlashCommand::Files => return in_turn(session_view::SessionView::files),
         SlashCommand::Copy { target } => {

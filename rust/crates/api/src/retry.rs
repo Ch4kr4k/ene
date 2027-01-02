@@ -21,6 +21,14 @@ pub fn set_retry_notice(show: fn(&str)) {
 }
 
 pub(crate) fn announce(delay: Duration, attempt: u32, max_retries: u32, error: &ApiError) {
+    runtime::event_log::record(
+        "retry",
+        serde_json::json!({
+            "error": error.to_string().lines().next(),
+            "wait_ms": u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            "attempt": attempt,
+        }),
+    );
     if delay < LONG_WAIT {
         return;
     }

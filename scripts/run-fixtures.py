@@ -29,12 +29,15 @@ are fixed, so a failure is ene's. Each evals/fixtures/<name>.json is
               calls      tool names run, in order
               errors     how many of them failed
               compactions  at least this many
+              events     {kind: count} in the session's event log
+              never_logged  texts that are nowhere in it
 
 Every request is counted, so an unexpected one fails the fixture. Each fixture
 runs twice, and both must come out the same. Exit code 1: something failed.
 """
 
 import argparse
+import collections
 import concurrent.futures
 import http.server
 import json
@@ -280,6 +283,7 @@ def run_once(args, fixture):
             answers.append(answer or said)
         # None when nobody asked for one, not 0.
         seconds = time.monotonic() - providers.started
+        logs = "".join(path.read_text(encoding="utf-8") for path in sorted((home / ".ene" / "events").glob("*.jsonl")))
         files = {name: (work / name).read_text(encoding="utf-8") if (work / name).is_file() else None
                  for name in fixture["expect"].get("files", {})}
     finally:
@@ -310,6 +314,8 @@ def run_once(args, fixture):
         "files": files,
         "problems": providers.problems,
         "verification": report.get("verification"),
+        "events": dict(collections.Counter(json.loads(line)["kind"] for line in logs.splitlines())),
+        "_logs": logs,
         "_report": report,
         "_answers": answers,
         "_bodies": providers.requests,
@@ -351,6 +357,11 @@ def check(fixture, run):
         differs("failed calls", run["failed_calls"], expect["errors"])
     for key, value in expect.get("report", {}).items():
         differs(f"report {key}", run["_report"].get(key), value)
+    for kind, count in expect.get("events", {}).items():
+        differs(f"{kind} events", run["events"].get(kind, 0), count)
+    for text in expect.get("never_logged", []):
+        if text in run["_logs"]:
+            wrong.append(f"the event log has {text!r}")
     if run["compactions"] < expect.get("compactions", 0):
         wrong.append(f"compacted {run['compactions']} times, expected {expect['compactions']}")
     for text in expect.get("message", []):

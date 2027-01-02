@@ -390,6 +390,17 @@ impl ToolHost {
             }
         }
         runtime::otel::tool_result(name, !is_error, started.elapsed());
+        runtime::event_log::record(
+            "tool",
+            serde_json::json!({
+                "name": name,
+                "ok": !is_error,
+                "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "path": runtime::is_file_writing_tool(name)
+                    .then(|| runtime::file_tool_path(name, &effective_input))
+                    .flatten(),
+            }),
+        );
         self.report(ToolActivity::Finished {
             thread: thread.to_string(),
             name: name.to_string(),

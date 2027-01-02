@@ -373,6 +373,20 @@ report
 }),
             })
         }
+        SlashCommand::Inspect { args } => {
+            let args = args.as_deref().unwrap_or_default();
+            let message = crate::inspect::run(args, &session.session_id)?;
+            Ok(ResumeCommandOutcome {
+                session: session.clone(),
+                json: Some(serde_json::json!({
+                    "kind": "inspect",
+                    "status": "ok",
+                    "session_id": session.session_id,
+                    "message": message,
+                })),
+                message: Some(message),
+            })
+        }
         SlashCommand::History { count } => {
             let limit = parse_history_count(count.as_deref())
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;

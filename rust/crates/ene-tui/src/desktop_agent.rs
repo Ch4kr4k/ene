@@ -894,6 +894,7 @@ const DESKTOP_SLASH_COMMANDS: &[&str] = &[
     "rewind",
     "version",
     "stats",
+    "inspect",
     "files",
     "doctor",
     "skills",

@@ -180,6 +180,28 @@ impl SessionView {
         );
     }
 
+    /// `/inspect`.
+    pub(crate) fn inspect(&self, args: Option<&str>) {
+        let args = args.unwrap_or_default().trim();
+        match crate::inspect::run(args, &self.session_id) {
+            Ok(report) => println!("{report}"),
+            Err(usage) => println!("{usage}"),
+        }
+        if args.is_empty() {
+            let window = crate::known_context_window(&self.model)
+                .map_or_else(|| "?".to_string(), |window| window.to_string());
+            println!(
+                "  {:<14} ~{} of {window} tokens; /context says with what",
+                "Context",
+                self.estimated_context()
+            );
+            println!(
+                "  {:<14} not known: providers say so only when it is used up",
+                "Quota left"
+            );
+        }
+    }
+
     /// `/session list`.
     pub(crate) fn sessions(&self) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", render_session_list(&self.session_id)?);

@@ -23,6 +23,7 @@ pub mod context_hints;
 mod conversation;
 pub mod debug_log;
 pub mod engagement;
+pub mod event_log;
 mod file_ops;
 pub mod findings;
 pub mod g004_conformance;

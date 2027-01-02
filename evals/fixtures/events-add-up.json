@@ -1,0 +1,66 @@
+{
+  "prompts": [
+    "Edit a.py and check. My password: hunter22hunter22"
+  ],
+  "model": "one/m",
+  "files": {
+    "a.py": "x = 1\n"
+  },
+  "settings": {
+    "providerFallbacks": {
+      "primary": "one/m",
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "status": 401,
+        "error": "bad key sk-proj-abcdefghijklmnop1234567890"
+      }
+    ]
+  },
+  "expect": {
+    "exit": [
+      1
+    ],
+    "events": {
+      "run": 1,
+      "request": 3,
+      "usage": 2,
+      "tool": 2,
+      "retry": 0,
+      "switch": 0,
+      "run_end": 1
+    },
+    "never_logged": [
+      "hunter22",
+      "sk-proj-abc",
+      "x = 2"
+    ]
+  }
+}

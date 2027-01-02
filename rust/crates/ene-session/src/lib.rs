@@ -23,6 +23,7 @@ pub mod config;
 pub mod cost;
 pub mod front_end;
 mod hook_judge;
+pub mod inspect;
 pub mod learning;
 pub mod limits;
 pub mod mcp_state;

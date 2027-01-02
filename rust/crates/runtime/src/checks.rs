@@ -124,6 +124,14 @@ impl CheckLog {
                     )
                 }
             });
+        crate::event_log::record(
+            "check",
+            serde_json::json!({
+                "command": command,
+                "status": status,
+                "seconds": took.as_secs(),
+            }),
+        );
         let skip = output.chars().count().saturating_sub(MAX_TAIL_CHARS);
         self.runs.push(CheckRun {
             command: command.to_string(),

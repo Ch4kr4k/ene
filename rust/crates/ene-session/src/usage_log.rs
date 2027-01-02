@@ -32,6 +32,16 @@ pub fn start() {
         // Counting must never get in the way of the work.
         let _ = append(&path(), model, usage);
         crate::limits::note_usage(model, usage);
+        runtime::event_log::record(
+            "usage",
+            json!({
+                "model": model,
+                "input": usage.input_tokens,
+                "output": usage.output_tokens,
+                "cache_write": usage.cache_creation_input_tokens,
+                "cache_read": usage.cache_read_input_tokens,
+            }),
+        );
     });
 }
 

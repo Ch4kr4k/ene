@@ -102,6 +102,11 @@ impl Chat {
             None => GlobalToolRegistry::with_plugin_tools(plugin_registry.aggregated_tools()?)?,
         };
         let policy = permission_policy(self.permission_mode, &feature_config, &registry)?;
+        runtime::event_log::begin(&self.session.id);
+        runtime::event_log::record(
+            "run",
+            serde_json::json!({ "model": self.model, "route": route_reason(&self.model) }),
+        );
         let provider = engine_provider(&self.model, &self.session.id)?
             .with_reasoning_effort(locked_effort_level().or_else(|| self.reasoning_effort.clone()))
             // `/btw` side questions are answered from the last request.
@@ -214,6 +219,26 @@ impl Chat {
         outcome: &ene_engine::TurnOutcome,
         recovery: &mut TurnRecovery,
     ) -> Option<RunOn> {
+        let next = self.next_run(sent, request, outcome, recovery);
+        runtime::event_log::record(
+            "run_end",
+            serde_json::json!({
+                "continues": next.is_some(),
+                "interrupted": outcome.interrupted,
+                "failed": outcome.failed.as_deref().and_then(|error| error.lines().next()),
+                "stopped_looping": outcome.stopped_looping,
+            }),
+        );
+        next
+    }
+
+    fn next_run(
+        &mut self,
+        sent: &str,
+        request: &str,
+        outcome: &ene_engine::TurnOutcome,
+        recovery: &mut TurnRecovery,
+    ) -> Option<RunOn> {
         if outcome.context_overflow && !recovery.overflowed {
             let (event, input) = self.recover_from_overflow(sent, request, outcome)?;
             recovery.overflowed = true;
@@ -254,6 +279,7 @@ impl Chat {
             .runtime
             .as_mut()?
             .compact_after_overflow(request)?;
+        note_compaction(&event);
         let sent = outcome.messages.iter().any(|message| {
             message.role == MessageRole::User
                 && message
@@ -294,8 +320,9 @@ impl Chat {
             return None;
         }
         let event = rt.auto_compact(input, context);
-        if event.is_some() {
+        if let Some(event) = &event {
             rt.set_context_tokens(None);
+            note_compaction(event);
         }
         event
     }
@@ -382,6 +409,26 @@ impl Chat {
             .into_iter()
             .reduce(runtime::AutoCompactionEvent::and);
         Ok(summary)
+    }
+}
+
+fn note_compaction(event: &runtime::AutoCompactionEvent) {
+    runtime::event_log::record(
+        "compaction",
+        serde_json::json!({ "removed": event.removed_message_count }),
+    );
+}
+
+/// Why a turn goes to `model`, for `/inspect`.
+fn route_reason(model: &str) -> String {
+    let switch = FALLBACK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match switch.as_ref() {
+        Some(switch) if switch.primary == model && switch.until > std::time::Instant::now() => {
+            format!("{} answers for it after a failure", switch.fallback)
+        }
+        _ => "the session's model".to_string(),
     }
 }
 

@@ -385,6 +385,10 @@ impl LiveCli {
                 self.view().stats();
                 false
             }
+            SlashCommand::Inspect { args } => {
+                self.view().inspect(args.as_deref());
+                false
+            }
             SlashCommand::Exit => false,
             SlashCommand::Undo => self.run_undo()?,
             SlashCommand::Rewind { steps } => self.run_rewind(steps.as_deref())?,

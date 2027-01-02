@@ -685,6 +685,10 @@ pub fn switch_to_fallback(
                 false,
             );
         }
+        runtime::event_log::record(
+            "switch",
+            json!({ "from": primary, "to": fallback, "reason": reason.lines().next() }),
+        );
         *FALLBACK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(FallbackSwitch {

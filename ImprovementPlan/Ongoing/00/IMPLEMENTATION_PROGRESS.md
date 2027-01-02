@@ -13,7 +13,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | S01 | Done: `tools/src/{lsp_tool,code_search,rename_symbol}.rs` |
 | T01 | Done: was present but for denied tools; `PermissionPolicy::refuses_every_call` |
 | M01 | Done: was largely present; `runtime/src/{memory,memory_provenance,redact}.rs` |
-| O01 | Partial before: `/usage`, `/context`, `step_stats.rs`, `usage_log.rs`, `telemetry` |
+| O01 | Done: `runtime/src/event_log.rs`, `ene-session/src/inspect.rs`, `/inspect` |
 | W01 | Partial before: `agent_limiter.rs`, worktrees, `branch_lock.rs`, `tools/src/agent.rs` |
 | H01 | Missing |
 
@@ -263,3 +263,29 @@ unit tests for folders, masking, learning and forgetting. 2376 Rust tests passed
 
 **Release.** A folder used by two projects goes to the one ene is started in first;
 the other starts empty. Rollback: revert; an older ene ignores the `project` file.
+
+## O01 · What a session did
+
+**Present before.** `/usage`, `/cost`, `/stats` (speed of each request), `/context` (what
+fills the window), the usage log, the headless report's `checks`, export to an
+OpenTelemetry collector.
+
+**Missing, now built.** Retries, switches with their reason, failed calls and checks were
+shown once and then gone. Each session now has an event log, and `/inspect` adds it up;
+`/inspect timeline` lists it.
+
+**Decisions.** The log holds names, figures, paths of edited files, check commands and
+error lines, not the conversation. Cost is worked out from the tokens when asked, not
+stored. Quota left is called unknown: ene has no figure for it. Replay means reading
+the events: nothing is run again.
+
+**Verification.** A known trace adds up (tokens per model over two runs, one request
+without a count is called that and not 0). Fixture `events-add-up`: counts by kind, and
+neither a synthetic password in the prompt, a key in the provider's error nor the edit
+itself is in the log. Size limit, pruning, torn line and odd ids in unit tests.
+2379 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 26 of 26 fixtures.
+Not tried on a real screen.
+
+**Release.** `"eventLog": false` or `ENE_EVENT_LOG=0` turns it off. At most 1 MB for a
+session and 100 sessions; deleted with the session. Rollback: revert, delete
+`~/.ene/events`.

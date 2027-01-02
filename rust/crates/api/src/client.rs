@@ -14,6 +14,10 @@ pub enum ProviderClient {
     OpenAi(OpenAiCompatClient),
 }
 
+fn note_request(request: &MessageRequest) {
+    runtime::event_log::record("request", serde_json::json!({ "model": request.model }));
+}
+
 impl ProviderClient {
     /// Sets how often a failed request is retried (and the backoff between
     /// tries), whatever the provider.
@@ -130,6 +134,7 @@ impl ProviderClient {
         &self,
         request: &MessageRequest,
     ) -> Result<MessageResponse, ApiError> {
+        note_request(request);
         let response = match self {
             Self::Anthropic(client) => client.send_message(request).await,
             Self::Xai(client) | Self::OpenAi(client) => {
@@ -147,6 +152,7 @@ impl ProviderClient {
         &self,
         request: &MessageRequest,
     ) -> Result<MessageStream, ApiError> {
+        note_request(request);
         let source = match self {
             Self::Anthropic(client) => client.stream_message(request).await.map(Source::Anthropic),
             Self::Xai(client) | Self::OpenAi(client) => {

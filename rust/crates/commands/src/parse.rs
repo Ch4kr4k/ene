@@ -27,6 +27,7 @@ impl SlashCommand {
             Self::Diff { .. } => "/diff",
             Self::Status => "/status",
             Self::Stats => "/stats",
+            Self::Inspect { .. } => "/inspect",
             Self::Version => "/version",
             Self::Commit { .. } => "/commit",
             Self::Pr { .. } => "/pr",
@@ -553,6 +554,7 @@ pub fn validate_slash_command_input(
             validate_no_args(command, &args)?;
             SlashCommand::Stats
         }
+        "inspect" => SlashCommand::Inspect { args: remainder },
         "files" => {
             validate_no_args(command, &args)?;
             SlashCommand::Files
@@ -1035,9 +1037,9 @@ pub fn resume_supported_slash_commands() -> Vec<&'static SlashCommandSpec> {
 pub(crate) fn slash_command_category(name: &str) -> &'static str {
     match name {
         "help" | "status" | "cost" | "resume" | "session" | "version" | "usage" | "stats"
-        | "rename" | "clear" | "compact" | "history" | "tokens" | "cache" | "exit" | "summary"
-        | "tag" | "thinkback" | "copy" | "share" | "feedback" | "rewind" | "pin" | "unpin"
-        | "bookmarks" | "btw" | "todos" | "recap" | "goal" | "loop" | "cd" | "branch"
+        | "inspect" | "rename" | "clear" | "compact" | "history" | "tokens" | "cache" | "exit"
+        | "summary" | "tag" | "thinkback" | "copy" | "share" | "feedback" | "rewind" | "pin"
+        | "unpin" | "bookmarks" | "btw" | "todos" | "recap" | "goal" | "loop" | "cd" | "branch"
         | "context" | "files" | "focus" | "unfocus" | "diffpanel" | "retry" | "stop" | "undo" => {
             "Session"
         }
