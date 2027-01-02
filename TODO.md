@@ -1,5 +1,36 @@
 # TODO
 
+## Left from improvement plan 00 (2027-01-02)
+
+Built and tested against mock providers and stand-ins only. Evidence:
+`ImprovementPlan/Completed/00/IMPLEMENTATION_PROGRESS.md`.
+
+Not tested:
+
+- [ ] Live providers: OpenCode Go, ChatGPT Plus and the local Qwen, one short
+  session each, and a switch from one to the next. Spends Go limits: ask first.
+- [ ] Live quality against the baseline (`scripts/run-evals.py`, before and
+  after the plan): task success, tokens, time. Spends Go limits: ask first.
+- [ ] The OpenCode balance question and `/inspect` on a real screen.
+- [ ] `EmbeddedDevice` on a real STM32F407 with OpenOCD and an ST-Link:
+  `identify` with the right and a wrong target, `read` against GDB, then
+  `flash` and `reset` (steps in the progress file, H01).
+- [ ] `Embedded` on a real PlatformIO or ARM GCC project (neither toolchain
+  is installed here).
+- [ ] Language-server rename and hierarchy where CI has no server: those
+  tests skip there.
+- [ ] HawkScan: needs `HAWK_API_KEY`.
+- [ ] Context saved by reading one symbol instead of a whole file (S01).
+
+Not built:
+
+- [ ] `embeddedDevices` does not cover `openocd`, `st-flash` or GDB typed as
+  shell commands; only a deny rule does.
+- [ ] No serial or GDB/MI adapter of its own; the model uses `Pty`.
+- [ ] `MergeWorktree` merges agents of the running session only, and refuses
+  overlapping edits instead of merging them line by line.
+- [ ] No token limit for a single sub-agent.
+
 ## Ene desktop app (window deprecated 2026-12-23)
 
 `ene --web` replaced the iced window, whose code is kept, not compiled,
