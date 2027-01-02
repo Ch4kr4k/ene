@@ -135,10 +135,12 @@ pub struct OpenAiCompatClient {
 }
 
 /// The API that serves a request.
-struct Route<'a> {
-    base_url: &'a str,
+struct Route {
+    base_url: String,
     /// The Responses API instead of chat completions.
     responses: bool,
+    /// The `OpenCode` workspace the request was approved for, and the model.
+    approved_for: Option<(super::opencode_billing::Scope, String)>,
 }
 
 impl OpenAiCompatClient {
@@ -260,6 +262,14 @@ impl OpenAiCompatClient {
         })
     }
 
+    /// Signed in with the saved `OpenCode` account, wherever it is from.
+    #[cfg(test)]
+    pub(crate) fn for_opencode_account(config: OpenAiCompatConfig) -> Self {
+        let mut client = Self::new("", config);
+        client.opencode_account = true;
+        client
+    }
+
     #[must_use]
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
@@ -317,7 +327,7 @@ impl OpenAiCompatClient {
         request.model = canonical;
 
         preflight_message_request(&request)?;
-        let route = self.route(&request.model).await;
+        let route = self.route(&request.model).await?;
         let response = self.send_with_retry(&request, &route).await?;
         let request_id = request_id_from_headers(response.headers());
         let mut body = response.text().await.map_err(ApiError::from)?;
@@ -387,7 +397,7 @@ impl OpenAiCompatClient {
         streaming_request.model = canonical;
 
         preflight_message_request(&streaming_request)?;
-        let route = self.route(&streaming_request.model).await;
+        let route = self.route(&streaming_request.model).await?;
         let response = self.send_with_retry(&streaming_request, &route).await?;
 
         Ok(MessageStream {
@@ -412,57 +422,68 @@ impl OpenAiCompatClient {
     pub(crate) async fn claude_client(
         &self,
         model: &str,
-    ) -> Option<super::anthropic::AnthropicClient> {
-        // A base URL of the user's own is used as it is.
-        if self.config.api_key_env != super::opencode::API_KEY_ENV
-            || self.base_url != self.config.default_base_url
-        {
-            return None;
+    ) -> Result<Option<super::anthropic::AnthropicClient>, ApiError> {
+        if !self.on_managed_opencode() {
+            return Ok(None);
         }
         let model = resolve_model_alias(model);
         let id = wire_model_for_base_url(&model, self.config, &self.base_url);
-        super::claude::traits(&id)?;
+        if super::claude::traits(&id).is_none() {
+            return Ok(None);
+        }
         let key = (!self.opencode_account).then_some(self.api_key.as_str());
-        let go = super::opencode::on_go(&id, key).await;
-        if super::catalog::uses_messages_api(super::opencode::catalog_id(go), &id) == Some(false) {
-            return None;
+        let approved = super::opencode_billing::approve(&id, key).await?;
+        let catalog_id = super::opencode::catalog_id(approved.go);
+        if super::catalog::uses_messages_api(catalog_id, &id) == Some(false) {
+            return Ok(None);
         }
         let auth = key.map_or(super::anthropic::AuthSource::None, |key| {
             super::anthropic::AuthSource::ApiKey(key.to_string())
         });
         let access = super::anthropic::OpenCodeAccess {
-            account: self.opencode_account,
+            account: self
+                .opencode_account
+                .then(|| (approved.scope, id.to_string())),
             session_id: self.session_id.clone(),
         };
-        Some(
+        Ok(Some(
             super::anthropic::AnthropicClient::from_auth(auth)
-                .with_base_url(super::opencode::anthropic_base_url(go))
+                .with_base_url(super::opencode::inference_url(approved.go, true))
                 .with_retry_policy(self.max_retries, self.initial_backoff, self.max_backoff)
                 .through_opencode(access, std::sync::Arc::clone(&self.claude_history_edited)),
-        )
+        ))
+    }
+
+    /// Whether `OpenCode` itself answers, not a base URL of the user's own,
+    /// which is used as it is.
+    fn on_managed_opencode(&self) -> bool {
+        self.config.api_key_env == super::opencode::API_KEY_ENV
+            && self.base_url == self.config.default_base_url
     }
 
     /// Where requests for `model` go: `OpenCode` has an API for its
     /// subscription and one for its balance, and serves some models better
     /// through the Responses API.
-    async fn route(&self, model: &str) -> Route<'_> {
+    async fn route(&self, model: &str) -> Result<Route, ApiError> {
         let mut route = Route {
-            base_url: &self.base_url,
+            base_url: self.base_url.clone(),
             responses: self.on_chatgpt_plan(),
+            approved_for: None,
         };
         if self.config.api_key_env == super::opencode::API_KEY_ENV {
             let id = wire_model_for_base_url(model, self.config, &self.base_url);
-            let key = (!self.opencode_account).then_some(self.api_key.as_str());
-            // A base URL of the user's own is used as it is.
-            let go = self.base_url == self.config.default_base_url
-                && super::opencode::on_go(&id, key).await;
-            if go {
-                route.base_url = super::opencode::GO_BASE_URL;
+            let mut go = false;
+            if self.on_managed_opencode() {
+                let key = (!self.opencode_account).then_some(self.api_key.as_str());
+                let approved = super::opencode_billing::approve(&id, key).await?;
+                go = approved.go;
+                route.base_url = super::opencode::inference_url(go, false);
+                route.approved_for = Some((approved.scope, id.to_string()));
             }
             route.responses =
                 super::catalog::uses_responses_api(super::opencode::catalog_id(go), &id);
         }
-        route
+        Ok(route)
     }
 
     fn explained(&self, error: ApiError) -> ApiError {
@@ -476,7 +497,7 @@ impl OpenAiCompatClient {
     async fn send_with_retry(
         &self,
         request: &MessageRequest,
-        route: &Route<'_>,
+        route: &Route,
     ) -> Result<reqwest::Response, ApiError> {
         let mut attempts = 0;
 
@@ -495,7 +516,7 @@ impl OpenAiCompatClient {
                 Err(error) => return Err(error),
             };
 
-            let local = request::is_local_openai_compatible_base_url(route.base_url);
+            let local = request::is_local_openai_compatible_base_url(&route.base_url);
             if attempts > self.max_retries
                 || crate::retry::is_hopeless(local, attempts, &retryable_error)
             {
@@ -520,21 +541,21 @@ impl OpenAiCompatClient {
     async fn send_raw_request(
         &self,
         request: &MessageRequest,
-        route: &Route<'_>,
+        route: &Route,
     ) -> Result<reqwest::Response, ApiError> {
         // Pre-flight check: verify request body size against provider limits
-        check_request_body_size_for_base_url(request, self.config(), route.base_url)?;
+        check_request_body_size_for_base_url(request, self.config(), &route.base_url)?;
 
         let (endpoint, body) = if route.responses {
-            let body = build_request_body(request, self.config(), route.base_url, true);
+            let body = build_request_body(request, self.config(), &route.base_url, true);
             (
-                responses::endpoint(route.base_url),
+                responses::endpoint(&route.base_url),
                 responses::request(body),
             )
         } else {
             (
-                chat_completions_endpoint(route.base_url),
-                build_request_body(request, self.config(), route.base_url, false),
+                chat_completions_endpoint(&route.base_url),
+                build_request_body(request, self.config(), &route.base_url, false),
             )
         };
         let post = self
@@ -557,7 +578,10 @@ impl OpenAiCompatClient {
             post
         };
         if self.opencode_account {
-            return super::opencode::send_with_account(post).await;
+            return match &route.approved_for {
+                Some((scope, model)) => super::opencode::send_approved(post, scope, model).await,
+                None => super::opencode::send_with_account(post).await,
+            };
         }
         if self.on_chatgpt_plan() {
             return super::chatgpt::send_with_account(post).await;

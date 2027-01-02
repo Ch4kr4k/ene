@@ -246,6 +246,7 @@ fn history_graphs(
                 Price::Plan(cost::OPENCODE_GO, _) => "Go plan".to_string(),
                 Price::Plan(plan, _) => format!("{plan} plan"),
                 Price::Tokens(_) => dollars(used.dollars),
+                Price::Unverified(_) => "plan or balance unverified".to_string(),
                 Price::Unknown => "price unknown".to_string(),
             };
             (model, used, cost)

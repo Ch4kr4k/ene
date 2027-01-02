@@ -83,6 +83,7 @@ pub const ENGINE_TOOLS: &[&str] = &[
 
 impl Chat {
     pub fn engine_config(&self) -> Result<EngineConfig, Box<dyn std::error::Error>> {
+        crate::spending::ask_if_needed(&api::resolve_model_alias(&self.model));
         let cwd = env::current_dir()?;
         let runtime_config = ConfigLoader::default_for(&cwd).load()?;
         let plugin_registry = &self.runtime.plugin_registry;
@@ -303,6 +304,7 @@ impl Chat {
     ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
         let goes_on = std::mem::take(&mut self.goes_on);
         self.recover_inflight()?;
+        crate::spending::begin_message();
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut sent = input.to_string();
         let mut recovery = TurnRecovery::default();

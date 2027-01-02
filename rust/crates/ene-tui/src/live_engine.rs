@@ -28,6 +28,7 @@ impl LiveCli {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let goes_on = std::mem::take(&mut self.goes_on);
         self.recover_inflight()?;
+        ene_session::spending::begin_message();
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = TurnRecovery::default();
         let mut sent = input.to_string();

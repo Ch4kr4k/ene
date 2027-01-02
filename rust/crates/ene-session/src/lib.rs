@@ -36,6 +36,7 @@ pub mod runtime_build;
 pub mod session_hooks;
 pub mod sessions;
 pub mod side_questions;
+pub mod spending;
 pub mod step_stats;
 pub mod tool_executor;
 pub mod tool_results;

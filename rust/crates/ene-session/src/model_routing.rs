@@ -623,6 +623,12 @@ pub fn switch_to_fallback(
         .into_iter()
         .filter(|fallback| !skip.contains(fallback))
     {
+        if crate::spending::lacks_approval(&fallback) {
+            front().log(&format!(
+                "fallback model {fallback} skipped: it would be paid from the OpenCode balance, which was not approved"
+            ));
+            continue;
+        }
         runtime::model_server::ensure_for_model(&fallback);
         let client = match ApiProviderClient::from_model_with_anthropic_auth(&fallback, None) {
             Ok(client) => client,
@@ -670,6 +676,9 @@ pub fn is_fallback_worthy(error: &str) -> bool {
         || lower.contains("context window")
         || lower.contains("context size")
         || lower.contains("exceed_context_size")
+        // The user's to decide, not an outage.
+        || lower.contains("opencode_approval_required")
+        || lower.contains("opencode_model_unavailable")
     {
         return false;
     }
@@ -812,5 +821,32 @@ mod tests {
         assert_eq!(listing.lines().count(), 2, "{listing}");
         assert!(listing.starts_with("- mcp__wiki__search: Reads one thing\n"));
         assert!(listing.contains("11 tools whose names start with mcp__big_one__: get_0, get_1,"));
+    }
+}
+
+#[cfg(test)]
+mod spending_tests {
+    use super::is_fallback_worthy;
+    use api::opencode::{BlockReason, Blocked, DiscoveryFailure};
+
+    #[test]
+    fn only_an_outage_of_the_lookup_is_worth_a_fallback() {
+        let worthy = |reason| {
+            let blocked = Blocked {
+                model: "opus".to_string(),
+                workspace: "the workspace Lab".to_string(),
+                reason,
+            };
+            is_fallback_worthy(&blocked.to_string())
+        };
+        let unknown = |why| worthy(BlockReason::Unknown(why));
+        assert!(unknown(DiscoveryFailure::Unreachable(
+            "it timed out".into()
+        )));
+        assert!(!unknown(DiscoveryFailure::Refused("HTTP 401".into())));
+        assert!(!unknown(DiscoveryFailure::Malformed("an empty model list")));
+        assert!(!unknown(DiscoveryFailure::AccountChanged));
+        assert!(!worthy(BlockReason::ApprovalRequired));
+        assert!(!worthy(BlockReason::Unavailable));
     }
 }

@@ -496,6 +496,15 @@ pub fn classify_error_kind(message: &str) -> &'static str {
     // Check specific patterns first (more specific before generic)
     if message.starts_with("unknown_slash_command:") {
         "unknown_slash_command"
+    } else if let Some(kind) = [
+        "opencode_approval_required",
+        "opencode_model_unavailable",
+        "opencode_billing_unknown",
+    ]
+    .into_iter()
+    .find(|kind| message.contains(&format!("{kind}: ")))
+    {
+        kind
     } else if message.starts_with("command_not_found:") {
         "command_not_found"
     } else if message.contains("missing Anthropic credentials") {

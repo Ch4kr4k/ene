@@ -45,6 +45,8 @@ pub enum ApiError {
     Auth(String),
     /// The model name does not say which provider it is for.
     UnknownModelRoute(String),
+    /// ene did not send a request `OpenCode` might have charged for.
+    OpenCodeBlocked(Box<crate::opencode::Blocked>),
     InvalidApiKeyEnv(VarError),
     Http(reqwest::Error),
     Io(std::io::Error),
@@ -171,6 +173,7 @@ impl ApiError {
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
             | Self::UnknownModelRoute(_)
+            | Self::OpenCodeBlocked(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Io(_)
             | Self::Json { .. }
@@ -191,6 +194,7 @@ impl ApiError {
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
             | Self::UnknownModelRoute(_)
+            | Self::OpenCodeBlocked(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -226,6 +230,7 @@ impl ApiError {
             Self::InvalidApiKeyEnv(_) | Self::Io(_) | Self::Json { .. } => "runtime_io",
             Self::RequestBodySizeExceeded { .. } => "request_size",
             Self::UnknownModelRoute(_) => "invalid_model",
+            Self::OpenCodeBlocked(blocked) => blocked.kind(),
         }
     }
 
@@ -244,6 +249,7 @@ impl ApiError {
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
             | Self::UnknownModelRoute(_)
+            | Self::OpenCodeBlocked(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -276,6 +282,7 @@ impl ApiError {
             | Self::ExpiredOAuthToken
             | Self::Auth(_)
             | Self::UnknownModelRoute(_)
+            | Self::OpenCodeBlocked(_)
             | Self::InvalidApiKeyEnv(_)
             | Self::Http(_)
             | Self::Io(_)
@@ -349,6 +356,7 @@ impl Display for ApiError {
             }
             Self::Auth(message) => write!(f, "auth error: {message}"),
             Self::UnknownModelRoute(message) => f.write_str(message),
+            Self::OpenCodeBlocked(blocked) => blocked.fmt(f),
             Self::InvalidApiKeyEnv(error) => {
                 write!(f, "failed to read credential environment variable: {error}")
             }

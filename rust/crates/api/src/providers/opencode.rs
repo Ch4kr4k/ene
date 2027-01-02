@@ -12,15 +12,22 @@
 //!
 //! `OpenCode` sells models two ways, each with an API of its own: through the
 //! Go subscription, and from a balance. ene shows them as one provider and
-//! uses the subscription for the models it includes ([`on_go`]).
+//! uses the subscription for the models it includes
+//! (`opencode_billing.rs` decides, and holds what the balance may pay for).
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::opencode_billing::Scope;
 use crate::error::ApiError;
+
+pub use super::opencode_billing::{
+    end_message, funding, needs_approval, workspace_models, Approval, BlockReason, Blocked,
+    DiscoveryFailure, Eligibility, Funding, SpendRequest, WorkspaceModel, BALANCE_SETTING,
+};
 
 /// The variable holding an `OpenCode` API key, which wins over the account.
 pub const API_KEY_ENV: &str = "OPENCODE_API_KEY";
@@ -33,24 +40,24 @@ const CREDENTIALS_ENTRY: &str = "opencode";
 /// Refresh this long before the token expires.
 const REFRESH_MARGIN_SECS: u64 = 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const SIGNED_OUT: &str =
+pub(super) const SIGNED_OUT: &str =
     "the OpenCode sign-in has expired or was revoked; run /login to sign in again";
 
 /// A signed-in account. No `Debug`: it holds tokens.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
-    server: String,
+    pub(super) server: String,
     access_token: String,
     refresh_token: String,
     /// Unix seconds.
     expires_at: u64,
     #[serde(default)]
-    org_id: Option<String>,
+    pub(super) org_id: Option<String>,
     #[serde(default)]
-    org_name: Option<String>,
+    pub(super) org_name: Option<String>,
     #[serde(default)]
-    email: Option<String>,
+    pub(super) email: Option<String>,
 }
 
 impl Session {
@@ -122,14 +129,14 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn http() -> Result<reqwest::Client, reqwest::Error> {
+pub(super) fn http() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .user_agent(USER_AGENT)
         .build()
 }
 
-fn console_server() -> String {
+pub(super) fn console_server() -> String {
     std::env::var(SERVER_ENV)
         .ok()
         .filter(|url| !url.trim().is_empty())
@@ -259,14 +266,14 @@ pub fn saved_session() -> Option<Session> {
 /// Keeps a new sign-in for later sessions.
 pub fn save_session(session: &Session) -> std::io::Result<()> {
     let _lock = lock()?;
-    forget_models();
+    super::opencode_billing::forget();
     store(session)
 }
 
 /// Forgets the signed-in account. Returns whether there was one.
 pub fn sign_out() -> std::io::Result<bool> {
     let _lock = lock()?;
-    forget_models();
+    super::opencode_billing::forget();
     let signed_in = runtime::load_credentials_entry(CREDENTIALS_ENTRY)?.is_some();
     runtime::save_credentials_entry(CREDENTIALS_ENTRY, None)?;
     Ok(signed_in)
@@ -312,12 +319,38 @@ fn same_origin(a: &str, b: &str) -> bool {
 pub(crate) async fn send_with_account(
     request: reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, ApiError> {
+    send_as(request, |_| Ok(())).await
+}
+
+/// The same for a model request, which only goes out as the account and
+/// workspace it was approved for.
+pub(crate) async fn send_approved(
+    request: reqwest::RequestBuilder,
+    scope: &Scope,
+    model: &str,
+) -> Result<reqwest::Response, ApiError> {
+    send_as(request, |session| {
+        if Scope::of_session(session) == *scope {
+            Ok(())
+        } else {
+            Err(scope.account_changed(model))
+        }
+    })
+    .await
+}
+
+async fn send_as(
+    request: reqwest::RequestBuilder,
+    check: impl Fn(&Session) -> Result<(), ApiError>,
+) -> Result<reqwest::Response, ApiError> {
     let again = request.try_clone();
     let session = fresh_session(None).await?;
+    check(&session)?;
     let response = crate::http_client::send(session.authorize(request)).await?;
     match again {
         Some(again) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
             let session = fresh_session(Some(session.access_token)).await?;
+            check(&session)?;
             Ok(crate::http_client::send(session.authorize(again)).await?)
         }
         _ => Ok(response),
@@ -405,38 +438,28 @@ pub(crate) fn identify(
         .header("x-opencode-session", session)
 }
 
-/// The API of the Go subscription (the balance's is the provider's default
-/// base URL).
-pub(crate) const GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-/// Where Claude is served as Anthropic serves it, on the plan and on the
-/// balance.
-pub(crate) const fn anthropic_base_url(go: bool) -> &'static str {
-    if go {
-        "https://opencode.ai/inference/go/anthropic"
-    } else {
-        "https://opencode.ai/inference/anthropic"
+/// The API that serves a request: the Go subscription's or the balance's,
+/// each with a copy of Anthropic's own for Claude.
+pub(crate) fn inference_url(go: bool, anthropic: bool) -> String {
+    let path = match (go, anthropic) {
+        (true, false) => "/inference/go/openai/v1",
+        (true, true) => "/inference/go/anthropic",
+        (false, false) => "/inference/openai/v1",
+        (false, true) => "/inference/anthropic",
+    };
+    format!("{}{path}", inference_origin())
+}
+
+fn inference_origin() -> String {
+    #[cfg(test)]
+    if let Some(origin) = super::opencode_billing::tests::origin() {
+        return origin;
     }
+    "https://opencode.ai".to_string()
 }
 /// The two APIs' names, in the workspace's config and in the catalog.
-const BALANCE: &str = "opencode";
-const GO: &str = "opencode-go";
-
-/// A model the workspace can use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceModel {
-    pub id: String,
-    /// Included in the Go subscription, rather than paid from the balance.
-    pub go: bool,
-}
-
-/// The models last listed, and the key they were listed for (`None`: the
-/// account).
-type Listed = Option<(Option<String>, Vec<WorkspaceModel>)>;
-static LISTED: Mutex<Listed> = Mutex::new(None);
-
-fn forget_models() {
-    *LISTED.lock().unwrap_or_else(PoisonError::into_inner) = None;
-}
+pub(super) const BALANCE: &str = "opencode";
+pub(super) const GO: &str = "opencode-go";
 
 /// The catalog's name for the API that serves `id` (its wire name).
 pub(crate) const fn catalog_id(go: bool) -> &'static str {
@@ -445,131 +468,6 @@ pub(crate) const fn catalog_id(go: bool) -> &'static str {
     } else {
         BALANCE
     }
-}
-
-/// Whether the Go subscription serves `id`. Asks the workspace once per
-/// process and sign-in. When it cannot say, a model the plan is known to
-/// include counts as Go: that never spends the balance unasked.
-pub(crate) async fn on_go(id: &str, api_key: Option<&str>) -> bool {
-    let listed = || {
-        let listed = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
-        let (key, models) = listed.as_ref()?;
-        (key.as_deref() == api_key).then(|| models.iter().any(|model| model.go && model.id == id))
-    };
-    if let Some(go) = listed() {
-        return go;
-    }
-    match workspace_models(api_key).await {
-        Ok(models) => models.iter().any(|model| model.go && model.id == id),
-        Err(_) => super::catalog::lists_model(GO, id).unwrap_or(false),
-    }
-}
-
-/// Whether the Go subscription pays for `model` (`opencode/…`), as far as it
-/// is known without asking: from the models last listed, else the catalog.
-#[must_use]
-pub fn plan_pays(model: &str) -> bool {
-    let Some((prefix, id)) = model.split_once('/') else {
-        return false;
-    };
-    if !matches!(prefix, BALANCE | GO) {
-        return false;
-    }
-    let listed = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
-    match listed.as_ref() {
-        Some((_, models)) => models.iter().any(|model| model.go && model.id == id),
-        None => super::catalog::lists_model(GO, id).unwrap_or(false),
-    }
-}
-
-/// The models the workspace can use for writing text: the subscription's,
-/// then those only the balance pays for. Asks as the owner of `api_key`, or
-/// without one as the signed-in account.
-pub async fn workspace_models(api_key: Option<&str>) -> Result<Vec<WorkspaceModel>, String> {
-    let (server, account) = match api_key {
-        Some(_) => (console_server(), None),
-        None => {
-            let session = saved_session().ok_or(SIGNED_OUT)?;
-            (session.server.clone(), Some(session))
-        }
-    };
-    let request = http()
-        .map_err(|error| error.to_string())?
-        .get(format!("{server}/api/v2/config"));
-    let response = match (api_key, account) {
-        (Some(key), _) => request.bearer_auth(key).send().await.map_err(Into::into),
-        _ => send_with_account(request).await,
-    }
-    .map_err(|error: ApiError| error.to_string())?;
-    let status = response.status();
-    let config: Value = response.json().await.unwrap_or_default();
-    if config.get("_tag").and_then(Value::as_str) == Some("SsoRequired") {
-        return Err(format!(
-            "your workspace requires SSO; sign in at {server} and try again"
-        ));
-    }
-    if !status.is_success() {
-        return Err(format!("HTTP {status}"));
-    }
-    let balance_url = super::hosted::hosted_openai_provider(BALANCE)
-        .ok_or("unknown provider")?
-        .config
-        .default_base_url;
-    let (go, balance) = tokio::join!(
-        super::hosted::list_models(GO_BASE_URL, "", false),
-        super::hosted::list_models(balance_url, "", false),
-    );
-    let known = |provider, id: &str| super::catalog::lists_model(provider, id).unwrap_or(true);
-    let go = text_models(&config, GO, go?, |id| known(GO, id));
-    // OpenCode serves the balance's free models to its own app only.
-    let balance = text_models(&config, BALANCE, balance?, |id| {
-        known(BALANCE, id) && !super::catalog::is_free(BALANCE, id)
-    });
-    let models = merge(go, balance);
-    *LISTED.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some((api_key.map(str::to_string), models.clone()));
-    Ok(models)
-}
-
-fn merge(go: Vec<String>, balance: Vec<String>) -> Vec<WorkspaceModel> {
-    let balance = balance
-        .into_iter()
-        .filter(|id| !go.contains(id))
-        .map(|id| WorkspaceModel { id, go: false })
-        .collect::<Vec<_>>();
-    let mut models = go
-        .into_iter()
-        .map(|id| WorkspaceModel { id, go: true })
-        .collect::<Vec<_>>();
-    models.extend(balance);
-    models
-}
-
-/// The `listed` models as the workspace changed them. Its config only holds
-/// the differences: `{"providers": {"opencode": {"models": {"glm-5.3":
-/// {"disabled": true}, "our-own": {"package": …}}}}}`. A provider it leaves
-/// out is not offered, and neither are listed models `usable` refuses.
-fn text_models(
-    config: &Value,
-    provider: &str,
-    listed: Vec<String>,
-    usable: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let entry = &config["providers"][provider];
-    if !entry.is_object() {
-        return Vec::new();
-    }
-    let changed = entry["models"].as_object();
-    let mut ids = listed;
-    ids.extend(changed.into_iter().flatten().map(|(id, _)| id.clone()));
-    ids.sort();
-    ids.dedup();
-    ids.retain(|id| {
-        let model = &entry["models"][id.as_str()];
-        let offered = model.is_object() || usable(id);
-        offered && model["disabled"] != Value::Bool(true)
-    });
-    ids
 }
 
 #[cfg(test)]
@@ -825,35 +723,5 @@ mod tests {
             let error = fresh_session(None).await.err().expect("revoked");
             assert!(error.to_string().contains("/login"), "{error}");
         });
-    }
-
-    #[test]
-    fn workspace_config_changes_the_listed_models() {
-        let chat = "aisdk:@ai-sdk/openai-compatible";
-        let config = json!({"providers": {
-            "opencode": {"package": chat, "models": {
-                "ours": {},
-                "off": {"disabled": true}
-            }},
-            "opencode-go": {"package": chat, "models": {}}
-        }});
-        let listed = || ["off", "kimi-k3", "bge-m3"].map(str::to_string).to_vec();
-        let offered =
-            |config: &Value, provider| text_models(config, provider, listed(), |id| id != "bge-m3");
-        assert_eq!(offered(&config, "opencode"), ["kimi-k3", "ours"]);
-        // No changes: everything listed is offered.
-        assert_eq!(offered(&config, "opencode-go"), ["kimi-k3", "off"]);
-        assert!(offered(&json!({"providers": {}}), "opencode").is_empty());
-    }
-
-    #[test]
-    fn the_subscription_comes_before_the_balance() {
-        let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let models = merge(ids(&["glm", "kimi"]), ids(&["claude", "kimi"]));
-        let found = models
-            .iter()
-            .map(|model| (model.id.as_str(), model.go))
-            .collect::<Vec<_>>();
-        assert_eq!(found, [("glm", true), ("kimi", true), ("claude", false)]);
     }
 }

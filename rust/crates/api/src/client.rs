@@ -133,7 +133,7 @@ impl ProviderClient {
         let response = match self {
             Self::Anthropic(client) => client.send_message(request).await,
             Self::Xai(client) | Self::OpenAi(client) => {
-                match client.claude_client(&request.model).await {
+                match client.claude_client(&request.model).await? {
                     Some(claude) => claude.send_message(request).await,
                     None => client.send_message(request).await,
                 }
@@ -150,7 +150,7 @@ impl ProviderClient {
         let source = match self {
             Self::Anthropic(client) => client.stream_message(request).await.map(Source::Anthropic),
             Self::Xai(client) | Self::OpenAi(client) => {
-                match client.claude_client(&request.model).await {
+                match client.claude_client(&request.model).await? {
                     Some(claude) => claude.stream_message(request).await.map(Source::Anthropic),
                     None => client
                         .stream_message(request)

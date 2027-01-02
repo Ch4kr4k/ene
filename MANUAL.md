@@ -1048,7 +1048,7 @@ request or change billing.
 | `/dataviz [request]` | Chart and dashboard design guidance |
 | `/run-skill-generator` | Write a project skill that teaches `/run` and `/verify` to start the app |
 | `/context [show\|clear]` | Estimated tokens versus the model's context window, the auto-compaction threshold, and where they go: system prompt, tool definitions (as sent, after deferral), message text, tool calls, tool results, thinking, images |
-| `/usage`, `/cost` | The Usage tab of the settings screen: the provider and model in use, how full the context window is and with what, then the session's token usage, estimated cost and cache hit rate, and graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days in all projects, per day and per model (the one in use first), from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, and a model without a known price says "unknown" |
+| `/usage`, `/cost` | The Usage tab of the settings screen: the provider and model in use, how full the context window is and with what, then the session's token usage, estimated cost and cache hit rate, and graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days in all projects, per day and per model (the one in use first), from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, one ene could not check says "unverified", and a model without a known price says "unknown" |
 | The usage log | `~/.ene/usage.jsonl`: one line per model call (time, model, folder, token counts; nothing of the conversation), also for sub-agents, summaries and calls a compaction or `/clear` removed from the session. Past 20 MB the older half goes. Delete it to start over. Days before the log began are filled in from the saved sessions, where a session counts for the last model it used |
 | `/stats` | The Stats tab of the settings screen. Overview: a calendar of the last year, favorite model, totals, active days and streaks. Models: tokens per day, and per model. Both count the usage log and saved sessions of all projects, cached input included. Speed: a table for the last turn: per model request, the context size and how much of it the server had cached, the wait for the first token, the generating time and output tokens/s, and the time the tools took; then session averages. A low cache share means the prompt is re-read every step; a long first-token wait means slow prompt reading |
 | `/resume [session]`, `/session` | Load, list, fork or delete saved sessions. `/resume` alone lists this folder's sessions (newest first, by their first request, with age and size) to pick from; type to filter |
@@ -2077,6 +2077,7 @@ file works as a template.
 | `localCompactionSummary` | bool (true) | A local main model writes its own compaction summaries |
 | `aliases` | `{name: model}` | Short names for `/model`, `/fallback`, `--model` |
 | `providerFallbacks` | `{primary, fallbacks: [model]}` | Model to switch to on failures; `/fallback` sets it |
+| `opencodeBalance` | `{models: [model or "*"], workspace}` (null = ask) | `opencode/` models outside your Go plan that may be paid from the OpenCode balance without asking; only read from `~/.ene/settings.json` (see `PROVIDERS.md`) |
 | `provider` | `{kind, apiKey, baseUrl, model}` (null) | Provider saved by `/login` |
 | `customProviders` | `{id: {baseUrl, apiKeyEnv, apiKey, label, maxOutputTokens}}` | Extra OpenAI-compatible providers (`id/model`) |
 | `modelServers` | `{provider: {start, stop, health, stopOnExit}}` | Start/stop a model server (llama-gpu for `local/`) |
@@ -2312,6 +2313,8 @@ learn across sessions:
   `modelServers.local.stopOnExit` it stops again when ene exits. A session that
   falls back to a local model uses the launcher's short tool list. With a
   fallback set, a failing provider is retried twice instead of eight times.
+  A fallback that would be paid from your OpenCode balance is skipped unless you
+  approved it (`opencodeBalance`).
   ene says so when it waits 4 seconds or more before a retry. A local server
   that nothing listens on is given up after three tries (a few seconds).
 - **`visionModel`**: a model that reads images, e.g. the local

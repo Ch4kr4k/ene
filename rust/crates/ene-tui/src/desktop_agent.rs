@@ -1134,6 +1134,7 @@ impl LiveCli {
         if let Err(error) = self.recover_inflight() {
             emit(&json!({"ev": "error", "message": error.to_string()}));
         }
+        ene_session::spending::begin_message();
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = ene_session::turns::TurnRecovery::default();
         let mut sent = self.with_context(input);

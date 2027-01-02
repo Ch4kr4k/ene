@@ -901,6 +901,10 @@ fn report_models(choice: &ProviderChoice, result: Result<Vec<String>, String>) -
 
 /// The label of `OpenCode`'s models that its Go subscription includes.
 pub(crate) const OPENCODE_GO: &str = "OpenCode · Go plan";
+/// The label of its models that only the balance pays for.
+const OPENCODE_BALANCE: &str = "OpenCode · balance";
+/// The label of its models that may be in the plan or not.
+const OPENCODE_UNVERIFIED: &str = "OpenCode · plan or balance unverified";
 /// The label of the models that the user's `ChatGPT` plan pays for.
 pub(crate) const CHATGPT_PLAN: &str = "using your ChatGPT plan";
 
@@ -938,14 +942,17 @@ pub fn available_models() -> Vec<(&'static str, Vec<String>)> {
                 if choice.is_opencode() && url == choice.default_url {
                     let key = (!account).then_some(key.as_str());
                     let models = block_on(api::opencode::workspace_models(key)).ok()?;
-                    let (go, balance): (Vec<_>, Vec<_>) =
-                        models.into_iter().partition(|model| model.go);
-                    let names = |models: Vec<api::opencode::WorkspaceModel>| {
-                        models.iter().map(|model| name(&model.id)).collect()
+                    let paid_by = |funding| {
+                        let models = models.iter().filter(|model| model.funding == funding);
+                        models.map(|model| name(&model.id)).collect()
                     };
                     return Some(vec![
-                        (OPENCODE_GO, names(go)),
-                        (choice.label, names(balance)),
+                        (OPENCODE_GO, paid_by(api::opencode::Funding::Go)),
+                        (OPENCODE_BALANCE, paid_by(api::opencode::Funding::Balance)),
+                        (
+                            OPENCODE_UNVERIFIED,
+                            paid_by(api::opencode::Funding::Unverified),
+                        ),
                     ]);
                 }
                 let ids = block_on(api::list_models(&url, &key, choice.kind == "anthropic"));

@@ -181,9 +181,32 @@ the ones your workspace offers. Over SSH, open the printed link on any device.
   [Console](https://opencode.ai/console), then pick **API key** in `/login` or
   export `OPENCODE_API_KEY`. The variable wins over the account.
 - There is one `opencode/` prefix. A model your Go subscription includes uses the
-  subscription (marked **Go plan** in `/model`); any other is paid from your
-  balance. A used-up Go allowance is reported, never moved to the balance.
-  `opencode-go/<model>` still works and means the same.
+  subscription (marked **Go plan** in `/model`); any other can only be paid from
+  your balance (marked **balance**), and ene asks before it does. A used-up Go
+  allowance is reported, never moved to the balance.
+  `opencode-go/<model>` still works and means the same; it does not promise that
+  the plan includes the model.
+- **Paying from the balance needs your approval.** ene asks before the first
+  message: for this message, until ene exits, always for this model, or no.
+  Runs that cannot ask (`-p`, autonomous runs, editors over ACP) stop with
+  `opencode_approval_required` and send nothing. To allow models for good, set in
+  `~/.ene/settings.json` (a project's settings cannot do this):
+
+  ```json
+  "opencodeBalance": { "models": ["claude-opus-5-6"] }
+  ```
+
+  `"*"` allows every model. With `"workspace": "My workspace"` (the name or id
+  that the Console shows) it only counts for that workspace, and not for API
+  keys, which do not name theirs. Delete the entry to be asked again. An approval
+  does not carry over to another model, account or workspace.
+- **When ene cannot tell who would pay**, because the Console does not answer or
+  answers with something unreadable, it sends nothing and stops with
+  `opencode_billing_unknown`, except that a model the public catalog lists in the
+  Go plan is still tried on the plan's own API, which never charges the balance.
+  Try again in a moment, sign in again with `/login` if it stays, or pick
+  another model. When OpenCode is unreachable, your `/fallback` model takes over.
+  `opencode_model_unavailable` means the workspace offers the model neither way.
 - `/model` lists what your workspace can use: paid models appear once the
   workspace has a balance. The balance's free models are left out, since OpenCode
   serves them to its own app only; the ones in the Go plan work.
@@ -196,7 +219,8 @@ the ones your workspace offers. Over SSH, open the printed link on any device.
   paid from the balance.
 - The account's token is only sent to the Console's own host. With
   `OPENCODE_BASE_URL` pointing elsewhere, use a key; that URL is then used for
-  every model.
+  every model as it is: ene neither checks nor asks who pays there, and shows the
+  cost as unverified.
 
 ```bash
 env -u OLLAMA_HOST ~/.local/lib/ene/ene --model opencode/glm-5.3

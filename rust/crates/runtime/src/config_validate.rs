@@ -278,6 +278,10 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
         expected: FieldType::Object,
     },
     FieldSpec {
+        name: "opencodeBalance",
+        expected: FieldType::Object,
+    },
+    FieldSpec {
         name: "auxiliaryModel",
         expected: FieldType::String,
     },

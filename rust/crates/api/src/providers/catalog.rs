@@ -185,7 +185,23 @@ pub fn catalog_providers() -> Vec<CatalogProvider> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The catalog of the tests on this thread, instead of the real one.
+    static TEST_CATALOG: std::cell::RefCell<Option<Arc<Catalog>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn use_in_test(body: Option<&str>) {
+    TEST_CATALOG.set(body.and_then(parse_catalog).map(Arc::new));
+}
+
 fn table() -> Option<Arc<Catalog>> {
+    #[cfg(test)]
+    if let Some(catalog) = TEST_CATALOG.with_borrow(Clone::clone) {
+        return Some(catalog);
+    }
     if std::env::var("ENE_MODELS_CATALOG")
         .is_ok_and(|value| matches!(value.trim(), "0" | "false" | "off" | "no"))
     {

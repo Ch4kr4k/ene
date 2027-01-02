@@ -136,8 +136,9 @@ pub struct AnthropicClient {
 /// How `OpenCode` is told who asks.
 #[derive(Debug, Clone)]
 pub(crate) struct OpenCodeAccess {
-    /// Send the saved account's token instead of the client's own auth.
-    pub account: bool,
+    /// Send the saved account's token instead of the client's own auth, while
+    /// it is for the workspace the request (its model) was approved for.
+    pub account: Option<(super::opencode_billing::Scope, String)>,
     /// The conversation, which it routes and caches by.
     pub session_id: Option<String>,
 }
@@ -577,8 +578,8 @@ impl AnthropicClient {
                 .map_err(ApiError::from);
         };
         let request = super::opencode::identify(request, access.session_id.as_deref());
-        if access.account {
-            return super::opencode::send_with_account(request).await;
+        if let Some((scope, model)) = &access.account {
+            return super::opencode::send_approved(request, scope, model).await;
         }
         crate::http_client::send(request)
             .await

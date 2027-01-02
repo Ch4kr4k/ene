@@ -16,6 +16,7 @@ pub mod hosted;
 pub mod local_window;
 pub mod openai_compat;
 pub mod opencode;
+mod opencode_billing;
 pub mod responses;
 pub mod think_scrubber;
 

@@ -1024,6 +1024,10 @@ fn classify_error_kind_returns_correct_discriminants() {
         "missing_credentials"
     );
     assert_eq!(
+        classify_error_kind("opencode_approval_required: opencode/x is not in the Go plan"),
+        "opencode_approval_required"
+    );
+    assert_eq!(
         classify_error_kind("no worker state file found at /tmp/..."),
         "missing_worker_state"
     );

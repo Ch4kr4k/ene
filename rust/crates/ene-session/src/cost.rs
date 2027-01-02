@@ -14,6 +14,9 @@ pub enum Price {
     /// Included in a subscription (its name); what it would cost otherwise.
     Plan(&'static str, Option<ModelPricing>),
     Tokens(ModelPricing),
+    /// An `OpenCode` model, not known to be in the plan or paid from the
+    /// balance; its list price.
+    Unverified(Option<ModelPricing>),
     Unknown,
 }
 
@@ -23,8 +26,10 @@ impl Price {
             return Self::Local;
         }
         let price = api::model_price(model);
-        if api::opencode::plan_pays(model) {
-            return Self::Plan(OPENCODE_GO, price);
+        match api::opencode::funding(model) {
+            Some(api::opencode::Funding::Go) => return Self::Plan(OPENCODE_GO, price),
+            Some(api::opencode::Funding::Balance) | None => {}
+            Some(_) => return Self::Unverified(price),
         }
         if api::chatgpt::is_model(model) {
             return Self::Plan(CHATGPT, price);
@@ -39,7 +44,7 @@ impl Price {
         match self {
             Self::Local | Self::Plan(..) => Some(0.0),
             Self::Tokens(price) => Some(total(usage, price)),
-            Self::Unknown => None,
+            Self::Unverified(_) | Self::Unknown => None,
         }
     }
 
@@ -48,7 +53,9 @@ impl Price {
     pub fn list_dollars(self, usage: TokenUsage) -> Option<f64> {
         match self {
             Self::Local => Some(0.0),
-            Self::Plan(_, price) => price.map(|price| total(usage, price)),
+            Self::Plan(_, price) | Self::Unverified(price) => {
+                price.map(|price| total(usage, price))
+            }
             Self::Tokens(price) => Some(total(usage, price)),
             Self::Unknown => None,
         }
@@ -63,6 +70,11 @@ impl Price {
             ),
             Self::Plan(plan, _) => format!("included in your {plan} plan"),
             Self::Tokens(price) => format_usd(total(usage, price)),
+            Self::Unverified(Some(price)) if total(usage, price) > 0.0 => format!(
+                "unverified: plan or balance not known ({} at the list price)",
+                format_usd(total(usage, price))
+            ),
+            Self::Unverified(_) => "unverified: plan or balance not known".to_string(),
             Self::Unknown => "unknown (no price known for this model)".to_string(),
         }
     }
@@ -72,6 +84,7 @@ impl Price {
             Self::Local => "local",
             Self::Plan(..) => "plan",
             Self::Tokens(_) => "list-price",
+            Self::Unverified(_) => "unverified",
             Self::Unknown => "unknown",
         }
     }
@@ -155,5 +168,16 @@ mod tests {
             json!({"estimated_cost_usd": null, "estimated_cost_usd_num": null, "pricing": "unknown"})
         );
         assert_eq!(describe(None, TokenUsage::default()), "$0.0000");
+    }
+
+    #[test]
+    fn an_unverified_model_is_neither_free_nor_charged() {
+        let price = Price::Unverified(Some(PRICE));
+        assert_eq!(price.dollars(USAGE), None);
+        assert_eq!(
+            price.list_dollars(USAGE),
+            Price::Tokens(PRICE).dollars(USAGE)
+        );
+        assert!(price.describe(USAGE).starts_with("unverified"));
     }
 }

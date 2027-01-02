@@ -434,9 +434,16 @@ are set.
 Both backends stream SSE into a common `StreamEvent` type.
 
 `OpenAiCompatClient::route` decides per request where an `opencode/` model
-goes: to the Go subscription's API when the workspace's plan includes the model
-(`opencode::on_go`, asked once per process and sign-in), else to the one paid
-from the balance. Models the catalog lists with OpenAI's Responses API go there;
+goes: `opencode_billing::approve` returns the Go subscription's API, or the one
+paid from the balance, or refuses (`ApiError::OpenCodeBlocked`). Whether the plan
+has the model (`Eligibility`) and whether ene may spend are separate: a failed,
+partial or unreadable lookup is `Unknown`, never "so the balance". The lookup is
+kept for 15 minutes per server, credential and workspace, asked once by
+concurrent requests, and dropped at sign-in and sign-out; approvals have the
+same scope and are for one model. They come from `ene-session/src/spending.rs`,
+which asks before a turn, or from `opencodeBalance` in the user's settings. An
+account request checks again, as its token is added, that the workspace is still
+the approved one. `/model` and the cost labels read the same lookup. Models the catalog lists with OpenAI's Responses API go there;
 `api/src/providers/responses.rs` translates the chat-completions body and the
 reply's events, so request building and stream reading stay shared. Claude models
 go through `AnthropicClient` instead (`OpenAiCompatClient::claude_client`), at
