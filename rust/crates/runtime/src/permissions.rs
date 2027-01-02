@@ -220,6 +220,41 @@ impl PermissionPolicy {
         self.active_mode = mode;
     }
 
+    /// Whether a rule denies `tool_name` whatever its input and whatever the
+    /// mode, so that the model need not be told of it.
+    #[must_use]
+    pub fn always_denies(&self, tool_name: &str) -> bool {
+        self.denied_tools
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(tool_name))
+            || [&self.deny_rules, &self.hard_deny_rules]
+                .into_iter()
+                .flatten()
+                .any(|rule| {
+                    rule.tool_name.eq_ignore_ascii_case(tool_name)
+                        && rule.matcher == PermissionRuleMatcher::Any
+                })
+    }
+
+    /// Whether every call of `tool_name` is refused without asking: by a
+    /// rule, or because it writes, the mode is read-only and no rule allows
+    /// it or asks about it.
+    #[must_use]
+    pub fn refuses_every_call(&self, tool_name: &str) -> bool {
+        let named = |rules: &[PermissionRule]| {
+            rules
+                .iter()
+                .any(|rule| rule.tool_name.eq_ignore_ascii_case(tool_name))
+        };
+        self.always_denies(tool_name)
+            || (self.active_mode == PermissionMode::ReadOnly
+                && self.required_mode_for(tool_name) > PermissionMode::ReadOnly
+                && !(tool_name == "bash" && self.risky_bash_only)
+                && !named(&self.allow_rules)
+                && !named(&self.ask_rules)
+                && !named(&self.soft_deny_rules))
+    }
+
     #[must_use]
     pub fn required_mode_for(&self, tool_name: &str) -> PermissionMode {
         self.tool_requirements
@@ -2439,5 +2474,34 @@ mod tests {
         assert_eq!(run("read_file"), PermissionOutcome::Allow);
         assert_eq!(run("write_file"), PermissionOutcome::Allow);
         assert_eq!(prompter.seen.len(), 1);
+    }
+
+    #[test]
+    fn a_tool_no_call_of_which_can_run_is_known_beforehand() {
+        let rules = RuntimePermissionRuleConfig::new(
+            vec!["Notes".to_string()],
+            vec!["Pty".to_string(), "Bash(rm *)".to_string()],
+            vec!["Asked".to_string()],
+            Vec::new(),
+        );
+        let policy = |mode| {
+            ["Pty", "bash", "Notes", "Asked", "Writer"]
+                .into_iter()
+                .fold(
+                    PermissionPolicy::new(mode).with_permission_rules(&rules),
+                    |policy, tool| {
+                        policy.with_tool_requirement(tool, PermissionMode::WorkspaceWrite)
+                    },
+                )
+                .with_tool_requirement("Reader", PermissionMode::ReadOnly)
+        };
+        let write = policy(PermissionMode::WorkspaceWrite);
+        assert!(write.always_denies("Pty") && write.refuses_every_call("Pty"));
+        assert!(!write.always_denies("bash") && !write.refuses_every_call("Writer"));
+        let read = policy(PermissionMode::ReadOnly);
+        assert!(read.refuses_every_call("Writer") && !read.always_denies("Writer"));
+        for tool in ["Notes", "Asked", "Reader"] {
+            assert!(!read.refuses_every_call(tool), "{tool}");
+        }
     }
 }

@@ -300,6 +300,8 @@ def run_once(args, fixture):
         "exit": exits,
         "requests": {name: len(requests) for name, requests in providers.requests.items() if name != "side"},
         "side_requests": len(providers.side),
+        # The same order each time, or the prompt cache is lost.
+        "tools": [[tool["function"]["name"] for tool in request.get("tools") or []] for request in everything],
         "calls": [name for _, name, _, _ in results],
         "failed_calls": sum(is_error(output) for *_, output in results),
         "repeated_calls": repeated,
@@ -361,9 +363,10 @@ def check(fixture, run):
                 if int(index) >= len(bodies) or -int(index) > len(bodies):
                     wrong.append(f"{provider} got no request {index}")
                     continue
+                # Text as the model reads it, and the tools' definitions as sent.
                 body = json.dumps(bodies[int(index)], ensure_ascii=False)
                 for text in texts:
-                    if (json.dumps(text, ensure_ascii=False)[1:-1] in body) != present:
+                    if (json.dumps(text, ensure_ascii=False)[1:-1] in body or text in json.dumps(bodies[int(index)].get("tools"))) != present:
                         wrong.append(f"request {index} to {provider} {'lacks' if present else 'has'} {text!r}")
     return wrong
 
@@ -383,6 +386,8 @@ def run_fixture(args, path):
     row = {"fixture": path.stem, "passed": not wrong, "wrong": wrong, **normalized(runs[0]),
            "seconds": [run["_seconds"] for run in runs], "first_action_seconds": [run["_first_action"] for run in runs]}
     row.pop("files")
+    row.pop("tools")
+    row["tool_definition_chars"] = [len(json.dumps(request.get("tools"))) for requests in runs[0]["_bodies"].values() for request in requests][:1]
     return row, runs[0]["_stderr"]
 
 

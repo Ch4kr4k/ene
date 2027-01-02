@@ -16,6 +16,8 @@ pub struct CliToolExecutor {
     pub last_call: Mutex<Option<(String, String, String, usize)>>,
     /// The model the results go to; sizes `read_file` pages to its window.
     pub model: Option<String>,
+    /// Tools it refuses are not found by `ToolSearch`.
+    pub policy: Option<runtime::PermissionPolicy>,
 }
 
 impl CliToolExecutor {
@@ -32,7 +34,13 @@ impl CliToolExecutor {
             mcp_state,
             last_call: Mutex::new(None),
             model: None,
+            policy: None,
         }
+    }
+
+    pub fn with_policy(mut self, policy: runtime::PermissionPolicy) -> Self {
+        self.policy = Some(policy);
+        self
     }
 
     pub fn with_model(mut self, model: &str) -> Self {
@@ -152,10 +160,18 @@ impl CliToolExecutor {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (state.pending_servers(), state.degraded_report())
             });
+        let usable = self.policy.as_ref().map(|policy| {
+            self.tool_registry
+                .definitions(self.allowed_tools.as_ref())
+                .iter()
+                .filter(|tool| !policy.refuses_every_call(&tool.name))
+                .map(|tool| canonical_allowed_tool_name(&tool.name))
+                .collect::<AllowedToolSet>()
+        });
         let found = self.tool_registry.search(
             &input.query,
             input.max_results.unwrap_or(5),
-            self.allowed_tools.as_ref(),
+            usable.as_ref().or(self.allowed_tools.as_ref()),
             pending_mcp_servers,
             mcp_degraded,
         );

@@ -72,14 +72,14 @@ pub fn config_alias_for_current_dir(alias: &str) -> Option<String> {
     config.aliases().get(alias).cloned()
 }
 
-pub fn config_denied_tools_for_current_dir() -> Vec<String> {
-    let Ok(cwd) = env::current_dir() else {
-        return Vec::new();
-    };
-    ConfigLoader::default_for(&cwd)
+fn denials_for_current_dir() -> Option<PermissionPolicy> {
+    let config = ConfigLoader::default_for(env::current_dir().ok()?)
         .load()
-        .map(|config| config.permission_rules().denied_tools().to_vec())
-        .unwrap_or_default()
+        .ok()?;
+    Some(
+        PermissionPolicy::new(PermissionMode::DangerFullAccess)
+            .with_permission_rules(config.permission_rules()),
+    )
 }
 
 pub fn filter_tool_specs(
@@ -87,15 +87,12 @@ pub fn filter_tool_specs(
     allowed_tools: Option<&AllowedToolSet>,
 ) -> Vec<ToolDefinition> {
     let mut definitions = tool_registry.definitions(allowed_tools);
-    // Tools turned off with `permissions.deniedTools` are refused anyway;
-    // hiding them keeps the model from trying.
-    let denied = config_denied_tools_for_current_dir();
-    if !denied.is_empty() {
-        definitions.retain(|tool| {
-            !denied
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&tool.name))
-        });
+    // Tools turned off with `permissions.deniedTools` or a deny rule for
+    // the whole tool are refused anyway; hiding them keeps the model from
+    // trying. Those only the mode refuses stay: taking them out at each
+    // change of the mode would cost the prompt cache.
+    if let Some(policy) = denials_for_current_dir() {
+        definitions.retain(|tool| !policy.always_denies(&tool.name));
     }
     definitions
 }

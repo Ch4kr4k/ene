@@ -1808,6 +1808,10 @@ server with more than ten tools is one line with their names. This
 keeps each request about 15k tokens smaller and the model's choice of tools
 short. `ENE_DEFER_TOOLS=0` sends every description.
 
+A tool that `permissions.deniedTools` or a deny rule without a pattern
+(`"deny": ["Pty"]`) turns off is not sent or named at all. In read-only
+mode `ToolSearch` does not offer tools that write.
+
 Every session's system prompt has a short "What you can do" section (the
 same in the terminal and the desktop app): how to show pictures, which tool
 fetches what, `/undo`. It is built into ene so it always matches its tools;

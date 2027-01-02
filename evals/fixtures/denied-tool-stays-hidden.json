@@ -1,0 +1,61 @@
+{
+  "prompt": "Rename it.",
+  "model": "one/m",
+  "settings": {
+    "permissions": {
+      "deny": [
+        "RenameSymbol"
+      ]
+    }
+  },
+  "files": {
+    "a.py": "go = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "ToolSearch",
+            "input": {
+              "query": "select:RenameSymbol"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "RenameSymbol",
+            "input": {
+              "filePath": "a.py",
+              "symbol": "go",
+              "newName": "run"
+            }
+          }
+        ]
+      },
+      {
+        "text": "I may not."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3
+    },
+    "files": {
+      "a.py": "go = 1\n"
+    },
+    "lacks": {
+      "one": {
+        "0": [
+          "RenameSymbol"
+        ],
+        "1": [
+          "\"name\": \"RenameSymbol\""
+        ]
+      }
+    }
+  }
+}

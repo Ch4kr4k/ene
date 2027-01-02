@@ -11,7 +11,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | V01 | Done: `runtime/src/checks.rs` |
 | L01 | Done, in `turn_guards.rs` and `ene-engine/src/guards.rs` |
 | S01 | Done: `tools/src/{lsp_tool,code_search,rename_symbol}.rs` |
-| T01 | Largely present: `api/src/deferred_tools.rs`, `tools/src/tool_search.rs`. To verify |
+| T01 | Done: was present but for denied tools; `PermissionPolicy::refuses_every_call` |
 | M01 | Largely present: `runtime/src/memory*.rs`, `learning*.rs`, session search. To verify |
 | O01 | Partial before: `/usage`, `/context`, `step_stats.rs`, `usage_log.rs`, `telemetry` |
 | W01 | Partial before: `agent_limiter.rs`, worktrees, `branch_lock.rs`, `tools/src/agent.rs` |
@@ -204,5 +204,29 @@ folder is refused. Both skip where the server is missing, so CI does not run the
 
 **Measurement** (characters / 4). One function against its whole file: 554 to 20706,
 1448 to 17907, 546 to 14504 tokens.
+
+**Release.** No setting. Rollback: revert.
+
+## T01 · Tools on demand
+
+**Present before.** About twenty everyday tools in full, the others by name in
+`ToolSearch` until loaded; with Claude, loading keeps the prompt cache; a fallback
+model gets the tools the conversation has used; `ENE_DEFER_TOOLS=0` sends everything;
+only `--allowedTools` are found.
+
+**Missing, now built.** A tool that a deny rule turns off was named, found and "loaded",
+then refused. It is not sent or named any more. In read-only mode `ToolSearch` does not
+load tools that write.
+
+**Decision.** The list sent does not change with the mode: that would cost the prompt
+cache, and Claude's signed thinking, at each change into and out of plan mode.
+
+**Verification.** Fixtures `tool-loaded-late`, `denied-tool-stays-hidden`,
+`read-only-hides-writers`; every fixture now also compares the order of the tools
+between its two runs. Before the change, the denied tool's fixture failed.
+2372 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 23 of 23 fixtures.
+
+**Measurement** (characters / 4). Tool definitions of a request: 6770 tokens, against
+18530 with every tool in full.
 
 **Release.** No setting. Rollback: revert.

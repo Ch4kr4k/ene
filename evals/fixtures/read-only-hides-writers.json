@@ -1,0 +1,60 @@
+{
+  "prompt": "Rename it.",
+  "model": "one/m",
+  "permission_mode": "read-only",
+  "files": {
+    "a.py": "go = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "ToolSearch",
+            "input": {
+              "query": "select:RenameSymbol"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "RenameSymbol",
+            "input": {
+              "filePath": "a.py",
+              "symbol": "go",
+              "newName": "run"
+            }
+          }
+        ]
+      },
+      {
+        "text": "I may not."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3
+    },
+    "files": {
+      "a.py": "go = 1\n"
+    },
+    "errors": 1,
+    "has": {
+      "one": {
+        "1": [
+          "not enabled in this session"
+        ]
+      }
+    },
+    "lacks": {
+      "one": {
+        "1": [
+          "\"loaded\": ["
+        ]
+      }
+    }
+  }
+}

@@ -121,7 +121,8 @@ impl Chat {
                 registry.clone(),
                 self.runtime.mcp_state.clone(),
             )
-            .with_model(&self.model),
+            .with_model(&self.model)
+            .with_policy(policy.clone()),
         );
         let tool_list = engine_tool_list(&registry, &self.model, self.allowed_tools.clone());
         let mcp_configured = self.runtime.mcp_state.is_some();

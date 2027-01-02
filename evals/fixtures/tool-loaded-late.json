@@ -1,0 +1,61 @@
+{
+  "prompt": "Outline a.py.",
+  "model": "one/m",
+  "files": {
+    "a.py": "def go():\n    return 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "ToolSearch",
+            "input": {
+              "query": "select:LSP"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "LSP",
+            "input": {
+              "operation": "documentSymbol",
+              "filePath": "a.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "One function."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3
+    },
+    "calls": [
+      "ToolSearch",
+      "LSP"
+    ],
+    "lacks": {
+      "one": {
+        "0": [
+          "\"name\": \"LSP\""
+        ]
+      }
+    },
+    "has": {
+      "one": {
+        "1": [
+          "\"name\": \"LSP\""
+        ],
+        "2": [
+          "go"
+        ]
+      }
+    }
+  }
+}
