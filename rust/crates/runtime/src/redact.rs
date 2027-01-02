@@ -8,6 +8,7 @@
 //! command ene actually runs is untouched; only what is displayed and stored
 //! passes through here.
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -30,6 +31,53 @@ pub fn redact_secrets(text: &str) -> String {
     });
     let out = flag_re().replace_all(&out, |caps: &regex::Captures| format!("{}{MASK}", &caps[1]));
     out.into_owned()
+}
+
+/// Returns `text` with credentials masked, for what is kept: memories and
+/// event logs. They are known by their shape (keys of the usual services,
+/// private keys, a password in an address), or by a name before a value that
+/// has letters and digits (`password: hunter22`).
+#[must_use]
+pub fn mask_credentials(text: &str) -> Cow<'_, str> {
+    static SHAPES: OnceLock<Regex> = OnceLock::new();
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    let shapes = SHAPES.get_or_init(|| {
+        Regex::new(concat!(
+            r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}",
+            r"|AKIA[0-9A-Z]{16}|xox[abeprs]-[\w-]{10,}|AIza[\w-]{35}|hf_[A-Za-z0-9]{30,}",
+            r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+)",
+            r"|-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+        ))
+        .expect("credential shapes regex")
+    });
+    let named = NAMED.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)((?:password|passwd|passphrase|secret|token|api[ _-]?key)[`*'\x22]*\s*(?:=|:|\bis\b)\s*[`*'\x22]*",
+            r"|\bbearer\s+|://[^\s/:@]+:)([^\s`'\x22,;@/$<(]{6,})",
+        ))
+        .expect("named credentials regex")
+    });
+    let masked = shapes.replace_all(text, MASK);
+    let replaced = named.replace_all(&masked, |caps: &regex::Captures| {
+        let (before, value) = (&caps[1], &caps[2]);
+        let has = |kind: fn(&char) -> bool| value.chars().any(|c| kind(&c));
+        // The name of a variable is no secret.
+        let variable = value.contains('_')
+            && value
+                .chars()
+                .all(|c| c == '_' || c.is_ascii_uppercase() || c.is_ascii_digit());
+        let secret = has(char::is_ascii_digit) && has(char::is_ascii_alphabetic) && !variable;
+        if secret || (before.starts_with("://") && !value.contains('•')) {
+            format!("{before}{MASK}")
+        } else {
+            caps[0].to_string()
+        }
+    });
+    if replaced == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(replaced.into_owned())
+    }
 }
 
 /// `NAME=value` where `NAME` ends in a secret-ish word. Group 1 is the name,
@@ -59,7 +107,47 @@ fn flag_re() -> &'static Regex {
 
 #[cfg(test)]
 mod tests {
-    use super::{redact_secrets, MASK};
+    use super::{mask_credentials, redact_secrets, MASK};
+
+    #[test]
+    fn credentials_are_masked_and_talk_about_them_is_not() {
+        for secret in [
+            "sk-proj-abcdefghijklmnop1234567890",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "AKIAIOSFODNN7EXAMPLE",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----",
+        ] {
+            assert_eq!(
+                mask_credentials(&format!("use {secret} there")),
+                format!("use {MASK} there")
+            );
+        }
+        for (text, masked) in [
+            ("password: hunter22", format!("password: {MASK}")),
+            (
+                "The API key is `abc123def`.",
+                format!("The API key is `{MASK}`."),
+            ),
+            (
+                "Authorization: Bearer abc123def",
+                format!("Authorization: Bearer {MASK}"),
+            ),
+            (
+                "postgres://me:topsecret@db/x",
+                format!("postgres://me:{MASK}@db/x"),
+            ),
+        ] {
+            assert_eq!(mask_credentials(text), masked);
+            assert_eq!(mask_credentials(&masked), masked);
+        }
+        for text in [
+            "The token is in ~/.netrc; password: ask the user",
+            "api_key: OPENAI_API_KEY_2, ENE_SSH_PASSWORD=@cred:lily1",
+            "max_token: 65536, http://localhost:8080/x",
+        ] {
+            assert_eq!(mask_credentials(text), text);
+        }
+    }
 
     #[test]
     fn masks_plaintext_password_assignment() {

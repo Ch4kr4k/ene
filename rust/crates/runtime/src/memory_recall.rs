@@ -233,7 +233,8 @@ fn candidates(dirs: &[PathBuf]) -> Vec<Candidate> {
             let mut all = words(body);
             all.extend(title.iter().cloned());
             Some(Candidate {
-                text: cut(body, MAX_MEMORY_BYTES),
+                // One saved before credentials were masked may hold some.
+                text: cut(&crate::redact::mask_credentials(body), MAX_MEMORY_BYTES),
                 written: frontmatter_field(&text, "updated")
                     .or_else(|| changed_on(&memory.path))
                     .map(|day| {

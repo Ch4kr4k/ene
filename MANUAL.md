@@ -880,7 +880,8 @@ remain read-only; the new editing operations require a live session.
 | `/memory [list\|on\|off]` | Inspect memories or persist the project's automatic-memory preference. `ENE_AUTO_MEMORY=0` still takes precedence |
 | `/memory edit [project\|user\|auto]` | Edit the project's `CLAUDE.md`, the user's Ene `CLAUDE.md`, or the automatic-memory index, then reload instructions |
 | `/memory share <name>` | Move a project memory to the shared folder, loaded in every project |
-| `/memory review [all]`, `/memory approve <name>`, `/memory forget <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
+| `/memory review [all]`, `/memory approve <name>` | Memories saved while untrusted content was in the conversation wait here until approved (see [Auto memory](#auto-memory)) |
+| `/memory forget <name>` | Delete a memory of this project, a shared one, or one that waits for review, so that `/learn undo` does not bring it back either |
 | `/sandbox [status\|on\|off\|toggle]` | Bare `/sandbox` (or `status`) only reports; `on`, `off` or `toggle` change the project's sandbox request. The status report distinguishes requested protection from protection supported and active on this machine |
 | `/mcp login <server>`, `/mcp logout <server>` | Sign in to an MCP server in the browser (OAuth), or delete that sign-in. Also `ene mcp login <server>` |
 | `/mcp enable\|disable\|reconnect [server\|all]` | Update persistent server enablement or reconnect. Refresh rebuilds all runtime connections and tool discovery |
@@ -1916,8 +1917,16 @@ older one, the old memory is marked `superseded-by:`, leaves the index and is no
 longer brought up; its file stays as a record, and `/learn undo` restores it. Off
 with `"memoryRecall": false` or `ENE_MEMORY_RECALL=0`.
 
-`/memory` lists the saved memories and the folder; edit or delete the files to
-change them. Turn it off with `"autoMemoryEnabled": false` in settings or
+`/memory` lists the saved memories and the folder; edit the files to change
+them, `/memory forget <name>` deletes one. What was said stays in the saved
+conversations. Credentials (keys of the usual services, private keys,
+`password: …`) are masked when a memory is saved, and not learned.
+
+Two projects whose paths give the same folder name (`my-app` and `my_app`)
+have separate memories: the file `project` in the folder says whose it is, and
+the other project's folder ends in a hash. If both used one folder before, it
+goes to the one ene is started in first.
+ Turn it off with `"autoMemoryEnabled": false` in settings or
 `ENE_AUTO_MEMORY=0`.
 
 **Memories from untrusted content wait for you.** A web page, a search

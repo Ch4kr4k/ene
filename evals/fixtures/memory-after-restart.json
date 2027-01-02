@@ -1,0 +1,53 @@
+{
+  "prompts": [
+    "Remember how to reach the blue server.",
+    {
+      "prompt": "How do I reach the blue server?"
+    }
+  ],
+  "model": "one/m",
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "write_file",
+            "input": {
+              "path": "~/.ene/memory/blue-server.md",
+              "content": "---\nname: blue-server\ndescription: How to reach the blue server\nmetadata:\n  type: reference\n---\n\nThe blue server is at 10.0.0.7, token ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Saved."
+      },
+      {
+        "text": "At 10.0.0.7."
+      }
+    ]
+  },
+  "expect": {
+    "exit": [
+      0,
+      0
+    ],
+    "requests": {
+      "one": 3
+    },
+    "has": {
+      "one": {
+        "1": [
+          "Credentials in this memory were masked"
+        ],
+        "2": [
+          "### Memory: blue-server",
+          "10.0.0.7, token ••••••"
+        ]
+      }
+    }
+  },
+  "env": {
+    "ENE_AUTO_MEMORY": "1"
+  }
+}

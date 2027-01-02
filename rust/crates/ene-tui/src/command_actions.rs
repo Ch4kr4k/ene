@@ -262,24 +262,36 @@ fn held_memories(dirs: &[std::path::PathBuf]) -> Vec<runtime::QuarantinedMemory>
         .collect()
 }
 
-/// The folder where memory `name` waits for review: this project's or the
-/// shared one, else the only other project that has it.
-fn held_memory_dir(name: &str) -> Result<std::path::PathBuf> {
+/// The folder of the memory `name`: one held for review in any project, or,
+/// with `any`, every memory of this project and the shared ones.
+fn held_memory_dir(name: &str, any: bool) -> Result<std::path::PathBuf> {
     let name = name.trim().trim_end_matches(".md");
-    let has = |dir: &std::path::PathBuf| {
+    let held = |dir: &std::path::PathBuf| {
         runtime::quarantined_memories(dir)
             .iter()
             .any(|memory| memory.title == name)
     };
-    if let Some(dir) = memory_dirs_here()?.into_iter().find(has) {
-        return Ok(dir);
+    let here = memory_dirs_here()?;
+    let named = |dir: &&std::path::PathBuf| {
+        any && runtime::memory_provenance::memory_named(dir, name).is_some()
+    };
+    if let Some(dir) = here
+        .iter()
+        .find(|dir| held(dir))
+        .or_else(|| here.iter().find(named))
+    {
+        return Ok(dir.clone());
     }
-    let mut elsewhere: Vec<_> = runtime::all_memory_dirs().into_iter().filter(has).collect();
+    let mut elsewhere: Vec<_> = runtime::all_memory_dirs()
+        .into_iter()
+        .filter(held)
+        .collect();
     match elsewhere.len() {
+        0 if any => Err(format!("there is no memory `{name}`").into()),
         0 => Err(format!("no memory `{name}` is waiting for review").into()),
         1 => Ok(elsewhere.remove(0)),
         _ => Err(format!(
-            "several projects have a memory `{name}` waiting: run this in the one you mean ({})",
+            "several projects have a memory `{name}`: run this in the one you mean ({})",
             elsewhere
                 .iter()
                 .map(|dir| dir.display().to_string())
@@ -613,7 +625,7 @@ API accounts manage limits with their API provider; this command does not change
             }
             other if other.starts_with("approve ") || other.starts_with("forget ") => {
                 let (action, name) = other.split_once(' ').unwrap_or((other, ""));
-                let dir = held_memory_dir(name)?;
+                let dir = held_memory_dir(name, action == "forget")?;
                 let path = if action == "approve" {
                     runtime::memory_provenance::approve(&dir, name)
                 } else {

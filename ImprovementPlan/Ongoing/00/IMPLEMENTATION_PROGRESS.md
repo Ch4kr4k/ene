@@ -12,7 +12,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | L01 | Done, in `turn_guards.rs` and `ene-engine/src/guards.rs` |
 | S01 | Done: `tools/src/{lsp_tool,code_search,rename_symbol}.rs` |
 | T01 | Done: was present but for denied tools; `PermissionPolicy::refuses_every_call` |
-| M01 | Largely present: `runtime/src/memory*.rs`, `learning*.rs`, session search. To verify |
+| M01 | Done: was largely present; `runtime/src/{memory,memory_provenance,redact}.rs` |
 | O01 | Partial before: `/usage`, `/context`, `step_stats.rs`, `usage_log.rs`, `telemetry` |
 | W01 | Partial before: `agent_limiter.rs`, worktrees, `branch_lock.rs`, `tools/src/agent.rs` |
 | H01 | Missing |
@@ -230,3 +230,36 @@ between its two runs. Before the change, the denied tool's fixture failed.
 18530 with every tool in full.
 
 **Release.** No setting. Rollback: revert.
+
+## M01 · Memory
+
+**Present before.** Memories as files per project and shared, with date, source, state
+of the code they are about (a changed file marks them stale), what replaced them and
+how often they helped; brought up by the words of the prompt, as background and not
+as instructions; those written after untrusted content wait for the user; learned
+texts are checked for injected instructions; `/memory`, `/learn`, switches to turn
+each off; `SessionSearch`, for one folder or all.
+
+**Missing, now built.**
+- Projects whose paths differ only in a special character (`my-app`, `my_app`) shared
+  one folder. Each now has its own.
+- Credentials are masked in memories when they are saved and when they are brought up,
+  and refused in learned skills and memories.
+- `/memory forget` deletes any memory, not only held ones, with the copies that
+  `/learn undo` would bring back.
+
+**Found on the way.** A memory written by a `~/…` path after untrusted content was not
+held for review, because the path was not expanded. Fixed.
+
+**Decisions.** No SQLite index: recall reads the few files themselves, so a deleted
+memory is gone at once and there is no index to clear. Learning stays on by default as
+before (the plan has it opt-in): `"learningLoop": false` turns it off. Masking goes by
+shape, so a password written out in a sentence is not recognized. Forgetting a memory
+leaves the saved conversation it came from.
+
+**Verification.** Fixtures `memory-after-restart` and `memory-from-a-page-is-held`;
+unit tests for folders, masking, learning and forgetting. 2376 Rust tests passed,
+0 failed, 3 ignored; 133 Python tests; 25 of 25 fixtures.
+
+**Release.** A folder used by two projects goes to the one ene is started in first;
+the other starts empty. Rollback: revert; an older ene ignores the `project` file.

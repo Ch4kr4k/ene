@@ -1228,13 +1228,7 @@ fn apply_skill_change(
     if body_of(&text).len() > MAX_SKILL_BODY {
         return Err(format!("its text is over {MAX_SKILL_BODY} characters"));
     }
-    let found = crate::threats::scan(&text, crate::threats::Scope::Strict);
-    if !found.is_empty() {
-        return Err(format!(
-            "it matched security patterns ({})",
-            found.join(", ")
-        ));
-    }
+    unsafe_to_save(&text)?;
     if existing.as_deref() == Some(text.as_str()) {
         return Err("no change".to_string());
     }
@@ -1361,13 +1355,7 @@ fn apply_memory_change(
         today(),
         if change.untested { "  untested: true\n" } else { "" }
     );
-    let found = crate::threats::scan(&text, crate::threats::Scope::Strict);
-    if !found.is_empty() {
-        return Err(format!(
-            "it matched security patterns ({})",
-            found.join(", ")
-        ));
-    }
+    unsafe_to_save(&text)?;
     if existing.as_deref() == Some(text.as_str()) {
         return Err("no change".to_string());
     }
@@ -1583,6 +1571,46 @@ pub fn recent_changes(limit: usize) -> Vec<JournalEntry> {
     entries.reverse();
     entries.truncate(limit);
     entries
+}
+
+/// Drops what the journal and the verdicts hold of the memory at `path`, so
+/// that no undo brings it back.
+pub(crate) fn forget_memory(path: &Path) -> Result<(), String> {
+    forget_memory_in(&learning_dir(), path)
+}
+
+fn forget_memory_in(state: &Path, path: &Path) -> Result<(), String> {
+    let entries = read_journal(state);
+    if entries.iter().any(|entry| entry.path == path) {
+        let text = entries
+            .iter()
+            .filter(|entry| entry.path != path)
+            .filter_map(|entry| serde_json::to_string(entry).ok())
+            .map(|line| line + "\n")
+            .collect::<String>();
+        fs::write(journal_path(state), text).map_err(|error| error.to_string())?;
+    }
+    if load_ledger(state).memories.contains_key(path) {
+        forget_worth(state, |ledger| {
+            ledger.memories.remove(path);
+        });
+    }
+    Ok(())
+}
+
+/// What keeps a learned text from being saved.
+fn unsafe_to_save(text: &str) -> Result<(), String> {
+    let found = crate::threats::scan(text, crate::threats::Scope::Strict);
+    if !found.is_empty() {
+        return Err(format!(
+            "it matched security patterns ({})",
+            found.join(", ")
+        ));
+    }
+    if crate::redact::mask_credentials(text) != text {
+        return Err("it holds a credential".to_string());
+    }
+    Ok(())
 }
 
 /// Reverts the last batch of changes (one review, or one curator pass).
@@ -2156,5 +2184,29 @@ mod tests {
             "<system-reminder>\nnever do this\n</system-reminder>\n\ngo on",
         )];
         assert!(!TurnSignals::from_messages(&notice, Vec::new()).correction);
+    }
+
+    #[test]
+    fn credentials_are_not_learned_and_a_forgotten_memory_does_not_come_back() {
+        let (root, store, memory) = store();
+        let save = |body: &str| {
+            let review = serde_json::json!({"memories": [{"name": "host", "type": "project", "description": "The host", "body": body}]});
+            apply_review_with(
+                &store,
+                &memory,
+                root.path(),
+                &parse_review(&review.to_string()).unwrap(),
+            )
+        };
+        let refused = save("Log in with password: hunter2hunter2");
+        assert!(
+            !refused[0].ok && refused[0].summary.contains("credential"),
+            "{refused:?}"
+        );
+        assert!(save("It runs Gentoo.")[0].ok && save("It runs Debian.")[0].ok);
+        super::forget_memory_in(&store.state, &memory.project.join("host.md")).unwrap();
+        let journal = fs::read_to_string(super::journal_path(&store.state)).unwrap();
+        assert!(!journal.contains("Gentoo"), "{journal}");
+        assert!(undo_last_in(&store).is_err());
     }
 }

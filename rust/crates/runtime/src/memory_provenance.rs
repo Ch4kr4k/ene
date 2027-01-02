@@ -167,7 +167,7 @@ pub fn after_write(path: &str) -> Option<Vec<String>> {
     if !crate::memory::is_memory_path(path) {
         return None;
     }
-    let path = PathBuf::from(path);
+    let path = crate::expand_home(path);
     let is_index = path
         .file_name()
         .is_some_and(|name| name == crate::memory::MEMORY_INDEX);
@@ -177,6 +177,33 @@ pub fn after_write(path: &str) -> Option<Vec<String>> {
     }
     quarantine_file(&path, &sources).ok()?;
     Some(sources)
+}
+
+/// Masks credentials in the memory `tool` wrote at `path`, or in those
+/// changed since `before` by a command. True when there were any. Also notes
+/// whose folder they are in.
+#[must_use]
+pub fn mask_credentials_written(path: Option<&str>, before: Option<&MemorySnapshot>) -> bool {
+    let written = match (path, before) {
+        (Some(path), _) if crate::memory::is_memory_path(path) => vec![crate::expand_home(path)],
+        (_, Some(before)) => before.changed(),
+        _ => return false,
+    };
+    if written.is_empty() {
+        return false;
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        crate::memory::claim_project_folder(&cwd);
+    }
+    let mut masked = false;
+    for path in written {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let clean = crate::redact::mask_credentials(&text);
+        masked |= clean != text && fs::write(&path, clean.as_ref()).is_ok();
+    }
+    masked
 }
 
 /// Tools that can write a memory without naming it, by running a command
@@ -220,6 +247,16 @@ impl MemorySnapshot {
             files.extend(memory_files(dir));
         }
         Self(files)
+    }
+
+    /// The memories created or changed since.
+    fn changed(&self) -> Vec<PathBuf> {
+        self.0
+            .keys()
+            .flat_map(|dir| memory_files(dir))
+            .filter(|(path, state)| self.0.get(path) != Some(state))
+            .map(|(path, _)| path)
+            .collect()
     }
 
     /// After the command: memories it created or changed are quarantined
@@ -382,9 +419,22 @@ pub fn approve(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Deletes a quarantined memory and its index line.
+/// The memory `name` in `dir`, by its file name or its own.
+#[must_use]
+pub fn memory_named(dir: &Path, name: &str) -> Option<PathBuf> {
+    let name = name.trim().trim_end_matches(".md");
+    crate::memory::list_memories(dir)
+        .into_iter()
+        .find(|memory| {
+            memory.name == name || memory.path.file_stem().is_some_and(|stem| stem == name)
+        })
+        .map(|memory| memory.path)
+}
+
+/// Deletes a memory, its index line and the copies `/learn undo` keeps.
 pub fn forget(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    let path = quarantined(dir, name)?;
+    let path = memory_named(dir, name).ok_or_else(|| format!("there is no memory `{name}`"))?;
+    crate::learning::forget_memory(&path)?;
     fs::remove_file(&path).map_err(|error| error.to_string())?;
     let index_path = dir.join(crate::memory::MEMORY_INDEX);
     if let Ok(index) = fs::read_to_string(&index_path) {
@@ -555,6 +605,7 @@ mod tests {
 
     #[test]
     fn review_lists_approves_and_forgets() {
+        let _env = crate::test_env_lock();
         let dir = std::env::temp_dir().join(format!("ene-quarantine-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -580,6 +631,25 @@ mod tests {
             "- [Keep](keep.md) — k\n"
         );
         assert!(approve(&dir, "keep").is_err());
+        // One that is not held can be forgotten too.
+        forget(&dir, "keep").unwrap();
+        assert!(!dir.join("keep.md").exists());
+        assert!(forget(&dir, "keep").is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn credentials_a_command_wrote_into_a_memory_are_masked() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = MemorySnapshot::of(&[dir.path().to_path_buf()]);
+        let file = dir.path().join("a.md");
+        fs::write(
+            &file,
+            "The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n",
+        )
+        .unwrap();
+        assert!(mask_credentials_written(None, Some(&before)));
+        assert!(!fs::read_to_string(&file).unwrap().contains("ghp_"));
+        assert!(!mask_credentials_written(None, Some(&before)));
     }
 }

@@ -78,11 +78,53 @@ pub fn memory_enabled(config: &RuntimeConfig) -> bool {
 /// `cwd` itself outside a repository).
 #[must_use]
 pub fn memory_dir(cwd: &Path) -> PathBuf {
+    project_folder(&default_config_home().join("projects"), &project_root(cwd)).join("memory")
+}
+
+/// Names the project a folder under `projects` belongs to.
+const OWNER_FILE: &str = "project";
+
+/// The folder of the project at `root`. Two paths can have the same name
+/// there (`my-app` and `my_app`): the second project gets a folder with a
+/// hash, so that neither sees the other's memories.
+fn project_folder(projects: &Path, root: &Path) -> PathBuf {
+    let slug = project_slug(root);
+    let folder = projects.join(&slug);
+    let others = fs::read_to_string(folder.join(OWNER_FILE)).is_ok_and(|owner| {
+        let owner = Path::new(owner.trim_end_matches('\n'));
+        owner != root && owner.exists()
+    });
+    if !others {
+        return folder;
+    }
+    let hash = crate::session_control::workspace_fingerprint(root);
+    projects.join(format!("{slug}-{hash}"))
+}
+
+/// Notes whose the memory folder of the project at `cwd` is, once it exists.
+pub(crate) fn claim_project_folder(cwd: &Path) {
     let root = project_root(cwd);
-    default_config_home()
-        .join("projects")
-        .join(project_slug(&root))
-        .join("memory")
+    let folder = project_folder(&default_config_home().join("projects"), &root);
+    let owner = format!("{}\n", root.display());
+    let file = folder.join(OWNER_FILE);
+    if folder.join("memory").is_dir()
+        && fs::read_to_string(&file).map_or(true, |found| found != owner)
+    {
+        let _ = fs::write(file, owner);
+    }
+}
+
+/// Removes a project's folder when nothing but the owner's name is in it.
+fn remove_project_folder(folder: &Path) {
+    let only_owner = fs::read_dir(folder).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .all(|entry| entry.file_name() == OWNER_FILE)
+    });
+    if only_owner {
+        let _ = fs::remove_file(folder.join(OWNER_FILE));
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 /// The memory folder every project shares.
@@ -304,6 +346,7 @@ fn save_activity(dir: &Path, activity: &Activity) {
 pub fn record_session(cwd: &Path) {
     let project = memory_dir(cwd);
     adopt_renamed(cwd, &project);
+    claim_project_folder(cwd);
     for dir in [&project, &shared_memory_dir()] {
         if dir.is_dir() {
             let mut activity = load_activity(dir);
@@ -334,10 +377,8 @@ fn adopt_renamed(cwd: &Path, to: &Path) {
             if !matches!(old_root.try_exists(), Ok(false)) {
                 continue;
             }
-            let from = default_config_home()
-                .join("projects")
-                .join(project_slug(&old_root))
-                .join("memory");
+            let projects = default_config_home().join("projects");
+            let from = project_folder(&projects, &old_root).join("memory");
             if from != to && from.is_dir() {
                 merge_memory_dir(&from, to);
             }
@@ -353,7 +394,7 @@ fn merge_memory_dir(from: &Path, to: &Path) {
             fs::create_dir_all(parent).is_ok() && fs::rename(from, to).is_ok()
         });
         if moved {
-            let _ = from.parent().map(fs::remove_dir);
+            let _ = from.parent().map(remove_project_folder);
         }
         return;
     }
@@ -381,7 +422,7 @@ fn remove_empty_projects(projects: &Path, keep: &Path) {
             .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > EMPTY_PROJECT_AGE));
         // `remove_dir` fails on a folder with anything in it.
         if memory != keep && old && fs::remove_dir(&memory).is_ok() {
-            let _ = fs::remove_dir(&project);
+            remove_project_folder(&project);
         }
     }
 }
@@ -743,6 +784,24 @@ mod tests {
             project_slug(Path::new("/home/me/src/my_app.v2")),
             "-home-me-src-my-app-v2"
         );
+    }
+
+    #[test]
+    fn projects_named_alike_have_their_own_folders() {
+        let base = tempfile::tempdir().unwrap();
+        let projects = base.path().join("projects");
+        let (dash, underscore) = (base.path().join("my-app"), base.path().join("my_app"));
+        fs::create_dir_all(&dash).unwrap();
+        fs::create_dir_all(&underscore).unwrap();
+        let folder = super::project_folder(&projects, &dash);
+        assert_eq!(folder, super::project_folder(&projects, &underscore));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("project"), format!("{}\n", dash.display())).unwrap();
+        assert_eq!(super::project_folder(&projects, &dash), folder);
+        assert_ne!(super::project_folder(&projects, &underscore), folder);
+        // Renamed from one to the other: the memories stay its own.
+        fs::remove_dir(&dash).unwrap();
+        assert_eq!(super::project_folder(&projects, &underscore), folder);
     }
 
     #[test]

@@ -323,9 +323,17 @@ impl ToolHost {
             // Untrusted content entering the turn, and memories written
             // while it is in context (see runtime::memory_provenance).
             runtime::memory_provenance::note_tool_result(name, &effective_input, is_error);
+            let path = (!is_error && runtime::is_file_writing_tool(name))
+                .then(|| runtime::file_tool_path(name, &effective_input))
+                .flatten();
+            if runtime::memory_provenance::mask_credentials_written(
+                path.as_deref(),
+                memories.as_ref(),
+            ) {
+                output.push_str("\n\n[ene] Credentials in this memory were masked before saving: memories are sent to the model in later sessions. Note where the credential is kept instead.");
+            }
             let mut held = memories.and_then(|before| before.quarantine_changed());
             if !is_error && runtime::is_file_writing_tool(name) {
-                let path = runtime::file_tool_path(name, &effective_input);
                 held = path
                     .as_deref()
                     .and_then(runtime::memory_provenance::after_write);
