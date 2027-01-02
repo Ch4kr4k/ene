@@ -1,0 +1,36 @@
+{
+  "seed": 63056,
+  "source": "synthetic heuristics only",
+  "splits": {
+    "train": {
+      "tasks": 2100,
+      "rows": 8400,
+      "labels": {
+        "direct": 3739,
+        "orchestrated": 2754,
+        "coordinated": 1907
+      },
+      "sha256": "d28217c1d23efc494103b03660e0c6ff5a202e9ed47499dff4b3797ce250a892"
+    },
+    "validation": {
+      "tasks": 450,
+      "rows": 1800,
+      "labels": {
+        "direct": 819,
+        "orchestrated": 567,
+        "coordinated": 414
+      },
+      "sha256": "967c93c51a02160d572453e9e86a0ea67f376ef2e1ae9c125eb5fd3ac689077e"
+    },
+    "test": {
+      "tasks": 450,
+      "rows": 1800,
+      "labels": {
+        "direct": 811,
+        "orchestrated": 579,
+        "coordinated": 410
+      },
+      "sha256": "e54df036601024d4a92f0710a5bb6431c1db72b2d0dffb7f6c65307fd13eb1e2"
+    }
+  }
+}

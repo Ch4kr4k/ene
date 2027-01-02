@@ -1,0 +1,574 @@
+[
+  {
+    "decision_id": "probe-same_files/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 1,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 0,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-same_files/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 7,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 6,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-blocked/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 0,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-quota/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "unknown_quota"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "unknown_quota"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-quota/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "insufficient_quota"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_quota"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-quota/2",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "insufficient_quota"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_quota"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-quota/3",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 7,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 6,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-quota/4",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 8,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 7,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 6,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-width/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 0,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-width/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 1,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 0,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [
+          "insufficient_ready_work"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-width/2",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-width/3",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 3,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 2,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 1,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-context/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-context/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "context_reserve"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "context_reserve"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-context/2",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [
+          "context_reserve"
+        ]
+      },
+      "orchestrated": {
+        "denied": [
+          "context_reserve"
+        ]
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-healthy_long/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-tie/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-tie/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-tie/2",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 2,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 1,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 0,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-late_result/0",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 4,
+        "reserved_tokens": 1024
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 3,
+        "reserved_tokens": 2048
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 3,
+        "ready_after": 2,
+        "reserved_tokens": 3072
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  },
+  {
+    "decision_id": "probe-late_result/1",
+    "branches": {
+      "direct": {
+        "denied": [],
+        "workers_after": 0,
+        "ready_after": 5,
+        "reserved_tokens": 0
+      },
+      "coordinated": {
+        "denied": [],
+        "workers_after": 1,
+        "ready_after": 4,
+        "reserved_tokens": 1024
+      },
+      "orchestrated": {
+        "denied": [],
+        "workers_after": 2,
+        "ready_after": 3,
+        "reserved_tokens": 2048
+      }
+    },
+    "selected_action": null,
+    "verification": null,
+    "additional_tokens": null,
+    "latency_ms": null,
+    "retries": null
+  }
+]

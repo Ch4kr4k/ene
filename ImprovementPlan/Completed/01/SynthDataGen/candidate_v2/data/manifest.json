@@ -1,0 +1,94 @@
+{
+  "release": "ene.synthetic.v2",
+  "schema": "ene.strategy.v1",
+  "seed": 63057,
+  "source": "synthetic only",
+  "teacher": "frozen generate.py::teacher",
+  "shadow_only": true,
+  "held_out": [
+    "serial_migration",
+    "integration"
+  ],
+  "splits": {
+    "train": {
+      "tasks": 2100,
+      "rows": 8400,
+      "labels": {
+        "direct": 4385,
+        "orchestrated": 779,
+        "coordinated": 3236
+      },
+      "sha256": "34877d1956e5d5137801c878bfa63f406ab27c175506ac5a51d48f7341f3c3ba",
+      "families": [
+        "explain_api",
+        "single_edit",
+        "docs_batch",
+        "test_expansion",
+        "cross_crate",
+        "build_repair",
+        "context_pressure",
+        "review",
+        "limited_quota",
+        "worker_recovery"
+      ],
+      "tasks_per_family": 210
+    },
+    "validation": {
+      "tasks": 450,
+      "rows": 1800,
+      "labels": {
+        "direct": 954,
+        "orchestrated": 159,
+        "coordinated": 687
+      },
+      "sha256": "530c94f1750932d9b93466a70bd245064525153374901275ea7b92ffedcc6d37",
+      "families": [
+        "explain_api",
+        "single_edit",
+        "docs_batch",
+        "test_expansion",
+        "cross_crate",
+        "build_repair",
+        "context_pressure",
+        "review",
+        "limited_quota",
+        "worker_recovery"
+      ],
+      "tasks_per_family": 45
+    },
+    "test": {
+      "tasks": 450,
+      "rows": 1800,
+      "labels": {
+        "direct": 297,
+        "coordinated": 1200,
+        "orchestrated": 303
+      },
+      "sha256": "bc2b3f8fc8aeae1533bee4ef807490775a7f07963ce4eda5d9616113edf1b266",
+      "families": [
+        "serial_migration",
+        "integration"
+      ],
+      "tasks_per_family": 225
+    }
+  },
+  "challenge": {
+    "tasks": 8,
+    "rows": 21,
+    "labels": {
+      "direct": 5,
+      "orchestrated": 9,
+      "coordinated": 7
+    },
+    "sha256": "403b431f619d68006b948fb0969e3e7cd7dfc985d0dd6a7e78dd41ac5ef7a729"
+  },
+  "checksums": {
+    "admission.json": "cb45674ea6ba159d9aef0adbf9f5e01ac9c4223bb8316d7bde0e143908f62a51",
+    "challenge.jsonl": "403b431f619d68006b948fb0969e3e7cd7dfc985d0dd6a7e78dd41ac5ef7a729",
+    "invalid.json": "0ce6202841ab728cf89acb52ceb764177063bbc1c91c691156b0728317331850",
+    "schema.json": "2ba359bac4dea3a2e81f6eacdf604ad86b90139ed3c5cacc4f9e203d40e32bf6",
+    "test.jsonl": "bc2b3f8fc8aeae1533bee4ef807490775a7f07963ce4eda5d9616113edf1b266",
+    "train.jsonl": "34877d1956e5d5137801c878bfa63f406ab27c175506ac5a51d48f7341f3c3ba",
+    "validation.jsonl": "530c94f1750932d9b93466a70bd245064525153374901275ea7b92ffedcc6d37"
+  }
+}

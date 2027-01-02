@@ -1,0 +1,10 @@
+flowchart TD
+    A["Seed and scenario profile"] --> B["Assign whole task to one split"]
+    B --> C["Simulate four observations"]
+    C --> D["Extract current numeric features"]
+    D --> E["Apply synthetic teacher"]
+    E --> F["Validate JSONL and schema"]
+    F --> G["Train on training tasks"]
+    G --> H["Choose epoch on validation tasks"]
+    H --> I["Evaluate frozen candidate on test tasks"]
+    I --> J["Export shadow weights and parity vectors"]

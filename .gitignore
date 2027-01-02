@@ -61,3 +61,5 @@ evals/tasks/ctf-reverse-spn
 # Shared defaults, kept in git although `.ene.json` is ignored elsewhere
 !/.ene.json
 !/rust/.ene.json
+# Generated rows of plan 01; generate.py and candidate_v2/build.py make them
+ImprovementPlan/Completed/01/SynthDataGen/**/data/*.jsonl

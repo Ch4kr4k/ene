@@ -1,0 +1,1808 @@
+{
+  "scope": "synthetic imitation only",
+  "classes": [
+    "direct",
+    "coordinated",
+    "orchestrated"
+  ],
+  "trained_candidate": null,
+  "measured_utility": null,
+  "v1_validation_audit": {
+    "rows": 1800,
+    "unknown_quota": 284,
+    "zero_quota": 65,
+    "active_unknown_or_zero": 99,
+    "token_increases_after_zero": 29,
+    "full_or_near_context": 0,
+    "workers_observed": 523
+  },
+  "v2_validation_audit": {
+    "rows": 1800,
+    "unknown_quota": 292,
+    "zero_quota": 207,
+    "active_unknown_or_zero": 0,
+    "token_increases_after_zero": 0,
+    "full_or_near_context": 12,
+    "workers_observed": 168
+  },
+  "validation": {
+    "rules": {
+      "overall": {
+        "tasks": 450,
+        "rows": 1800,
+        "confusion_true_rows": [
+          [
+            954,
+            0,
+            0
+          ],
+          [
+            0,
+            687,
+            0
+          ],
+          [
+            0,
+            0,
+            159
+          ]
+        ],
+        "agreement": 1.0,
+        "macro_f1": 1.0,
+        "disagreements": 0,
+        "disagreement_rate": 0.0,
+        "false_escalations": 0,
+        "tasks_with_errors": 0,
+        "task_bootstrap_agreement_95": [
+          1.0,
+          1.0
+        ]
+      },
+      "scenarios": {
+        "explain_api": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "single_edit": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "docs_batch": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              129,
+              0,
+              0
+            ],
+            [
+              0,
+              24,
+              0
+            ],
+            [
+              0,
+              0,
+              27
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "test_expansion": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              65,
+              0,
+              0
+            ],
+            [
+              0,
+              77,
+              0
+            ],
+            [
+              0,
+              0,
+              38
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "cross_crate": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              17,
+              0,
+              0
+            ],
+            [
+              0,
+              120,
+              0
+            ],
+            [
+              0,
+              0,
+              43
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "build_repair": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              82,
+              0,
+              0
+            ],
+            [
+              0,
+              98,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.666667,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "context_pressure": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              65,
+              0,
+              0
+            ],
+            [
+              0,
+              114,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "review": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              106,
+              0,
+              0
+            ],
+            [
+              0,
+              63,
+              0
+            ],
+            [
+              0,
+              0,
+              11
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "limited_quota": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              111,
+              0,
+              0
+            ],
+            [
+              0,
+              66,
+              0
+            ],
+            [
+              0,
+              0,
+              3
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "worker_recovery": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              19,
+              0,
+              0
+            ],
+            [
+              0,
+              125,
+              0
+            ],
+            [
+              0,
+              0,
+              36
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    "direct_only": {
+      "overall": {
+        "tasks": 450,
+        "rows": 1800,
+        "confusion_true_rows": [
+          [
+            954,
+            0,
+            0
+          ],
+          [
+            687,
+            0,
+            0
+          ],
+          [
+            159,
+            0,
+            0
+          ]
+        ],
+        "agreement": 0.53,
+        "macro_f1": 0.230937,
+        "disagreements": 846,
+        "disagreement_rate": 0.47,
+        "false_escalations": 0,
+        "tasks_with_errors": 315,
+        "task_bootstrap_agreement_95": [
+          0.495556,
+          0.565
+        ]
+      },
+      "scenarios": {
+        "explain_api": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "single_edit": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "docs_batch": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              129,
+              0,
+              0
+            ],
+            [
+              24,
+              0,
+              0
+            ],
+            [
+              27,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.716667,
+          "macro_f1": 0.278317,
+          "disagreements": 51,
+          "disagreement_rate": 0.283333,
+          "false_escalations": 0,
+          "tasks_with_errors": 30,
+          "task_bootstrap_agreement_95": [
+            0.638889,
+            0.788889
+          ]
+        },
+        "test_expansion": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              65,
+              0,
+              0
+            ],
+            [
+              77,
+              0,
+              0
+            ],
+            [
+              38,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.361111,
+          "macro_f1": 0.176871,
+          "disagreements": 115,
+          "disagreement_rate": 0.638889,
+          "false_escalations": 0,
+          "tasks_with_errors": 37,
+          "task_bootstrap_agreement_95": [
+            0.25,
+            0.477778
+          ]
+        },
+        "cross_crate": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              17,
+              0,
+              0
+            ],
+            [
+              120,
+              0,
+              0
+            ],
+            [
+              43,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.094444,
+          "macro_f1": 0.05753,
+          "disagreements": 163,
+          "disagreement_rate": 0.905556,
+          "false_escalations": 0,
+          "tasks_with_errors": 45,
+          "task_bootstrap_agreement_95": [
+            0.044444,
+            0.15
+          ]
+        },
+        "build_repair": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              82,
+              0,
+              0
+            ],
+            [
+              98,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.455556,
+          "macro_f1": 0.208651,
+          "disagreements": 98,
+          "disagreement_rate": 0.544444,
+          "false_escalations": 0,
+          "tasks_with_errors": 43,
+          "task_bootstrap_agreement_95": [
+            0.388889,
+            0.516667
+          ]
+        },
+        "context_pressure": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              65,
+              0,
+              0
+            ],
+            [
+              114,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.361111,
+          "macro_f1": 0.176871,
+          "disagreements": 115,
+          "disagreement_rate": 0.638889,
+          "false_escalations": 0,
+          "tasks_with_errors": 43,
+          "task_bootstrap_agreement_95": [
+            0.288889,
+            0.433333
+          ]
+        },
+        "review": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              106,
+              0,
+              0
+            ],
+            [
+              63,
+              0,
+              0
+            ],
+            [
+              11,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.588889,
+          "macro_f1": 0.247086,
+          "disagreements": 74,
+          "disagreement_rate": 0.411111,
+          "false_escalations": 0,
+          "tasks_with_errors": 34,
+          "task_bootstrap_agreement_95": [
+            0.494444,
+            0.683333
+          ]
+        },
+        "limited_quota": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              111,
+              0,
+              0
+            ],
+            [
+              66,
+              0,
+              0
+            ],
+            [
+              3,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.616667,
+          "macro_f1": 0.254296,
+          "disagreements": 69,
+          "disagreement_rate": 0.383333,
+          "false_escalations": 0,
+          "tasks_with_errors": 38,
+          "task_bootstrap_agreement_95": [
+            0.538889,
+            0.694444
+          ]
+        },
+        "worker_recovery": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              19,
+              0,
+              0
+            ],
+            [
+              125,
+              0,
+              0
+            ],
+            [
+              36,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.105556,
+          "macro_f1": 0.063652,
+          "disagreements": 161,
+          "disagreement_rate": 0.894444,
+          "false_escalations": 0,
+          "tasks_with_errors": 45,
+          "task_bootstrap_agreement_95": [
+            0.061111,
+            0.155556
+          ]
+        }
+      }
+    },
+    "v1_shadow": {
+      "overall": {
+        "tasks": 450,
+        "rows": 1800,
+        "confusion_true_rows": [
+          [
+            940,
+            9,
+            5
+          ],
+          [
+            24,
+            662,
+            1
+          ],
+          [
+            1,
+            2,
+            156
+          ]
+        ],
+        "agreement": 0.976667,
+        "macro_f1": 0.975056,
+        "disagreements": 42,
+        "disagreement_rate": 0.023333,
+        "false_escalations": 15,
+        "tasks_with_errors": 40,
+        "task_bootstrap_agreement_95": [
+          0.968889,
+          0.983333
+        ]
+      },
+      "scenarios": {
+        "explain_api": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "single_edit": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              180,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0,
+          "task_bootstrap_agreement_95": [
+            1.0,
+            1.0
+          ]
+        },
+        "docs_batch": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              129,
+              0,
+              0
+            ],
+            [
+              2,
+              22,
+              0
+            ],
+            [
+              0,
+              0,
+              27
+            ]
+          ],
+          "agreement": 0.988889,
+          "macro_f1": 0.982943,
+          "disagreements": 2,
+          "disagreement_rate": 0.011111,
+          "false_escalations": 0,
+          "tasks_with_errors": 2,
+          "task_bootstrap_agreement_95": [
+            0.972222,
+            1.0
+          ]
+        },
+        "test_expansion": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              63,
+              1,
+              1
+            ],
+            [
+              2,
+              75,
+              0
+            ],
+            [
+              0,
+              0,
+              38
+            ]
+          ],
+          "agreement": 0.977778,
+          "macro_f1": 0.978879,
+          "disagreements": 4,
+          "disagreement_rate": 0.022222,
+          "false_escalations": 2,
+          "tasks_with_errors": 4,
+          "task_bootstrap_agreement_95": [
+            0.955556,
+            0.994444
+          ]
+        },
+        "cross_crate": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              17,
+              0,
+              0
+            ],
+            [
+              2,
+              117,
+              1
+            ],
+            [
+              0,
+              0,
+              43
+            ]
+          ],
+          "agreement": 0.983333,
+          "macro_f1": 0.973431,
+          "disagreements": 3,
+          "disagreement_rate": 0.016667,
+          "false_escalations": 1,
+          "tasks_with_errors": 3,
+          "task_bootstrap_agreement_95": [
+            0.961111,
+            1.0
+          ]
+        },
+        "build_repair": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              82,
+              0,
+              0
+            ],
+            [
+              4,
+              94,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.977778,
+          "macro_f1": 0.651786,
+          "disagreements": 4,
+          "disagreement_rate": 0.022222,
+          "false_escalations": 0,
+          "tasks_with_errors": 4,
+          "task_bootstrap_agreement_95": [
+            0.955556,
+            0.994444
+          ]
+        },
+        "context_pressure": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              65,
+              0,
+              0
+            ],
+            [
+              4,
+              110,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 0.977778,
+          "macro_f1": 0.984097,
+          "disagreements": 4,
+          "disagreement_rate": 0.022222,
+          "false_escalations": 0,
+          "tasks_with_errors": 4,
+          "task_bootstrap_agreement_95": [
+            0.955556,
+            0.994444
+          ]
+        },
+        "review": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              105,
+              1,
+              0
+            ],
+            [
+              5,
+              58,
+              0
+            ],
+            [
+              1,
+              0,
+              10
+            ]
+          ],
+          "agreement": 0.961111,
+          "macro_f1": 0.956981,
+          "disagreements": 7,
+          "disagreement_rate": 0.038889,
+          "false_escalations": 1,
+          "tasks_with_errors": 7,
+          "task_bootstrap_agreement_95": [
+            0.933333,
+            0.983333
+          ]
+        },
+        "limited_quota": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              100,
+              7,
+              4
+            ],
+            [
+              4,
+              62,
+              0
+            ],
+            [
+              0,
+              0,
+              3
+            ]
+          ],
+          "agreement": 0.916667,
+          "macro_f1": 0.81625,
+          "disagreements": 15,
+          "disagreement_rate": 0.083333,
+          "false_escalations": 11,
+          "tasks_with_errors": 13,
+          "task_bootstrap_agreement_95": [
+            0.872222,
+            0.955556
+          ]
+        },
+        "worker_recovery": {
+          "tasks": 45,
+          "rows": 180,
+          "confusion_true_rows": [
+            [
+              19,
+              0,
+              0
+            ],
+            [
+              1,
+              124,
+              0
+            ],
+            [
+              0,
+              2,
+              34
+            ]
+          ],
+          "agreement": 0.983333,
+          "macro_f1": 0.977945,
+          "disagreements": 3,
+          "disagreement_rate": 0.016667,
+          "false_escalations": 0,
+          "tasks_with_errors": 3,
+          "task_bootstrap_agreement_95": [
+            0.961111,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  "challenge": {
+    "rules": {
+      "overall": {
+        "tasks": 8,
+        "rows": 21,
+        "confusion_true_rows": [
+          [
+            5,
+            0,
+            0
+          ],
+          [
+            0,
+            7,
+            0
+          ],
+          [
+            0,
+            0,
+            9
+          ]
+        ],
+        "agreement": 1.0,
+        "macro_f1": 1.0,
+        "disagreements": 0,
+        "disagreement_rate": 0.0,
+        "false_escalations": 0,
+        "tasks_with_errors": 0
+      },
+      "scenarios": {
+        "same_files": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.666667,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "blocked": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "quota": {
+          "tasks": 1,
+          "rows": 5,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              5
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "width": {
+          "tasks": 1,
+          "rows": 4,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              2,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "context": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              3,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "healthy_long": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "tie": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              2,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.666667,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "late_result": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              2
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        }
+      }
+    },
+    "direct_only": {
+      "overall": {
+        "tasks": 8,
+        "rows": 21,
+        "confusion_true_rows": [
+          [
+            5,
+            0,
+            0
+          ],
+          [
+            7,
+            0,
+            0
+          ],
+          [
+            9,
+            0,
+            0
+          ]
+        ],
+        "agreement": 0.238095,
+        "macro_f1": 0.128205,
+        "disagreements": 16,
+        "disagreement_rate": 0.761905,
+        "false_escalations": 0,
+        "tasks_with_errors": 7
+      },
+      "scenarios": {
+        "same_files": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.5,
+          "macro_f1": 0.222222,
+          "disagreements": 1,
+          "disagreement_rate": 0.5,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "blocked": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "quota": {
+          "tasks": 1,
+          "rows": 5,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              5,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.0,
+          "macro_f1": 0.0,
+          "disagreements": 5,
+          "disagreement_rate": 1.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "width": {
+          "tasks": 1,
+          "rows": 4,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              2,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.25,
+          "macro_f1": 0.133333,
+          "disagreements": 3,
+          "disagreement_rate": 0.75,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "context": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              3,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.0,
+          "macro_f1": 0.0,
+          "disagreements": 3,
+          "disagreement_rate": 1.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "healthy_long": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.0,
+          "macro_f1": 0.0,
+          "disagreements": 1,
+          "disagreement_rate": 1.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "tie": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              2,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.666667,
+          "macro_f1": 0.266667,
+          "disagreements": 1,
+          "disagreement_rate": 0.333333,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "late_result": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              2,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.0,
+          "macro_f1": 0.0,
+          "disagreements": 2,
+          "disagreement_rate": 1.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        }
+      }
+    },
+    "v1_shadow": {
+      "overall": {
+        "tasks": 8,
+        "rows": 21,
+        "confusion_true_rows": [
+          [
+            5,
+            0,
+            0
+          ],
+          [
+            1,
+            6,
+            0
+          ],
+          [
+            0,
+            0,
+            9
+          ]
+        ],
+        "agreement": 0.952381,
+        "macro_f1": 0.944056,
+        "disagreements": 1,
+        "disagreement_rate": 0.047619,
+        "false_escalations": 0,
+        "tasks_with_errors": 1
+      },
+      "scenarios": {
+        "same_files": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.666667,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "blocked": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "quota": {
+          "tasks": 1,
+          "rows": 5,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              5
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "width": {
+          "tasks": 1,
+          "rows": 4,
+          "confusion_true_rows": [
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              2,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 1.0,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "context": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              3,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "healthy_long": {
+          "tasks": 1,
+          "rows": 1,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        },
+        "tie": {
+          "tasks": 1,
+          "rows": 3,
+          "confusion_true_rows": [
+            [
+              2,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "agreement": 0.666667,
+          "macro_f1": 0.266667,
+          "disagreements": 1,
+          "disagreement_rate": 0.333333,
+          "false_escalations": 0,
+          "tasks_with_errors": 1
+        },
+        "late_result": {
+          "tasks": 1,
+          "rows": 2,
+          "confusion_true_rows": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              2
+            ]
+          ],
+          "agreement": 1.0,
+          "macro_f1": 0.333333,
+          "disagreements": 0,
+          "disagreement_rate": 0.0,
+          "false_escalations": 0,
+          "tasks_with_errors": 0
+        }
+      }
+    }
+  }
+}

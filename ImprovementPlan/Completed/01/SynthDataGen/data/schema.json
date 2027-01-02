@@ -1,0 +1,108 @@
+{
+  "version": "ene.strategy.v1",
+  "classes": [
+    "direct",
+    "coordinated",
+    "orchestrated"
+  ],
+  "input": "use features only, in index order",
+  "normalization": "float32(min(raw/cap,1)), null quota maps to -1, raw counts may exceed cap",
+  "fields": [
+    {
+      "index": 0,
+      "name": "context_utilization",
+      "cap": 1,
+      "description": "Occupied input tokens / active usable input window after output reserve"
+    },
+    {
+      "index": 1,
+      "name": "files_touched",
+      "cap": 64,
+      "description": "Distinct workspace paths successfully edited so far"
+    },
+    {
+      "index": 2,
+      "name": "independent_subtasks",
+      "cap": 8,
+      "description": "Ready delegable units with distinct ownership and no unmet dependencies"
+    },
+    {
+      "index": 3,
+      "name": "tool_calls",
+      "cap": 128,
+      "description": "Cumulative completed tool calls including failures"
+    },
+    {
+      "index": 4,
+      "name": "repeated_calls",
+      "cap": 16,
+      "description": "Repeated equivalent calls without progress among last 16 completions"
+    },
+    {
+      "index": 5,
+      "name": "compilation_failures",
+      "cap": 8,
+      "description": "Failed build attempts among last 16 tool completions"
+    },
+    {
+      "index": 6,
+      "name": "error_recurrence",
+      "cap": 1,
+      "description": "Repeated error signatures / error events in last 16 completions, zero if none"
+    },
+    {
+      "index": 7,
+      "name": "tokens_consumed",
+      "cap": 131072,
+      "description": "Cumulative input plus output tokens across task including workers"
+    },
+    {
+      "index": 8,
+      "name": "remaining_quota",
+      "cap": 1,
+      "description": "Known remaining fraction of binding provider allowance, null when unavailable"
+    },
+    {
+      "index": 9,
+      "name": "active_workers",
+      "cap": 3,
+      "description": "Running children at observation time, excluding primary"
+    },
+    {
+      "index": 10,
+      "name": "dependency_depth",
+      "cap": 10,
+      "description": "Longest chain of remaining dependent work units, in edges"
+    },
+    {
+      "index": 11,
+      "name": "execution_seconds",
+      "cap": 3600,
+      "description": "Elapsed active task seconds excluding pauses"
+    },
+    {
+      "index": 12,
+      "name": "progress_rate",
+      "cap": 1,
+      "description": "Fraction of last 8 completions with new evidence, accepted edits or passed checks, zero if empty"
+    },
+    {
+      "index": 13,
+      "name": "compactions",
+      "cap": 4,
+      "description": "Cumulative context compactions"
+    },
+    {
+      "index": 14,
+      "name": "verification_failures",
+      "cap": 8,
+      "description": "Failed verification runs in last 16 completions, including failed builds"
+    },
+    {
+      "index": 15,
+      "name": "estimated_complexity",
+      "cap": 1,
+      "description": "0.45*min(planned_units/10,1)+0.35*min(modules/6,1)+0.20*min(required_checks/5,1)"
+    }
+  ]
+}
