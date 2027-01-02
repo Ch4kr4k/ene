@@ -278,6 +278,10 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
         expected: FieldType::Object,
     },
     FieldSpec {
+        name: "embeddedDevices",
+        expected: FieldType::Object,
+    },
+    FieldSpec {
         name: "eventLog",
         expected: FieldType::Bool,
     },

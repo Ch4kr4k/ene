@@ -35,6 +35,7 @@ mod code_exec;
 mod code_search;
 mod dev_tools;
 mod download;
+mod embedded;
 mod external_agent;
 mod files;
 mod findings_tools;
@@ -573,6 +574,7 @@ pub fn mvp_tool_specs() -> Vec<ToolSpec> {
         tasks::specs(),
         lsp_tool::specs(),
         rename_symbol::specs(),
+        embedded::specs(),
         mcp_tools::specs(),
         git_tools::specs(),
         local_tools::specs(),
@@ -639,6 +641,7 @@ fn execute_tool_with_enforcer(
         .or_else(|| tasks::execute(name, input))
         .or_else(|| lsp_tool::execute(name, input))
         .or_else(|| rename_symbol::execute(enforcer, name, input))
+        .or_else(|| embedded::execute(name, input))
         .or_else(|| mcp_tools::execute(name, input))
         .or_else(|| git_tools::execute(name, input))
         .or_else(|| local_tools::execute(enforcer, name, input))

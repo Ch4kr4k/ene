@@ -293,6 +293,36 @@ mod tests {
         let error = settings_to_change(&path).unwrap_err().to_string();
         assert!(error.contains("was not changed"), "{error}");
     }
+
+    /// What an older or newer ene wrote is still there after a change.
+    #[test]
+    fn a_change_keeps_settings_ene_does_not_know() {
+        let _lock = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("ENE_CONFIG_HOME");
+        std::env::set_var("ENE_CONFIG_HOME", dir.path());
+        let path = dir.path().join("settings.json");
+        let old = serde_json::json!({
+            "permissionMode": "workspace-write",
+            "aliases": {"quick": "opencode-go/some-model"},
+            "aSettingNobodyKnows": {"kept": [1, 2]},
+        });
+        fs::write(&path, old.to_string()).unwrap();
+        save_user_setting("theme", Some("dark")).unwrap();
+        save_user_setting_value("eventLog", false.into()).unwrap();
+        save_user_setting("theme", None).unwrap();
+        match previous {
+            Some(value) => std::env::set_var("ENE_CONFIG_HOME", value),
+            None => std::env::remove_var("ENE_CONFIG_HOME"),
+        }
+        let mut now: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            now.as_object_mut().unwrap().remove("eventLog"),
+            Some(false.into())
+        );
+        assert_eq!(now, old);
+    }
 }
 
 #[cfg(all(test, unix))]

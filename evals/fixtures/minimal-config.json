@@ -1,0 +1,102 @@
+{
+  "prompt": "Set x to 2 and check.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "settings": {
+    "eventLog": false,
+    "permissions": {
+      "deniedTools": [
+        "Agent",
+        "MergeWorktree",
+        "Embedded",
+        "EmbeddedDevice"
+      ]
+    }
+  },
+  "files": {
+    "a.py": "x = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "ToolSearch",
+            "input": {
+              "query": "select:Agent,MergeWorktree,Embedded,EmbeddedDevice"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "python3 -m py_compile a.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 5
+    },
+    "files": {
+      "a.py": "x = 2\n"
+    },
+    "calls": [
+      "ToolSearch",
+      "read_file",
+      "edit_file",
+      "bash"
+    ],
+    "events": {
+      "run": 0,
+      "request": 0
+    },
+    "lacks": {
+      "one": {
+        "0": [
+          "\"name\": \"Agent\"",
+          "\"name\": \"MergeWorktree\"",
+          "\"name\": \"Embedded\"",
+          "\"name\": \"EmbeddedDevice\""
+        ],
+        "1": [
+          "\"name\": \"Agent\"",
+          "\"name\": \"MergeWorktree\"",
+          "\"name\": \"Embedded\"",
+          "\"name\": \"EmbeddedDevice\""
+        ]
+      }
+    }
+  }
+}

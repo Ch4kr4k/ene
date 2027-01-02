@@ -31,6 +31,7 @@ between them without changing callers.
 | `tasks.rs` | tasks, workers, teams, cron and their registries |
 | `mcp_tools.rs` | MCP resources, tools and sign-in, RemoteTrigger, TestingPermission |
 | `git_tools.rs` | GitStatus, GitDiff, GitLog, GitShow, GitBlame |
+| `embedded/` | firmware without a board (`elf.rs`, `svd.rs`, `mod.rs`) and, apart from it, the board (`device.rs`); `testdata/` has the sample image and how it was built |
 | `tests.rs` | unit tests (`mod tests;`) |
 | other modules | one per tool or service: `apply_patch`, `browser`, `download`, `lsp_tool`, `github`, `huggingface`, `code_search`, `pty_tool`, … |
 

@@ -4682,11 +4682,13 @@ dependencies = [
  "log",
  "nix 0.29.0",
  "plugins",
+ "quick-xml 0.41.0",
  "regex",
  "reqwest 0.12.28",
  "runtime",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]

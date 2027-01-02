@@ -1,0 +1,28 @@
+{
+  "prompt": "Hello.",
+  "model": "quick",
+  "settings": {
+    "permissionMode": "workspace-write",
+    "aliases": {
+      "quick": "one/m"
+    },
+    "aSettingNobodyKnows": {
+      "kept": true
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "text": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 1
+    },
+    "message": [
+      "Hi."
+    ]
+  }
+}

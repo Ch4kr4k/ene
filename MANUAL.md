@@ -1582,6 +1582,26 @@ Besides reading, editing, shell and web tools, the agent has:
   like Bash; when it blocks the scanner, the result gives the command to rerun
   outside it, which you approve. Unlike Claude Code's plugin, ene does not
   scan on its own after every change.
+- **Embedded:** microcontroller firmware without a board. `status` names the
+  project's kind (PlatformIO, CMake, Make, Cargo), its STM32, the ARM tools
+  that are installed or missing and the build command; it installs nothing.
+  `size` compares an `.elf` with the chip's memory (from a linker script or
+  map, or limits you give), `map` says what each object file takes,
+  `disassembly` shows one function, `svd` looks registers up in a CMSIS-SVD
+  file, and `pin` (STM32F4) lists the clock, mode and output registers a pin
+  needs, where the code sets them and, apart from that, what values read from
+  the board say.
+- **EmbeddedDevice:** an STM32F4 on a debug probe, through OpenOCD (not
+  installed by ene). Each call first checks that the chip is the one named.
+  `identify` and `read` change nothing; a register that changes when it is
+  read is refused until the model accepts that. `reset`, `halt`, `resume`,
+  `flash`, `erase` and `write` run only when your own settings allow them for
+  that chip, in every permission mode:
+  `"embeddedDevices": {"STM32F407": ["reset", "flash"]}`; otherwise the result
+  says what would have been done (action, chip, image with its hash,
+  addresses). This holds for the tool, not for `openocd` run as a shell
+  command: add a deny rule such as `bash(openocd:*)` if you want that closed
+  too. For a serial port or GDB the model uses `Pty`.
 - **GitHub / GitHubWrite:** the GitHub REST API without the `gh` CLI.
   `GitHub` only reads, so it works in read-only mode: search repositories,
   code and issues (GitHub search syntax, e.g. `repo:o/r is:open label:bug`);
@@ -2154,6 +2174,8 @@ file works as a template.
 | `loopLimits` | `{repeats, editCycles}` (3, 5) | After how many identical results in a row a call is not run again until a file gets new content, and after how many edits in a row that only bring back earlier content the turn ends; 0 turns one off. Reading a background job that still runs gets ten times `repeats` |
 | `verifyOnStop` | bool (true) | Remind the model once to check code it edited before a turn ends |
 | `externalAgents` | `{claude: {args}, codex: {args}}` | Command lines for the ExternalAgent tool (`{prompt}`, `{output}` filled in) |
+| `eventLog` | bool (true) | The event log that `/inspect` reads |
+| `embeddedDevices` | `{chip: ["reset" \| "halt" \| "resume" \| "flash" \| "erase" \| "write"]}` ({}) | What `EmbeddedDevice` may do to a board. Only `~/.ene/settings.json` counts, never a project's file |
 | `leanGate` | bool (true) | Lean checks after edits |
 | `theme` | theme name | `/theme` saves it |
 | `editorMode` | `"normal"` \| `"vim"` | Input editor keys (`/vim`) |

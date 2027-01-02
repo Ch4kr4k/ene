@@ -1,0 +1,118 @@
+{
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.py": "x = 1\n",
+    "b.py": "x = 1\n"
+  },
+  "prompts": [
+    "Set x to 2 in a.py and b.py, then check.",
+    "Go on."
+  ],
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo ran >> runs.log; grep -q 'x = 2' a.py && grep -q 'x = 2' b.py"
+            }
+          }
+        ]
+      },
+      {
+        "status": 401,
+        "error": "signed out"
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "b.py"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "b.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo ran >> runs.log; grep -q 'x = 2' a.py && grep -q 'x = 2' b.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Both are 2 and the check passes."
+      }
+    ]
+  },
+  "expect": {
+    "exit": [
+      1,
+      0
+    ],
+    "requests": {
+      "one": 8
+    },
+    "files": {
+      "a.py": "x = 2\n",
+      "b.py": "x = 2\n",
+      "runs.log": "ran\nran\n"
+    },
+    "calls": [
+      "read_file",
+      "edit_file",
+      "bash",
+      "read_file",
+      "edit_file",
+      "bash"
+    ],
+    "has": {
+      "one": {
+        "4": [
+          "Go on.",
+          "Set x to 2 in a.py and b.py",
+          "x = 2"
+        ]
+      }
+    }
+  }
+}

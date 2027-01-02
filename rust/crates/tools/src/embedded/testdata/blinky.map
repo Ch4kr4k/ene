@@ -1,0 +1,29 @@
+Archive member included to satisfy reference by file (symbol)
+
+Discarded input sections
+
+ .text.unused   0x0000000000000000       0x40 build/main.o
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+FLASH            0x0000000008000000 0x0000000000100000 xr
+RAM              0x0000000020000000 0x0000000000020000 xrw
+*default*        0x0000000000000000 0xffffffffffffffff
+
+Linker script and memory map
+
+.text           0x0000000008000188      0x1a4
+ *(.text*)
+ .text.led_init
+                0x0000000008000188       0x24 build/led.o
+                0x0000000008000188                led_init
+ .text.led_toggle
+                0x00000000080001ac       0x18 build/led.o
+ .text          0x00000000080001c4      0x168 /opt/arm/lib/libc_nano.a(libc_a-printf.o)
+ *fill*         0x000000000800032c        0x4
+
+.data           0x0000000020000000        0x4 load address 0x000000000800032c
+ .data.period   0x0000000020000000        0x4 build/led.o
+.comment        0x0000000000000000       0x49
+ .comment       0x0000000000000000       0x49 build/led.o

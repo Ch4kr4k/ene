@@ -15,7 +15,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | M01 | Done: was largely present; `runtime/src/{memory,memory_provenance,redact}.rs` |
 | O01 | Done: `runtime/src/event_log.rs`, `ene-session/src/inspect.rs`, `/inspect` |
 | W01 | Done: `tools/src/agent.rs`, `tools/src/local_tools.rs` (`MergeWorktree`) |
-| H01 | Missing |
+| H01 | Done without hardware: `tools/src/embedded/`; never run on a real board |
 
 ## B01 · Prevent ambiguous OpenCode billing
 
@@ -318,3 +318,41 @@ edited are each refused with nothing written. Fixtures: `agent-worktree-is-merge
 
 **Release.** Nothing changes unless an agent is given these options, except the deny
 rules. Rollback: revert.
+
+## H01 · Embedded tools
+
+**Present before.** Shell, `Pty` (serial ports, GDB) and language servers; nothing that
+knows an image, a linker map or a register.
+
+**Built.** `Embedded` (read-only, needs no board): project, chip and toolchain; size
+against the chip's memory; linker map; disassembly of one function; CMSIS-SVD lookup;
+what a GPIO pin needs. `EmbeddedDevice` (OpenOCD, which covers ST-Link): identify, read
+registers, and the actions that change a board.
+
+**Decisions.** The ELF, map and SVD readers are written here; the one new direct
+dependency besides `sha2` is `quick-xml`, and both were already in the lock file.
+`EmbeddedDevice` changes a board only if `embeddedDevices` in the user's own settings
+names chip and action; it returns what it would have done instead of waiting for an
+answer, so unattended work goes on. A register whose reading has a side effect, or that
+no SVD describes, is refused until the model accepts it. Values from a board are always
+labelled `measured`, findings in the source `in_code`.
+
+**Not built.** No adapter of its own for serial and GDB/MI (`Pty` does both, without the
+device permission), no build action (`status` gives the command for the shell). `openocd`
+typed as a shell command is not covered by `embeddedDevices`; MANUAL.md says how to deny
+it. Building a PlatformIO or ARM GCC project was not tried: neither is installed here.
+
+**Verification.** A sample STM32F407 image (built with clang, its source beside it), a
+map in GNU ld's format and a small SVD, both written by hand. Tests: over-budget image,
+every cut of the image file, clock of GPIOA off, another chip than named (looked at, not
+touched), not allowed (no connection made), side effects of reads. OpenOCD is a stand-in
+script. Lookups in the vendor's RP2040 SVD were right for three registers. Fixture:
+`firmware-without-a-board`.
+RESULTS
+
+**To validate on a real board** (not done): with OpenOCD and an ST-Link, `identify` with
+the right and a wrong `target`; `read` of `RCC.AHB1ENR` and `GPIOA.MODER` against GDB;
+then, with `"embeddedDevices": {"STM32F407": ["flash", "reset"]}`, flash a known image.
+
+**Release.** Both tools load on demand; `permissions.deniedTools` removes them. Rollback:
+revert.

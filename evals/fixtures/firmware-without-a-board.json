@@ -1,0 +1,80 @@
+{
+  "prompt": "Is PA5 set up?",
+  "model": "one/m",
+  "files": {
+    "platformio.ini": "[env:disco]\nplatform = ststm32\nboard_build.mcu = stm32f407vgt6\n",
+    "src/main.c": "void led(void) {\n  GPIOA->MODER |= 1 << 10;\n}\n",
+    "chip.svd": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Written for ene's tests: a few registers of an STM32F407. Not the vendor's file. -->\n<device schemaVersion=\"1.1\">\n  <name>STM32F407</name>\n  <peripherals>\n    <peripheral><name>RCC</name><baseAddress>0x40023800</baseAddress>\n      <registers>\n        <register><name>AHB1ENR</name><description>AHB1ENR register</description><addressOffset>0x30</addressOffset><size>32</size><access>read-write</access><resetValue>0x00100000</resetValue>\n          <fields><field><name>GPIOAEN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field><field><name>GPIOBEN</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field></fields></register>\n      </registers></peripheral>\n    <peripheral><name>GPIOA</name><baseAddress>0x40020000</baseAddress>\n      <registers>\n        <register><name>MODER</name><description>MODER register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access><resetValue>0xA8000000</resetValue>\n          <fields><field><name>MODER0</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER1</name><bitOffset>2</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER2</name><bitOffset>4</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER3</name><bitOffset>6</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER4</name><bitOffset>8</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER5</name><bitOffset>10</bitOffset><bitWidth>2</bitWidth><enumeratedValues><enumeratedValue><name>Input</name><value>0</value></enumeratedValue><enumeratedValue><name>Output</name><value>1</value></enumeratedValue><enumeratedValue><name>Alternate</name><value>2</value></enumeratedValue><enumeratedValue><name>Analog</name><value>3</value></enumeratedValue></enumeratedValues></field><field><name>MODER6</name><bitOffset>12</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER7</name><bitOffset>14</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER8</name><bitOffset>16</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER9</name><bitOffset>18</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER10</name><bitOffset>20</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER11</name><bitOffset>22</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER12</name><bitOffset>24</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER13</name><bitOffset>26</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER14</name><bitOffset>28</bitOffset><bitWidth>2</bitWidth></field><field><name>MODER15</name><bitOffset>30</bitOffset><bitWidth>2</bitWidth></field></fields></register>\n        <register><name>OTYPER</name><description>OTYPER register</description><addressOffset>0x4</addressOffset><size>32</size><access>read-write</access><resetValue>0x0</resetValue>\n          <fields><field><name>OT0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field><field><name>OT1</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field><field><name>OT2</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field><field><name>OT3</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field><field><name>OT4</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field><field><name>OT5</name><bitOffset>5</bitOffset><bitWidth>1</bitWidth></field><field><name>OT6</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field><field><name>OT7</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth></field><field><name>OT8</name><bitOffset>8</bitOffset><bitWidth>1</bitWidth></field><field><name>OT9</name><bitOffset>9</bitOffset><bitWidth>1</bitWidth></field><field><name>OT10</name><bitOffset>10</bitOffset><bitWidth>1</bitWidth></field><field><name>OT11</name><bitOffset>11</bitOffset><bitWidth>1</bitWidth></field><field><name>OT12</name><bitOffset>12</bitOffset><bitWidth>1</bitWidth></field><field><name>OT13</name><bitOffset>13</bitOffset><bitWidth>1</bitWidth></field><field><name>OT14</name><bitOffset>14</bitOffset><bitWidth>1</bitWidth></field><field><name>OT15</name><bitOffset>15</bitOffset><bitWidth>1</bitWidth></field></fields></register>\n        <register><name>OSPEEDR</name><description>OSPEEDR register</description><addressOffset>0x8</addressOffset><size>32</size><access>read-write</access><resetValue>0x0</resetValue>\n          <fields><field><name>OSPEEDR0</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR1</name><bitOffset>2</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR2</name><bitOffset>4</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR3</name><bitOffset>6</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR4</name><bitOffset>8</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR5</name><bitOffset>10</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR6</name><bitOffset>12</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR7</name><bitOffset>14</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR8</name><bitOffset>16</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR9</name><bitOffset>18</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR10</name><bitOffset>20</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR11</name><bitOffset>22</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR12</name><bitOffset>24</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR13</name><bitOffset>26</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR14</name><bitOffset>28</bitOffset><bitWidth>2</bitWidth></field><field><name>OSPEEDR15</name><bitOffset>30</bitOffset><bitWidth>2</bitWidth></field></fields></register>\n        <register><name>PUPDR</name><description>PUPDR register</description><addressOffset>0xC</addressOffset><size>32</size><access>read-write</access><resetValue>0x64000000</resetValue>\n          <fields><field><name>PUPDR0</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR1</name><bitOffset>2</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR2</name><bitOffset>4</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR3</name><bitOffset>6</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR4</name><bitOffset>8</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR5</name><bitOffset>10</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR6</name><bitOffset>12</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR7</name><bitOffset>14</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR8</name><bitOffset>16</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR9</name><bitOffset>18</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR10</name><bitOffset>20</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR11</name><bitOffset>22</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR12</name><bitOffset>24</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR13</name><bitOffset>26</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR14</name><bitOffset>28</bitOffset><bitWidth>2</bitWidth></field><field><name>PUPDR15</name><bitOffset>30</bitOffset><bitWidth>2</bitWidth></field></fields></register>\n        <register><name>IDR</name><description>IDR register</description><addressOffset>0x10</addressOffset><size>32</size><resetValue>0x0</resetValue><access>read-only</access>\n          <fields><field><name>IDR0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR1</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR2</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR3</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR4</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR5</name><bitOffset>5</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR6</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR7</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR8</name><bitOffset>8</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR9</name><bitOffset>9</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR10</name><bitOffset>10</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR11</name><bitOffset>11</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR12</name><bitOffset>12</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR13</name><bitOffset>13</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR14</name><bitOffset>14</bitOffset><bitWidth>1</bitWidth></field><field><name>IDR15</name><bitOffset>15</bitOffset><bitWidth>1</bitWidth></field></fields></register>\n        <register><name>ODR</name><description>ODR register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access><resetValue>0x0</resetValue>\n          <fields><field><name>ODR0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR1</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR2</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR3</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR4</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR5</name><bitOffset>5</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR6</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR7</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR8</name><bitOffset>8</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR9</name><bitOffset>9</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR10</name><bitOffset>10</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR11</name><bitOffset>11</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR12</name><bitOffset>12</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR13</name><bitOffset>13</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR14</name><bitOffset>14</bitOffset><bitWidth>1</bitWidth></field><field><name>ODR15</name><bitOffset>15</bitOffset><bitWidth>1</bitWidth></field></fields></register>\n      </registers></peripheral>\n    <peripheral derivedFrom=\"GPIOA\"><name>GPIOB</name><baseAddress>0x40020400</baseAddress></peripheral>\n    <peripheral><name>USART2</name><baseAddress>0x40004400</baseAddress>\n      <registers>\n        <register><name>SR</name><addressOffset>0x0</addressOffset><access>read-write</access><resetValue>0x00C00000</resetValue>\n          <fields><field><name>RXNE</name><bitRange>[5:5]</bitRange></field></fields></register>\n        <register><name>DR</name><addressOffset>0x4</addressOffset><readAction>modifyExternal</readAction><resetValue>0x0</resetValue></register>\n        <register><dim>2</dim><dimIncrement>0x4</dimIncrement><name>BUF%s</name><addressOffset>0x20</addressOffset></register>\n      </registers></peripheral>\n  </peripherals>\n</device>\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "ToolSearch",
+            "input": {
+              "query": "select:Embedded"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "Embedded",
+            "input": {
+              "action": "status"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "Embedded",
+            "input": {
+              "action": "pin",
+              "pin": "PA5",
+              "values": {
+                "RCC.AHB1ENR": "0x00100000"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "text": "Its clock is off."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4
+    },
+    "calls": [
+      "ToolSearch",
+      "Embedded",
+      "Embedded"
+    ],
+    "errors": 0,
+    "lacks": {
+      "one": {
+        "0": [
+          "\"name\": \"Embedded\""
+        ]
+      }
+    },
+    "has": {
+      "one": {
+        "2": [
+          "STM32F407VG",
+          "PlatformIO"
+        ],
+        "3": [
+          "clock of GPIOA is off",
+          "src/main.c:2"
+        ]
+      }
+    }
+  }
+}
