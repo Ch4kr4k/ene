@@ -171,18 +171,21 @@ pub(crate) fn execute_agent_foreground_with(
             {
                 Ok(permit) => permit,
                 Err(runtime::agent_limiter::Cancelled) => {
+                    runtime::execution::ended(&job.manifest.agent_id);
                     return Err(String::from("the sub-agent was stopped before it started"));
                 }
             };
             started(&job.manifest.agent_id);
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)))
-                .unwrap_or_else(|_| Err(String::from("sub-agent panicked")))
+                .unwrap_or_else(|_| {
+                    runtime::execution::ended(&job.manifest.agent_id);
+                    Err(String::from("sub-agent panicked"))
+                })
         });
         if let Err(error) = &result {
             let _ =
                 persist_agent_terminal_state(&job.manifest, "failed", None, Some(error.clone()));
         }
-        runtime::execution::ended(&job.manifest.agent_id);
         outcome = Some(result);
         Ok(())
     })?;
@@ -317,7 +320,7 @@ where
     let request = runtime::execution::Request {
         work: limits.work_id.clone(),
         paths: limits.paths.clone(),
-        depth: IN_AGENT.with(std::cell::Cell::get) + 1,
+        depth: depth() + 1,
         other_provider: (provider(&model) != provider(&session_model)).then(|| model.clone()),
         own_worktree: isolation,
     };
@@ -469,6 +472,19 @@ thread_local! {
     static IN_AGENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// How many agents the code on this thread is inside of.
+pub(crate) fn depth() -> usize {
+    IN_AGENT.with(std::cell::Cell::get)
+}
+
+/// Runs `body` as code that is inside of `depth` agents.
+pub(crate) fn at_depth<T>(depth: usize, body: impl FnOnce() -> T) -> T {
+    let outside = IN_AGENT.with(|now| now.replace(depth));
+    let result = body();
+    IN_AGENT.with(|now| now.set(outside));
+    result
+}
+
 /// The place an admitted agent holds, freed unless it is kept.
 struct Place(Option<String>);
 
@@ -491,7 +507,7 @@ pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
     std::thread::Builder::new()
         .name(thread_name)
         .spawn(move || {
-            let _place = Place(Some(job.manifest.agent_id.clone()));
+            let place = Place(Some(job.manifest.agent_id.clone()));
             // Take a process-wide slot; a queued background agent that is
             // stopped leaves the queue here instead of running.
             let stop = local_tools::agents::stop_signal(&job.manifest.agent_id);
@@ -517,6 +533,11 @@ pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_agent_job(&job)));
             drop(permit);
+            if result.is_ok() {
+                // `finished` freed it; a waiting message may have started
+                // the agent again since.
+                place.keep();
+            }
             let manifest = &job.manifest;
             let notice = match result {
                 Ok(Ok(text)) => format!(
@@ -674,10 +695,9 @@ pub fn run_subagent_tool(
         return execute_tool_with_enforcer(None, name, input);
     }
     let enforcer = PermissionEnforcer::new(agent_permission_policy(mode));
-    let outside = IN_AGENT.with(|depth| depth.replace(depth.get() + 1));
-    let result = execute_tool_with_enforcer(Some(&enforcer), name, input);
-    IN_AGENT.with(|depth| depth.set(outside));
-    result
+    at_depth(depth() + 1, || {
+        execute_tool_with_enforcer(Some(&enforcer), name, input)
+    })
 }
 
 /// Whether a shell command certainly changes nothing. Nobody is asked about

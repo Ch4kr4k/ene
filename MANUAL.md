@@ -1368,7 +1368,7 @@ setting for every session, `ENE_EXECUTION_MODE` for one run:
 
 | Mode | Helpers |
 |---|---|
-| `direct` | None: `Agent` and `Workflow` are not offered, and running helpers are stopped |
+| `direct` | None: `Agent`, `Workflow` and `ExternalAgent` are not offered, and running helpers are stopped |
 | `coordinated` | One at a time |
 | `orchestrated` | Up to `maxConcurrentWorkers` at a time; more wait |
 | `auto` | Starts alone. After each reply fixed rules look at sixteen numbers (calls, failures, files, open parts of the task list, …); advice given twice in a row changes the level by one. Without parts that can be handed on, it stays alone, however often a build fails. No model is asked for this |
@@ -1380,7 +1380,9 @@ seconds each, 200,000 tokens together (not counting what the provider read
 from its cache). At the token limit, running helpers are stopped; a reply
 already on its way can go past it. The task list may give its parts an id,
 the parts that come first and the paths that are theirs; each part is given
-out once.
+out once. The engine's own threads (`spawn_thread`) know none of these limits
+and are not offered in a mode; `ExternalAgent` needs `crossProviderWorkers` and
+`workerWrites`.
 
 `/mode` alone shows what is in force, what the rules advise and why. It also
 shows what a small built-in network would have advised. That is only

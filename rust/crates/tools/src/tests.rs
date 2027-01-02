@@ -4639,3 +4639,107 @@ fn a_list_naming_a_retired_tool_still_works() {
     // Not "every tool".
     assert!(allowed("SocialMedia").is_empty());
 }
+
+/// A message sent to a running helper waits for its report, which then says
+/// it is older; a helper that was stopped is not started again by it. The
+/// restarted helper counts as running and takes a place.
+#[test]
+fn a_message_to_a_running_agent_restarts_it_unless_it_was_stopped() {
+    use std::sync::mpsc;
+    let _guard = env_guard();
+    let root = temp_path("agent-messages");
+    fs::create_dir_all(&root).unwrap();
+    std::env::set_var("ENE_AGENT_STORE", root.join("store"));
+    std::env::set_var("ENE_EXECUTION_MODE", "orchestrated");
+    runtime::execution::begin_task();
+    let running = || runtime::execution::status()["helpers_running"].clone();
+    let (prompts, seen) = mpsc::channel();
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    super::set_subagent_runner(Some(Arc::new(move |turn: super::SubagentTurn| {
+        let places = runtime::agent_limiter::global_agent_limiter().counts().0;
+        let _ = prompts.send((turn.prompt.clone(), places));
+        let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        (Ok("report".to_string()), turn.session)
+    })));
+    let next = || seen.recv_timeout(Duration::from_secs(20)).expect("a run");
+    let start = || {
+        std::thread::spawn(|| {
+            crate::agent::execute_agent_foreground(AgentInput {
+                description: "Look".to_string(),
+                prompt: "first".to_string(),
+                subagent_type: None,
+                name: None,
+                model: None,
+                run_in_background: false,
+                isolation: None,
+                limits: crate::agent::AgentLimits::default(),
+            })
+        })
+    };
+    let newest = || {
+        let rows = crate::local_tools::agents::rows();
+        let row = rows.iter().rev().find(|row| row["status"] == "running");
+        row.expect("running")["id"].as_str().unwrap().to_string()
+    };
+    let send = |id: &str| {
+        execute_tool("SendMessage", &json!({"to": id, "message": "second"})).expect("queued")
+    };
+
+    let first = start();
+    assert!(next().0.contains("first"));
+    assert!(send(&newest()).contains("queued"));
+    go.send(()).unwrap();
+    let first = first.join().unwrap().unwrap()["result"].to_string();
+    let (prompt, places) = next();
+    let counted = running();
+    go.send(()).unwrap();
+    for _ in 0..200 {
+        if running() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = running();
+
+    let second = start();
+    next();
+    let id = newest();
+    send(&id);
+    crate::agent::stop_agent(&id).unwrap();
+    go.send(()).unwrap();
+    let second = second.join().unwrap().unwrap()["result"].to_string();
+    let restarted = seen.recv_timeout(Duration::from_millis(300)).is_ok();
+    let notices = runtime::global_background_jobs().drain_notices().join("\n");
+
+    super::set_subagent_runner(None);
+    std::env::remove_var("ENE_EXECUTION_MODE");
+    std::env::remove_var("ENE_AGENT_STORE");
+    runtime::execution::begin_task();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        first.contains("written before your last message"),
+        "{first}"
+    );
+    assert!(prompt.contains("second"), "{prompt}");
+    assert!(places >= 1, "the restarted agent takes a place");
+    assert_eq!((counted, after), (json!(1), json!(0)));
+    assert!(!restarted && !second.contains("written before"), "{second}");
+    assert!(
+        notices.contains(&format!("{id} did not reach it: it was stopped")),
+        "{notices}"
+    );
+}
+
+/// A script's calls run on other threads; they are still the agent's.
+#[test]
+fn agents_started_by_a_script_know_they_are_nested() {
+    use crate::agent::{at_depth, depth};
+    let inside = at_depth(1, || {
+        let outer = depth();
+        std::thread::spawn(move || at_depth(outer, || at_depth(depth() + 1, depth)))
+            .join()
+            .unwrap()
+    });
+    assert_eq!((inside, depth()), (2, 0));
+}

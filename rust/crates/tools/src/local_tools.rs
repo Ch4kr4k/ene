@@ -1202,7 +1202,7 @@ pub(crate) mod agents {
         job: &AgentJob,
         (result, session): (Result<String, String>, Session),
     ) -> Result<String, String> {
-        let inbox = {
+        let (inbox, stopped) = {
             let mut agents = agents();
             let record = agents
                 .entry(job.manifest.agent_id.clone())
@@ -1219,13 +1219,32 @@ pub(crate) mod agents {
             } else {
                 "failed"
             };
-            std::mem::take(&mut record.inbox)
+            (std::mem::take(&mut record.inbox), record.stop.is_aborted())
         };
-        runtime::execution::ended(&job.manifest.agent_id);
-        if !inbox.is_empty() {
-            let _ = resume(&job.manifest.agent_id, inbox.join("\n\n"));
+        let id = &job.manifest.agent_id;
+        runtime::execution::ended(id);
+        if inbox.is_empty() {
+            return result;
         }
-        result
+        // Whoever stopped it did not want it to go on.
+        let resumed = if stopped {
+            Err("it was stopped".to_string())
+        } else {
+            resume(id, inbox.join("\n\n"))
+        };
+        match resumed {
+            Ok(()) => result.map(|text| {
+                format!(
+                    "{text}\n\n[ene: written before your last message, which it is working on now]"
+                )
+            }),
+            Err(reason) => {
+                runtime::global_background_jobs().push_notice(format!(
+                    "Your message to agent {id} did not reach it: {reason}"
+                ));
+                result
+            }
+        }
     }
 
     pub(crate) fn rows() -> Vec<Value> {
@@ -1311,12 +1330,15 @@ pub(crate) mod agents {
     }
 
     fn resume(id: &str, message: String) -> Result<(), String> {
-        runtime::execution::resume(id)?;
         let (job, session) = {
             let mut agents = agents();
             let record = agents
                 .get_mut(id)
                 .ok_or_else(|| format!("no agent `{id}`"))?;
+            runtime::execution::resume(id)?;
+            // A stop while it waits for its turn counts for this run.
+            record.stop = runtime::HookAbortSignal::new();
+            runtime::execution::watch(id, record.stop.clone());
             record.status = "running";
             (
                 record.job.clone(),
@@ -1326,7 +1348,16 @@ pub(crate) mod agents {
         std::thread::Builder::new()
             .name(format!("ene-agent-{id}-resume"))
             .spawn(move || {
-                let outcome = run_agent_conversation(&job, session, message);
+                // It takes one of the places like any other agent.
+                let stop = stop_signal(&job.manifest.agent_id);
+                let check = || stop.is_aborted();
+                let limiter = runtime::agent_limiter::global_agent_limiter();
+                let outcome = match limiter.acquire(Some(&check)) {
+                    Ok(_permit) => run_agent_conversation(&job, session, message),
+                    Err(runtime::agent_limiter::Cancelled) => {
+                        (Err("stopped before it went on".to_string()), session)
+                    }
+                };
                 let notice = match finished(&job, outcome) {
                     Ok(text) => format!(
                         "Agent {} ({}) replied:\n{}",

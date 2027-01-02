@@ -285,6 +285,7 @@ pub(crate) fn run_script(script: Script<'_>) -> Result<Finished, String> {
             max_calls: script.max_calls,
             abort: runtime::current_turn_abort(),
             handler: script.handler,
+            depth: crate::agent::depth(),
         };
         std::thread::spawn(move || serve(&listener, &done, &server))
     };
@@ -346,6 +347,8 @@ struct Server {
     max_calls: usize,
     abort: Option<runtime::HookAbortSignal>,
     handler: Option<Handler>,
+    /// How many agents the script runs inside of.
+    depth: usize,
 }
 
 fn serve(listener: &UnixListener, done: &AtomicBool, server: &Server) {
@@ -364,7 +367,7 @@ fn serve(listener: &UnixListener, done: &AtomicBool, server: &Server) {
                     if reader.read_line(&mut line).is_err() {
                         return;
                     }
-                    let reply = answer(&line, &server);
+                    let reply = crate::agent::at_depth(server.depth, || answer(&line, &server));
                     let mut stream = &stream;
                     let _ = stream.write_all(format!("{reply}\n").as_bytes());
                 });
@@ -466,6 +469,7 @@ mod tests {
             max_calls: 10,
             abort: None,
             handler: None,
+            depth: 0,
         };
         let reply = answer(
             r#"{"tool":"write_file","input":{"path":"x","content":"y"}}"#,

@@ -105,7 +105,9 @@ fn offer_helpers(definitions: &mut Vec<ToolDefinition>) {
     match runtime::execution::mode() {
         None => {}
         Some(Mode::Fixed(Strategy::Direct)) => {
-            definitions.retain(|tool| !matches!(tool.name.as_str(), "Agent" | "Workflow"));
+            definitions.retain(|tool| {
+                !matches!(tool.name.as_str(), "Agent" | "Workflow" | "ExternalAgent")
+            });
         }
         Some(_) => {
             for tool in definitions {

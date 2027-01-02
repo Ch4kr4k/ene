@@ -660,6 +660,19 @@ impl State {
         Ok(Some(Grant { timeout, read_only }))
     }
 
+    fn refuses_other_agents(&self) -> Option<String> {
+        let limits = &self.settings.limits;
+        let strategy = self.strategy()?;
+        if strategy == Strategy::Direct {
+            return Some(
+                "no helpers now: this task is being done alone. Do it yourself".to_string(),
+            );
+        }
+        (!(limits.other_providers && limits.writes)).then(|| {
+            "not started: in an execution mode another program's agent needs execution.crossProviderWorkers and execution.workerWrites, as it uses its own provider and edits files".to_string()
+        })
+    }
+
     fn resume(&mut self, id: &str) -> Result<(), String> {
         let Some(strategy) = self.strategy() else {
             return Ok(());
@@ -929,6 +942,13 @@ pub fn admit(id: &str, request: &Request) -> Result<Option<Grant>, String> {
     result
 }
 
+/// Why another program's agent (`ExternalAgent`) may not start, if it may
+/// not: it has its own provider and edits the project itself.
+#[must_use]
+pub fn refuses_other_agents() -> Option<String> {
+    state().refuses_other_agents()
+}
+
 /// Asks for helper `id` to go on after a message.
 pub fn resume(id: &str) -> Result<(), String> {
     state().resume(id)
@@ -1120,6 +1140,11 @@ mod tests {
         let mut other = work("o");
         other.other_provider = Some("two/m".to_string());
         assert!(state.admit("4", &other).unwrap_err().contains("two/m"));
+        assert!(state.refuses_other_agents().is_some());
+        state.settings.limits.writes = true;
+        state.settings.limits.other_providers = true;
+        assert!(state.refuses_other_agents().is_none());
+        assert!(State::default().refuses_other_agents().is_none());
         assert_eq!(state.task.started_helpers, 3);
     }
 

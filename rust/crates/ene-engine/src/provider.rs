@@ -731,6 +731,11 @@ impl ModelProvider for EnePrompt {
                 add_user_text(&mut request.chat_history, format!("[harness hint] {hint}"));
             }
         }
+        // Threads are held to none of a mode's limits: helpers are agents then.
+        if runtime::execution::mode().is_some() {
+            let threads = |tool: &ToolDefinition| THREAD_TOOLS.contains(&tool.name.as_str());
+            request.tools.retain(|tool| !threads(tool));
+        }
         if let Some(tool_list) = &self.tool_list {
             let mut tools = tool_list();
             tools.extend(

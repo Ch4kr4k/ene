@@ -98,6 +98,17 @@
           "already given to agent"
         ]
       }
+    },
+    "lacks": {
+      "one": {
+        "0": [
+          "\"name\": \"spawn_thread\"",
+          "call spawn_thread"
+        ],
+        "1": [
+          "\"name\": \"spawn_thread\""
+        ]
+      }
     }
   }
 }

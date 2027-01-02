@@ -295,9 +295,10 @@ fn launch(mut run: Run, folder: PathBuf) -> Result<(), String> {
     });
     active.save();
     lock(&ACTIVE).insert(id.clone(), Arc::clone(&active));
+    let depth = crate::agent::depth();
     std::thread::Builder::new()
         .name(format!("ene-{id}"))
-        .spawn(move || active.run_script(&script, &args))
+        .spawn(move || crate::agent::at_depth(depth, || active.run_script(&script, &args)))
         .map(drop)
         .map_err(|error| error.to_string())
 }

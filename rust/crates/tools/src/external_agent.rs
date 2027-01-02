@@ -58,6 +58,9 @@ pub(crate) fn execute(name: &str, input: &Value) -> Option<Result<String, String
     (name == "ExternalAgent").then(|| {
         let input: ExternalAgentInput =
             serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+        if let Some(reason) = runtime::execution::refuses_other_agents() {
+            return Err(reason);
+        }
         run(&input)
     })
 }

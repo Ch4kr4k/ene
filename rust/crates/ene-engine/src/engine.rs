@@ -34,7 +34,11 @@ You run on an asynchronous engine.
 - Fast tools (reads, searches, edits) answer at once; slow ones (bash, \
 web fetches, sub-agents) run in the background and their result arrives as \
 soon as it is ready. Several calls in one reply run together (read-only \
-ones in parallel).
+ones in parallel).";
+
+/// Instructions for the engine's own threads. They are left out in an
+/// execution mode, which holds helpers to limits these know nothing of.
+const THREADS_PROMPT: &str = "\
 - For independent work, call spawn_thread with your full thread stack in \
 child_of (root first, yourself last). A child inherits your conversation up \
 to the spawn, or nothing with fresh_context: true (then the instructions \
@@ -443,11 +447,15 @@ impl Engine {
         )
         .await
         .map_err(|error| EngineError::Model(error.to_string()))?;
-        let system_prompt = if self.config.system_prompt.is_empty() {
-            ENGINE_PROMPT.to_string()
-        } else {
-            format!("{}\n\n{ENGINE_PROMPT}", self.config.system_prompt)
-        };
+        let mut system_prompt = self.config.system_prompt.clone();
+        if !system_prompt.is_empty() {
+            system_prompt.push_str("\n\n");
+        }
+        system_prompt.push_str(ENGINE_PROMPT);
+        if runtime::execution::mode().is_none() {
+            system_prompt.push('\n');
+            system_prompt.push_str(THREADS_PROMPT);
+        }
         let store = InMemoryConversationStore::new();
         let mut system: System =
             AgentSystemBuilder::new_local(store.clone(), InMemoryStateStore::new(), model)
