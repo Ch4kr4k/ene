@@ -1,0 +1,167 @@
+{
+  "prompt": "Do the parts.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.txt": "alpha\n"
+  },
+  "settings": {
+    "execution": {
+      "mode": "auto"
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "TodoWrite",
+            "input": {
+              "todos": [
+                {
+                  "content": "Part 0",
+                  "activeForm": "Doing 0",
+                  "status": "pending",
+                  "id": "p0",
+                  "paths": [
+                    "m0/"
+                  ]
+                },
+                {
+                  "content": "Part 1",
+                  "activeForm": "Doing 1",
+                  "status": "pending",
+                  "id": "p1",
+                  "paths": [
+                    "m1/"
+                  ]
+                },
+                {
+                  "content": "Part 2",
+                  "activeForm": "Doing 2",
+                  "status": "pending",
+                  "id": "p2",
+                  "paths": [
+                    "m2/"
+                  ]
+                },
+                {
+                  "content": "Part 3",
+                  "activeForm": "Doing 3",
+                  "status": "pending",
+                  "id": "p3",
+                  "paths": [
+                    "m3/"
+                  ]
+                },
+                {
+                  "content": "Part 4",
+                  "activeForm": "Doing 4",
+                  "status": "pending",
+                  "id": "p4",
+                  "paths": [
+                    "m4/"
+                  ]
+                },
+                {
+                  "content": "Part 5",
+                  "activeForm": "Doing 5",
+                  "status": "pending",
+                  "id": "p5",
+                  "paths": [
+                    "m5/"
+                  ]
+                },
+                {
+                  "content": "Part 6",
+                  "activeForm": "Doing 6",
+                  "status": "pending",
+                  "id": "p6",
+                  "paths": [
+                    "m6/"
+                  ]
+                },
+                {
+                  "content": "Part 7",
+                  "activeForm": "Doing 7",
+                  "status": "pending",
+                  "id": "p7",
+                  "paths": [
+                    "m7/"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "glob_search",
+            "input": {
+              "pattern": "*.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report",
+              "work_id": "p0"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Part 0 is fine."
+      },
+      {
+        "text": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 7
+    },
+    "events": {
+      "decision": 6
+    },
+    "has": {
+      "one": {
+        "1": [
+          "by the rules of `/mode auto`"
+        ],
+        "6": [
+          "Part 0 is fine."
+        ]
+      }
+    }
+  }
+}

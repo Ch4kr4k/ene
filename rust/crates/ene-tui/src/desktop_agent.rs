@@ -895,6 +895,7 @@ const DESKTOP_SLASH_COMMANDS: &[&str] = &[
     "version",
     "stats",
     "inspect",
+    "mode",
     "files",
     "doctor",
     "skills",
@@ -1135,7 +1136,7 @@ impl LiveCli {
         if let Err(error) = self.recover_inflight() {
             emit(&json!({"ev": "error", "message": error.to_string()}));
         }
-        ene_session::spending::begin_message();
+        ene_session::spending::begin_message(goes_on);
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut recovery = ene_session::turns::TurnRecovery::default();
         let mut sent = self.with_context(input);

@@ -70,6 +70,13 @@ pub(crate) struct TodoItem {
     #[serde(rename = "activeForm")]
     pub(crate) active_form: String,
     pub(crate) status: TodoStatus,
+    /// For parts that could be handed to a helper (see runtime::execution).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) after: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) paths: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -160,6 +167,19 @@ pub(crate) fn parse_skill_description(contents: &str) -> Option<String> {
 
 pub(crate) fn execute_todo_write(input: TodoWriteInput) -> Result<TodoWriteOutput, String> {
     validate_todos(&input.todos)?;
+    let units = input.todos.iter().enumerate().map(|(number, todo)| {
+        let id = todo
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("#{}", number + 1));
+        runtime::execution::Unit {
+            id,
+            after: todo.after.clone(),
+            paths: todo.paths.clone(),
+            done: matches!(todo.status, TodoStatus::Completed),
+        }
+    });
+    runtime::execution::set_units(units.collect())?;
     let store_path = todo_store_path()?;
     let old_todos = if store_path.exists() {
         serde_json::from_str::<Vec<TodoItem>>(

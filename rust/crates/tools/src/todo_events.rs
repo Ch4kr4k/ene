@@ -121,6 +121,9 @@ mod tests {
             content: content.to_string(),
             active_form: format!("Doing {content}"),
             status,
+            id: None,
+            after: Vec::new(),
+            paths: Vec::new(),
         }
     }
 

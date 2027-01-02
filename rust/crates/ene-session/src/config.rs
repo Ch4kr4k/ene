@@ -94,7 +94,37 @@ pub fn filter_tool_specs(
     if let Some(policy) = denials_for_current_dir() {
         definitions.retain(|tool| !policy.always_denies(&tool.name));
     }
+    offer_helpers(&mut definitions);
     definitions
+}
+
+/// Fits the tools to the execution mode: none that start helpers in direct
+/// mode, and in the others the fields a shared plan needs.
+fn offer_helpers(definitions: &mut Vec<ToolDefinition>) {
+    use runtime::{execution::Mode, strategy::Strategy};
+    match runtime::execution::mode() {
+        None => {}
+        Some(Mode::Fixed(Strategy::Direct)) => {
+            definitions.retain(|tool| !matches!(tool.name.as_str(), "Agent" | "Workflow"));
+        }
+        Some(_) => {
+            for tool in definitions {
+                let schema = &mut tool.input_schema;
+                match tool.name.as_str() {
+                    "TodoWrite" => {
+                        let item = &mut schema["properties"]["todos"]["items"]["properties"];
+                        item["id"] = json!({ "type": "string" });
+                        item["after"] = json!({ "type": "array", "items": { "type": "string" }, "description": "ids that must be done first" });
+                        item["paths"] = json!({ "type": "array", "items": { "type": "string" }, "description": "files and folders that are this part's alone" });
+                    }
+                    "Agent" => {
+                        schema["properties"]["work_id"] = json!({ "type": "string", "description": "id of the TodoWrite part it does; each is given out once" });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 pub fn permission_policy(

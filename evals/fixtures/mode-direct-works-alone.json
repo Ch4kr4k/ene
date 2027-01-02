@@ -1,0 +1,50 @@
+{
+  "prompt": "Look at a.txt.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.txt": "alpha\n"
+  },
+  "settings": {
+    "execution": {
+      "mode": "direct"
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Alone then."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 2
+    },
+    "lacks": {
+      "one": {
+        "0": [
+          "\"name\": \"Agent\""
+        ]
+      }
+    },
+    "has": {
+      "one": {
+        "1": [
+          "set the mode to direct"
+        ]
+      }
+    }
+  }
+}

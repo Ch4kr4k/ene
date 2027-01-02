@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2 January 2027
+
+**New**
+
+- `/mode direct|coordinated|orchestrated|auto` (or `execution` in settings.json): work alone, with one helper, with several, or as fixed rules advise. Helpers then share limits on their number, tool calls, time and tokens, and only read unless you allow more. Without a mode, nothing changes. `/agents stop` stops all running sub-agents.
+
 ### 1 January 2027
 
 **New**

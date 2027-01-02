@@ -1052,6 +1052,7 @@ request or change billing.
 | `/context [show\|clear]` | Estimated tokens versus the model's context window, the auto-compaction threshold, and where they go: system prompt, tool definitions (as sent, after deferral), message text, tool calls, tool results, thinking, images |
 | `/usage`, `/cost` | The Usage tab of the settings screen: the provider and model in use, how full the context window is and with what, then the session's token usage, estimated cost and cache hit rate, and graphs: the context each model call of this session read (cached or new: a tall column of new tokens is a cache miss), and the tokens of the last 14 days in all projects, per day and per model (the one in use first), from the usage log (below). Costs are the model's real list price from the models.dev catalog; a local model is free, a model in your OpenCode Go plan says so, one ene could not check says "unverified", and a model without a known price says "unknown" |
 | The usage log | `~/.ene/usage.jsonl`: one line per model call (time, model, folder, token counts; nothing of the conversation), also for sub-agents, summaries and calls a compaction or `/clear` removed from the session. Past 20 MB the older half goes. Delete it to start over. Days before the log began are filled in from the saved sessions, where a session counts for the last model it used |
+| `/mode [direct\|coordinated\|orchestrated\|auto\|off]` | Work alone or with helpers in this session; alone, shows what is in force and why (section 9) |
 | `/inspect [session id]` | What a session did: turns and time worked, the model and why that one, requests (and how many came back without token counts), tokens and cost per model, tool calls and how many failed, files edited, checks, retries, switches to another model with the reason, compactions. `/inspect timeline [session id]` lists the events one by one, `/inspect forget [session id]` deletes them. It only reads the event log, so looking at an old session runs nothing |
 | The event log | `~/.ene/events/<session>.jsonl`: names, figures, paths of edited files, check commands and error lines, with credentials masked; nothing of the conversation. At most 1 MB a session and the newest 100 sessions; deleted with its session. `"eventLog": false` or `ENE_EVENT_LOG=0` turns it off |
 | `/stats` | The Stats tab of the settings screen. Overview: a calendar of the last year, favorite model, totals, active days and streaks. Models: tokens per day, and per model. Both count the usage log and saved sessions of all projects, cached input included. Speed: a table for the last turn: per model request, the context size and how much of it the server had cached, the wait for the first token, the generating time and output tokens/s, and the time the tools took; then session averages. A low cache share means the prompt is re-read every step; a long first-token wait means slow prompt reading |
@@ -1360,6 +1361,31 @@ failing, and stopping a queued one removes it from the queue. A project or
 local `settings.json` may lower your value but never raise it, so a cloned
 repo cannot spend more of your quota. `/workflows` and `/tasks` show how many
 agents are running and how many are queued.
+
+**Alone or with helpers (`/mode`).** Unless you set a mode, the model starts
+sub-agents as it sees fit. `/mode` sets one for the session, the `execution`
+setting for every session, `ENE_EXECUTION_MODE` for one run:
+
+| Mode | Helpers |
+|---|---|
+| `direct` | None: `Agent` and `Workflow` are not offered, and running helpers are stopped |
+| `coordinated` | One at a time |
+| `orchestrated` | Up to `maxConcurrentWorkers` at a time; more wait |
+| `auto` | Starts alone. After each reply fixed rules look at sixteen numbers (calls, failures, files, open parts of the task list, …); advice given twice in a row changes the level by one. Without parts that can be handed on, it stays alone, however often a build fails. No model is asked for this |
+
+In a mode, helpers only read unless `workerWrites` is on and they have a
+worktree (`isolation: "worktree"`), use the session's provider, start none of
+their own, and share limits: 6 per message of yours, 16 tool calls and 180
+seconds each, 200,000 tokens together (not counting what the provider read
+from its cache). At the token limit, running helpers are stopped; a reply
+already on its way can go past it. The task list may give its parts an id,
+the parts that come first and the paths that are theirs; each part is given
+out once.
+
+`/mode` alone shows what is in force, what the rules advise and why. It also
+shows what a small built-in network would have advised. That is only
+observed, never followed. `/mode off` goes back to the setting, `/agents
+stop` stops all running sub-agents.
 
 **Shared findings.** On a security engagement, agents record findings with
 `RecordFinding`/`UpdateFinding`/`ListFindings`/`GetFinding`. They live in
@@ -2175,6 +2201,7 @@ file works as a template.
 | `verifyOnStop` | bool (true) | Remind the model once to check code it edited before a turn ends |
 | `externalAgents` | `{claude: {args}, codex: {args}}` | Command lines for the ExternalAgent tool (`{prompt}`, `{output}` filled in) |
 | `eventLog` | bool (true) | The event log that `/inspect` reads |
+| `execution` | `{mode, advisor, maxConcurrentWorkers, maxTotalWorkersPerTask, maxChildDepth, childTimeoutSeconds, childMaxToolCalls, maxAggregateWorkerTokens, workerWrites, crossProviderWorkers, storeNumericExperience}` (none) | Working alone or with helpers, see section 9. Defaults once it is there: no mode, `"advisor": "shadow"` (or `"off"`), 3, 6, 1, 180, 16, 200000, false, false, false. `storeNumericExperience` adds the sixteen numbers to the event log. If `~/.ene/settings.json` has `execution`, a project's is ignored |
 | `embeddedDevices` | `{chip: ["reset" \| "halt" \| "resume" \| "flash" \| "erase" \| "write"]}` ({}) | What `EmbeddedDevice` may do to a board. Only `~/.ene/settings.json` counts, never a project's file |
 | `leanGate` | bool (true) | Lean checks after edits |
 | `theme` | theme name | `/theme` saves it |
@@ -2322,6 +2349,7 @@ always keeps it in the conversation.
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | OpenAI or any OpenAI-compatible endpoint |
 | `XAI_API_KEY`, `OLLAMA_HOST` | xAI; local Ollama |
 | `ENE_SERVER_START`, `ENE_SERVER_STOP`, `ENE_SERVER_HEALTH`, `ENE_SERVER_STOP_ON_EXIT`, `ENE_MANAGE_SERVER` | Override `modelServers` (start/stop a model server with ene; see PROVIDERS.md) |
+| `ENE_EXECUTION_MODE` | `direct`, `coordinated`, `orchestrated` or `auto`, over `execution.mode` |
 | `ENE_SEARXNG_URL` | SearXNG for WebSearch (default `http://127.0.0.1:8888`, `off` skips it) |
 | `ENE_CONFIG_HOME` | Use another directory instead of `~/.ene` |
 | `HOME` | Your home folder. When it is not set (containers, cron, systemd), ene takes the one in the user database (`/etc/passwd`), and stops with an error if there is none |
@@ -2443,6 +2471,7 @@ What can be turned off by itself:
 |---|---|
 | Event log and `/inspect` | `"eventLog": false` |
 | Sub-agents and merging their work | `"permissions": {"deniedTools": ["Agent", "MergeWorktree"]}` |
+| Execution modes | leave `execution` out, or `/mode off`; only the network: `"execution": {"advisor": "off"}` |
 | Firmware tools | `"permissions": {"deniedTools": ["Embedded", "EmbeddedDevice"]}` |
 | Memory files in the prompt | `"autoMemoryEnabled": false` |
 | The reminder to run checks | `"verifyOnStop": false` |

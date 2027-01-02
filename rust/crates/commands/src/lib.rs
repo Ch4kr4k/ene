@@ -191,6 +191,10 @@ pub enum SlashCommand {
     Doctor,
     Setup,
     Stats,
+    /// Alone or with helpers.
+    Mode {
+        args: Option<String>,
+    },
     /// What a session did, from its event log.
     Inspect {
         args: Option<String>,
@@ -567,6 +571,7 @@ pub fn handle_slash_command(
         | SlashCommand::Doctor
         | SlashCommand::Stats
         | SlashCommand::Inspect { .. }
+        | SlashCommand::Mode { .. }
         | SlashCommand::Files
         | SlashCommand::Exit
         | SlashCommand::Summary

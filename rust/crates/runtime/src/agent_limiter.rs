@@ -215,7 +215,26 @@ pub fn global_agent_limiter() -> &'static AgentLimiter {
 /// Sets the global limiter's capacity from settings (already validated to
 /// 1..=64). Safe to call on every config load.
 pub fn configure_global(max_parallel: usize) {
-    global_agent_limiter().set_capacity(max_parallel);
+    lock(&LIMITS).0 = max_parallel;
+    fit_global();
+}
+
+/// The configured number, and a lower one the execution mode asks for.
+static LIMITS: Mutex<(usize, Option<usize>)> = Mutex::new((DEFAULT_MAX_PARALLEL, None));
+
+/// Lets no more than `most` agents run at once, whatever the settings allow;
+/// `None` goes back to those.
+pub(crate) fn hold_to(most: Option<usize>) {
+    lock(&LIMITS).1 = most;
+    fit_global();
+}
+
+fn fit_global() {
+    let (configured, most) = *lock(&LIMITS);
+    let capacity = most.map_or(configured, |most| most.min(configured));
+    if global_agent_limiter().capacity() != capacity {
+        global_agent_limiter().set_capacity(capacity);
+    }
 }
 
 /// [`AgentLimiter::relax`] on the global limiter.

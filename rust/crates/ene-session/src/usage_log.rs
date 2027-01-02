@@ -32,6 +32,7 @@ pub fn start() {
         // Counting must never get in the way of the work.
         let _ = append(&path(), model, usage);
         crate::limits::note_usage(model, usage);
+        runtime::execution::set_quota(crate::limits::budget_left());
         runtime::event_log::record(
             "usage",
             json!({

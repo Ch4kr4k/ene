@@ -305,7 +305,7 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         name: "agents",
         aliases: &[],
         summary: "List, show, or create configured agents",
-        argument_hint: Some("[list|show <name>|create <name>|help]"),
+        argument_hint: Some("[list|show <name>|create <name>|stop|help]"),
         resume_supported: true,
     },
     SlashCommandSpec {
@@ -776,6 +776,13 @@ pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
         summary: "What a session did: model and why, tokens, tool calls, retries, checks, files",
         argument_hint: Some("[timeline|forget] [session id]"),
         resume_supported: true,
+    },
+    SlashCommandSpec {
+        name: "mode",
+        aliases: &[],
+        summary: "Work alone or with helpers; without a name, show what is in force and why",
+        argument_hint: Some("[direct|coordinated|orchestrated|auto|off]"),
+        resume_supported: false,
     },
     SlashCommandSpec {
         name: "rename",

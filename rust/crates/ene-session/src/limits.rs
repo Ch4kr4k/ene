@@ -242,6 +242,13 @@ pub fn budget_gate() -> Option<RequestGate> {
     Some(Arc::new(move || limits.within_budget()))
 }
 
+/// The share of `--max-budget-usd` that is left; `None` without one.
+pub(crate) fn budget_left() -> Option<f64> {
+    let limits = ACTIVE.get()?;
+    let max = limits.max_budget?;
+    Some((1.0 - limits.spending().dollars / max).max(0.0))
+}
+
 /// The limit that ended the run, if one did.
 pub fn reached() -> Option<Reached> {
     ACTIVE.get()?.reached.get().cloned()

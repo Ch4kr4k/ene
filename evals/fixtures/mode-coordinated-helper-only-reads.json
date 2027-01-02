@@ -1,0 +1,103 @@
+{
+  "prompt": "Have someone look at a.txt.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.txt": "alpha\n"
+  },
+  "settings": {
+    "execution": {
+      "mode": "coordinated",
+      "childMaxToolCalls": 2
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report",
+              "work_id": "w"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x > made.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "text": "It says alpha."
+      },
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report",
+              "work_id": "w"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 7
+    },
+    "files": {
+      "made.txt": null
+    },
+    "has": {
+      "one": {
+        "0": [
+          "work_id",
+          "# Helpers"
+        ],
+        "3": [
+          "limited to read-only"
+        ],
+        "4": [
+          "your 2 tool calls"
+        ],
+        "6": [
+          "already given to agent"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "prompt": "Have someone look.",
+  "model": "one/m",
+  "permission_mode": "danger-full-access",
+  "files": {
+    "a.txt": "alpha\n"
+  },
+  "settings": {
+    "execution": {
+      "mode": "coordinated",
+      "maxAggregateWorkerTokens": 1500
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "Agent",
+            "input": {
+              "description": "Look",
+              "prompt": "Read a.txt and report"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ],
+        "prompt_tokens": 2000
+      },
+      {
+        "text": "Stopped."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3
+    },
+    "has": {
+      "one": {
+        "2": [
+          "used up their 1500 tokens"
+        ]
+      }
+    }
+  }
+}

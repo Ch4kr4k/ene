@@ -15,8 +15,13 @@ const SESSION: &str = "Yes, until ene exits";
 const ALWAYS: &str = "Always for this model";
 const NO: &str = "No";
 
-/// A new message starts: approvals for the one before it are over.
-pub fn begin_message() {
+/// A new message starts: approvals for the one before it are over. One that
+/// ene sends itself so that the work `goes_on` belongs to the same task, so
+/// its helpers keep their limits.
+pub fn begin_message(goes_on: bool) {
+    if !goes_on {
+        runtime::execution::begin_task();
+    }
     api::opencode::end_message();
 }
 

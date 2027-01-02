@@ -278,6 +278,10 @@ const TOP_LEVEL_FIELDS: &[FieldSpec] = &[
         expected: FieldType::Object,
     },
     FieldSpec {
+        name: "execution",
+        expected: FieldType::Object,
+    },
+    FieldSpec {
         name: "embeddedDevices",
         expected: FieldType::Object,
     },
@@ -379,6 +383,53 @@ const AGENTS_FIELDS: &[FieldSpec] = &[FieldSpec {
     name: "maxParallel",
     expected: FieldType::Number,
 }];
+
+const EXECUTION_FIELDS: &[FieldSpec] = &[
+    FieldSpec {
+        name: "mode",
+        expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "advisor",
+        expected: FieldType::String,
+    },
+    FieldSpec {
+        name: "maxConcurrentWorkers",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "maxTotalWorkersPerTask",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "maxChildDepth",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "childTimeoutSeconds",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "childMaxToolCalls",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "maxAggregateWorkerTokens",
+        expected: FieldType::Number,
+    },
+    FieldSpec {
+        name: "workerWrites",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
+        name: "crossProviderWorkers",
+        expected: FieldType::Bool,
+    },
+    FieldSpec {
+        name: "storeNumericExperience",
+        expected: FieldType::Bool,
+    },
+];
 
 const HOOKS_FIELDS: &[FieldSpec] = &[
     FieldSpec {
@@ -803,6 +854,15 @@ pub fn validate_config_file(
             provider,
             PROVIDER_FIELDS,
             "provider",
+            source,
+            &path_display,
+        ));
+    }
+    if let Some(execution) = object.get("execution").and_then(JsonValue::as_object) {
+        result.merge(validate_object_keys(
+            execution,
+            EXECUTION_FIELDS,
+            "execution",
             source,
             &path_display,
         ));

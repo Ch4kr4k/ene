@@ -170,6 +170,12 @@ fn run_turn_inner(
             }));
         }
         config.max_completions = Some(replies_left);
+        // The abort signal is noticed a moment later; a helper stopped for
+        // its tokens must not send another request in between.
+        let (gate, id) = (config.gate.take(), agent_id.clone());
+        config.gate = Some(Arc::new(move || {
+            runtime::execution::stopped(&id).is_none() && gate.as_ref().is_none_or(|gate| gate())
+        }));
         config.compact_at = compact_at.filter(|_| compactions < MAX_COMPACTIONS);
         let control = TurnControl {
             // Esc on the parent's turn stops the sub-agent too.

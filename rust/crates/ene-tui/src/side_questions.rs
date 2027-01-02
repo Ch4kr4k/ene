@@ -39,6 +39,17 @@ pub(crate) fn run_command_during_turn(line: &str) -> bool {
             Ok(())
         }
         SlashCommand::Stop { id } => LiveCli::run_stop(id.as_deref()).map(drop),
+        SlashCommand::Mode { args } => {
+            println!(
+                "{}",
+                ene_session::execution::run(args.as_deref().unwrap_or_default())
+            );
+            Ok(())
+        }
+        SlashCommand::Agents { args } if args.as_deref().map(str::trim) == Some("stop") => {
+            println!("{}", ene_session::execution::stop_agents());
+            Ok(())
+        }
         SlashCommand::Tasks { args } => {
             LiveCli::run_tasks(args.as_deref());
             Ok(())

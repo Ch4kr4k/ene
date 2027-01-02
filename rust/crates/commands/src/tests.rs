@@ -730,7 +730,7 @@ fn renders_help_from_shared_specs() {
         "/plugin [list|install <path>|enable <name>|disable <name>|uninstall <id>|update <id>]"
     ));
     assert!(help.contains("aliases: /plugins, /marketplace"));
-    assert!(help.contains("/agents [list|show <name>|create <name>|help]"));
+    assert!(help.contains("/agents [list|show <name>|create <name>|stop|help]"));
     assert!(help.contains(
         "/skills [list|show <name>|install <path>|uninstall <name>|help|<skill> [args]]"
     ));
@@ -745,7 +745,7 @@ fn renders_help_from_shared_specs() {
     assert!(help.contains("/reflect [focus]"));
     assert!(help.contains("/fallback [model|off]"));
     assert!(help.contains("/learn [now|undo|pin <skill>|unpin <skill>|on|off]"));
-    assert_eq!(slash_command_specs().len(), 133);
+    assert_eq!(slash_command_specs().len(), 134);
     assert!(resume_supported_slash_commands().len() >= 32);
 }
 

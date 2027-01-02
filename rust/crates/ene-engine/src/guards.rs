@@ -139,6 +139,9 @@ impl TurnGuards {
     /// Why a call the permission check allowed is not run, if it is not.
     #[must_use]
     pub fn before_call(&self, thread: &str, tool: &str, input: &str) -> Option<String> {
+        if let Some(reason) = runtime::execution::refuse_call(thread) {
+            return Some(reason);
+        }
         self.with_thread(thread, |guards| {
             if let Some(reason) = guards.repeat.check(tool, input) {
                 return Some(reason);
@@ -177,7 +180,9 @@ impl TurnGuards {
         output: &mut String,
         is_error: bool,
     ) {
+        runtime::execution::note_call(thread, tool, input, output, is_error);
         let mut notes = Vec::new();
+        notes.extend(runtime::execution::take_note(thread));
         let started = self.with_thread(thread, |guards| {
             guards
                 .started
@@ -250,6 +255,7 @@ impl TurnGuards {
     /// Records how a reply ended; what the thread should be sent next is
     /// kept for [`Self::take_followups`].
     pub fn after_reply(&self, thread: &str, report: &ReplyReport) {
+        runtime::execution::judge(thread);
         let root = self.is_root(thread);
         let verify_on_stop = self.config.verify_on_stop;
         self.with_thread(thread, |guards| {

@@ -210,6 +210,14 @@ impl CheckLog {
     }
 }
 
+/// The kind of check `command` is and how it ended, by its `output`; `None`
+/// when it is none or runs on in the background.
+pub(crate) fn outcome_of(command: &str, output: &str) -> Option<(CheckKind, CheckStatus)> {
+    let (kind, own_status) = check_in(command)?;
+    (!output.contains("[running in the background as "))
+        .then(|| (kind, status_of(output, kind, own_status).0))
+}
+
 /// The kind of check `command` runs, if it is one, and whether its exit
 /// status is the check's own.
 fn check_in(command: &str) -> Option<(CheckKind, bool)> {

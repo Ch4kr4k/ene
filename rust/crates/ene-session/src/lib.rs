@@ -21,6 +21,7 @@ pub mod background;
 pub mod chat;
 pub mod config;
 pub mod cost;
+pub mod execution;
 pub mod front_end;
 mod hook_judge;
 pub mod inspect;

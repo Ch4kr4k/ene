@@ -324,6 +324,9 @@ impl LiveCli {
             },
             "estimated_cost": cost::Price::of(&self.model).dollars(summary.usage).map(format_usd),
         });
+        if runtime::execution::mode().is_some() {
+            report["execution"] = runtime::execution::status();
+        }
         if stream {
             report["type"] = json!("result");
             report["subtype"] = json!("success");

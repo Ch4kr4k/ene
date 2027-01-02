@@ -150,6 +150,7 @@ impl Chat {
                 runtime::read_user_setting_value("loopLimits").as_ref(),
             ),
         };
+        runtime::execution::set_window(u64::from(effective_auto_compaction_threshold(&self.model)));
         // Sub-agents without an explicit model use this session's model.
         tools::set_default_agent_model(&self.model);
         let hooks = self.hook_runner(&feature_config);
@@ -338,7 +339,7 @@ impl Chat {
     ) -> Result<runtime::TurnSummary, Box<dyn std::error::Error>> {
         let goes_on = std::mem::take(&mut self.goes_on);
         self.recover_inflight()?;
-        crate::spending::begin_message();
+        crate::spending::begin_message(goes_on);
         runtime::memory_provenance::begin_turn(self.runtime.session_mut());
         let mut sent = input.to_string();
         let mut recovery = TurnRecovery::default();
@@ -413,6 +414,7 @@ impl Chat {
 }
 
 fn note_compaction(event: &runtime::AutoCompactionEvent) {
+    runtime::execution::compacted();
     runtime::event_log::record(
         "compaction",
         serde_json::json!({ "removed": event.removed_message_count }),

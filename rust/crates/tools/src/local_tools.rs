@@ -1148,6 +1148,7 @@ pub(crate) mod agents {
         record.status = "running";
         // A new run gets a fresh signal; an old stop must not end it.
         record.stop = runtime::HookAbortSignal::new();
+        runtime::execution::watch(&job.manifest.agent_id, record.stop.clone());
     }
 
     /// The signal that stops the agent's current run.
@@ -1220,6 +1221,7 @@ pub(crate) mod agents {
             };
             std::mem::take(&mut record.inbox)
         };
+        runtime::execution::ended(&job.manifest.agent_id);
         if !inbox.is_empty() {
             let _ = resume(&job.manifest.agent_id, inbox.join("\n\n"));
         }
@@ -1309,6 +1311,7 @@ pub(crate) mod agents {
     }
 
     fn resume(id: &str, message: String) -> Result<(), String> {
+        runtime::execution::resume(id)?;
         let (job, session) = {
             let mut agents = agents();
             let record = agents

@@ -341,6 +341,15 @@ impl LiveCli {
             SlashCommand::Plugins { action, target } => {
                 self.handle_plugins_command(action.as_deref(), target.as_deref())?
             }
+            SlashCommand::Mode { args } => {
+                let args = args.as_deref().unwrap_or_default();
+                println!("{}", ene_session::execution::run(args));
+                false
+            }
+            SlashCommand::Agents { args } if args.as_deref().map(str::trim) == Some("stop") => {
+                println!("{}", ene_session::execution::stop_agents());
+                false
+            }
             SlashCommand::Agents { args } => {
                 if let Err(error) = Self::print_agents(args.as_deref(), CliOutputFormat::Text) {
                     eprintln!("{error}");

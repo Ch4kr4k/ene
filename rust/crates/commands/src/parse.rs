@@ -28,6 +28,7 @@ impl SlashCommand {
             Self::Status => "/status",
             Self::Stats => "/stats",
             Self::Inspect { .. } => "/inspect",
+            Self::Mode { .. } => "/mode",
             Self::Version => "/version",
             Self::Commit { .. } => "/commit",
             Self::Pr { .. } => "/pr",
@@ -555,6 +556,7 @@ pub fn validate_slash_command_input(
             SlashCommand::Stats
         }
         "inspect" => SlashCommand::Inspect { args: remainder },
+        "mode" => SlashCommand::Mode { args: remainder },
         "files" => {
             validate_no_args(command, &args)?;
             SlashCommand::Files

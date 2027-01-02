@@ -477,6 +477,7 @@ report
         | SlashCommand::DiffPanel { .. }
         | SlashCommand::Background { .. }
         | SlashCommand::ListAgents
+        | SlashCommand::Mode { .. }
         | SlashCommand::Workflows { .. }
         | SlashCommand::Findings { .. }
         | SlashCommand::Pane { .. }

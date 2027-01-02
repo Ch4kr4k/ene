@@ -61,6 +61,8 @@ pub(crate) struct AgentLimits {
     pub(crate) paths: Vec<String>,
     pub(crate) timeout_minutes: Option<f64>,
     pub(crate) max_turns: Option<usize>,
+    /// The part of the task list it does.
+    pub(crate) work_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +182,7 @@ pub(crate) fn execute_agent_foreground_with(
             let _ =
                 persist_agent_terminal_state(&job.manifest, "failed", None, Some(error.clone()));
         }
+        runtime::execution::ended(&job.manifest.agent_id);
         outcome = Some(result);
         Ok(())
     })?;
@@ -300,6 +303,31 @@ where
         .transpose()?
         .flatten();
     let limits = input.limits;
+    let isolation = match input.isolation.as_deref() {
+        Some("worktree") => true,
+        Some(other) => return Err(format!("unknown isolation `{other}`: use worktree")),
+        None => custom.as_ref().is_some_and(|agent| agent.worktree),
+    };
+    let session_model = resolve_agent_model(None);
+    let provider = |model: &str| {
+        model
+            .split_once('/')
+            .map(|(provider, _)| provider.to_string())
+    };
+    let request = runtime::execution::Request {
+        work: limits.work_id.clone(),
+        paths: limits.paths.clone(),
+        depth: IN_AGENT.with(std::cell::Cell::get) + 1,
+        other_provider: (provider(&model) != provider(&session_model)).then(|| model.clone()),
+        own_worktree: isolation,
+    };
+    let grant = runtime::execution::admit(&agent_id, &request)?;
+    // Given back when anything below fails.
+    let place = Place(Some(agent_id.clone()));
+    let permission_mode = match &grant {
+        Some(grant) if grant.read_only => PermissionMode::ReadOnly,
+        _ => permission_mode,
+    };
     let time_limit = limits
         .timeout_minutes
         .map(|minutes| {
@@ -309,13 +337,13 @@ where
                 .ok_or("timeout_minutes must be more than 0")
         })
         .transpose()?;
-    let worktree = match input.isolation.as_deref() {
-        Some("worktree") => true,
-        Some(other) => return Err(format!("unknown isolation `{other}`: use worktree")),
-        None => custom.as_ref().is_some_and(|agent| agent.worktree),
-    }
-    .then(|| local_tools::worktree::for_agent(&agent_id, &limits.paths))
-    .transpose()?;
+    let time_limit = match grant {
+        Some(grant) => Some(time_limit.map_or(grant.timeout, |limit| limit.min(grant.timeout))),
+        None => time_limit,
+    };
+    let worktree = isolation
+        .then(|| local_tools::worktree::for_agent(&agent_id, &limits.paths))
+        .transpose()?;
     if worktree.is_none() && !limits.paths.is_empty() {
         return Err("paths needs isolation: \"worktree\"".to_string());
     }
@@ -431,8 +459,31 @@ where
         persist_agent_terminal_state(&manifest, "failed", None, Some(error.clone()))?;
         return Err(error);
     }
+    place.keep();
 
     Ok(manifest)
+}
+
+thread_local! {
+    /// How many agents the call running on this thread is inside of.
+    static IN_AGENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The place an admitted agent holds, freed unless it is kept.
+struct Place(Option<String>);
+
+impl Place {
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(id) = &self.0 {
+            runtime::execution::ended(id);
+        }
+    }
 }
 
 pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
@@ -440,6 +491,7 @@ pub(crate) fn spawn_agent_job(job: AgentJob) -> Result<(), String> {
     std::thread::Builder::new()
         .name(thread_name)
         .spawn(move || {
+            let _place = Place(Some(job.manifest.agent_id.clone()));
             // Take a process-wide slot; a queued background agent that is
             // stopped leaves the queue here instead of running.
             let stop = local_tools::agents::stop_signal(&job.manifest.agent_id);
@@ -560,6 +612,19 @@ pub fn subagent_permission_policy(mode: PermissionMode) -> PermissionPolicy {
     agent_permission_policy(mode).with_tool_requirement("bash", PermissionMode::ReadOnly)
 }
 
+/// Stops every running sub-agent; their ids.
+pub fn stop_agents(why: &str) -> Vec<String> {
+    let mut stopped = runtime::execution::stop_helpers(why);
+    for row in local_tools::agents::rows() {
+        if let (Some(id), Some("running")) = (row["id"].as_str(), row["status"].as_str()) {
+            if stop_agent(id).is_ok() && !stopped.iter().any(|known| known == id) {
+                stopped.push(id.to_string());
+            }
+        }
+    }
+    stopped
+}
+
 /// What a `permissionMode:` lets an agent do. Claude Code's names are
 /// understood; one ene does not know is an error, not full access.
 pub(crate) fn agent_permission_mode(written: &str) -> Result<PermissionMode, String> {
@@ -609,7 +674,10 @@ pub fn run_subagent_tool(
         return execute_tool_with_enforcer(None, name, input);
     }
     let enforcer = PermissionEnforcer::new(agent_permission_policy(mode));
-    execute_tool_with_enforcer(Some(&enforcer), name, input)
+    let outside = IN_AGENT.with(|depth| depth.replace(depth.get() + 1));
+    let result = execute_tool_with_enforcer(Some(&enforcer), name, input);
+    IN_AGENT.with(|depth| depth.set(outside));
+    result
 }
 
 /// Whether a shell command certainly changes nothing. Nobody is asked about
@@ -785,6 +853,9 @@ fn run_agent_rounds(
                 )),
                 talk,
             );
+        }
+        if let Some(why) = runtime::execution::stopped(&job.manifest.agent_id) {
+            return (Err(format!("stopped: {why}")), talk);
         }
         let Some(objection) = objection else {
             return (result, talk);

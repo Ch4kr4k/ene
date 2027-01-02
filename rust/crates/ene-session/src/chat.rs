@@ -231,6 +231,7 @@ impl Chat {
         if let Some(model) = &self.advisor {
             prompt.push(advisor_section(model));
         }
+        prompt.extend(runtime::execution::prompt_section());
         prompt
     }
 

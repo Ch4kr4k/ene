@@ -788,10 +788,13 @@ impl ModelProvider for EnePrompt {
             },
         );
         Ok(Box::pin(reply.inspect(move |chunk| {
-            if let (Some(pause), Ok(StreamChunk::Final(FinalResponse { usage: Some(usage) }))) =
-                (&pause, chunk)
-            {
-                pause.note_reply(&asking, usage.input_tokens + usage.output_tokens);
+            if let Ok(StreamChunk::Final(FinalResponse { usage: Some(usage) })) = chunk {
+                let context = usage.input_tokens + usage.output_tokens;
+                let new = context.saturating_sub(usage.cached_input_tokens);
+                runtime::execution::note_usage(&asking, context, new);
+                if let Some(pause) = &pause {
+                    pause.note_reply(&asking, context);
+                }
             }
         })))
     }

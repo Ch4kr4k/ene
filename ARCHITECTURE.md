@@ -115,6 +115,20 @@ the parent's permit back for the wait so the child can get a slot (no deadlock
 at `maxParallel = 1`). `build_runtime_config` keeps the limiter in step with
 the loaded setting.
 
+`runtime::execution` holds the mode (`/mode`, `execution`), what the current
+task did and the helpers it has. It sits beside the loop and never drives it:
+`TurnGuards` tells it of calls and replies and asks it whether a helper's call
+may run, the provider wrapper tells it the tokens, `execute_agent_with_spawn`
+asks `admit` before any sub-agent starts (also those of workflows and
+background skills), and `agent_limiter::hold_to` lowers the slots. Without a
+mode, every one of these answers "yes". After each reply of the root thread
+it judges the task: `runtime::strategy::rules` (pure, the contract
+`ene.strategy.v1`) score sixteen numbers, the limits and the task list bound
+the result, and `Hysteresis` follows it in `auto`. The network in
+`runtime/src/strategy/weights-v1.json` (compiled in, never read from a
+project) runs on the same numbers; its answer only goes to the `decision`
+event and `/mode`.
+
 ## Lifecycle of one REPL request
 
 ```text
