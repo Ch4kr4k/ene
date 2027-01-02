@@ -148,6 +148,8 @@ pub struct Session {
     /// compaction summary or a sub-agent's report carries the content on
     /// without the tool result that shows where it came from.
     pub untrusted_sources: BTreeSet<String>,
+    /// What the last compaction recorded of the task.
+    pub task_state: Option<crate::task_state::TaskState>,
     persistence: Option<SessionPersistence>,
 }
 
@@ -220,6 +222,7 @@ impl Session {
             model: None,
             title: None,
             untrusted_sources: BTreeSet::new(),
+            task_state: None,
             persistence: None,
         }
     }
@@ -405,6 +408,7 @@ impl Session {
             model: self.model.clone(),
             title: self.title.clone(),
             untrusted_sources: self.untrusted_sources.clone(),
+            task_state: self.task_state.clone(),
             persistence: None,
         }
     }
@@ -456,6 +460,9 @@ impl Session {
                 "untrusted_sources".to_string(),
                 untrusted_sources_to_json(&self.untrusted_sources),
             );
+        }
+        if let Some(record) = self.task_state.as_ref().and_then(|state| state.to_record()) {
+            object.insert("task_state".to_string(), JsonValue::String(record));
         }
         if !self.prompt_history.is_empty() {
             object.insert(
@@ -539,6 +546,7 @@ impl Session {
             .and_then(JsonValue::as_str)
             .map(String::from);
         let untrusted_sources = untrusted_sources_from_json(object);
+        let task_state = task_state_from_json(object);
         Ok(Self {
             version,
             session_id,
@@ -553,6 +561,7 @@ impl Session {
             model,
             title,
             untrusted_sources,
+            task_state,
             persistence: None,
         })
     }
@@ -569,6 +578,7 @@ impl Session {
         let mut model = None;
         let mut title = None;
         let mut untrusted_sources = BTreeSet::new();
+        let mut task_state = None;
         let mut prompt_history = Vec::new();
 
         for (line_number, raw_line) in contents.lines().enumerate() {
@@ -620,6 +630,7 @@ impl Session {
                         .and_then(JsonValue::as_str)
                         .map(String::from);
                     untrusted_sources = untrusted_sources_from_json(object);
+                    task_state = task_state_from_json(object);
                 }
                 "message" => {
                     let message_value = object.get("message").ok_or_else(|| {
@@ -670,6 +681,7 @@ impl Session {
             model,
             title,
             untrusted_sources,
+            task_state,
             persistence: None,
         })
     }
@@ -844,6 +856,9 @@ impl Session {
                 "untrusted_sources".to_string(),
                 untrusted_sources_to_json(&self.untrusted_sources),
             );
+        }
+        if let Some(record) = self.task_state.as_ref().and_then(|state| state.to_record()) {
+            object.insert("task_state".to_string(), JsonValue::String(record));
         }
         Ok(JsonValue::Object(object))
     }
@@ -1163,6 +1178,24 @@ fn image_json(
     );
 }
 
+fn task_state_from_json(
+    object: &BTreeMap<String, JsonValue>,
+) -> Option<crate::task_state::TaskState> {
+    crate::task_state::TaskState::from_record(object.get("task_state")?.as_str()?)
+}
+
+/// The messages in the record file at `path` (a transcript); lines that
+/// cannot be read are left out.
+pub(crate) fn messages_in(path: &Path) -> Option<Vec<ConversationMessage>> {
+    let contents = fs::read_to_string(path).ok()?;
+    let messages = contents
+        .lines()
+        .filter_map(|line| Session::from_jsonl(line, None).ok())
+        .flat_map(|session| session.messages)
+        .collect::<Vec<_>>();
+    Some(messages)
+}
+
 fn untrusted_sources_to_json(sources: &BTreeSet<String>) -> JsonValue {
     JsonValue::Array(sources.iter().cloned().map(JsonValue::String).collect())
 }
@@ -1299,8 +1332,8 @@ impl SessionPromptEntry {
 /// The file next to a session that keeps every message the session ever
 /// had, oldest first: compaction rewrites the session file without the
 /// messages it summarized, which left nothing to look back at when a long
-/// task went wrong. Never read by ene; for people (and agents) reviewing
-/// a session. Its extension keeps it out of session listings.
+/// task went wrong. For people and agents looking back; ene itself reads
+/// it only when the record of the task is damaged ([`crate::task_state`]). Its extension keeps it out of session listings.
 #[must_use]
 pub fn transcript_path(session_path: &Path) -> PathBuf {
     sibling_path(session_path, "transcript")

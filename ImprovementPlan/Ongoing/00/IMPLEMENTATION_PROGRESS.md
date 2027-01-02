@@ -7,7 +7,7 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | B01 | Done: tested against mocks, committed on `main` |
 | E01 baseline | Done: `scripts/run-fixtures.py`, in CI |
 | R01 | Done, on top of `providerFallbacks` |
-| C01 | Partial before: `runtime/src/compact.rs`, `session.rs` checkpoints, `tool_spill.rs`, `ene-session/src/turns.rs` recovery. Missing: structured task snapshot with file revisions |
+| C01 | Done: `runtime/src/task_state.rs` |
 | V01 | Done: `runtime/src/checks.rs` |
 | L01 | Done, in `turn_guards.rs` and `ene-engine/src/guards.rs` |
 | S01 | Partial before: `tools/src/lsp_tool.rs`, `code_search.rs`. Missing: type hierarchy, rename, labelled text fallback |
@@ -146,3 +146,30 @@ tests; clippy, format, docs clean; 133 Python tests; 19 of 19 fixtures, each twi
 
 **Release.** New optional `loopLimits`. At most one more model request in a turn that
 edited code and ended on a failed check; `verifyOnStop: false` turns it off.
+
+## C01 · Task state through compaction
+
+**Present before.** Compaction before the window is full, by the tokens the provider
+counted (tool definitions included) against the model's window less the reply; atomic
+checkpoint of a running turn; full outputs on disk; repeated reads of unchanged lines
+answered with a note; no compaction on a network error (only a refused request that
+says the window is full counts).
+
+**Missing, now built.** A versioned record of the task taken from the messages, not
+written by a model: see ARCHITECTURE.md, "Context-window recovery".
+
+**Decisions.** It is in the session file, not a file of its own, so both are replaced
+in one atomic write. Constraints are not picked out: every message of the user is kept
+(up to 8000 characters, the first and newest whole), which loses nothing to a wrong
+guess. Files changed by shell commands are not in the list of changes.
+
+**Verification.** `compaction-keeps-the-task`: the summarizing model answers with
+nothing useful, two compactions and a restart follow, and the model still gets the
+constraint, the finished steps, the failed one and the file someone else changed, and
+finds the dropped messages in the transcript. Unit tests for a damaged and a newer
+record. 2366 Rust tests, 133 Python tests, 20 of 20 fixtures.
+
+**Measurement.** Up to about 2000 tokens more after a compaction.
+
+**Release.** Sessions of older versions open as before; an older ene ignores
+`task_state`. Rollback: revert.

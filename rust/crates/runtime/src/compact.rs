@@ -372,7 +372,17 @@ pub fn compact_session_with(
         None => merge_compact_summaries(existing_summary.as_deref(), &summarize_messages(removed)),
     };
     let formatted_summary = format_compact_summary(&summary);
-    let continuation = get_compact_continuation_message(&summary, true, !preserved.is_empty());
+    let mut continuation = get_compact_continuation_message(&summary, true, !preserved.is_empty());
+    let task_state = crate::task_state::TaskState::after(
+        crate::task_state::of_session(session).as_ref(),
+        removed,
+    );
+    let transcript = session
+        .persistence_path()
+        .map(crate::session::transcript_path)
+        .filter(|path| path.exists());
+    continuation.push_str("\n\n");
+    continuation.push_str(&task_state.render(&summary, transcript.as_deref()));
 
     let mut compacted_messages = vec![ConversationMessage {
         role: MessageRole::System,
@@ -385,6 +395,7 @@ pub fn compact_session_with(
     compacted_session.messages = compacted_messages;
     // The summary may repeat what an untrusted tool result said.
     compacted_session.untrusted_sources = crate::memory_provenance::session_sources(session);
+    compacted_session.task_state = Some(task_state);
     compacted_session.record_compaction(summary.clone(), removed.len());
 
     CompactionResult {

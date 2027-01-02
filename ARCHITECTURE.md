@@ -614,6 +614,16 @@ threshold: 100,000 tokens by default,
 `CLAUDE_CODE_AUTO_COMPACT_INPUT_TOKENS` to change it. If it summarizes away the
 turn's prompt, that prompt is appended verbatim to the summary message.
 
+**What the summary must not lose.** Beside the model's summary, compaction
+records the task itself from the messages (`runtime/src/task_state.rs`):
+what the user wrote, the task list, commands already run, what failed and was
+not solved, files changed with a SHA-256, and the last checks with whether
+code was edited since. It is versioned, saved in the session's `session_meta`
+record (`task_state`, secrets masked) in the same atomic write, and merged by
+the next compaction. A damaged or missing record is made again from the
+transcript. When a session is opened and a file it changed is different from
+the record, the next prompt says so.
+
 ## Permissions
 
 `runtime/src/permissions.rs` decides whether each tool call may run:

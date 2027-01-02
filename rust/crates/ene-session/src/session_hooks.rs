@@ -374,7 +374,38 @@ impl Chat {
             Some(memories) => format!("{memories}\n\n{input}"),
             None => input.to_string(),
         };
+        let input = match self.files_changed_meanwhile() {
+            Some(notice) => format!("{notice}\n\n{input}"),
+            None => input,
+        };
         Self::with_job_notices(&input)
+    }
+
+    /// Once per session opened: files it changed that are no longer as its
+    /// last compaction recorded them, so what it says of them is out of date.
+    fn files_changed_meanwhile(&self) -> Option<String> {
+        static CHECKED: Mutex<Option<String>> = Mutex::new(None);
+        let session = self.runtime.session();
+        let mut checked = CHECKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if checked.as_ref() == Some(&session.session_id) {
+            return None;
+        }
+        *checked = Some(session.session_id.clone());
+        let changed = session
+            .task_state
+            .as_ref()?
+            .changed_since(&session.messages);
+        (!changed.is_empty()).then(|| {
+            format!(
+                "<system-reminder>\nThese files were changed by someone else since you worked on \
+                 them: {}. What the summary and earlier checks say about them may no longer \
+                 hold: read them again before you build on it, and keep the changes.\n\
+                 </system-reminder>",
+                changed.join(", ")
+            )
+        })
     }
 
     fn recalled_memories(&self, input: &str) -> Option<String> {

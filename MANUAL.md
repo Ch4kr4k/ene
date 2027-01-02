@@ -141,8 +141,9 @@ next to it:
 
 - `<id>.jsonl.transcript`: every message the session ever had, oldest first.
   Compaction rewrites the session file without the messages it summarized;
-  the transcript keeps them, for looking back at how a long task went. ene
-  never reads it.
+  the transcript keeps them, for looking back at how a long task went. After
+  a compaction the model is told where it is, to look up a lost detail. ene
+  itself reads it only to restore a damaged record of the task.
 - `<id>.jsonl.inflight`: the running turn's steps so far, rewritten after each
   model reply and removed when the turn's messages are saved. If ene is
   killed or crashes mid-turn, the next turn (or `/resume`) adds those steps to

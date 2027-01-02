@@ -89,6 +89,7 @@ pub mod stale_branch;
 pub mod summary_compression;
 pub mod task_packet;
 pub mod task_registry;
+pub mod task_state;
 pub mod team_cron_registry;
 pub mod text_tool_calls;
 pub mod threats;

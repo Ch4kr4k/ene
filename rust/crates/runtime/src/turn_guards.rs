@@ -330,7 +330,7 @@ pub fn broad_search_note(target: &str) -> String {
 // ------------------------------------------------------- verify before finish
 
 /// Edit tools whose input names the file they change.
-const EDIT_TOOLS: [&str; 7] = [
+pub(crate) const EDIT_TOOLS: [&str; 7] = [
     "edit_file",
     "write_file",
     "Edit",
@@ -456,7 +456,7 @@ impl VerifyGuard {
 
 /// The files an edit call changes: its path field, or the files a Codex
 /// patch adds or updates.
-fn edited_paths(input: &str) -> Vec<String> {
+pub(crate) fn edited_paths(input: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
         return Vec::new();
     };

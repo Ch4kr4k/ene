@@ -246,7 +246,11 @@ def run_once(args, fixture):
         subprocess.run(["git", *command], cwd=work, env=env, check=True)
     if "prompts" in fixture:
         # Runs of one session, as a restart continues it.
-        env["ENE_BACKGROUND_SESSION"] = str(work / ".ene" / "fixture-session.jsonl")
+        session = work / ".ene" / "fixture-session.jsonl"
+        write_files(work, {".ene/fixture-session.jsonl": json.dumps({
+            "type": "session_meta", "version": 1, "session_id": "session-fixture", "model": fixture["model"],
+            "workspace_root": str(work), "created_at_ms": 1767225600000, "updated_at_ms": 1767225600000}) + "\n"})
+        env["ENE_BACKGROUND_SESSION"] = str(session)
     exits, answers, usage, stderr, report = [], [], {}, "", {}
     try:
         for run in fixture.get("prompts") or [fixture["prompt"]]:

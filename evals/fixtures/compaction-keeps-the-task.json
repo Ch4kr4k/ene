@@ -1,0 +1,195 @@
+{
+  "model": "one/m",
+  "env": {
+    "CLAUDE_CODE_AUTO_COMPACT_INPUT_TOKENS": "200000"
+  },
+  "files": {
+    "a.txt": "one\n",
+    "b.txt": "keep\n"
+  },
+  "prompts": [
+    "Deploy, then set a.txt to two. Never touch b.txt.",
+    {
+      "prompt": "Go on, but keep it under 10 lines.",
+      "write": {
+        "a.txt": "three\n"
+      }
+    }
+  ],
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo deployed >> log.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "TodoWrite",
+            "input": {
+              "todos": [
+                {
+                  "content": "deploy step",
+                  "activeForm": "deploying",
+                  "status": "completed"
+                },
+                {
+                  "content": "write notes",
+                  "activeForm": "writing",
+                  "status": "pending"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.txt",
+              "old_string": "one",
+              "new_string": "two"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "cat log.txt"
+            }
+          }
+        ],
+        "prompt_tokens": 900000
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo step2 >> log.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "./missing.sh"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "read_file",
+            "input": {
+              "path": "a.txt"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "cat a.txt"
+            }
+          }
+        ],
+        "prompt_tokens": 900000
+      },
+      {
+        "text": "Paused."
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "grep -c call_one_0_0 .ene/fixture-session.jsonl.transcript"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done."
+      }
+    ],
+    "side": [
+      {
+        "repeat": 9,
+        "text": "<summary>\n## Objective\nSomething vague.\n</summary>"
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 13
+    },
+    "files": {
+      "log.txt": "deployed\nstep2\n",
+      "b.txt": "keep\n"
+    },
+    "message": [
+      "Done."
+    ],
+    "compactions": 1,
+    "has": {
+      "one": {
+        "6": [
+          "Never touch b.txt",
+          "deploy step",
+          "write notes",
+          "echo deployed >> log.txt"
+        ],
+        "10": [
+          "Never touch b.txt",
+          "deploy step",
+          "echo deployed >> log.txt",
+          "echo step2 >> log.txt",
+          "./missing.sh"
+        ],
+        "11": [
+          "Never touch b.txt",
+          "keep it under 10 lines",
+          "changed by someone else since you worked on them: a.txt"
+        ]
+      }
+    }
+  }
+}
