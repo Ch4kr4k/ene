@@ -1,0 +1,43 @@
+{
+  "prompt": "Make it build.",
+  "model": "one/m",
+  "replies": {
+    "one": [
+      {
+        "repeat": 5,
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "text": "It keeps failing."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 6
+    },
+    "files": {
+      "runs.txt": "x\nx\nx\n"
+    },
+    "has": {
+      "one": {
+        "2": [
+          "same call with the same result"
+        ],
+        "4": [
+          "Not run"
+        ],
+        "5": [
+          "Not run, again"
+        ]
+      }
+    }
+  }
+}

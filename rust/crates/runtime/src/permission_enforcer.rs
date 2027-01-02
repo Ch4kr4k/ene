@@ -238,7 +238,7 @@ fn lexically_normalize(path: &str) -> String {
 /// commands and `awk`'s `system()` can still mutate — these require quoting or
 /// metacharacters that the checks above usually catch, but a dedicated parser
 /// would be more robust. Tracked as follow-up.
-fn is_read_only_command(command: &str) -> bool {
+pub(crate) fn is_read_only_command(command: &str) -> bool {
     // Shell metacharacters that enable command chaining, substitution,
     // piping, redirection, or subshells. Presence of any of these means we
     // cannot reason about the command from its leading token alone.

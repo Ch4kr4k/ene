@@ -183,6 +183,11 @@ pub struct FailureGuard {
 }
 
 impl FailureGuard {
+    /// A file got new content: a call that failed may work now.
+    pub fn progressed(&mut self) {
+        self.exact.clear();
+    }
+
     /// Whether the call should run.
     #[must_use]
     pub fn check(&self, tool: &str, input: &str) -> CallVerdict {
@@ -353,29 +358,85 @@ const PROSE_EXTENSIONS: [&str; 12] = [
 pub struct VerifyGuard {
     edited: Vec<String>,
     reminded: bool,
+    /// Some code was edited this turn, checked or not.
+    edited_any: bool,
 }
 
 impl VerifyGuard {
     /// Records a call that ran successfully.
     pub fn record(&mut self, tool: &str, input: &str) {
         if CHECK_TOOLS.contains(&tool) {
-            self.edited.clear();
+            // Looking at the change (`git diff`, `cat`) does not check it.
+            let only_reads = tool == "bash"
+                && serde_json::from_str::<serde_json::Value>(input)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("command")
+                            .and_then(serde_json::Value::as_str)
+                            .map(crate::permission_enforcer::is_read_only_command)
+                    })
+                    .unwrap_or(false);
+            if !only_reads {
+                self.edited.clear();
+            }
         } else if EDIT_TOOLS.contains(&tool) {
             for path in edited_paths(input) {
-                if is_code_path(&path) && !self.edited.contains(&path) {
-                    self.edited.push(path);
+                if is_code_path(&path) {
+                    self.edited_any = true;
+                    if !self.edited.contains(&path) {
+                        self.edited.push(path);
+                    }
                 }
             }
         }
     }
 
+    /// Whether this call changes code.
+    #[must_use]
+    pub fn edits_code(tool: &str, input: &str) -> bool {
+        EDIT_TOOLS.contains(&tool) && edited_paths(input).iter().any(|path| is_code_path(path))
+    }
+
     /// The reminder to send when the turn is about to end with code edited
-    /// and not checked since; at most once a turn.
-    pub fn reminder(&mut self) -> Option<String> {
-        if self.reminded || self.edited.is_empty() {
+    /// and not checked since, or with a check of it that did not pass
+    /// (`failing`); at most once a turn. `recipes` are the checks the
+    /// project's CI runs.
+    pub fn reminder(
+        &mut self,
+        failing: &[&crate::checks::CheckRun],
+        recipes: &[String],
+    ) -> Option<String> {
+        if self.reminded || !self.edited_any {
             return None;
         }
+        if self.edited.is_empty() {
+            let run = failing.last()?;
+            self.reminded = true;
+            let how = match run.status {
+                crate::checks::CheckStatus::TimedOut => "timed out",
+                crate::checks::CheckStatus::Skipped => "ran no tests",
+                crate::checks::CheckStatus::Blocked => "was not allowed to run",
+                crate::checks::CheckStatus::Unclear => "did not show whether it passed",
+                _ => "failed",
+            };
+            return Some(format!(
+                "<system-reminder>\nThe last `{}` after your code changes {how}. If your change is \
+                 the cause, fix it and run it again. Otherwise finish and say plainly what did \
+                 not pass or was not verified. If your previous answer already said so, reply \
+                 with one short sentence instead of repeating it.\n</system-reminder>",
+                run.command.chars().take(200).collect::<String>()
+            ));
+        }
         self.reminded = true;
+        let ci = if recipes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " This project's CI runs: `{}`; start with the part that covers your change.",
+                recipes.join("`, `")
+            )
+        };
         let files = self
             .edited
             .iter()
@@ -386,7 +447,7 @@ impl VerifyGuard {
         Some(format!(
             "<system-reminder>\nYou changed code ({files}) and have not run anything since. \
              Before finishing, check the change if that can be done quickly: build or type-check \
-             it, run the relevant tests, or run it. If it cannot be checked here, finish and say \
+             it, run the relevant tests, or run it.{ci} If it cannot be checked here, finish and say \
              plainly that it is not verified. Do not repeat your previous answer.\n\
              </system-reminder>"
         ))
@@ -441,9 +502,56 @@ fn is_code_path(path: &str) -> bool {
 
 /// How many times in a row one call (same tool, same input) may return the
 /// same result in a turn before it is no longer run. Repeating a call that
-/// changed nothing is a loop; `cargo test` after an edit gives a new result
-/// and is never stopped.
+/// changed nothing is a loop. An edit that gives a file new content starts
+/// the count again (`cargo test` may fail the same way after it).
 pub const REPEATED_CALL_LIMIT: u32 = 3;
+/// How often in a row an edit may bring a file back to content it already
+/// had this turn, with no file getting new content, before the turn is ended.
+pub const EDIT_CYCLE_LIMIT: u32 = 5;
+/// Reading a job that still runs may return nothing new this many times the
+/// limit: it is waiting, not looping.
+const POLL_PATIENCE: u32 = 10;
+/// In the note added to a result that is the same as the last one.
+pub const SAME_RESULT_MARK: &str =
+    "[note: this is the same call with the same result as your previous ";
+
+/// Setting `loopLimits`: when a turn that gets nowhere is held back. 0 turns
+/// a limit off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopLimits {
+    /// See [`REPEATED_CALL_LIMIT`].
+    pub repeats: u32,
+    /// See [`EDIT_CYCLE_LIMIT`].
+    pub edit_cycles: u32,
+}
+
+impl Default for LoopLimits {
+    fn default() -> Self {
+        Self {
+            repeats: REPEATED_CALL_LIMIT,
+            edit_cycles: EDIT_CYCLE_LIMIT,
+        }
+    }
+}
+
+impl LoopLimits {
+    /// The limits in a `loopLimits` settings value; what it lacks keeps its
+    /// default.
+    #[must_use]
+    pub fn from_setting(value: Option<&serde_json::Value>) -> Self {
+        let defaults = Self::default();
+        let read = |key: &str, default: u32| {
+            value
+                .and_then(|value| value.get(key))
+                .and_then(serde_json::Value::as_u64)
+                .map_or(default, |number| u32::try_from(number).unwrap_or(u32::MAX))
+        };
+        Self {
+            repeats: read("repeats", defaults.repeats),
+            edit_cycles: read("editCycles", defaults.edit_cycles),
+        }
+    }
+}
 pub const REPEATED_CALL_NOTE: &str =
     "Not run: you already made this exact call several times this \
      turn and it returned the same result each time. Repeating it will not change anything. \
@@ -475,14 +583,15 @@ pub fn blocked_again_note(tool_name: &str, input: &str) -> String {
 #[must_use]
 pub fn stopped_looping_note(tool_name: &str) -> String {
     format!(
-        "(I stopped this turn: I kept repeating a `{tool_name}` call that was blocked as a \
-         repeat and could not change anything. Next time I will not make that call again.)"
+        "(I stopped this turn: I kept repeating `{tool_name}` calls that got nowhere. Next time \
+         I will not make them again but try another way.)"
     )
 }
 
 /// Calls that keep returning the same result, within one turn.
 #[derive(Debug, Default)]
 pub struct RepeatGuard {
+    limits: LoopLimits,
     /// (tool, input) -> (hash of its last result, times in a row it was that).
     calls: BTreeMap<(String, String), (u64, u32)>,
     /// Calls already blocked once.
@@ -494,14 +603,33 @@ pub struct RepeatGuard {
 }
 
 impl RepeatGuard {
+    #[must_use]
+    pub fn new(limits: LoopLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
+    /// A file got new content: an earlier call may now give another result.
+    pub fn progressed(&mut self) {
+        self.calls.clear();
+        self.blocked.clear();
+        self.blocked_only = 0;
+    }
+
     /// Why `tool` with `input` is not run, if it is not.
     pub fn check(&mut self, tool: &str, input: &str) -> Option<String> {
         let key = (tool.to_string(), input.to_string());
+        let mut limit = self.limits.repeats;
+        if reads_running_job(tool, input) {
+            limit = limit.saturating_mul(POLL_PATIENCE);
+        }
         let repeated = self
             .calls
             .get(&key)
-            .is_some_and(|(_, times)| *times >= REPEATED_CALL_LIMIT);
-        if !repeated {
+            .is_some_and(|(_, times)| *times >= limit);
+        if limit == 0 || !repeated {
             return None;
         }
         if self.blocked.insert(key) {
@@ -516,7 +644,7 @@ impl RepeatGuard {
     pub fn record(&mut self, tool: &str, input: &str, output: &str, is_error: bool) {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        output.hash(&mut hasher);
+        without_durations(output).hash(&mut hasher);
         is_error.hash(&mut hasher);
         let result = hasher.finish();
         self.blocked_only = 0;
@@ -524,7 +652,9 @@ impl RepeatGuard {
             .calls
             .entry((tool.to_string(), input.to_string()))
             .or_insert((result, 0));
-        if entry.0 == result {
+        // A result marked as the same reads differently each time: the mark
+        // counts.
+        if entry.0 == result || output.contains(SAME_RESULT_MARK) {
             entry.1 += 1;
         } else {
             *entry = (result, 1);
@@ -539,6 +669,145 @@ impl RepeatGuard {
             .then_some(self.stuck_on.as_deref())
             .flatten()
     }
+}
+
+fn reads_running_job(tool: &str, input: &str) -> bool {
+    tool == "BashOutput"
+        && crate::global_background_jobs()
+            .running_ids()
+            .iter()
+            .any(|id| input.contains(&format!("\"{id}\"")))
+}
+
+/// `output` without the times a build or test run took ("finished in 0.53s",
+/// "Ran 2 tests in 7.9s"), which make the same failure look new.
+fn without_durations(output: &str) -> String {
+    let mut kept = String::with_capacity(output.len());
+    let mut rest = output;
+    while let Some(at) = rest.find(" in ") {
+        let (before, after) = rest.split_at(at + 4);
+        kept.push_str(before);
+        let number = after
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(after.len());
+        let unit = after[number..].trim_start();
+        let is_time = number > 0
+            && ["ms", "s", "sec", "seconds"].iter().any(|name| {
+                unit.strip_prefix(name)
+                    .is_some_and(|next| !next.starts_with(|c: char| c.is_alphanumeric()))
+            });
+        rest = if is_time { &after[number..] } else { after };
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// Edits that undo each other: a file going back and forth between contents
+/// it already had this turn while none gets new content.
+#[derive(Debug, Default)]
+pub struct EditCycleGuard {
+    limits: LoopLimits,
+    /// (path, content hash) seen this turn.
+    seen: std::collections::BTreeSet<(String, u64)>,
+    returns: u32,
+    tool: Option<String>,
+}
+
+/// What an edit did to the files it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditEffect {
+    /// No file was edited, or its content could not be read.
+    Unknown,
+    /// A file has content it did not have before in this turn.
+    New,
+    /// Every file is back at earlier content; a note once that is a pattern.
+    Returned(Option<String>),
+}
+
+impl EditCycleGuard {
+    #[must_use]
+    pub fn new(limits: LoopLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
+    /// Notes what the files have before the edit `tool` is run.
+    pub fn before(&mut self, tool: &str, input: &str) {
+        self.seen.extend(contents_of_edited(tool, input));
+    }
+
+    /// Notes what the edit left.
+    pub fn after(&mut self, tool: &str, input: &str) -> EditEffect {
+        let now = contents_of_edited(tool, input);
+        if now.is_empty() {
+            return EditEffect::Unknown;
+        }
+        let paths = now
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut new = false;
+        for content in now {
+            new |= self.seen.insert(content);
+        }
+        if new {
+            self.returns = 0;
+            return EditEffect::New;
+        }
+        self.returns += 1;
+        self.tool = Some(tool.to_string());
+        EditEffect::Returned(match self.returns {
+            _ if self.limits.edit_cycles == 0 => None,
+            // Undoing one change is ordinary work.
+            1 => None,
+            2 => Some(format!(
+                "[ene: {paths} is back at content it already had this turn: the last edits undid \
+                 each other. Neither version solved it, so change the approach instead of \
+                 switching between them again.]"
+            )),
+            times => Some(format!(
+                "[ene: {times} edits in a row only switched {paths} between versions already \
+                 tried. Stop editing. List what was tried and how each attempt failed, name the \
+                 assumption they share, and make a new plan from that, or tell the user what is \
+                 blocking you.]"
+            )),
+        })
+    }
+
+    /// The edit tool going back and forth, once the turn should end for it.
+    #[must_use]
+    pub fn stuck(&self) -> Option<&str> {
+        (self.limits.edit_cycles > 0 && self.returns >= self.limits.edit_cycles)
+            .then_some(self.tool.as_deref())
+            .flatten()
+    }
+}
+
+/// Files larger than this are not read to recognise earlier content.
+const MAX_HASHED_FILE: u64 = 8 * 1024 * 1024;
+
+fn contents_of_edited(tool: &str, input: &str) -> Vec<(String, u64)> {
+    use std::hash::{Hash, Hasher};
+    if !EDIT_TOOLS.contains(&tool) {
+        return Vec::new();
+    }
+    edited_paths(input)
+        .into_iter()
+        .filter_map(|path| {
+            let content = match std::fs::metadata(&path) {
+                Ok(found) if found.len() > MAX_HASHED_FILE => return None,
+                Ok(_) => Some(std::fs::read(&path).ok()?),
+                // Not there (yet) is a state too.
+                Err(_) => None,
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            content.hash(&mut hasher);
+            Some((path, hasher.finish()))
+        })
+        .collect()
 }
 
 /// Sent instead of a `read_file` result the conversation already holds.
@@ -645,9 +914,10 @@ pub fn is_looped_reply(text: &str, cut_off: bool) -> bool {
 mod tests {
     use super::{
         follows_thinking_cut_off, is_repetition_dominated, is_runaway_repetition,
-        thinking_cut_off_prompt, user_words, CallVerdict, FailureGuard, RepeatGuard, VerifyGuard,
-        BLOCKED_REPEAT_STEPS_LIMIT, COMPACTED_CONTINUE_PROMPT, CUT_OFF_CONTINUE_PROMPT,
-        CUT_OFF_TOOL_CALL_RESULT, REPEATED_CALL_LIMIT, REPEATED_CALL_NOTE,
+        thinking_cut_off_prompt, user_words, without_durations, CallVerdict, EditCycleGuard,
+        EditEffect, FailureGuard, LoopLimits, RepeatGuard, VerifyGuard, BLOCKED_REPEAT_STEPS_LIMIT,
+        COMPACTED_CONTINUE_PROMPT, CUT_OFF_CONTINUE_PROMPT, CUT_OFF_TOOL_CALL_RESULT,
+        REPEATED_CALL_LIMIT, REPEATED_CALL_NOTE, SAME_RESULT_MARK,
     };
 
     #[test]
@@ -719,15 +989,15 @@ mod tests {
     fn a_turn_that_edited_code_is_reminded_once_unless_it_ran_something() {
         let mut guard = VerifyGuard::default();
         guard.record("edit_file", r#"{"path":"README.md"}"#);
-        assert_eq!(guard.reminder(), None);
+        assert_eq!(guard.reminder(&[], &[]), None);
         guard.record("edit_file", r#"{"path":"src/main.rs"}"#);
         guard.record("bash", r#"{"command":"cargo test"}"#);
-        assert_eq!(guard.reminder(), None);
+        assert_eq!(guard.reminder(&[], &[]), None);
         guard.record("write_file", r#"{"path":"src/lib.rs"}"#);
         assert!(guard
-            .reminder()
+            .reminder(&[], &[])
             .is_some_and(|text| text.contains("src/lib.rs")));
-        assert_eq!(guard.reminder(), None);
+        assert_eq!(guard.reminder(&[], &[]), None);
     }
 
     #[test]
@@ -752,6 +1022,61 @@ mod tests {
         // A call that runs resets the count.
         guard.record("read_file", "x", "y", false);
         assert!(guard.stuck().is_none());
+    }
+
+    #[test]
+    fn the_same_failure_counts_whatever_ene_or_the_clock_adds() {
+        let mut guard = RepeatGuard::default();
+        guard.record("bash", "cargo test", "1 failed; finished in 0.53s", false);
+        guard.record("bash", "cargo test", "1 failed; finished in 1.20s", false);
+        let marked = format!("same {SAME_RESULT_MARK}2 call(s).");
+        guard.record("bash", "cargo test", &marked, false);
+        assert!(guard.check("bash", "cargo test").is_some());
+        // An edit may have fixed it, even if it did not.
+        guard.progressed();
+        assert_eq!(guard.check("bash", "cargo test"), None);
+        assert_eq!(
+            without_durations("3 in 4 steps in 12 ms"),
+            "3 in 4 steps in  ms"
+        );
+
+        let mut off = RepeatGuard::new(LoopLimits::from_setting(Some(
+            &serde_json::json!({"repeats": 0}),
+        )));
+        for _ in 0..20 {
+            off.record("bash", "ls", "a", false);
+        }
+        assert_eq!(off.check("bash", "ls"), None);
+    }
+
+    #[test]
+    fn edits_that_undo_each_other_end_the_turn_at_the_limit() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("a.rs");
+        let input = serde_json::json!({"path": file}).to_string();
+        std::fs::write(&file, "start").expect("write");
+        let mut guard = EditCycleGuard::default();
+        let edit = |guard: &mut EditCycleGuard, text: &str| {
+            guard.before("edit_file", &input);
+            std::fs::write(&file, text).expect("write");
+            guard.after("edit_file", &input)
+        };
+        assert_eq!(edit(&mut guard, "one"), EditEffect::New);
+        assert_eq!(edit(&mut guard, "start"), EditEffect::Returned(None));
+        for (text, said) in [("one", "change the approach"), ("start", "make a new plan")] {
+            let EditEffect::Returned(Some(note)) = edit(&mut guard, text) else {
+                panic!("no note for {text}");
+            };
+            assert!(note.contains(said), "{note}");
+        }
+        edit(&mut guard, "one");
+        assert_eq!(guard.stuck(), None);
+        edit(&mut guard, "start");
+        assert_eq!(guard.stuck(), Some("edit_file"));
+        // Something new is progress.
+        assert_eq!(edit(&mut guard, "two"), EditEffect::New);
+        assert_eq!(guard.stuck(), None);
+        assert_eq!(guard.after("bash", "{}"), EditEffect::Unknown);
     }
 
     #[test]

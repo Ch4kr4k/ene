@@ -296,6 +296,10 @@ impl LiveCli {
             Some(schema) => Some(self.structured_answer(&mut summary, schema)?),
             None => None,
         };
+        let checks = session_checks();
+        let checks = checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut report = json!({
             "message": final_assistant_text(&summary),
             "earlier_results": earlier_results,
@@ -307,6 +311,8 @@ impl LiveCli {
                 "pruned_tool_results": event.pruned_tool_results,
                 "notice": auto_compaction_notice(&event),
             })),
+            "verification": checks.verdict(),
+            "checks": checks.latest(),
             "tool_uses": collect_tool_uses(&summary),
             "tool_results": collect_tool_results(&summary),
             "prompt_cache_events": collect_prompt_cache_events(&summary),

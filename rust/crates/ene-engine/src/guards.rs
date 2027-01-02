@@ -17,17 +17,20 @@
 //!   run anything is reminded to check it. These come back as follow-up
 //!   prompts the engine sends once the reply is finished.
 //! - **Stuck**: a model that keeps sending a call already blocked as a
-//!   repeat ends the turn ([`TurnGuards::stuck`]).
+//!   repeat, or edits that only undo each other, ends the turn
+//!   ([`TurnGuards::stuck`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
+use runtime::checks::CheckLog;
 use runtime::context_hints::ContextHints;
 use runtime::turn_guards::{
-    self, CallVerdict, FailureGuard, RepeatGuard, VerifyGuard, CUT_OFF_CONTINUE_PROMPT,
-    CUT_OFF_TOOL_CALL_RESULT, MAX_CUT_OFF_CONTINUATIONS, UNCHANGED_READ_MIN_CHARS,
-    UNCHANGED_READ_NOTE,
+    self, CallVerdict, EditCycleGuard, EditEffect, FailureGuard, RepeatGuard, VerifyGuard,
+    CUT_OFF_CONTINUE_PROMPT, CUT_OFF_TOOL_CALL_RESULT, MAX_CUT_OFF_CONTINUATIONS,
+    UNCHANGED_READ_MIN_CHARS, UNCHANGED_READ_NOTE,
 };
 use runtime::{ContentBlock, ConversationMessage};
 
@@ -42,6 +45,10 @@ pub struct GuardConfig {
     /// Report background jobs that finished to the root thread, appended to
     /// its next tool result.
     pub job_notices: bool,
+    /// The checks the session ran; kept by the caller across turns.
+    pub checks: Option<Arc<Mutex<CheckLog>>>,
+    /// When a turn that gets nowhere is held back.
+    pub loop_limits: turn_guards::LoopLimits,
 }
 
 /// How one model reply ended, as the provider wrapper saw it.
@@ -62,12 +69,15 @@ pub struct ReplyReport {
 #[derive(Default)]
 struct ThreadGuards {
     repeat: RepeatGuard,
+    cycles: EditCycleGuard,
     failures: FailureGuard,
     verify: VerifyGuard,
     broad_searches_warned: BTreeSet<String>,
     /// Cut-off replies in a row.
     cut_offs: usize,
     followups: Vec<String>,
+    /// When each running call started, by tool and input.
+    started: HashMap<(String, String), Instant>,
 }
 
 /// See the module docs.
@@ -116,7 +126,14 @@ impl TurnGuards {
 
     fn with_thread<R>(&self, thread: &str, f: impl FnOnce(&mut ThreadGuards) -> R) -> R {
         let mut threads = lock(&self.threads);
-        f(threads.entry(thread.to_string()).or_default())
+        let limits = self.config.loop_limits;
+        f(threads
+            .entry(thread.to_string())
+            .or_insert_with(|| ThreadGuards {
+                repeat: RepeatGuard::new(limits),
+                cycles: EditCycleGuard::new(limits),
+                ..ThreadGuards::default()
+            }))
     }
 
     /// Why a call the permission check allowed is not run, if it is not.
@@ -129,6 +146,9 @@ impl TurnGuards {
             if let CallVerdict::Block(reason) = guards.failures.check(tool, input) {
                 return Some(reason);
             }
+            guards.cycles.before(tool, input);
+            let call = (tool.to_string(), input.to_string());
+            guards.started.insert(call, Instant::now());
             if tool.eq_ignore_ascii_case("bash") {
                 let target = serde_json::from_str::<serde_json::Value>(input)
                     .ok()
@@ -158,6 +178,24 @@ impl TurnGuards {
         is_error: bool,
     ) {
         let mut notes = Vec::new();
+        let started = self.with_thread(thread, |guards| {
+            guards
+                .started
+                .remove(&(tool.to_string(), input.to_string()))
+        });
+        if let Some(checks) = &self.config.checks {
+            if !is_error && VerifyGuard::edits_code(tool, input) {
+                lock(checks).edited();
+            } else if tool.eq_ignore_ascii_case("bash") {
+                let command = serde_json::from_str::<serde_json::Value>(input)
+                    .ok()
+                    .and_then(|value| Some(value.get("command")?.as_str()?.to_string()));
+                let took = started.map(|at| at.elapsed()).unwrap_or_default();
+                notes.extend(
+                    command.and_then(|command| lock(checks).record(&command, output, took)),
+                );
+            }
+        }
         self.with_thread(thread, |guards| {
             guards.repeat.record(tool, input, output, is_error);
             if let Some(note) = guards.failures.record(tool, input, is_error) {
@@ -165,6 +203,14 @@ impl TurnGuards {
             }
             if !is_error {
                 guards.verify.record(tool, input);
+                match guards.cycles.after(tool, input) {
+                    EditEffect::New => {
+                        guards.repeat.progressed();
+                        guards.failures.progressed();
+                    }
+                    EditEffect::Returned(note) => notes.extend(note),
+                    EditEffect::Unknown => {}
+                }
             }
         });
         if !is_error {
@@ -245,7 +291,12 @@ impl TurnGuards {
                 return;
             }
             if root && verify_on_stop {
-                if let Some(reminder) = guards.verify.reminder() {
+                let checks = self.config.checks.as_ref().map(|checks| lock(checks));
+                let failing = checks.as_ref().map(|log| log.failing()).unwrap_or_default();
+                let recipes = std::env::current_dir()
+                    .map(|dir| runtime::checks::ci_recipes(&dir))
+                    .unwrap_or_default();
+                if let Some(reminder) = guards.verify.reminder(&failing, &recipes) {
                     guards.followups.push(reminder);
                 }
             }
@@ -265,9 +316,10 @@ impl TurnGuards {
     /// turn should end.
     #[must_use]
     pub fn stuck(&self) -> Option<String> {
-        lock(&self.threads)
-            .values()
-            .find_map(|guards| guards.repeat.stuck().map(ToOwned::to_owned))
+        lock(&self.threads).values().find_map(|guards| {
+            let tool = guards.repeat.stuck().or_else(|| guards.cycles.stuck());
+            tool.map(ToOwned::to_owned)
+        })
     }
 }
 

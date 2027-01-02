@@ -139,6 +139,10 @@ impl Chat {
             verify_on_stop: verify_on_stop_enabled(),
             context_hints: Some(session_context_hints()),
             job_notices: true,
+            checks: Some(session_checks()),
+            loop_limits: runtime::turn_guards::LoopLimits::from_setting(
+                runtime::read_user_setting_value("loopLimits").as_ref(),
+            ),
         };
         // Sub-agents without an explicit model use this session's model.
         tools::set_default_agent_model(&self.model);

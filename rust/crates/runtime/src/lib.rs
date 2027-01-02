@@ -14,6 +14,7 @@ mod bash;
 pub mod bash_validation;
 mod bootstrap;
 pub mod branch_lock;
+pub mod checks;
 mod child_wait;
 mod compact;
 mod config;

@@ -127,6 +127,12 @@ pub fn session_context_hints() -> Arc<Mutex<runtime::context_hints::ContextHints
         .clone()
 }
 
+/// The tests, builds and lints this process ran, with their results.
+pub fn session_checks() -> Arc<Mutex<runtime::checks::CheckLog>> {
+    static CHECKS: OnceLock<Arc<Mutex<runtime::checks::CheckLog>>> = OnceLock::new();
+    CHECKS.get_or_init(Arc::default).clone()
+}
+
 /// Setting `verifyOnStop` (default on; `ENE_VERIFY_ON_STOP=0` turns it
 /// off): a turn that edited code is reminded once to check it before it
 /// ends.

@@ -1,0 +1,101 @@
+{
+  "prompt": "Fix a.py.",
+  "model": "one/m",
+  "files": {
+    "a.py": "x = 1\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 2",
+              "new_string": "x = 1"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 2",
+              "new_string": "x = 1"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 2",
+              "new_string": "x = 1"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Never asked for."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 6
+    },
+    "has": {
+      "one": {
+        "3": [
+          "change the approach"
+        ],
+        "4": [
+          "make a new plan"
+        ]
+      }
+    }
+  }
+}

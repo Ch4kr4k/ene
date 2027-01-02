@@ -1,0 +1,77 @@
+{
+  "prompt": "Change old and new.",
+  "model": "one/m",
+  "files": {
+    "a.py": "old = 1\nnew = 1\n",
+    "t.py": "import unittest, a\nclass T(unittest.TestCase):\n    def test_old(self): self.assertEqual(a.old, 1)\n    def test_new(self): self.assertEqual(a.new, 1)\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "old = 1",
+              "new_string": "old = 1 "
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "python3 -B -m unittest t"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "new = 1",
+              "new_string": "new = 1 "
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "cat a.py"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Done."
+      },
+      {
+        "text": "Not verified."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 6
+    },
+    "report": {
+      "verification": "unverified"
+    },
+    "has": {
+      "one": {
+        "5": [
+          "have not run anything since"
+        ]
+      }
+    }
+  }
+}

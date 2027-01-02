@@ -114,10 +114,9 @@ impl CliToolExecutor {
             output
         };
         format!(
-            "{shown}\n\n[note: this is the same call with the same result as your previous \
-             {} call(s). Repeating it will not return anything new: use what you already have, \
+            "{shown}\n\n{}{repeats} call(s). Repeating it will not return anything new: use what you already have, \
              change the arguments (e.g. offset/limit), or try a different approach.]",
-            repeats
+            runtime::turn_guards::SAME_RESULT_MARK
         )
     }
 

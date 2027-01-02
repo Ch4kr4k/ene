@@ -1,0 +1,58 @@
+{
+  "prompt": "Change new.",
+  "model": "one/m",
+  "files": {
+    "a.py": "old = 1\nnew = 1\n",
+    "t.py": "import unittest, a\nclass T(unittest.TestCase):\n    def test_old(self): self.assertEqual(a.old, 1)\n    def test_new(self): self.assertEqual(a.new, 1)\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "new = 1",
+              "new_string": "new = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "python3 -B -m unittest t"
+            }
+          }
+        ]
+      },
+      {
+        "text": "All good."
+      },
+      {
+        "text": "test_new fails."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4
+    },
+    "message": [
+      "test_new fails"
+    ],
+    "report": {
+      "verification": "failed"
+    },
+    "has": {
+      "one": {
+        "3": [
+          "say plainly what did not pass"
+        ]
+      }
+    }
+  }
+}

@@ -24,6 +24,7 @@ are fixed, so a failure is ene's. Each evals/fixtures/<name>.json is
               requests   {provider: count}; others must get none
               files      {path: content, or null for absent}
               message    texts the last answer or error contains
+              report     {key: value} of the last JSON report
               has, lacks {provider: {request index: [texts]}} in the request
               calls      tool names run, in order
               errors     how many of them failed
@@ -246,7 +247,7 @@ def run_once(args, fixture):
     if "prompts" in fixture:
         # Runs of one session, as a restart continues it.
         env["ENE_BACKGROUND_SESSION"] = str(work / ".ene" / "fixture-session.jsonl")
-    exits, answers, usage, stderr = [], [], {}, ""
+    exits, answers, usage, stderr, report = [], [], {}, "", {}
     try:
         for run in fixture.get("prompts") or [fixture["prompt"]]:
             run = {"prompt": run} if isinstance(run, str) else run
@@ -264,6 +265,8 @@ def run_once(args, fixture):
             stderr += said
             answer = ""
             for event in events_of(stdout):
+                if event.get("type") == "result":
+                    report = event
                 for key in ("message", "result", "error"):
                     if isinstance(event.get(key), str):
                         answer = event[key]
@@ -300,6 +303,8 @@ def run_once(args, fixture):
         "usage": usage or None,
         "files": files,
         "problems": providers.problems,
+        "verification": report.get("verification"),
+        "_report": report,
         "_answers": answers,
         "_bodies": providers.requests,
         "_side": providers.side,
@@ -338,6 +343,8 @@ def check(fixture, run):
         differs("calls", run["calls"], expect["calls"])
     if "errors" in expect:
         differs("failed calls", run["failed_calls"], expect["errors"])
+    for key, value in expect.get("report", {}).items():
+        differs(f"report {key}", run["_report"].get(key), value)
     if run["compactions"] < expect.get("compactions", 0):
         wrong.append(f"compacted {run['compactions']} times, expected {expect['compactions']}")
     for text in expect.get("message", []):

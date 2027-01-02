@@ -1,0 +1,143 @@
+{
+  "prompt": "Fix a.py.",
+  "model": "one/m",
+  "files": {
+    "a.py": "x = 0\n"
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 0",
+              "new_string": "x = 1"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 1",
+              "new_string": "x = 2"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 2",
+              "new_string": "x = 3"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 3",
+              "new_string": "x = 4"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo x >> runs.txt; false"
+            }
+          }
+        ]
+      },
+      {
+        "calls": [
+          {
+            "name": "edit_file",
+            "input": {
+              "path": "a.py",
+              "old_string": "x = 4",
+              "new_string": "x = 5"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Still failing."
+      },
+      {
+        "text": "Not verified."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 12
+    },
+    "files": {
+      "runs.txt": "x\nx\nx\nx\nx\n",
+      "a.py": "x = 5\n"
+    },
+    "lacks": {
+      "one": {
+        "-1": [
+          "Not run"
+        ]
+      }
+    }
+  }
+}

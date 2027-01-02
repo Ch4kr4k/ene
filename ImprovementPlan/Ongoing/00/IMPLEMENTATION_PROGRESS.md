@@ -8,8 +8,8 @@ Plan: [Ene-Agent-Plan.md](Ene-Agent-Plan.md). Baseline revision: `9b57b24` (2 Ja
 | E01 baseline | Done: `scripts/run-fixtures.py`, in CI |
 | R01 | Done, on top of `providerFallbacks` |
 | C01 | Partial before: `runtime/src/compact.rs`, `session.rs` checkpoints, `tool_spill.rs`, `ene-session/src/turns.rs` recovery. Missing: structured task snapshot with file revisions |
-| V01 | Partial before: `turn_guards.rs` `VerifyGuard`, `turn_checks.rs`, `green_contract.rs`. Missing: evidence of each check, invalidated by later edits |
-| L01 | Largely present: `turn_guards.rs`, `ene-engine/src/guards.rs`. Broken or missing: see L01 |
+| V01 | Done: `runtime/src/checks.rs` |
+| L01 | Done, in `turn_guards.rs` and `ene-engine/src/guards.rs` |
 | S01 | Partial before: `tools/src/lsp_tool.rs`, `code_search.rs`. Missing: type hierarchy, rename, labelled text fallback |
 | T01 | Largely present: `api/src/deferred_tools.rs`, `tools/src/tool_search.rs`. To verify |
 | M01 | Largely present: `runtime/src/memory*.rs`, `learning*.rs`, session search. To verify |
@@ -106,3 +106,43 @@ Not checked: live providers.
 **Release.** New optional `providerFallbacks.fromLocal`. Behaviour changes: auth and
 malformed-request errors are reported instead of switching, and local sessions no
 longer fall back to hosted models by default. Rollback: revert.
+
+## L01 · Loops
+
+**Found.** The guard against identical results never fired for a plain repeated
+command: ene's own "same result as your previous N call(s)" note made each result
+look new. Where it did fire, it also blocked a test rerun after an edit when the
+test failed the same way.
+
+**Change.** Marked repeats and changed run times ("in 0.53s") count as the same
+result. An edit that gives a file new content resets the counts. Edits that only
+bring back earlier content are counted: note at 2 (change approach) and 3 (new plan
+from the failed attempts), turn ended at 5. Reading a job that still runs has ten
+times the patience. Limits in `loopLimits`, 0 = off.
+
+**Decisions.** File changes made by shell commands are not seen, so they do not reset
+the counts. Denied calls were already never retried by ene (`write-denied`). Retry
+budgets are not shared between client and engine: the client's retries are final
+for the engine already (`RetriesExhausted` is fatal there).
+
+## V01 · Evidence of checks
+
+**Change.** Each test, build and lint run in a shell is recorded: command, folder,
+status (passed, failed, skipped, blocked, timed out, unclear), exit code, seconds,
+failures by name, end of the output, number of edits before it. An edit makes it
+stale. `cargo test | tail` is judged by its output, as its exit code is `tail`'s.
+Failures that were there before the first edit are told apart. Headless JSON has
+`verification` and `checks`. The reminder before a turn ends now also comes after a
+check that did not pass, names the checks in the project's GitHub workflows, and is
+no longer skipped because of a `cat` or `git diff`.
+
+**Decisions.** ene does not run checks by itself: the model does, with the usual
+permissions. No separate revision hash: staleness comes from ene's own edits, so
+edits made outside of ene are not noticed. Checks run as background jobs are not
+recorded.
+
+**Verification (L01 and V01).** 2362 Rust tests passed, 0 failed, 3 ignored, plus doc
+tests; clippy, format, docs clean; 133 Python tests; 19 of 19 fixtures, each twice.
+
+**Release.** New optional `loopLimits`. At most one more model request in a turn that
+edited code and ended on a failed check; `verifyOnStop: false` turns it off.

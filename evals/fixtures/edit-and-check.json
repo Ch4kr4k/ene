@@ -58,6 +58,9 @@
     "errors": 0,
     "message": [
       "x is 2"
-    ]
+    ],
+    "report": {
+      "verification": "unverified"
+    }
   }
 }

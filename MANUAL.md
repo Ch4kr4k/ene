@@ -1420,6 +1420,9 @@ local models:
   run (`ENE_TEXT_TOOL_CALLS=0` turns that off).
 - A turn that edited code and is about to end without running anything is
   reminded once to check it (`verifyOnStop`).
+- Edits that only switch a file between versions it already had this turn get
+  a note to change the approach, then to make a new plan from what failed;
+  the fifth in a row ends the turn (`loopLimits`).
 - A read of lines the conversation already holds gets a short note
   instead; injected instructions in web or MCP output get a warning; a
   directory's `AGENTS.md` comes with the first call that works there;
@@ -1702,13 +1705,18 @@ of smaller local models:
   run again that turn. A call that keeps returning the same result is not
   run after three times; sending it again after that gets a sharper note
   naming the call, and three more steps of nothing but that blocked call end
-  the turn ("stopped: the model kept repeating a blocked … call"). Compaction
+  the turn ("stopped: the model kept repeating a blocked … call"). An edit that
+  gives a file new content starts these counts again. Compaction
   summaries collapse such a repeated call and its result into one entry
   marked as a loop, so a continued session does not start it again.
 - **Check before finishing:** when a turn edited code and is about to end
   without having run anything since, the model is reminded once to build,
   test or run it, or to say it is not verified. Edits to docs and data
-  files do not count. `"verifyOnStop": false` or `ENE_VERIFY_ON_STOP=0`
+  files do not count, and looking at files (`cat`, `git diff`) is no check.
+  The reminder names the checks the project's GitHub workflows run. A turn
+  that ends after a check that failed, timed out or tested nothing is asked
+  once to fix it or say so. A failure that was there before the first edit is
+  marked as such. `"verifyOnStop": false` or `ENE_VERIFY_ON_STOP=0`
   turns it off.
 - **Instructions where the work is:** the first time the model reads, edits
   or `cd`s into a subdirectory, that directory's `AGENTS.md`, `CLAUDE.md`,
@@ -2102,6 +2110,7 @@ file works as a template.
 | `memoryRecall` | bool (true) | Add saved memories that match a prompt to it |
 | `memoryReflectOnExit` | bool (true) | Save what the session learned when it ends |
 | `learningLoop` | bool (true) | The [learning loop](#learning-loop): background reviews that save skills and memories, and the skill curator (`"learning": "off"` also turns it off) |
+| `loopLimits` | `{repeats, editCycles}` (3, 5) | After how many identical results in a row a call is not run again until a file gets new content, and after how many edits in a row that only bring back earlier content the turn ends; 0 turns one off. Reading a background job that still runs gets ten times `repeats` |
 | `verifyOnStop` | bool (true) | Remind the model once to check code it edited before a turn ends |
 | `externalAgents` | `{claude: {args}, codex: {args}}` | Command lines for the ExternalAgent tool (`{prompt}`, `{output}` filled in) |
 | `leanGate` | bool (true) | Lean checks after edits |
