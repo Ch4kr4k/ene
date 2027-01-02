@@ -348,7 +348,7 @@ every cut of the image file, clock of GPIOA off, another chip than named (looked
 touched), not allowed (no connection made), side effects of reads. OpenOCD is a stand-in
 script. Lookups in the vendor's RP2040 SVD were right for three registers. Fixture:
 `firmware-without-a-board`.
-RESULTS
+2391 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 33 of 33 fixtures.
 
 **To validate on a real board** (not done): with OpenOCD and an ST-Link, `identify` with
 the right and a wrong `target`; `read` of `RCC.AHB1ENR` and `GPIOA.MODER` against GDB;
@@ -356,3 +356,48 @@ then, with `"embeddedDevices": {"STM32F407": ["flash", "reset"]}`, flash a known
 
 **Release.** Both tools load on demand; `permissions.deniedTools` removes them. Rollback:
 revert.
+
+## E01 · Comparison with the baseline
+
+`scripts/run-fixtures.py --baseline evals/results/fixtures-baseline-7a80077.json`, each
+fixture twice, scripted replies, so nothing here says how well a real model does.
+
+| | `7a80077` | Now |
+|---|---|---|
+| The 11 baseline fixtures | 6 passed | 11 passed |
+| All fixtures | | 33 of 33 |
+| Requests to a fallback that must not get them (`no-fallback-*`, `local-stays-local`) | 3 | 0 |
+| Garbled reply | gave up | asked again once (1.3 s) |
+| Identical failing command | never blocked | blocked |
+| Tool definitions sent with the first request | | about 7,000 tokens (27,825 characters); all tools would be about 18,500 |
+| Time of a run, release build, median of 7: `write-denied` / `edit-and-check` | 0.04 s / 0.07 s (the build of 2 January, 02:49, before the plan) | 0.04 s / 0.07 s |
+
+**Found by the comparison.** Debug builds had become 0.17 s slower per run. The cause was
+the pattern that masks credentials, used for the event log: it repeated Unicode `\w` and so
+was slow to compile. Now ASCII classes. The slower release build was not measured.
+
+**Not measured.** Live quality: task success, tokens and cost with a real model before and
+after. It would spend the OpenCode Go limits and needs the user's approval.
+
+## Release checklist
+
+| Item | Evidence |
+|---|---|
+| B01 on its own, mock transport, provider docs | `7a80077`, PROVIDERS.md |
+| E01, R01: baseline, provider order under faults | `handoff-*`, `offline-*`, `no-fallback-*` |
+| C01, V01, L01: restart in a failing multi-file task, no write repeated | `restart-mid-task` (two edits and two checks in all), `compaction-keeps-the-task` |
+| S01, T01, M01: scoped retrieval, context saved | `tool-loaded-late`, tool definitions above, `memory-*`. Context saved by S01 was not measured against whole-file reads |
+| O01, W01, H01 off together | `minimal-config`: no event written, none of the four tools offered or loadable, the edit and its check work |
+| Old settings, aliases, unknown settings | `old-settings-still-work`; `a_change_keeps_settings_ene_does_not_know` |
+| Precedence, retention, rollback, troubleshooting | MANUAL.md section 12 ("Newer and older versions") and 13; ARCHITECTURE.md, "State on disk" |
+| Storage migrations | none that remove anything |
+| Features reversible one by one | the table in MANUAL.md section 12; one commit for each task |
+| Formatting, tests, lint, diff | 2391 Rust tests passed, 0 failed, 3 ignored; 133 Python tests; 33 of 33 fixtures; clippy, format, docs check and `git diff --check` clean |
+
+**Still open**
+
+- Live providers (OpenCode Go, ChatGPT Plus, local Qwen) were not contacted for any task.
+- `EmbeddedDevice` has never talked to a board; `/inspect` and the balance question were
+  not tried on a real screen.
+- HawkScan did not run: no `HAWK_API_KEY`.
+- `openocd` and other programs typed as shell commands are outside of `embeddedDevices`.

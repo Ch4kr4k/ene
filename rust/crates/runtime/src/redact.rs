@@ -41,11 +41,13 @@ pub fn redact_secrets(text: &str) -> String {
 pub fn mask_credentials(text: &str) -> Cow<'_, str> {
     static SHAPES: OnceLock<Regex> = OnceLock::new();
     static NAMED: OnceLock<Regex> = OnceLock::new();
+    // ASCII classes: `\w` repeated is every letter of Unicode each time, which
+    // takes long to compile.
     let shapes = SHAPES.get_or_init(|| {
         Regex::new(concat!(
-            r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}",
-            r"|AKIA[0-9A-Z]{16}|xox[abeprs]-[\w-]{10,}|AIza[\w-]{35}|hf_[A-Za-z0-9]{30,}",
-            r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]+)",
+            r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}",
+            r"|AKIA[0-9A-Z]{16}|xox[abeprs]-[A-Za-z0-9_-]{10,}|AIza[A-Za-z0-9_-]{35}|hf_[A-Za-z0-9]{30,}",
+            r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+)",
             r"|-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
         ))
         .expect("credential shapes regex")

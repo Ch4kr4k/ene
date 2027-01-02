@@ -2425,6 +2425,33 @@ learn across sessions:
 - **`SessionSearch`** (tool): the model can search every past ene session
   for words, to recall earlier fixes and decisions.
 
+### Newer and older versions
+
+ene never rewrites your settings to a new format. Old names keep working
+(`permissionMode`; ene says what replaces them), and a key ene does not know
+is reported but stays in the file when ene saves another one. Two things to
+know when you go back to an older ene:
+
+- a version from before `opencodeBalance` (January 2027) uses your OpenCode
+  balance without asking;
+- event logs, memories and task notes of the newer one stay on disk unused.
+  Delete `~/.ene/events/` if you do not want them.
+
+What can be turned off by itself:
+
+| Feature | Off with |
+|---|---|
+| Event log and `/inspect` | `"eventLog": false` |
+| Sub-agents and merging their work | `"permissions": {"deniedTools": ["Agent", "MergeWorktree"]}` |
+| Firmware tools | `"permissions": {"deniedTools": ["Embedded", "EmbeddedDevice"]}` |
+| Memory files in the prompt | `"autoMemoryEnabled": false` |
+| The reminder to run checks | `"verifyOnStop": false` |
+| Loop limits | `"loopLimits": {"repeats": 0, "editCycles": 0}` |
+| Other providers when one fails | leave `providerFallbacks` out |
+
+What ene keeps, where and for how long: section 7 (usage log, event log) and
+`ARCHITECTURE.md`, "State on disk".
+
 ## 13. Troubleshooting
 
 Start with `ene doctor` (or `/doctor`). `ene security` (or `ene security
