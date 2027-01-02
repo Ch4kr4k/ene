@@ -1028,7 +1028,7 @@ request or change billing.
 | `/fast [on\|off]` | Quicker replies: low reasoning effort, and the `fastModel` setting's model if you set one; `off` restores both |
 | `/clear [--confirm]` | Start a fresh session |
 | `/compact` | Summarize old history to free context. Hosted models write the summary themselves (objective, requirements, decisions, work state, files, next steps); local models get the one built from the messages, which costs no request |
-| `/fallback [model\|off]` | The model to switch to when the current one fails (rate limit, no credit, errors, silence, empty replies). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in `ene --web` too |
+| `/fallback [model, …\|off]` | The models to switch to, in order, when the current one fails (rate limit, no credit, server errors, silence). Without an argument, a list like `/model`'s with `off` at the top; type to filter. Saved as `providerFallbacks.fallbacks`; a `local/` fallback starts its model server when needed. Works in `ene --web` too |
 | `/btw [question]` | Quick side question, answered from the conversation without tools; neither question nor answer is kept in the conversation or the saved session. A pane beside the conversation, or a box above the input ([side chat](#side-chat-btw)). Without a question, shows or hides it |
 | `/recap` | One-line summary of the session (not kept in the conversation) |
 | `/goal [--fresh] [condition\|clear]` | Keep working across turns until the condition holds (up to 20 rounds; Esc pauses). The model can answer `GOAL BLOCKED: <reason>` for something only you can fix; blocked twice in a row, the goal pauses instead of using up its rounds. The goal is saved with the session, so it survives a restart or `/resume`. `--fresh` runs each round in a new session that starts with only the goal, the previous round's report and `.ene/goal-progress.md` (kept by the model): for long goals on a small local context window. Earlier rounds stay saved (`/resume`). No argument shows the goal |
@@ -2076,7 +2076,7 @@ file works as a template.
 | `auxiliaryModel` | model (null = main model) | Side tasks: summaries, `/btw`, `/recap`, learning |
 | `localCompactionSummary` | bool (true) | A local main model writes its own compaction summaries |
 | `aliases` | `{name: model}` | Short names for `/model`, `/fallback`, `--model` |
-| `providerFallbacks` | `{primary, fallbacks: [model]}` | Model to switch to on failures; `/fallback` sets it |
+| `providerFallbacks` | `{primary, fallbacks: [model], fromLocal}` | Models to switch to on failures, in order; `/fallback` sets them. `fromLocal` (default false): a local model may fall back to a hosted one |
 | `opencodeBalance` | `{models: [model or "*"], workspace}` (null = ask) | `opencode/` models outside your Go plan that may be paid from the OpenCode balance without asking; only read from `~/.ene/settings.json` (see `PROVIDERS.md`) |
 | `provider` | `{kind, apiKey, baseUrl, model}` (null) | Provider saved by `/login` |
 | `customProviders` | `{id: {baseUrl, apiKeyEnv, apiKey, label, maxOutputTokens}}` | Extra OpenAI-compatible providers (`id/model`) |
@@ -2306,9 +2306,17 @@ learn across sessions:
 ```
 
 - **`providerFallbacks.fallbacks`** (set it with `/fallback`): when the model in use is rate-limited
-  (429), out of credit (402), failing (5xx), silent (no reply within 60s), or
-  replies with nothing twice, ene switches to the first fallback that works
-  for the next 10 minutes, then tries the configured model again. A `local/`
+  (429), out of credit (402), failing (5xx), unreachable or silent (no reply
+  within 60s), ene switches to the first fallback that works
+  for the next 10 minutes, then tries the configured model again (never in the
+  middle of a turn). Name several in the order to try them:
+  `/fallback chatgpt/<model>, local/<model>`. A refused request or
+  sign-in (400, 401, 404) is reported instead: another model would only hide it.
+  The fallback is sent the conversation, without the first model's private
+  thinking, and ene says so when it switches.
+  A session on a `local/` or `ollama/` model only falls back to another one on
+  this machine, so it stays private; `"fromLocal": true` beside `fallbacks`
+  lets it go to a hosted one. A `local/`
   fallback starts its model server (llama-gpu) when it is stopped, and with
   `modelServers.local.stopOnExit` it stops again when ene exits. A session that
   falls back to a local model uses the launcher's short tool list. With a

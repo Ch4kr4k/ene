@@ -1,0 +1,42 @@
+{
+  "prompt": "Say hi.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m",
+        "three/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "repeat": 3,
+        "status": 503
+      }
+    ],
+    "two": [
+      {
+        "repeat": 3,
+        "status": 429,
+        "error": "usage limit reached"
+      }
+    ],
+    "three": [
+      {
+        "text": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 3,
+      "two": 3,
+      "three": 1
+    },
+    "message": [
+      "Hi."
+    ]
+  }
+}

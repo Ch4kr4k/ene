@@ -1,0 +1,51 @@
+{
+  "prompt": "Append to the log, then say done.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "calls": [
+          {
+            "name": "bash",
+            "input": {
+              "command": "echo once >> log.txt"
+            }
+          }
+        ]
+      },
+      {
+        "repeat": 3,
+        "status": 429,
+        "error": "usage limit reached"
+      }
+    ],
+    "two": [
+      {
+        "status": 400,
+        "error": "maximum context length is 1000 tokens"
+      },
+      {
+        "text": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 4,
+      "two": 2
+    },
+    "files": {
+      "log.txt": "once\n"
+    },
+    "message": [
+      "Done."
+    ]
+  }
+}

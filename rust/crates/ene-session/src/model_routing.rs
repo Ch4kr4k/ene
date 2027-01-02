@@ -552,7 +552,10 @@ pub fn extract_context_window_tokens_from_error(error_str: &str) -> Option<u32> 
 }
 
 /// The fallback models for `model`: `providerFallbacks.fallbacks` in
-/// settings, aliases resolved, without `model` itself.
+/// settings, aliases resolved, without `model` itself. A model that runs on
+/// the user's machine only falls back to another one there, unless
+/// `providerFallbacks.fromLocal` is true: whoever picked it may not want the
+/// conversation to leave.
 pub fn fallback_models_for(model: &str) -> Vec<String> {
     // For measurements, where another model's answer would be a wrong one.
     if env::var("ENE_PROVIDER_FALLBACKS").is_ok_and(|value| value.trim() == "0") {
@@ -564,13 +567,18 @@ pub fn fallback_models_for(model: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
-    config
-        .provider_fallbacks()
+    let settings = config.provider_fallbacks();
+    let stays_local = runs_locally(model) && !settings.from_local();
+    settings
         .fallbacks()
         .iter()
         .map(|fallback| resolve_model_alias_with_config(fallback))
-        .filter(|fallback| fallback != model)
+        .filter(|fallback| fallback != model && (!stays_local || runs_locally(fallback)))
         .collect()
+}
+
+fn runs_locally(model: &str) -> bool {
+    model.starts_with("local/") || model.starts_with("ollama/")
 }
 
 /// The model that answers for `configured` right now: its fallback while a
@@ -591,13 +599,18 @@ pub fn answering_model(configured: Option<&str>) -> Option<String> {
 
 /// The fallback in use for `primary`, if its cooldown is still running.
 /// Once it ends, says so and returns `None` so the configured model is
-/// tried again.
-pub fn active_fallback(primary: &str, announce: bool) -> Option<(String, ApiProviderClient)> {
+/// tried again, but not `mid_turn`: a turn the fallback took part in is
+/// finished by it.
+pub fn active_fallback(
+    primary: &str,
+    announce: bool,
+    mid_turn: bool,
+) -> Option<(String, ApiProviderClient)> {
     let mut state = FALLBACK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let switch = state.as_ref().filter(|switch| switch.primary == primary)?;
-    if Instant::now() < switch.until {
+    if mid_turn || Instant::now() < switch.until {
         return Some((switch.fallback.clone(), switch.client.clone()));
     }
     if announce {
@@ -610,6 +623,12 @@ pub fn active_fallback(primary: &str, announce: bool) -> Option<(String, ApiProv
     None
 }
 
+/// Two quick tries instead of minutes of them, for a model with another one
+/// behind it.
+pub(crate) fn with_quick_retries(client: ApiProviderClient) -> ApiProviderClient {
+    client.with_retry_policy(2, Duration::from_secs(1), Duration::from_secs(4))
+}
+
 /// Switches the main session from `primary` to its first fallback model
 /// that can be reached, starting its model server (llama-gpu for `local/`
 /// models) when needed. `None` when no fallback is configured or none works.
@@ -619,7 +638,9 @@ pub fn switch_to_fallback(
     skip: &[String],
     announce: bool,
 ) -> Option<(String, ApiProviderClient)> {
-    for fallback in fallback_models_for(primary)
+    let fallbacks = fallback_models_for(primary);
+    let last = fallbacks.last().cloned();
+    for fallback in fallbacks
         .into_iter()
         .filter(|fallback| !skip.contains(fallback))
     {
@@ -637,6 +658,12 @@ pub fn switch_to_fallback(
                 continue;
             }
         };
+        // While there is another one to try, this one gets two quick tries too.
+        let client = if last.as_ref() == Some(&fallback) {
+            client
+        } else {
+            with_quick_retries(client)
+        };
         if announce {
             let reason: String = reason
                 .lines()
@@ -647,8 +674,13 @@ pub fn switch_to_fallback(
                 .collect();
             front().model_switched(
                 &format!(
-                    "{primary} failed ({reason}); using {fallback} for the next {} minutes.",
-                    FALLBACK_COOLDOWN.as_secs() / 60
+                    "{primary} failed ({reason}); using {fallback} for the next {} minutes{}.",
+                    FALLBACK_COOLDOWN.as_secs() / 60,
+                    if runs_locally(&fallback) {
+                        ""
+                    } else {
+                        " (it is sent this conversation)"
+                    }
                 ),
                 false,
             );
@@ -666,47 +698,61 @@ pub fn switch_to_fallback(
     None
 }
 
-/// Failures another model can get past: rate limits, no credit, server
-/// errors, timeouts and stalls, dropped connections. Not a stop by the
-/// user, and not a full context window (compaction handles that).
-pub fn is_fallback_worthy(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    if error.contains(INTERRUPTED_BY_USER)
-        || lower.contains("context_window")
-        || lower.contains("context window")
-        || lower.contains("context size")
-        || lower.contains("exceed_context_size")
-        // The user's to decide, not an outage.
-        || lower.contains("opencode_approval_required")
-        || lower.contains("opencode_model_unavailable")
-    {
+/// Failures another model can get past: limits, no credit, server errors,
+/// dropped and silent connections. Judged by what the error is, never by words
+/// the server wrote: a refused request that mentions a "connection" field is
+/// still a refused request, and sending the conversation to another provider
+/// would not fix it. Not a full context window either (compaction handles it).
+pub fn is_fallback_worthy(error: &api::ApiError) -> bool {
+    use api::opencode::{BlockReason, DiscoveryFailure};
+    use api::ApiError;
+    if error.is_context_window_failure() {
         return false;
     }
-    [
-        "returned 429",
-        "rate limit",
-        "rate-limit",
-        "ratelimit",
-        "returned 402",
-        "payment required",
-        "more credits",
-        "returned 500",
-        "returned 502",
-        "returned 503",
-        "returned 504",
-        "returned 529",
-        "overloaded",
-        "timed out",
-        "timeout",
-        "stall",
-        "retries exhausted",
-        "retry_exhausted",
-        "error sending request",
-        "connection",
-        "no content",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
+    match error {
+        ApiError::RetriesExhausted { last_error, .. } => is_fallback_worthy(last_error),
+        ApiError::Http(_)
+        | ApiError::InvalidSseFrame(_)
+        | ApiError::Json { .. }
+        | ApiError::BackoffOverflow { .. } => true,
+        ApiError::Api {
+            status,
+            error_type,
+            message,
+            ..
+        } => match status.as_u16() {
+            402 | 408 | 429 | 500..=599 => true,
+            // Some providers say that a limit is reached with a 400 or 403.
+            400 | 403 => {
+                let said = format!(
+                    "{} {}",
+                    error_type.as_deref().unwrap_or_default(),
+                    message.as_deref().unwrap_or_default()
+                )
+                .to_ascii_lowercase();
+                [
+                    "insufficient_quota",
+                    "usage limit",
+                    "usage_limit",
+                    "rate limit",
+                    "rate_limit",
+                    "quota exceeded",
+                    "credit balance",
+                    "more credits",
+                ]
+                .iter()
+                .any(|marker| said.contains(marker))
+            }
+            _ => false,
+        },
+        // OpenCode could not be reached. Anything else there is for the user
+        // to decide.
+        ApiError::OpenCodeBlocked(blocked) => matches!(
+            blocked.reason,
+            BlockReason::Unknown(DiscoveryFailure::Unreachable(_))
+        ),
+        _ => false,
+    }
 }
 
 pub fn resolve_cli_auth_source() -> Result<AuthSource, Box<dyn std::error::Error>> {
@@ -837,7 +883,7 @@ mod spending_tests {
                 workspace: "the workspace Lab".to_string(),
                 reason,
             };
-            is_fallback_worthy(&blocked.to_string())
+            is_fallback_worthy(&api::ApiError::OpenCodeBlocked(Box::new(blocked)))
         };
         let unknown = |why| worthy(BlockReason::Unknown(why));
         assert!(unknown(DiscoveryFailure::Unreachable(
@@ -848,5 +894,42 @@ mod spending_tests {
         assert!(!unknown(DiscoveryFailure::AccountChanged));
         assert!(!worthy(BlockReason::ApprovalRequired));
         assert!(!worthy(BlockReason::Unavailable));
+    }
+    #[test]
+    fn errors_are_judged_by_kind_not_by_words() {
+        let api = |status: u16, kind: &str, message: &str| api::ApiError::Api {
+            status: reqwest::StatusCode::from_u16(status).unwrap(),
+            error_type: Some(kind.to_string()),
+            message: Some(message.to_string()),
+            request_id: None,
+            body: String::new(),
+            retryable: false,
+            suggested_action: None,
+            retry_after: None,
+        };
+        for error in [
+            api(429, "x", "slow down"),
+            api(402, "x", "requires more credits"),
+            api(503, "x", ""),
+            api(400, "insufficient_quota", ""),
+            api(403, "x", "You reached your usage limit"),
+            api::ApiError::InvalidSseFrame("cut short"),
+        ] {
+            assert!(is_fallback_worthy(&error), "{error}");
+        }
+        for error in [
+            api(400, "x", "bad connection field, timeout field"),
+            api(401, "x", "rate limit page needs a key"),
+            api(404, "x", "no such model"),
+            api(400, "x", "maximum context length is 1000 tokens"),
+            api::ApiError::Auth("connection refused by policy".into()),
+        ] {
+            assert!(!is_fallback_worthy(&error), "{error}");
+            let exhausted = api::ApiError::RetriesExhausted {
+                attempts: 3,
+                last_error: Box::new(error),
+            };
+            assert!(!is_fallback_worthy(&exhausted), "{exhausted}");
+        }
     }
 }

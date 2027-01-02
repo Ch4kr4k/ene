@@ -1,0 +1,29 @@
+{
+  "prompt": "Summarize my private notes.",
+  "model": "local/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "local": [
+      {
+        "status": 402,
+        "error": "no room for another model"
+      }
+    ],
+    "two": []
+  },
+  "expect": {
+    "exit": 1,
+    "requests": {
+      "local": 1
+    },
+    "message": [
+      "no room"
+    ]
+  }
+}

@@ -174,7 +174,7 @@ pub fn turn_client(
     let client = if fallback_models_for(&resolved_model).is_empty() {
         client
     } else {
-        client.with_retry_policy(2, Duration::from_secs(1), Duration::from_secs(4))
+        with_quick_retries(client)
     };
     Ok(client)
 }

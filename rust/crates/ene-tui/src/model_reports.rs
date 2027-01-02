@@ -29,14 +29,18 @@ pub(crate) fn print_model_list() {
     }
 }
 
-/// Saves `choice` (a model or alias, or "off") as the fallback model and
+/// Saves `choice` (models or aliases in the order to try them, or "off") and
 /// returns the report. Shared by the terminal and ene desktop.
 pub(crate) fn apply_fallback_setting(choice: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let current = fallback_models_for("").into_iter().next();
+    let current = fallback_models_for("").join(", ");
     let choice = choice.trim();
     let off = matches!(choice, "off" | "none" | "");
-    let fallback = (!off).then(|| resolve_model_alias_with_config(choice));
-    if let Some(model) = &fallback {
+    let mut fallbacks = Vec::new();
+    for name in choice.split([',', ' ']).filter(|name| !name.is_empty()) {
+        if off {
+            break;
+        }
+        let model = &resolve_model_alias_with_config(name);
         // A name that is neither provider/model, a Claude model nor an alias
         // (e.g. a removed alias) would only fail later, when it is needed.
         if !(model.contains('/') || model.starts_with("claude") || is_bare_provider_model(model)) {
@@ -45,29 +49,32 @@ pub(crate) fn apply_fallback_setting(choice: &str) -> Result<String, Box<dyn std
             )
             .into());
         }
+        if !fallbacks.contains(model) {
+            fallbacks.push(model.clone());
+        }
     }
     let mut config = runtime::read_user_setting_value("providerFallbacks")
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| serde_json::json!({}));
-    config["fallbacks"] = serde_json::json!(fallback.iter().collect::<Vec<_>>());
+    config["fallbacks"] = serde_json::json!(fallbacks);
     setup_wizard::save_settings_value("providerFallbacks", config)?;
     // A switch made for the old setting no longer applies.
     *FALLBACK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    Ok(match fallback {
-        Some(model) => {
-            let note = if model.starts_with("local/") {
-                " (its model server starts when it is needed)"
+    Ok(match fallbacks.join(", then ") {
+        models if !models.is_empty() => {
+            let note = if models.contains("local/") {
+                " (the local model server starts when it is needed)"
             } else {
                 ""
             };
             format!(
-                "Fallback\n  Previous         {}\n  Current          {model}{note}\n  Saved to         ~/.ene/settings.json",
-                current.as_deref().unwrap_or("off")
+                "Fallback\n  Previous         {}\n  Current          {models}{note}\n  Saved to         ~/.ene/settings.json",
+                if current.is_empty() { "off" } else { &current }
             )
         }
-        None => "Fallback\n  Current          off (failures are reported, no switch)".to_string(),
+        _ => "Fallback\n  Current          off (failures are reported, no switch)".to_string(),
     })
 }
 

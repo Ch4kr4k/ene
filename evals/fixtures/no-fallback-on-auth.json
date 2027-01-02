@@ -1,0 +1,29 @@
+{
+  "prompt": "Say hi.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "status": 401,
+        "error": "bad key for this connection"
+      }
+    ],
+    "two": []
+  },
+  "expect": {
+    "exit": 1,
+    "requests": {
+      "one": 1
+    },
+    "message": [
+      "bad key"
+    ]
+  }
+}

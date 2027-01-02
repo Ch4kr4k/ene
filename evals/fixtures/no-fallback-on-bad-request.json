@@ -1,0 +1,29 @@
+{
+  "prompt": "Say hi.",
+  "model": "one/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ]
+    }
+  },
+  "replies": {
+    "one": [
+      {
+        "status": 400,
+        "error": "bad schema: connection field, timeout field"
+      }
+    ],
+    "two": []
+  },
+  "expect": {
+    "exit": 1,
+    "requests": {
+      "one": 1
+    },
+    "message": [
+      "bad schema"
+    ]
+  }
+}

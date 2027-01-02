@@ -1,6 +1,8 @@
 //! A chat's turns on the engine (`ene-engine`): what a turn is given, how it
 //! goes on when the context fills up, and turns nothing is drawn of.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 #[allow(clippy::wildcard_imports)]
 use crate::*;
 use ene_engine::{Engine, EngineConfig, TurnControl};
@@ -406,10 +408,19 @@ pub fn engine_provider(
     if !fallback_models_for(&api::resolve_model_alias(model)).is_empty() {
         let primary = model.to_string();
         let active_primary = primary.clone();
+        // This provider serves one turn.
+        let used = Arc::new(AtomicBool::new(false));
+        let switched = Arc::clone(&used);
         provider = provider.with_fallbacks(ene_engine::Fallbacks {
-            active: Arc::new(move || active_fallback(&active_primary, true)),
+            active: Arc::new(move || {
+                let fallback = active_fallback(&active_primary, true, used.load(Ordering::Relaxed));
+                used.store(fallback.is_some(), Ordering::Relaxed);
+                fallback
+            }),
             next: Arc::new(move |error: &str, failed: &[String]| {
-                switch_to_fallback(&primary, error, failed, true)
+                let fallback = switch_to_fallback(&primary, error, failed, true);
+                switched.store(fallback.is_some(), Ordering::Relaxed);
+                fallback
             }),
             worthy: Arc::new(is_fallback_worthy),
         });

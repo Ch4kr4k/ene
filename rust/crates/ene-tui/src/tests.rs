@@ -3175,27 +3175,6 @@ fn tool_calls_by_other_agents_names_reach_enes_tools() {
 }
 
 #[test]
-fn fallback_triggers() {
-    for error in [
-        "api returned 429 Too Many Requests",
-        "api returned 402 Payment Required: requires more credits",
-        "api returned 503 Service Unavailable",
-        "post-tool stall: model did not respond within timeout",
-        "request timed out",
-        "assistant stream produced no content",
-    ] {
-        assert!(super::is_fallback_worthy(error), "{error}");
-    }
-    for error in [
-        super::INTERRUPTED_BY_USER,
-        "context_window_blocked: request exceeds the available context size",
-        "api returned 400 Bad Request: invalid tool schema",
-    ] {
-        assert!(!super::is_fallback_worthy(error), "{error}");
-    }
-}
-
-#[test]
 fn fallback_rejects_names_that_are_not_models() {
     let _guard = env_lock();
     let error = super::apply_fallback_setting("no-such-alias").expect_err("not a model");

@@ -124,7 +124,7 @@ pub struct Fallbacks {
     /// The next fallback after `error`, skipping the models in `failed`.
     pub next: NextFallback,
     /// Whether an error is worth switching for (rate limits, outages).
-    pub worthy: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    pub worthy: std::sync::Arc<dyn Fn(&ApiError) -> bool + Send + Sync>,
 }
 
 impl EneModelProvider {
@@ -363,18 +363,20 @@ impl ModelProvider for EneModelProvider {
         }
         let mut primary = message_request.clone();
         self.add_extra_body(&mut primary, follows_cut_off);
+        keep_own_thinking(&mut primary, false);
         match self.send(&self.client, &mut primary).await {
             Ok(message_stream) => Ok(into_chunk_stream(
                 message_stream,
                 flags,
                 self.error_text.clone(),
+                provider_of(&primary.model),
             )),
             Err(error) => {
                 let Some(fallbacks) = &self.fallbacks else {
                     return Err(self.completion_error(&error));
                 };
                 let text = error.to_string();
-                match (fallbacks.worthy)(&text)
+                match (fallbacks.worthy)(&error)
                     .then(|| (fallbacks.next)(&text, &[]))
                     .flatten()
                 {
@@ -425,6 +427,7 @@ impl EneModelProvider {
                 .max_tokens
                 .min(api::max_tokens_for_model(&attempt.model));
             self.add_extra_body(&mut attempt, follows_cut_off);
+            keep_own_thinking(&mut attempt, true);
             if let Some(flags) = &flags {
                 *flags
                     .fallback
@@ -438,13 +441,14 @@ impl EneModelProvider {
                         message_stream,
                         flags,
                         self.error_text.clone(),
+                        provider_of(&attempt.model),
                     ))
                 }
                 Err(error) => error,
             };
             let text = error.to_string();
             failed.push(model.clone());
-            match (fallbacks.worthy)(&text)
+            match (fallbacks.worthy)(&error)
                 .then(|| (fallbacks.next)(&format!("{model}: {text}"), &failed))
                 .flatten()
             {
@@ -453,6 +457,69 @@ impl EneModelProvider {
             }
         }
     }
+}
+
+/// Which provider each piece of thinking came from, by its hash. Forgotten
+/// with the process: what is not in here came from an earlier one.
+static THINKING_FROM: std::sync::Mutex<BTreeMap<u64, String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+const MAX_THINKING_NOTED: usize = 10_000;
+
+/// Who gets what is sent to `model`.
+fn provider_of(model: &str) -> String {
+    model
+        .split_once('/')
+        .map_or("", |(provider, _)| provider)
+        .to_string()
+}
+
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn note_thinking(text: &str, provider: &str) {
+    let mut noted = THINKING_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if noted.len() >= MAX_THINKING_NOTED {
+        noted.clear();
+    }
+    noted.insert(hash_of(text), provider.to_string());
+}
+
+/// Leaves out the thinking of other providers' models: it is private to them
+/// and its signature means nothing elsewhere. Thinking of unknown origin is
+/// the session's own model's, so a `fallback` does not get it.
+fn keep_own_thinking(request: &mut MessageRequest, fallback: bool) {
+    let to = provider_of(&request.model);
+    let noted = THINKING_FROM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let own = |block: &InputContentBlock| match block {
+        InputContentBlock::Thinking { thinking, .. } => noted
+            .get(&hash_of(thinking))
+            .map_or(!fallback, |from| *from == to),
+        _ => true,
+    };
+    if request
+        .messages
+        .iter()
+        .all(|message| message.content.iter().all(own))
+    {
+        return;
+    }
+    for message in &mut request.messages {
+        message.content.retain(own);
+    }
+    let messages = std::mem::take(&mut request.messages);
+    request.messages = merge_same_role(
+        messages
+            .into_iter()
+            .filter(|message| !message.content.is_empty()),
+    );
 }
 
 /// Where Infinity's per-thread line starts in the preamble it builds.
@@ -1092,6 +1159,8 @@ pub fn error_class(error: &ApiError) -> ErrorClass {
         {
             ErrorClass::Throttled
         }
+        // A reply that arrived garbled: the next one may not be.
+        ApiError::Json { .. } => ErrorClass::Transient,
         _ if error.is_retryable() => ErrorClass::Transient,
         _ => ErrorClass::Fatal,
     }
@@ -1358,8 +1427,10 @@ fn into_chunk_stream(
     message_stream: MessageStream,
     flags: Option<std::sync::Arc<crate::reply::ReplyFlags>>,
     error_text: Option<ErrorText>,
+    provider: String,
 ) -> ModelStream {
     struct State {
+        provider: String,
         stream: MessageStream,
         folder: ChunkFolder,
         error_text: Option<ErrorText>,
@@ -1367,6 +1438,7 @@ fn into_chunk_stream(
         done: bool,
     }
     let state = State {
+        provider,
         stream: message_stream,
         folder: ChunkFolder::with_flags(flags),
         error_text,
@@ -1376,6 +1448,9 @@ fn into_chunk_stream(
     Box::pin(stream::unfold(state, |mut state| async move {
         loop {
             if let Some(chunk) = state.pending.pop_front() {
+                if let StreamChunk::Reasoning(reasoning) = &chunk {
+                    note_thinking(reasoning.first_text().unwrap_or_default(), &state.provider);
+                }
                 return Some((Ok(chunk), state));
             }
             if state.done {
@@ -1421,6 +1496,44 @@ mod tests {
 
     fn stop(index: u32) -> StreamEvent {
         StreamEvent::ContentBlockStop(ContentBlockStopEvent { index })
+    }
+
+    #[test]
+    fn thinking_goes_back_only_to_the_provider_it_came_from() {
+        let thought = |text: &str| InputContentBlock::Thinking {
+            thinking: text.into(),
+            signature: Some("sig".into()),
+        };
+        note_thinking("from one (test)", "one");
+        note_thinking("from two (test)", "two");
+        let sent = |model: &str, fallback| {
+            let mut request = MessageRequest {
+                model: model.into(),
+                messages: vec![EneMessage {
+                    role: "assistant".into(),
+                    content: vec![
+                        thought("from one (test)"),
+                        thought("from two (test)"),
+                        thought("from an earlier process (test)"),
+                        InputContentBlock::ToolUse {
+                            id: "call-1".into(),
+                            name: "bash".into(),
+                            input: json!({}),
+                        },
+                    ],
+                }],
+                ..MessageRequest::default()
+            };
+            keep_own_thinking(&mut request, fallback);
+            request.messages.remove(0).content
+        };
+        let own = sent("one/m", false);
+        assert_eq!(own.len(), 3);
+        assert_eq!(own[1], thought("from an earlier process (test)"));
+        let fallback = sent("two/m", true);
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback[0], thought("from two (test)"));
+        assert!(matches!(&fallback[1], InputContentBlock::ToolUse { id, .. } if id == "call-1"));
     }
 
     /// The engine library forgets thinking without a signature; models that

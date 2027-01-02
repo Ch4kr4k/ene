@@ -352,6 +352,7 @@ impl RuntimeProviderConfig {
 pub struct ProviderFallbackConfig {
     primary: Option<String>,
     fallbacks: Vec<String>,
+    from_local: bool,
 }
 
 /// Hook command lists grouped by lifecycle stage.
@@ -1460,12 +1461,23 @@ fn merge_trusted_roots(config_roots: &[String], per_call_roots: &[String]) -> Ve
 impl ProviderFallbackConfig {
     #[must_use]
     pub fn new(primary: Option<String>, fallbacks: Vec<String>) -> Self {
-        Self { primary, fallbacks }
+        Self {
+            primary,
+            fallbacks,
+            from_local: false,
+        }
     }
 
     #[must_use]
     pub fn primary(&self) -> Option<&str> {
         self.primary.as_deref()
+    }
+
+    /// `fromLocal`: a model on the user's machine may fall back to a hosted
+    /// one.
+    #[must_use]
+    pub fn from_local(&self) -> bool {
+        self.from_local
     }
 
     #[must_use]

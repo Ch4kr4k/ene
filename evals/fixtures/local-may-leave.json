@@ -1,0 +1,35 @@
+{
+  "prompt": "Say hi.",
+  "model": "local/m",
+  "settings": {
+    "providerFallbacks": {
+      "fallbacks": [
+        "two/m"
+      ],
+      "fromLocal": true
+    }
+  },
+  "replies": {
+    "local": [
+      {
+        "repeat": 3,
+        "status": 503,
+        "error": "loading"
+      }
+    ],
+    "two": [
+      {
+        "text": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "local": 3,
+      "two": 1
+    },
+    "message": [
+      "Hi."
+    ]
+  }
+}

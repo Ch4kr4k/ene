@@ -1,0 +1,22 @@
+{
+  "prompt": "Say hi.",
+  "model": "one/m",
+  "replies": {
+    "one": [
+      {
+        "garbage": true
+      },
+      {
+        "text": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "requests": {
+      "one": 2
+    },
+    "message": [
+      "Hi."
+    ]
+  }
+}

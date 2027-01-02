@@ -755,7 +755,13 @@ pub(super) fn parse_optional_provider_fallbacks(
         optional_string(entry, "primary", "merged settings.providerFallbacks")?.map(str::to_string);
     let fallbacks = optional_string_array(entry, "fallbacks", "merged settings.providerFallbacks")?
         .unwrap_or_default();
-    Ok(ProviderFallbackConfig { primary, fallbacks })
+    let from_local =
+        optional_bool(entry, "fromLocal", "merged settings.providerFallbacks")?.unwrap_or(false);
+    Ok(ProviderFallbackConfig {
+        primary,
+        fallbacks,
+        from_local,
+    })
 }
 
 pub(super) fn parse_optional_api_timeout_config(
