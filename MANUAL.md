@@ -482,7 +482,7 @@ built-in key off. Changes apply at the next prompt.
 | Ctrl+C | Clear the input. On an empty input: shows *Press Ctrl-C again to exit*; a second press within 2 s exits |
 | Ctrl+D | Delete the character under the cursor. On an empty input: press twice to exit |
 | Ctrl+L | Clear the screen |
-| Ctrl+V | Attach the clipboard's image as `[Image #1]`, or paste clipboard text (on X11 needs `xclip`); images also work while a reply is running |
+| Ctrl+V | Attach the clipboard's image as `[Image #1]`, or paste clipboard text (on X11 needs `xclip`); also works while a reply is running |
 | Ctrl+A / Ctrl+E, Home / End | Start / end of line |
 | Ctrl+W, Ctrl/Alt+Backspace | Delete the previous word |
 | Ctrl+U / Ctrl+K | Delete to start / end of line |
@@ -506,6 +506,8 @@ Mention files with `@path` (Tab completes them) so the agent reads them. See
 | Typing + Ctrl+Enter | Send it now: queue the message (with any already queued) and cut off the reply being written, so the agent reads it at once and goes on in the same turn (`(reply cut off to send your message)`). A tool that is running finishes first. Needs a terminal with the kitty keyboard protocol (kitty, Ghostty, WezTerm, foot); elsewhere Ctrl+Enter is a plain Enter |
 | `/` | Opens the same command menu as at the prompt, above the input row: ↑/↓ select, Tab completes, Enter runs the selected command, Esc closes the menu (the reply keeps running) |
 | `/command` + Enter | Runs a slash command. Commands that only show something or change the view (`/help`, `/todos`, `/tasks`, `/diff`, `/config`, `/agents`, `/skills`, `/hooks`, `/focus`, `/diffpanel`, `/theme`, `/color`, `/stop`, `/keybindings`, `/version`, `/sandbox`) run at once; the others (`/model`, `/compact`, `/cost`, …) show `(runs when the reply ends)` and run then. Slash commands are never passed to the agent |
+| Ctrl+V, or the terminal's paste (Ctrl+Shift+V, middle click) | Paste at the cursor, as at the prompt. Line breaks stay in the text (shown as `↵`) and never send it; Enter does |
+| Ctrl+Shift+C | Copy the selected conversation text again (letting go of the mouse already copied it), in a terminal that passes the key on; it does not stop the reply |
 | Typing without Enter | Kept and pre-filled at the next prompt |
 | Ctrl+O | Expand or collapse every cut-short tool call, result and thinking block (full-screen mode) |
 | ↑ (Ctrl+P) | Edit queued messages: every message the agent has not received yet comes back into the input row (one per line, shown as `↵`), in front of what you are typing. Enter queues the edited text again, as one message. Messages already passed to the agent stay sent |

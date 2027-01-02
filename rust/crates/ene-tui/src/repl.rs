@@ -53,7 +53,7 @@ pub(crate) fn run_repl(
     crate::turn_keys::set_command_handler(run_command_during_turn);
     enable_side_chat();
     session_hooks::watch_messages();
-    crate::turn_keys::set_image_paste_handler(prompt_images::paste_during_turn);
+    crate::turn_keys::set_paste_handler(prompt_images::paste_during_turn);
     crate::turn_keys::set_prompt_popup_handler(prompt_images::popup_during_turn);
     let mut editor =
         input::LineEditor::new("❯ ", cli.repl_completion_candidates().unwrap_or_default());

@@ -1056,9 +1056,22 @@ pub fn mouse(event: Mouse) {
             .spawn(move || handler(target));
         return;
     }
-    let Some(text) = copied else {
-        return;
-    };
+    if let Some(text) = copied {
+        copy(text);
+    }
+}
+
+/// Copies the selected conversation text again (Ctrl+Shift+C).
+pub fn copy_selection() {
+    let mut selected = None;
+    with_state(|state| selected = state.selection.map(|_| state.selected_text()));
+    if let Some(text) = selected.filter(|text| !text.is_empty()) {
+        copy(text);
+    }
+}
+
+/// Puts `text` on the clipboard and says so in the bottom row.
+fn copy(text: String) {
     let Some(handler) = *lock(&COPY_HANDLER) else {
         return;
     };

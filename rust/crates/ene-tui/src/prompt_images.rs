@@ -13,8 +13,9 @@ use std::sync::{Mutex, PoisonError};
 use runtime::ContentBlock;
 
 use crate::expand_home;
-use crate::repl_commands::{clipboard_image, image_block};
+use crate::repl_commands::{clipboard_image, clipboard_text, image_block};
 use crate::term_image;
+use crate::turn_keys::Pasted;
 
 pub(crate) const TOKEN_START: &str = crate::turn_keys::IMAGE_TOKEN_START;
 
@@ -113,9 +114,26 @@ pub(crate) fn attach_clipboard() -> Option<Result<String, String>> {
     Some(attach(bytes, "clipboard"))
 }
 
-/// Ctrl+V while a reply is running (on the key watcher's thread).
-pub(crate) fn paste_during_turn() -> Option<String> {
-    attach_clipboard()?.ok()
+/// A paste while a reply is running (on the key watcher's thread): `text`
+/// from the terminal, or the clipboard with `None` (Ctrl+V, or a terminal
+/// that pastes nothing for an image). Like the prompt's paste.
+pub(crate) fn paste_during_turn(text: Option<&str>) -> Result<Pasted, String> {
+    let image = match text {
+        Some(text) => attach_pasted_path(text),
+        None => match clipboard_image() {
+            Ok(bytes) => Some(attach(bytes, "clipboard")),
+            Err(error) => {
+                return clipboard_text()
+                    .map(Pasted::Text)
+                    .ok_or_else(|| format!("Nothing pasted: {error}"));
+            }
+        },
+    };
+    match image {
+        Some(Ok(token)) => Ok(Pasted::Image(token)),
+        Some(Err(error)) => Err(format!("Image not attached: {error}")),
+        None => Ok(Pasted::Text(text.unwrap_or_default().to_string())),
+    }
 }
 
 /// The token for pasted text that is just the path of an image file, which

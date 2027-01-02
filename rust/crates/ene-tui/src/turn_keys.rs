@@ -1121,14 +1121,24 @@ pub fn set_command_handler(handler: fn(&str) -> bool) {
 /// How the token for an image pasted into the prompt starts (`[Image #1]`).
 pub const IMAGE_TOKEN_START: &str = "[Image #";
 
-static IMAGE_PASTE_HANDLER: OnceLock<fn() -> Option<String>> = OnceLock::new();
+/// What a paste during a turn puts into the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pasted {
+    /// The token that stands for an attached image.
+    Image(String),
+    Text(String),
+}
 
-/// Lets Ctrl+V during a turn attach the clipboard's image: `handler` keeps it
-/// and returns its token, or `None` when the clipboard holds no image. A
-/// message with an image waits for the turn to end, because the running turn
-/// takes only text.
-pub fn set_image_paste_handler(handler: fn() -> Option<String>) {
-    let _ = IMAGE_PASTE_HANDLER.set(handler);
+type PasteHandler = fn(Option<&str>) -> Result<Pasted, String>;
+
+static PASTE_HANDLER: OnceLock<PasteHandler> = OnceLock::new();
+
+/// Sets what a paste during a turn stands for: `handler` gets the text the
+/// terminal pasted, or `None` for Ctrl+V (it then reads the clipboard), and
+/// returns what to insert or why there is nothing. A message with an image
+/// waits for the turn to end, because the running turn takes only text.
+pub fn set_paste_handler(handler: PasteHandler) {
+    let _ = PASTE_HANDLER.set(handler);
 }
 
 /// The popup for what is typed, the cursor's position in it (in chars) and
@@ -1165,20 +1175,52 @@ fn waits_for_turn_end(line: &str) -> bool {
         || (COMMAND_HANDLER.get().is_some() && is_slash_command(line))
 }
 
-/// `bytes` with each Ctrl+V replaced by the token `paste` returns.
-fn paste_images(bytes: &[u8], paste: impl Fn() -> Option<String>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    for &byte in bytes {
-        if byte == CTRL_V {
-            if let Some(token) = paste() {
-                out.extend_from_slice(token.as_bytes());
-                out.push(b' ');
-            }
-        } else {
-            out.push(byte);
+/// Puts a paste into what is being typed: `text` as the terminal sent it, or
+/// the clipboard for Ctrl+V (`None`). Pasted line breaks stay in the text;
+/// they never send it.
+fn paste(text: Option<&str>) {
+    // A `!shell` or `/command` line wants an image's path, not the image.
+    let as_typed = text.filter(|text| {
+        !text.is_empty()
+            && TYPE_AHEAD
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .text
+                .starts_with(['!', '/'])
+    });
+    let pasted = match (as_typed, PASTE_HANDLER.get()) {
+        (None, Some(handler)) if !side::focused() || text.is_none() => {
+            // No lock is held: reading the clipboard takes a moment.
+            handler(text.filter(|text| !text.is_empty()))
         }
+        _ => Ok(Pasted::Text(text.unwrap_or_default().to_string())),
+    };
+    match pasted {
+        Ok(pasted) => insert_pasted(&pasted),
+        Err(reason) => screen::show_notice(&reason),
     }
-    out
+}
+
+fn insert_pasted(pasted: &Pasted) {
+    let text: String = match pasted {
+        Pasted::Image(token) => format!("{token} "),
+        Pasted::Text(text) => text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect(),
+    };
+    if side::focused() {
+        for ch in text.chars() {
+            side::key(if ch.is_control() { ' ' } else { ch });
+        }
+        return;
+    }
+    let mut type_ahead = TYPE_AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+    let at = type_ahead.byte_at(type_ahead.cursor);
+    type_ahead.text.insert_str(at, &text);
+    type_ahead.cursor += text.chars().count();
 }
 
 /// Whether `line` is a slash command (`/name …`), not a path or a message.
@@ -1451,6 +1493,7 @@ fn queued_rows(queued: &[String], width: usize) -> Vec<String> {
             for ch in text.chars() {
                 let ch = match ch {
                     '\n' => '↵',
+                    '\t' => ' ',
                     ch if ch.is_control() => ' ',
                     ch => ch,
                 };
@@ -1502,7 +1545,11 @@ pub fn command_len(text: &[char]) -> usize {
 fn type_ahead_field(typed: &str, cursor: usize, room: usize) -> String {
     let chars = typed
         .chars()
-        .map(|ch| if ch == '\n' { '↵' } else { ch })
+        .map(|ch| match ch {
+            '\n' => '↵',
+            '\t' => ' ',
+            ch => ch,
+        })
         .collect::<Vec<_>>();
     let cursor = cursor.min(chars.len());
     // One more cell than the text, for the cursor after its last char.
@@ -1548,6 +1595,8 @@ struct Keys {
     /// Ctrl+C presses sent as `ESC [ 99 ; 5 u`: with the protocol on they
     /// do not raise SIGINT, so they stop the reply here.
     interrupts: u32,
+    /// Ctrl+Shift+C presses (kitty keyboard protocol): copy the selection.
+    copies: u32,
 }
 
 /// Caps Lock (64) and Num Lock (128) in a kitty keyboard protocol modifier
@@ -1612,6 +1661,12 @@ fn kitty_key(params: &[u8], keys: &mut Keys) -> Option<u8> {
         13 if !alt => Some(b'\r'),
         9 if shift && !ctrl && !alt => {
             keys.back_tabs += 1;
+            None
+        }
+        // The terminal's copy key, passed on when the terminal itself has
+        // nothing selected: it must not stop the reply.
+        _ if ctrl && shift && !alt && code == u32::from(b'c') => {
+            keys.copies += 1;
             None
         }
         _ if ctrl && !alt && code == u32::from(b'c') => {
@@ -1942,7 +1997,7 @@ const CTRL_P: u8 = 0x10;
 /// Down (as Ctrl+N): the next row of the `/` menu.
 const CTRL_N: u8 = 0x0e;
 const CTRL_U: u8 = 0x15;
-/// Attaches the clipboard's image (see [`set_image_paste_handler`]).
+/// Pastes the clipboard (see [`set_paste_handler`]).
 const CTRL_V: u8 = 0x16;
 /// Ctrl+Enter, as [`split_keys`] passes it on from the kitty keyboard
 /// protocol's `ESC [ 13 ; 5 u` (the legacy encoding is a plain Enter).
@@ -1996,15 +2051,16 @@ fn pull_queued_into(type_ahead: &mut TypeAhead) -> bool {
 /// (Ctrl+A/E/B/F, Ctrl+D deletes forward, Ctrl+U/K delete to the start/end)
 /// edit it like the prompt.
 fn record_type_ahead(bytes: &[u8]) {
-    record_typed(bytes);
+    for (index, typed) in bytes.split(|&byte| byte == CTRL_V).enumerate() {
+        if index > 0 {
+            paste(None);
+        }
+        record_typed(typed);
+    }
     update_prompt_popup();
 }
 
 fn record_typed(bytes: &[u8]) {
-    // Before the locks: reading the clipboard takes a moment.
-    let bytes = &paste_images(bytes, || {
-        IMAGE_PASTE_HANDLER.get().and_then(|handler| handler())
-    });
     // What is typed in the `/btw` chat; it calls into the screen, which must
     // not wait for these locks.
     let typed: String = String::from_utf8_lossy(bytes)
@@ -2149,8 +2205,9 @@ mod imp {
     /// `stty -g` output for the terminal's settings before the watcher.
     static ORIGINAL: Mutex<Option<String>> = Mutex::new(None);
     /// No echo, no line buffering, and reads that return after 0.1 s even
-    /// without input, so the watcher can notice `stop` and `PAUSED`.
-    const WATCH_SETTINGS: &[&str] = &["-icanon", "-echo", "min", "0", "time", "1"];
+    /// without input, so the watcher can notice `stop` and `PAUSED`. `\r` is not
+    /// turned into `\n`, which would double the line breaks of a `\r\n` paste.
+    const WATCH_SETTINGS: &[&str] = &["-icanon", "-echo", "-icrnl", "min", "0", "time", "1"];
 
     pub(super) fn stty(args: &[&str]) -> Option<String> {
         let output = Command::new("stty")
@@ -2176,6 +2233,7 @@ mod imp {
             stty(WATCH_SETTINGS)?;
             *ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(original);
             set_kitty_keys(true);
+            set_bracketed_paste(true);
             if super::stdout_is_terminal() {
                 *ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(Activity::new(Instant::now()));
@@ -2190,6 +2248,7 @@ mod imp {
 
         pub(super) fn apply_original() {
             set_kitty_keys(false);
+            set_bracketed_paste(false);
             if let Some(original) = ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 let _ = stty(&[&original]);
             }
@@ -2204,6 +2263,10 @@ mod imp {
         /// [`screen::emergency_restore`] alone would not put the modes back.
         pub(super) fn emergency_restore_modes() {
             set_kitty_keys(false);
+            // Not through stdout, which the panicking thread may hold.
+            if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
+                let _ = std::io::Write::write_all(&mut tty, b"\x1b[?2004l");
+            }
             if let Ok(guard) = ORIGINAL.try_lock() {
                 if let Some(original) = guard.as_ref() {
                     let _ = stty(&[original]);
@@ -2214,6 +2277,7 @@ mod imp {
         pub(super) fn apply_watch() {
             let _ = stty(WATCH_SETTINGS);
             set_kitty_keys(true);
+            set_bracketed_paste(true);
         }
 
         pub(super) fn restore_original(self) {
@@ -2245,6 +2309,108 @@ mod imp {
         }
     }
 
+    /// Has the terminal mark pasted text, so its line breaks are not taken for
+    /// Enter. Written to stdout, not `/dev/tty`: the prompt turns this off
+    /// through stdout, which the full-screen view relays, and that must not
+    /// arrive after this.
+    fn set_bracketed_paste(on: bool) {
+        use std::io::Write;
+        if super::stdout_is_terminal() {
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(if on { b"\x1b[?2004h" } else { b"\x1b[?2004l" });
+            let _ = stdout.flush();
+        }
+    }
+
+    const PASTE_START: &[u8] = b"\x1b[200~";
+    const PASTE_END: &[u8] = b"\x1b[201~";
+    /// Empty reads (0.1 s each) after which a paste without an end is over.
+    const PASTE_IDLE_READS: u32 = 10;
+
+    /// A piece of what was read from the keyboard.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Input {
+        Keys(Vec<u8>),
+        Paste(String),
+    }
+
+    /// Puts the reads back together: a read can end anywhere.
+    #[derive(Default)]
+    pub(super) struct InputReader {
+        /// The start of an escape sequence cut off by the end of a read (a
+        /// burst of wheel reports easily fills the buffer), kept for the next
+        /// read so its rest is not taken for typed text.
+        pending: Vec<u8>,
+        /// What has arrived of a paste that has not ended.
+        paste: Option<Vec<u8>>,
+        idle_reads: u32,
+    }
+
+    fn find(bytes: &[u8], marker: &[u8], from: usize) -> Option<usize> {
+        bytes[from..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .map(|at| from + at)
+    }
+
+    impl InputReader {
+        fn pasting(&self) -> bool {
+            self.paste.is_some()
+        }
+
+        pub(super) fn feed(&mut self, mut bytes: &[u8]) -> Vec<Input> {
+            let mut inputs = Vec::new();
+            self.idle_reads = 0;
+            loop {
+                if let Some(mut paste) = self.paste.take() {
+                    let from = paste.len().saturating_sub(PASTE_END.len());
+                    let before = paste.len();
+                    paste.extend_from_slice(bytes);
+                    let Some(at) = find(&paste, PASTE_END, from) else {
+                        self.paste = Some(paste);
+                        return inputs;
+                    };
+                    bytes = &bytes[at + PASTE_END.len() - before..];
+                    paste.truncate(at);
+                    inputs.push(Input::Paste(String::from_utf8_lossy(&paste).into_owned()));
+                }
+                self.pending.extend_from_slice(bytes);
+                let Some(at) = find(&self.pending, PASTE_START, 0) else {
+                    let rest = self.pending.split_off(complete_len(&self.pending));
+                    let keys = std::mem::replace(&mut self.pending, rest);
+                    if !keys.is_empty() {
+                        inputs.push(Input::Keys(keys));
+                    }
+                    return inputs;
+                };
+                let after = self.pending.len() - at - PASTE_START.len();
+                bytes = &bytes[bytes.len() - after..];
+                self.pending.truncate(at);
+                if at > 0 {
+                    inputs.push(Input::Keys(std::mem::take(&mut self.pending)));
+                }
+                self.pending.clear();
+                self.paste = Some(Vec::new());
+            }
+        }
+
+        /// A read timed out: nothing more is coming for what was held back.
+        /// A paste gets longer, its text can arrive in bursts.
+        pub(super) fn idle(&mut self) -> Option<Input> {
+            if self.pasting() {
+                self.idle_reads += 1;
+                if self.idle_reads < PASTE_IDLE_READS {
+                    return None;
+                }
+                return self
+                    .paste
+                    .take()
+                    .map(|paste| Input::Paste(String::from_utf8_lossy(&paste).into_owned()));
+            }
+            (!self.pending.is_empty()).then(|| Input::Keys(std::mem::take(&mut self.pending)))
+        }
+    }
+
     pub(super) fn watch(stop: &AtomicBool, abort: &HookAbortSignal) {
         // A separate, unbuffered handle: reading through `io::stdin()` would
         // leave bytes in its shared buffer.
@@ -2252,35 +2418,45 @@ mod imp {
             return;
         };
         let mut buffer = [0_u8; 256];
-        // The start of an escape sequence cut off by the end of a read (a
-        // burst of wheel reports easily fills the buffer), kept for the next
-        // read so its rest is not taken for typed text.
-        let mut pending = Vec::new();
-        while !stop.load(Ordering::SeqCst) {
-            if PAUSED.load(Ordering::SeqCst) {
-                pending.clear();
+        let mut reader = InputReader::default();
+        // A paste is read to its end first: whatever reads the keyboard next
+        // would take the rest for typing.
+        while reader.pasting() || !stop.load(Ordering::SeqCst) {
+            if PAUSED.load(Ordering::SeqCst) && !reader.pasting() {
+                reader = InputReader::default();
                 PARKED.store(true, Ordering::SeqCst);
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             }
-            let read = match tty.read(&mut buffer) {
+            match tty.read(&mut buffer) {
                 Ok(0) => {
-                    // The 0.1 s read timeout passed: nothing more is coming
-                    // for what was held back, and the animation advances.
-                    handle_keys(&std::mem::take(&mut pending), abort);
+                    // The 0.1 s read timeout passed; the animation advances.
+                    if let Some(input) = reader.idle() {
+                        handle_input(input, abort);
+                    }
                     draw_status_line();
-                    continue;
                 }
-                Ok(read) => read,
+                Ok(read) => {
+                    for input in reader.feed(&buffer[..read]) {
+                        handle_input(input, abort);
+                    }
+                }
                 // A signal (Ctrl+C, a window resize) cut the read short.
                 // Returning here left the rest of the turn without Esc.
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return,
-            };
-            pending.extend_from_slice(&buffer[..read]);
-            let complete = complete_len(&pending);
-            let rest = pending.split_off(complete);
-            handle_keys(&std::mem::replace(&mut pending, rest), abort);
+            }
+        }
+    }
+
+    fn handle_input(input: Input, abort: &HookAbortSignal) {
+        match input {
+            Input::Keys(bytes) => handle_keys(&bytes, abort),
+            Input::Paste(text) => {
+                super::paste(Some(&text));
+                super::update_prompt_popup();
+                draw_status_line();
+            }
         }
     }
 
@@ -2366,6 +2542,9 @@ mod imp {
         }
         for mouse in keys.mice {
             screen::mouse(mouse);
+        }
+        if keys.copies > 0 {
+            screen::copy_selection();
         }
         for _ in 0..keys.fold_toggles {
             screen::toggle_all_folds();
@@ -2618,13 +2797,46 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_v_becomes_an_image_token_and_its_message_waits() {
-        let keys = super::split_keys(b"see \x1b[118;5u!");
-        let pasted = super::paste_images(&keys.text, || Some("[Image #1]".to_string()));
-        assert_eq!(pasted, b"see [Image #1] !");
-        assert_eq!(super::paste_images(b"a\x16b", || None), b"ab");
+    fn a_message_with_an_image_waits() {
+        assert_eq!(super::split_keys(b"see \x1b[118;5u!").text, b"see \x16!");
         assert!(super::waits_for_turn_end("see [Image #1]"));
         assert!(!super::waits_for_turn_end("just text"));
+    }
+
+    #[test]
+    fn ctrl_shift_c_copies_and_does_not_stop_the_reply() {
+        let keys = super::split_keys(b"\x1b[99;6u");
+        assert_eq!((keys.copies, keys.interrupts), (1, 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_paste_is_told_from_typing_however_the_reads_cut_it() {
+        use super::imp::{Input, InputReader};
+        let bytes = "ab\x1b[200~one\r\ntwö \x1b[31m\x1b[201~c\x1b[D\x1b[200~x\x1b[201~".as_bytes();
+        let pastes = ["one\r\ntwö \x1b[31m", "x"];
+        for size in 1..=bytes.len() {
+            let mut reader = InputReader::default();
+            let (mut keys, mut pasted) = (Vec::new(), Vec::new());
+            for part in bytes.chunks(size) {
+                for input in reader.feed(part) {
+                    match input {
+                        Input::Keys(typed) => keys.extend(typed),
+                        Input::Paste(text) => pasted.push(text),
+                    }
+                }
+            }
+            // A read of just ESC is the Esc key, so single bytes differ.
+            if size > 1 {
+                assert_eq!(pasted, pastes, "reads of {size}");
+                assert_eq!(keys, b"abc\x1b[D", "reads of {size}");
+            }
+        }
+        // A paste whose end never comes is over after a while.
+        let mut reader = InputReader::default();
+        assert!(reader.feed(b"\x1b[200~lost").is_empty());
+        let ended = (0..10).find_map(|_| reader.idle());
+        assert_eq!(ended, Some(Input::Paste("lost".to_string())));
     }
 
     #[test]
@@ -2750,6 +2962,15 @@ mod tests {
         let _exclusive = super::exclusive_queue();
         while take_queued().is_some() {}
         let _ = take_type_ahead();
+
+        // Pasted line breaks stay in the text until Enter is pressed.
+        record_type_ahead(b"fix: !\x02");
+        super::paste(Some("a\r\n\tb\rc\x07"));
+        assert_eq!(queued_count(), 0);
+        record_type_ahead(b"\r");
+        assert_eq!(take_queued().as_deref(), Some("fix: a\n\tb\nc!"));
+        super::insert_pasted(&super::Pasted::Image("[Image #1]".to_string()));
+        assert_eq!(take_type_ahead(), "[Image #1] ");
 
         record_type_ahead(b"helo\x7flo\rsecond one\r  \rdraft\x01");
         assert_eq!(queued_count(), 2);

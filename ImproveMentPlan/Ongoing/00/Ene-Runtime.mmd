@@ -1,0 +1,41 @@
+flowchart TD
+    A["C01 Restore task and constraints"] --> B{"R01 Connectivity and policy"}
+    B -->|Online| C["OpenCode primary"]
+    B -->|Confirmed offline| D{"Local Qwen ready and allowed?"}
+    D -->|Yes| E["Local Qwen"]
+    D -->|No| P["Save state and explain stop"]
+    C --> F{"B01 Managed billing decision"}
+    F -->|Go verified| G["Go endpoint"]
+    F -->|Balance only| H{"Matching spend grant?"}
+    H -->|Yes| I["Balance endpoint"]
+    H -->|No| P
+    F -->|Unknown or unavailable| P
+    G --> J{"OpenCode outcome"}
+    I --> J
+    J -->|Eligible failure| K{"R01 Transfer allowed and safe?"}
+    K -->|Yes| L["ChatGPT Plus secondary"]
+    K -->|No| P
+    J -->|Other failure| P
+    J -->|Success| M["Process model response"]
+    L -->|Success| M
+    L -->|Failed| P
+    E -->|Success| M
+    E -->|Failed| P
+    M --> N{"Action requested?"}
+    N -->|Yes| O["T01 Check tool permission and budget"]
+    O -->|Denied| P
+    O -->|Allowed| Q["Execute once and record result"]
+    Q --> R{"L01 Progress or recovery available?"}
+    R -->|Yes| S["C01 Update state and active route"]
+    S --> T["Continue with active provider under R01"]
+    T -->|Response| M
+    T -->|Unrecoverable failure| P
+    R -->|No| P
+    N -->|No| U{"V01 Verify current changes"}
+    U -->|Passed| V["Report verified result"]
+    U -->|Repairable failure| R
+    U -->|Blocked| P
+    X["S01 Code and M01 approved memory"] -.-> A
+    Y["W01 Workers and H01 embedded tools"] -.-> O
+    Q -.-> Z["O01 Redacted events"]
+    Z -.-> AA["E01 Evaluate fixtures"]
